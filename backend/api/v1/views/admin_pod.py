@@ -211,11 +211,16 @@ def sync_delivery_success_state(*, delivery: Delivery, delivery_date, customer_s
             performed_by=performed_by,
         )
     if possession:
-        possession.status = PossessionStatus.HANDED_OVER
+        if possession.status == PossessionStatus.PENDING_HANDOVER:
+            possession.status = PossessionStatus.WITH_CUSTOMER
         possession.handover_date = delivery_date.date() if hasattr(delivery_date, "date") else delivery_date
         if notes:
             possession.handover_condition_notes = notes
         possession.save(update_fields=["status", "handover_date", "handover_condition_notes"])
+    if delivery.subscription.plan_type in (PlanType.RENT, PlanType.LEASE):
+        from contracts.services.rent_lease_billing_service import ensure_minimum_first_month_demand
+
+        ensure_minimum_first_month_demand(subscription=delivery.subscription, performed_by=performed_by)
 
     # 4. Handover reserved RentalAsset
     asset = RentalAsset.objects.filter(current_subscription=delivery.subscription, status=RentalAssetStatus.RESERVED).first()

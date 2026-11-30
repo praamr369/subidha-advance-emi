@@ -57,16 +57,20 @@ export default function AmendSubscriptionPage({ params }: { params: Promise<{ id
     try {
       if (!subscription) throw new Error("Subscription not loaded.");
       if (!reason.trim()) throw new Error("Reason is required.");
-      
-      const fieldError = validateRequestedValues(amendmentType, fieldValues);
+      const resolvedContractType =
+        subscription.plan_type === "RENT" || subscription.plan_type === "LEASE"
+          ? "RENT_LEASE"
+          : "EMI_SUBSCRIPTION";
+
+      const fieldError = validateRequestedValues(amendmentType, fieldValues, resolvedContractType);
       if (fieldError) throw new Error(fieldError);
-      
+
       const created = await createAdminAmendment({
-        contract_type: subscription.plan_type === "RENT" || subscription.plan_type === "LEASE" ? "RENT_LEASE" : "EMI_SUBSCRIPTION",
-        subscription: subscription.plan_type === "RENT" || subscription.plan_type === "LEASE" ? null : subscriptionId,
-        rent_lease_contract: subscription.plan_type === "RENT" || subscription.plan_type === "LEASE" ? subscriptionId : null,
+        contract_type: resolvedContractType,
+        subscription: resolvedContractType === "RENT_LEASE" ? null : subscriptionId,
+        rent_lease_contract: resolvedContractType === "RENT_LEASE" ? subscriptionId : null,
         amendment_type: amendmentType,
-        requested_values: buildRequestedValues(amendmentType, fieldValues),
+        requested_values: buildRequestedValues(amendmentType, fieldValues, resolvedContractType),
         reason: reason.trim(),
         requested_role: requestedRole,
         admin_note: adminNote.trim(),
@@ -200,6 +204,11 @@ export default function AmendSubscriptionPage({ params }: { params: Promise<{ id
           
           <AmendmentValueFields
             amendmentType={amendmentType}
+            contractType={
+              subscription.plan_type === "RENT" || subscription.plan_type === "LEASE"
+                ? "RENT_LEASE"
+                : "EMI_SUBSCRIPTION"
+            }
             values={fieldValues}
             onChange={(key, value) => setFieldValues((prev) => ({ ...prev, [key]: value }))}
           />

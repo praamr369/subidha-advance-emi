@@ -26,6 +26,7 @@ from django.utils import timezone
 from contracts.services.rent_lease_billing_service import (
     MONEY_ZERO,
     build_deposit_settlement,
+    is_first_billing_month,
     q2,
     record_damage_deduction,
     record_deposit_refund,
@@ -33,13 +34,17 @@ from contracts.services.rent_lease_billing_service import (
 from subscriptions.models import (
     AuditLog,
     DeliveryStatus,
+    InspectionStatus,
     PlanType,
+    PossessionStatus,
+    ProductPossession,
     RentLeaseBillingDemand,
     RentLeaseDemandStatus,
     RentLeaseDemandType,
     RentLeaseDepositTransaction,
     RentLeaseDepositTransactionStatus,
     RentLeaseDepositTransactionType,
+    RentLeaseReturnInspection,
     Subscription,
     SubscriptionDelivery,
     SubscriptionStatus,
@@ -87,17 +92,72 @@ def _goods_state(subscription: Subscription) -> tuple[bool, bool, str | None, ob
     went_out = any(d.status in GOODS_WENT_OUT_STATUSES for d in deliveries)
     returned_at = max((d.returned_at for d in deliveries if d.returned_at), default=None)
     returned_on = timezone.localdate(returned_at) if returned_at else None
+
+    possession = ProductPossession.objects.filter(subscription=subscription).first()
+    possession_out = bool(
+        possession is not None
+        and subscription.status not in (CLOSABLE_STATUSES | TERMINAL_STATUSES)
+        and possession.status
+        in {
+            PossessionStatus.WITH_CUSTOMER,
+            PossessionStatus.RETURN_DUE,
+            PossessionStatus.UNDER_INSPECTION,
+        }
+    )
+    possession_went_out = bool(
+        possession is not None
+        and (
+            possession.handover_date is not None
+            or possession.actual_return_date is not None
+            or possession.status
+            in {
+                PossessionStatus.WITH_CUSTOMER,
+                PossessionStatus.RETURN_DUE,
+                PossessionStatus.UNDER_INSPECTION,
+                PossessionStatus.RETURNED,
+                PossessionStatus.CLOSED,
+            }
+        )
+    )
+    if returned_on is None and possession is not None and possession.actual_return_date is not None:
+        returned_on = possession.actual_return_date
+
+    inspection = (
+        RentLeaseReturnInspection.objects.filter(
+            subscription=subscription,
+            status__in=[InspectionStatus.COMPLETED, InspectionStatus.APPROVED],
+        )
+        .order_by("-id")
+        .first()
+    )
+    if returned_on is None and inspection is not None and inspection.inspection_date is not None:
+        returned_on = inspection.inspection_date
+
     ref = None
     if out is not None:
         ref = f"delivery {getattr(out, 'delivery_reference', '') or f'DEL-{out.id}'} ({out.status})"
     elif subscription.status in GOODS_OUT_CONTRACT_STATUSES:
         ref = f"contract is {subscription.status}"
+    elif possession_out and possession is not None:
+        ref = f"possession is {possession.status}"
+
     with_customer = ref is not None
-    return with_customer, went_out or with_customer, ref, returned_on
+    any_went_out = (
+        went_out
+        or with_customer
+        or possession_went_out
+        or (inspection is not None)
+        or (subscription.status in CLOSABLE_STATUSES)
+    )
+    return with_customer, any_went_out, ref, returned_on
 
 
 def _split_open_demands(subscription: Subscription, *, went_out: bool, returned_on):
-    """Open monthly demands split into (not owed → cancel, earned & unpaid)."""
+    """Open monthly demands split into (not owed → cancel, earned & unpaid).
+
+    Under the minimum 1-month rental policy, once goods leave the shop even for
+    1 day, 2 days, or 1 week, Month 1 is never treated as unused/cancellable.
+    """
     open_demands = list(
         RentLeaseBillingDemand.objects.select_for_update()
         .filter(subscription=subscription, demand_type__in=MONTHLY_TYPES, status__in=OPEN_DEMAND_STATUSES)
@@ -107,6 +167,9 @@ def _split_open_demands(subscription: Subscription, *, went_out: bool, returned_
     to_cancel, earned = [], []
     for demand in open_demands:
         untouched = q2(demand.collected_amount or MONEY_ZERO) <= MONEY_ZERO
+        if went_out and is_first_billing_month(demand, subscription):
+            earned.append(demand)
+            continue
         not_used = (not went_out) or (
             demand.billing_period_start is not None and demand.billing_period_start > cutoff
         )
@@ -161,10 +224,33 @@ def build_settlement_preview(subscription: Subscription) -> dict:
     else:
         if status in CLOSABLE_STATUSES:
             allowed.append(ACTION_CLOSE)
-        if status not in CANCEL_BLOCKED_STATUSES and not (went_out and status in CLOSABLE_STATUSES):
+        elif went_out and status not in CANCEL_BLOCKED_STATUSES:
+            blockers.append(
+                f"Goods went out and were returned on delivery, but contract status is still {status}. "
+                "Approve the return inspection first so the contract moves to RETURNED before closing."
+            )
+        if status not in CANCEL_BLOCKED_STATUSES and not went_out:
             allowed.append(ACTION_CANCEL)
-        if not allowed:
+        if not allowed and not blockers:
             blockers.append(f"A contract in status {status} cannot be closed or cancelled here.")
+
+    cancelled_ids = {d.id for d in to_cancel}
+    active_billed_months = (
+        RentLeaseBillingDemand.objects.filter(
+            subscription=subscription,
+            demand_type__in=MONTHLY_TYPES,
+        )
+        .exclude(status__in=[RentLeaseDemandStatus.CANCELLED])
+        .exclude(id__in=cancelled_ids)
+        .count()
+    )
+    rental_days_used = None
+    if went_out and subscription.start_date:
+        end_ref = returned_on or timezone.localdate()
+        rental_days_used = max((end_ref - subscription.start_date).days + 1, 1)
+    minimum_one_month_applied = bool(
+        went_out and rental_days_used is not None and rental_days_used < 30
+    )
 
     return {
         "applicable": True,
@@ -175,6 +261,11 @@ def build_settlement_preview(subscription: Subscription) -> dict:
         "goods_with_customer": with_customer,
         "goods_went_out": went_out,
         "returned_on": returned_on.isoformat() if returned_on else None,
+        "contract_tenure_months": int(subscription.tenure_months or 0),
+        "monthly_rent_amount": _money(subscription.monthly_amount),
+        "months_billed_count": active_billed_months,
+        "rental_days_used": rental_days_used,
+        "minimum_one_month_applied": minimum_one_month_applied,
         "months_to_cancel": len(to_cancel),
         "months_to_cancel_amount": _money(sum((_balance(d) for d in to_cancel), MONEY_ZERO)),
         "unpaid_rent_months": [
@@ -185,6 +276,7 @@ def build_settlement_preview(subscription: Subscription) -> dict:
                 "amount": _money(d.amount),
                 "collected": _money(d.collected_amount),
                 "balance": _money(_balance(d)),
+                "is_first_month": is_first_billing_month(d, subscription),
             }
             for d in earned
         ],

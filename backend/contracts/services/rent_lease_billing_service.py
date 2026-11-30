@@ -42,6 +42,8 @@ class DepositSnapshot:
 
 
 def _add_months(anchor: date, months: int) -> date:
+    if months == 0:
+        return anchor
     year = anchor.year + (anchor.month - 1 + months) // 12
     month = (anchor.month - 1 + months) % 12 + 1
     day = min(anchor.day, 28)
@@ -331,9 +333,88 @@ def rebase_rent_lease_schedule(
     return result
 
 
+def is_first_billing_month(demand: RentLeaseBillingDemand, subscription: Subscription) -> bool:
+    """Return True if *demand* represents Month 1 of *subscription*.
+
+    Under the minimum 1-month rental policy, once goods leave the shop even
+    for 1 day, 2 days, or 1 week, Month 1 must never be auto-cancelled.
+    """
+    meta = demand.metadata or {}
+    if meta.get("billing_month_number") == 1:
+        return True
+    if subscription.start_date is not None and demand.billing_period_start == subscription.start_date:
+        return True
+    return False
+
+
+@transaction.atomic
+def ensure_minimum_first_month_demand(
+    *, subscription: Subscription, performed_by=None
+) -> RentLeaseBillingDemand | None:
+    """Guarantee Month 1 rent/lease demand exists and is active once goods go out.
+
+    Covers short-term rentals (1 day / 2 days / 1 week) and contracts whose
+    ``start_date`` was set in the future at creation time.
+    """
+    if subscription.plan_type not in (PlanType.RENT, PlanType.LEASE):
+        return None
+    if int(subscription.tenure_months or 0) <= 0:
+        return None
+    amount = q2(Decimal(str(subscription.monthly_amount or MONEY_ZERO)))
+    if amount <= MONEY_ZERO:
+        return None
+
+    ensure_security_deposit_demand(subscription=subscription, performed_by=performed_by)
+    period_start = subscription.start_date or timezone.localdate()
+    period_end = _add_months(period_start, 1)
+    reference_key = _monthly_reference_key(subscription, period_start)
+    demand, created = RentLeaseBillingDemand.objects.get_or_create(
+        reference_key=reference_key,
+        defaults={
+            "subscription": subscription,
+            "demand_type": _monthly_demand_type(subscription),
+            "status": RentLeaseDemandStatus.PENDING,
+            "billing_period_start": period_start,
+            "billing_period_end": period_end,
+            "due_date": period_start,
+            "amount": amount,
+            "metadata": {
+                "billing_month_number": 1,
+                "contract_number": subscription.subscription_number,
+                "customer_id": subscription.customer_id,
+                "product_id": subscription.product_id,
+                "minimum_one_month_rule": True,
+            },
+            "tax_profile_snapshot": _demand_tax_snapshot(
+                subscription=subscription,
+                document_date=period_start,
+                document_type="NON_GST_RENT_RECEIPT"
+                if subscription.plan_type == PlanType.RENT
+                else "NON_GST_LEASE_RECEIPT",
+            ),
+        },
+    )
+    if not created and demand.status == RentLeaseDemandStatus.CANCELLED and q2(demand.collected_amount or MONEY_ZERO) <= MONEY_ZERO:
+        meta = dict(demand.metadata or {})
+        meta.pop("cancelled_reason", None)
+        meta["reactivated_reason"] = "MINIMUM_ONE_MONTH_RENT_POLICY"
+        demand.status = RentLeaseDemandStatus.PENDING
+        demand.amount = amount
+        demand.metadata = meta
+        demand.save(update_fields=["status", "amount", "metadata", "updated_at"])
+    recalculate_rent_lease_demand_statuses(subscription=subscription)
+    demand.refresh_from_db()
+    return demand
+
+
 @transaction.atomic
 def generate_monthly_demands_for_subscription(
-    *, subscription: Subscription, through_date: date | None = None, generate_full_schedule: bool = False, performed_by=None
+    *,
+    subscription: Subscription,
+    through_date: date | None = None,
+    generate_full_schedule: bool = False,
+    reactivate_shortened: bool = False,
+    performed_by=None,
 ) -> dict:
     if subscription.plan_type not in (PlanType.RENT, PlanType.LEASE):
         raise ValidationError("Monthly rent/lease demands are only supported for RENT/LEASE contracts.")
@@ -378,6 +459,20 @@ def generate_monthly_demands_for_subscription(
                 ),
             },
         )
+        if (
+            not created
+            and reactivate_shortened
+            and demand.status == RentLeaseDemandStatus.CANCELLED
+            and (demand.metadata or {}).get("cancelled_reason") == "CONTRACT_TENURE_SHORTENED"
+        ):
+            meta = dict(demand.metadata or {})
+            meta.pop("cancelled_reason", None)
+            meta["reactivated_reason"] = "CONTRACT_TENURE_EXTENDED"
+            demand.status = RentLeaseDemandStatus.PENDING
+            demand.amount = amount
+            demand.metadata = meta
+            demand.save(update_fields=["status", "amount", "metadata", "updated_at"])
+            created_count += 1
         if created:
             created_count += 1
             log_audit(
@@ -411,9 +506,12 @@ def generate_rent_lease_demands(*, through_date: date | None = None, performed_b
 @transaction.atomic
 def recalculate_rent_lease_demand_statuses(*, subscription: Subscription) -> None:
     today = timezone.localdate()
-    monthly_qs = RentLeaseBillingDemand.objects.filter(
-        subscription=subscription,
-        demand_type__in=[RentLeaseDemandType.RENT_MONTHLY, RentLeaseDemandType.LEASE_MONTHLY],
+    monthly_qs = (
+        RentLeaseBillingDemand.objects.filter(
+            subscription=subscription,
+            demand_type__in=[RentLeaseDemandType.RENT_MONTHLY, RentLeaseDemandType.LEASE_MONTHLY],
+        )
+        .exclude(status__in=[RentLeaseDemandStatus.CANCELLED, RentLeaseDemandStatus.WAIVED])
     )
     for demand in monthly_qs:
         if demand.collected_amount >= demand.amount:

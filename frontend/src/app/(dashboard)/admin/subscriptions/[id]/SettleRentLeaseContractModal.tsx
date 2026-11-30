@@ -197,8 +197,13 @@ export function SettleRentLeaseContractModal({
 
             <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm">
               <div className="font-medium">Rent</div>
-              <p className="text-xs text-muted-foreground">
-                {preview.months_to_cancel ?? 0} unused month(s) ({rupee(preview.months_to_cancel_amount)}) will be cancelled.
+              {preview.minimum_one_month_applied ? (
+                <div className="mt-1 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs text-sky-900">
+                  Short-term rental ({preview.rental_days_used} day{preview.rental_days_used === 1 ? "" : "s"}): Minimum 1-month rental policy applies — full Month 1 rent ({rupee(preview.monthly_rent_amount)}) is owed even for 1-day, 2-day, or 1-week rentals.
+                </div>
+              ) : null}
+              <p className="mt-1 text-xs text-muted-foreground">
+                Contract tenure: {preview.contract_tenure_months ?? "—"} mo · Billed months: {preview.months_billed_count ?? 0} · {preview.months_to_cancel ?? 0} unused future month(s) ({rupee(preview.months_to_cancel_amount)}) will be cancelled.
               </p>
               {unpaid > 0 ? (
                 <label className="mt-2 flex items-start gap-2 text-amber-900">

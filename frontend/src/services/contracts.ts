@@ -86,6 +86,11 @@ export type ContractSettlementPreview = {
   goods_with_customer?: boolean;
   goods_went_out?: boolean;
   returned_on?: string | null;
+  contract_tenure_months?: number;
+  monthly_rent_amount?: string;
+  months_billed_count?: number;
+  rental_days_used?: number | null;
+  minimum_one_month_applied?: boolean;
   months_to_cancel?: number;
   months_to_cancel_amount?: string;
   unpaid_rent_months?: Array<{
@@ -95,6 +100,7 @@ export type ContractSettlementPreview = {
     amount: string;
     collected: string;
     balance: string;
+    is_first_month?: boolean;
   }>;
   unpaid_rent_amount?: string;
   deposit_refundable?: string;

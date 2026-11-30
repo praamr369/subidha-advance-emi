@@ -200,23 +200,37 @@ def complete_inspected_return(
     result["outcome_stock"] = _route_returned_stock(inspection, subscription, performed_by)
     result["asset"] = _route_returned_asset(inspection, asset, performed_by, custom_asset_code=custom_asset_code)
     result["subscription_status"] = _mark_subscription_returned(subscription)
-    result["cancelled_demand_ids"] = cancel_unbilled_rent_demands(subscription)
+    result["cancelled_demand_ids"] = cancel_unbilled_rent_demands(subscription, performed_by=performed_by)
     return result
 
 
-def cancel_unbilled_rent_demands(subscription: Subscription) -> list[int]:
+def cancel_unbilled_rent_demands(subscription: Subscription, *, performed_by=None) -> list[int]:
     """Cancel monthly rent/lease demands for periods that start after the return.
 
-    The goods are back, so those months are not owed. Only untouched demands
-    (nothing collected) are cancelled; part-paid demands and the month the
-    return fell in stay for the desk to settle. Idempotent.
+    The goods are back, so future months (Month 2+) are not owed. Under the
+    minimum 1-month rental policy, Month 1 is never auto-cancelled once goods
+    have gone out (even for a 1-day, 2-day, or 1-week rental). Only untouched
+    Month 2+ demands (nothing collected) are cancelled; part-paid demands and
+    started periods stay for the desk to settle. Idempotent.
     """
+    from contracts.services.rent_lease_billing_service import (
+        ensure_minimum_first_month_demand,
+        is_first_billing_month,
+    )
     from subscriptions.models import (
+        ProductPossession,
         RentLeaseBillingDemand,
         RentLeaseDemandStatus,
         RentLeaseDemandType,
         SubscriptionDelivery,
     )
+
+    monthly_types = [RentLeaseDemandType.RENT_MONTHLY, RentLeaseDemandType.LEASE_MONTHLY]
+    if not RentLeaseBillingDemand.objects.filter(
+        subscription=subscription,
+        demand_type__in=monthly_types,
+    ).exclude(status=RentLeaseDemandStatus.CANCELLED).exists():
+        ensure_minimum_first_month_demand(subscription=subscription, performed_by=performed_by)
 
     returned_at = (
         SubscriptionDelivery.objects.filter(subscription=subscription, returned_at__isnull=False)
@@ -224,7 +238,22 @@ def cancel_unbilled_rent_demands(subscription: Subscription) -> list[int]:
         .values_list("returned_at", flat=True)
         .first()
     )
-    return_date = timezone.localdate(returned_at) if returned_at else timezone.localdate()
+    if returned_at is not None:
+        return_date = timezone.localdate(returned_at)
+    else:
+        possession_return_date = (
+            ProductPossession.objects.filter(subscription=subscription, actual_return_date__isnull=False)
+            .values_list("actual_return_date", flat=True)
+            .first()
+        )
+        inspection_date = (
+            RentLeaseReturnInspection.objects.filter(subscription=subscription, inspection_date__isnull=False)
+            .order_by("-id")
+            .values_list("inspection_date", flat=True)
+            .first()
+        )
+        return_date = possession_return_date or inspection_date or timezone.localdate()
+
     demands = list(
         RentLeaseBillingDemand.objects.select_for_update(of=("self",)).filter(
             subscription=subscription,
@@ -234,7 +263,10 @@ def cancel_unbilled_rent_demands(subscription: Subscription) -> list[int]:
             billing_period_start__gt=return_date,
         )
     )
+    cancelled_ids: list[int] = []
     for demand in demands:
+        if is_first_billing_month(demand, subscription):
+            continue
         demand.status = RentLeaseDemandStatus.CANCELLED
         demand.metadata = {
             **(demand.metadata or {}),
@@ -242,7 +274,8 @@ def cancel_unbilled_rent_demands(subscription: Subscription) -> list[int]:
             "returned_on": return_date.isoformat(),
         }
         demand.save(update_fields=["status", "metadata", "updated_at"])
-    return [demand.id for demand in demands]
+        cancelled_ids.append(demand.id)
+    return cancelled_ids
 
 
 def returned_asset_id_for_subscription(subscription_id) -> int | None:
@@ -587,7 +620,9 @@ def _mark_subscription_returned(subscription: Subscription) -> str:
     from subscriptions.services.state_machine import change_subscription_status
 
     subscription.refresh_from_db(fields=["status"])
-    if subscription.status == SubscriptionStatus.HANDED_OVER:
+    if subscription.status == SubscriptionStatus.DELIVERY_PENDING:
+        change_subscription_status(subscription, SubscriptionStatus.HANDED_OVER)
+    if subscription.status in (SubscriptionStatus.ACTIVE, SubscriptionStatus.HANDED_OVER):
         change_subscription_status(subscription, SubscriptionStatus.RETURN_PENDING)
     if subscription.status == SubscriptionStatus.RETURN_PENDING:
         change_subscription_status(subscription, SubscriptionStatus.RETURNED)

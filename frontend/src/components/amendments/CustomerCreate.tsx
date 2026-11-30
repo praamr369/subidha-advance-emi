@@ -216,9 +216,9 @@ export default function CustomerAmendmentCreate() {
           note: reason.trim(),
         };
       } else {
-        const fieldError = validateRequestedValues(amendmentType, fieldValues);
+        const fieldError = validateRequestedValues(amendmentType, fieldValues, contractType);
         if (fieldError) throw new Error(fieldError);
-        requestedPayload = buildRequestedValues(amendmentType, fieldValues);
+        requestedPayload = buildRequestedValues(amendmentType, fieldValues, contractType);
       }
 
       const created = await createCustomerAmendment({
@@ -485,6 +485,7 @@ export default function CustomerAmendmentCreate() {
           ) : (
             <AmendmentValueFields
               amendmentType={amendmentType}
+              contractType={contractType}
               values={fieldValues}
               onChange={(key, value) => setFieldValues((prev) => ({ ...prev, [key]: value }))}
             />

@@ -369,6 +369,30 @@ def _product_change_block_reason(amendment: ContractAmendment) -> str:
 
 
 def phase3_implementation_metadata(amendment: ContractAmendment) -> dict:
+    if amendment.contract_type == "RENT_LEASE" and amendment.amendment_type in {"TENURE_EXTENSION", "LEASE_TERM_CHANGE"}:
+        if amendment.status != "APPROVED":
+            return {
+                "is_implementable": False,
+                "implementation_block_reason": "Implementation requires APPROVED status.",
+                "implementable_fields": ["tenure_months"],
+            }
+        from contracts.services.rent_lease_tenure_amendment_service import preview_rent_lease_tenure_amendment
+
+        try:
+            preview = preview_rent_lease_tenure_amendment(amendment)
+        except ValidationError as exc:
+            msg = " ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            return {
+                "is_implementable": False,
+                "implementation_block_reason": msg,
+                "implementable_fields": ["tenure_months"],
+            }
+        blockers = preview.get("blocker_reasons") or []
+        return {
+            "is_implementable": len(blockers) == 0,
+            "implementation_block_reason": " ".join(blockers),
+            "implementable_fields": ["tenure_months"],
+        }
     if amendment.amendment_type == "PRODUCT_CHANGE":
         block_reason = _product_change_block_reason(amendment)
         return {"is_implementable": not block_reason, "implementation_block_reason": block_reason, "implementable_fields": ["product"]}
@@ -612,6 +636,9 @@ def implement_approved_amendment(*, amendment: ContractAmendment, implemented_by
         raise ValidationError({"detail": "This amendment is already implemented."})
     if locked_amendment.status != "APPROVED":
         raise ValidationError({"detail": f"Cannot implement amendment in status '{locked_amendment.status}'. Must be APPROVED."})
+    if locked_amendment.contract_type == "RENT_LEASE" and locked_amendment.amendment_type in {"TENURE_EXTENSION", "LEASE_TERM_CHANGE"}:
+        from contracts.services.rent_lease_tenure_amendment_service import apply_rent_lease_tenure_amendment
+        return apply_rent_lease_tenure_amendment(amendment=locked_amendment, performed_by=implemented_by)
     if locked_amendment.contract_type == "RENT_LEASE" and locked_amendment.amendment_type in {"PRODUCT_CHANGE", "PRODUCT_UPGRADE"}:
         from contracts.services.rent_lease_item_amendment_service import apply_rent_lease_item_amendment
         return apply_rent_lease_item_amendment(amendment=locked_amendment, performed_by=implemented_by)
@@ -635,6 +662,13 @@ def get_workflow_capability(amendment: ContractAmendment) -> dict:
         "requires_reconciliation_bridge": False,
         "blocked_reason": ""
     }
+
+    if amendment.contract_type == "RENT_LEASE" and amendment.amendment_type in {"TENURE_EXTENSION", "LEASE_TERM_CHANGE"}:
+        capability["category"] = "RENT_LEASE_TENURE_AMENDMENT"
+        capability["can_execute_directly"] = True
+        capability["requires_preview"] = True
+        capability["blocked_reason"] = ""
+        return capability
 
     if amendment.contract_type == "RENT_LEASE" and amendment.amendment_type in {"PRODUCT_CHANGE", "PRODUCT_UPGRADE"}:
         capability["category"] = "RENT_LEASE_ITEM_AMENDMENT"

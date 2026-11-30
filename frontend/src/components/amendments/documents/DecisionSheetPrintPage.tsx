@@ -169,7 +169,10 @@ export default function DecisionSheetPrintPage({ id }: { id: number }) {
           </CardSection>
         ) : null}
 
-        {category === "RENT_LEASE_PREVIEW" && summary.rent_lease_preview ? (
+        {(category === "RENT_LEASE_PREVIEW" ||
+          category === "RENT_LEASE_ITEM_AMENDMENT" ||
+          category === "RENT_LEASE_TENURE_AMENDMENT") &&
+        summary.rent_lease_preview ? (
           <CardSection title="Rent / Lease Preview Summary">
             <pre className="overflow-auto text-xs font-mono bg-muted p-2 rounded">{safeJson(summary.rent_lease_preview as Record<string, unknown>)}</pre>
           </CardSection>

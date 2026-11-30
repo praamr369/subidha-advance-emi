@@ -261,7 +261,7 @@ class ContractAmendmentSerializer(serializers.ModelSerializer):
             except Exception as e:
                 summary["lucky_batch_preview"] = {"error": str(e)}
                 
-        elif category == "RENT_LEASE_PREVIEW":
+        elif category in {"RENT_LEASE_PREVIEW", "RENT_LEASE_TENURE_AMENDMENT", "RENT_LEASE_ITEM_AMENDMENT"}:
             from contracts.services.rent_lease_preview_service import preview_rent_lease_amendment
             try:
                 summary["rent_lease_preview"] = preview_rent_lease_amendment(obj)

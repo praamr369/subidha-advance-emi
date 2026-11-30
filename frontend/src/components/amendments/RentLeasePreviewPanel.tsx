@@ -165,8 +165,16 @@ export default function RentLeasePreviewPanel({ amendment, isCustomerView = fals
             <div className="text-xs font-semibold uppercase text-muted-foreground">Tenure & Contract Ref</div>
             <div className="mt-2 font-medium text-foreground">{preview.current_contract_reference || "—"}</div>
             <div className="text-xs text-muted-foreground mt-1">
-              Tenure: {preview.current_tenure_months || "—"} months
+              Tenure: {preview.current_tenure_months ?? "—"} mo
+              {preview.requested_tenure_months != null && preview.requested_tenure_months !== preview.current_tenure_months
+                ? ` → ${preview.requested_tenure_months} mo (${(preview.tenure_delta_months ?? 0) > 0 ? "+" : ""}${preview.tenure_delta_months ?? 0} mo)`
+                : ""}
             </div>
+            {preview.current_end_date && preview.proposed_end_date ? (
+              <div className="text-xs text-muted-foreground">
+                End date: {preview.current_end_date} → {preview.proposed_end_date}
+              </div>
+            ) : null}
             <div className="text-xs text-muted-foreground">Customer: {preview.customer_name || "—"}</div>
           </div>
         </div>

@@ -10,6 +10,17 @@ def preview_rent_lease_amendment(amendment: ContractAmendment) -> dict:
     if source.status in {SubscriptionStatus.CANCELLED, "CLOSED", "COMPLETED", "DEFAULTED", "RETURNED", "TERMINATED", "REVERSED"}:
         raise ValidationError({"detail": f"Amendment is blocked for terminal contract status '{source.status}'."})
 
+    # Tenure extension & shortening for RENT / LEASE contracts
+    if amendment.contract_type == "RENT_LEASE" and amendment.amendment_type in {
+        "TENURE_EXTENSION",
+        "LEASE_TERM_CHANGE",
+    }:
+        from contracts.services.rent_lease_tenure_amendment_service import (
+            preview_rent_lease_tenure_amendment,
+        )
+
+        return preview_rent_lease_tenure_amendment(amendment)
+
     # For multi-product Rent and Lease product amendments, use full flexible item preview
     if amendment.amendment_type in {"PRODUCT_CHANGE", "PRODUCT_UPGRADE"} or source.contract_items.exists():
         from contracts.services.rent_lease_item_amendment_service import preview_rent_lease_item_amendment

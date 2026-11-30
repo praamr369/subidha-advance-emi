@@ -31,7 +31,16 @@ export type ProductRecontractConsentStatus = "PENDING" | "ACCEPTED" | "REJECTED"
 export type ProductRecontractAdminApprovalStatus = "PENDING" | "APPROVED" | "REJECTED";
 
 export type AmendmentWorkflowCapability = {
-  category: "NON_FINANCIAL" | "SAME_PRICE_PRODUCT_REFERENCE" | "PRODUCT_RECONTRACT" | "LUCKY_ID_BATCH_PREVIEW" | "RENT_LEASE_PREVIEW" | "RENT_LEASE_ITEM_AMENDMENT" | "DEPOSIT_SECURITY_PREVIEW" | "BLOCKED";
+  category:
+    | "NON_FINANCIAL"
+    | "SAME_PRICE_PRODUCT_REFERENCE"
+    | "PRODUCT_RECONTRACT"
+    | "LUCKY_ID_BATCH_PREVIEW"
+    | "RENT_LEASE_PREVIEW"
+    | "RENT_LEASE_ITEM_AMENDMENT"
+    | "RENT_LEASE_TENURE_AMENDMENT"
+    | "DEPOSIT_SECURITY_PREVIEW"
+    | "BLOCKED";
   can_review: boolean;
   can_approve_decision: boolean;
   can_reject_decision: boolean;
@@ -147,7 +156,7 @@ export const AMENDMENT_TYPES: Array<{ value: AmendmentType; label: string }> = [
   { value: "EMI_AMOUNT_CHANGE", label: "EMI amount change" },
   { value: "CONTRACT_PRICE_CHANGE", label: "Contract price change" },
   { value: "RENT_AMOUNT_CHANGE", label: "Rent amount change" },
-  { value: "LEASE_TERM_CHANGE", label: "Lease term change" },
+  { value: "LEASE_TERM_CHANGE", label: "Contract tenure change (extend / shorten)" },
   { value: "OTHER", label: "Other" },
 ];
 
@@ -416,6 +425,12 @@ export type RentLeasePreviewResponse = {
   monthly_amount_difference?: string | null;
   current_tenure_months: number | null;
   requested_tenure_months: number | null;
+  tenure_delta_months?: number | null;
+  tenure_change_direction?: "EXTEND" | "SHORTEN" | string | null;
+  current_start_date?: string | null;
+  current_end_date?: string | null;
+  proposed_end_date?: string | null;
+  demands_to_cancel_count?: number | null;
   current_total_amount?: string;
   proposed_total_amount?: string;
   total_amount_difference?: string;

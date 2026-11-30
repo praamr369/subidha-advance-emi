@@ -1134,6 +1134,24 @@ def transition_subscription_delivery_status(
         },
     )
     if next_status == DeliveryStatus.DELIVERED:
+        if delivery.subscription.plan_type in (PlanType.RENT, PlanType.LEASE):
+            from contracts.services.rent_lease_billing_service import ensure_minimum_first_month_demand
+            from subscriptions.models import PossessionStatus, ProductPossession
+            from subscriptions.services.state_machine import ALLOWED_TRANSITIONS, change_subscription_status
+
+            ensure_minimum_first_month_demand(subscription=delivery.subscription, performed_by=performed_by)
+            possession = ProductPossession.objects.filter(subscription=delivery.subscription).first()
+            if possession is not None and possession.status == PossessionStatus.PENDING_HANDOVER:
+                possession.status = PossessionStatus.WITH_CUSTOMER
+                possession.handover_date = possession.handover_date or timezone.localdate()
+                if performed_by is not None and possession.handed_over_by_id is None:
+                    possession.handed_over_by = performed_by
+                possession.save(update_fields=["status", "handover_date", "handed_over_by", "updated_at"])
+            if (
+                delivery.subscription.status in {SubscriptionStatus.ACTIVE, SubscriptionStatus.DELIVERY_PENDING}
+                and SubscriptionStatus.HANDED_OVER in ALLOWED_TRANSITIONS.get(delivery.subscription.status, set())
+            ):
+                change_subscription_status(delivery.subscription, SubscriptionStatus.HANDED_OVER)
         append_business_event(
             event_type=BusinessEventType.DELIVERY_COMPLETED,
             source_module="subscriptions.services.delivery_service.transition_subscription_delivery_status",

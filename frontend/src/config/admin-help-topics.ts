@@ -767,43 +767,55 @@ export const ACTION_PLAYBOOKS: ActionPlaybook[] = [
   },
   {
     id: "release-security-deposit",
-    intent: "Customer Security Deposit Refund & Settlement Release",
+    intent: "Customer Security Deposit Refund & Contract Settlement / Closure",
     category: "collections",
-    routePrefix: "/admin/finance/refunds",
-    actionHref: "/admin/finance/refunds",
-    actionLabel: "Deposit Refund",
-    breadcrumbSteps: ["Collections & Cashier", "Refunds & Deposits", "Locate Completed Contract", "Verify Furniture Return Inspection", "Deduct Damage Charges (if any)", "Issue Bank Payout / Cash Refund"],
+    routePrefix: "/admin/subscriptions",
+    actionHref: "/admin/rent-lease",
+    actionLabel: "Rent/Lease Contracts",
+    breadcrumbSteps: [
+      "Subscriptions / Rent-Lease",
+      "Open Contract Detail",
+      "Complete Return Inspection (Lifecycle)",
+      "Collect Earned Rent (Min 1 Month)",
+      "Refund Deposit & Close Contract",
+    ],
     stepByStepGuide: [
       {
         step: 1,
-        title: "Locate Expired or Terminated Contract",
-        description: "Open Refunds & Deposits. Search contract number. The system displays the original security deposit held in trust (e.g. ₹6,000).",
-        fieldDetails: "Contract ID, Customer Name, Initial Deposit Held (₹).",
+        title: "Verify Return & Inspection Are Completed",
+        description:
+          "Ensure the item has been returned and Return Inspection is approved on /admin/subscriptions/[id]/lifecycle so the contract status is RETURNED and stock/asset is back.",
+        fieldDetails: "Subscription Status (RETURNED), Possession Status (CLOSED), Rental Asset Status.",
       },
       {
         step: 2,
-        title: "Review Return Inspection Report",
-        description: "Verify that all rented furniture items have been picked up and inspected by warehouse technicians.",
-        fieldDetails: "Inspection Job Ref, Damage Assessment Amount (₹), Unpaid Dues Offset (₹).",
+        title: "Open Refund Deposit & Close Contract",
+        description:
+          "On /admin/subscriptions/[id], click 'Refund Deposit & Close Contract'. The modal automatically splits Month 1+ earned dues vs unused future months.",
+        fieldDetails: "Contract Tenure, Months Billed, Unused Future Months to Cancel.",
       },
       {
         step: 3,
-        title: "Calculate Net Refund Payable",
-        description: "Net Refund = Held Deposit - Assessed Damage - Pending Monthly Rent. Enter customer's bank account or UPI VPA for payout.",
-        fieldDetails: "Net Refund (₹), Customer Bank Account / UPI VPA, IFSC Code.",
+        title: "Ensure Minimum 1-Month / Earned Rent Is Collected",
+        description:
+          "Under the 1-month minimum rental rule, even 1-day, 2-day, or 1-week rentals require full Month 1 rent collection (unused Month 2+ are cancelled automatically). Collect any unpaid earned months before closing (or tick waive only if authorized).",
+        fieldDetails: "Unpaid Earned Rent (₹), Minimum 1-Month Rental Banner.",
       },
       {
         step: 4,
-        title: "Post Refund & Close Contract",
-        description: "Click 'Approve & Release Refund'. Posts debit to Security Deposit Liability account and credit to Bank account. Send confirmation SMS.",
-        fieldDetails: "Refund Voucher Number, Payment UTR, Contract Closure Flag.",
+        title: "Apply Damage Deduction (If Any) & Pay Deposit Refund",
+        description:
+          "Enter optional damage deduction with reason, pick the Cash/Bank payout account, and confirm. Atomically cancels unused future demands, refunds net deposit, and moves contract to CLOSED.",
+        fieldDetails: "Damage Deduction (₹), Net Deposit Refund (₹), Payout Finance Account, UTR / Ref.",
       },
     ],
     criticalRules: [
-      "Security deposits cannot be refunded until all furniture items under the contract are accounted for or declared written off.",
-      "Damage deductions must have an accompanying photo inspection report on file.",
+      "Settlement is blocked while goods are still with the customer (DELIVERED, RETURN_REQUESTED, HANDED_OVER, or RETURN_PENDING).",
+      "Month 1 rent is NEVER auto-cancelled once goods go out, even on a 1-day, 2-day, or 1-week return.",
+      "Damage deductions must have an explicit reason and cannot exceed the refundable deposit.",
     ],
-    staffOperationalTip: "When picking up rental items, have the customer sign the handover inspection checklist in person to prevent deposit deduction disputes later.",
+    staffOperationalTip:
+      "Always approve the Return Inspection on the Lifecycle page first — that brings stock back (+1), cancels unused Month 2+ demands, and unlocks 'Refund Deposit & Close Contract'.",
     scopeOfImprovement: [
       "Integrate automated instant UPI refund payout directly from the dashboard via connected banking API.",
     ],
@@ -942,45 +954,113 @@ export const ACTION_PLAYBOOKS: ActionPlaybook[] = [
   },
   {
     id: "amend-subscription-contract",
-    intent: "Handle Contract Amendment, Product Swap or Restructure",
+    intent: "Extend / Shorten Rent-Lease Tenure or Swap / Return Items After Activation",
     category: "sales-contracts",
     routePrefix: "/admin/contract-amendments",
     actionHref: "/admin/contract-amendments/new",
     actionLabel: "Amend Contract",
-    breadcrumbSteps: ["Subscriptions", "Contract Amendments", "Select Active Subscription", "Choose Amendment Action", "Adjust Schedule or Swap Product", "Review Financial Differential", "Execute & Issue Addendum"],
+    breadcrumbSteps: [
+      "Subscriptions",
+      "Contract Amendments",
+      "Select Active Rent/Lease Contract",
+      "Choose Tenure Extension, Tenure Change, or Item Amendment",
+      "Review Live Preview",
+      "Approve & Implement",
+    ],
     stepByStepGuide: [
       {
         step: 1,
-        title: "Search Active Contract",
-        description: "Go to Subscriptions > Contract Amendments > New Amendment. Enter contract number or customer mobile.",
-        fieldDetails: "Contract ID, Customer Name, Current Status (ACTIVE).",
+        title: "Open Contract Amendments",
+        description:
+          "From /admin/subscriptions/[id]/amend (or Contract Amendments > New), select the active RENT or LEASE contract.",
+        fieldDetails: "Contract ID, Plan Type (RENT_LEASE), Current Tenure & Monthly Rent.",
       },
       {
         step: 2,
-        title: "Select Amendment Reason & Type",
-        description: "Select type: PRODUCT_SWAP (customer wants to upgrade bed), TENURE_EXTENSION (extend rental period), or RESTRUCTURE.",
-        fieldDetails: "Amendment Type, Effective Date, Reason Narrative.",
+        title: "Choose Extension, Shortening, or Product Action",
+        description:
+          "Use TENURE_EXTENSION (+3, +6, +9, +12 months) to extend a contract (e.g. 6m -> 9m/12m/15m/18m). Use LEASE_TERM_CHANGE ('Contract tenure change') to shorten or extend to a new total tenure (e.g. 12m -> 6m). Use PRODUCT_CHANGE on multi-item Rent/Lease contracts for RETURN, CLOSE, UPGRADE, or ADD.",
+        fieldDetails: "requested_tenure_extension_months (+3/+6/+9/+12) or new_tenure_months (min 1 month).",
       },
       {
         step: 3,
-        title: "Recalculate Schedule & Differential",
-        description: "System calculates any price difference in monthly rent or security deposit. Any additional deposit required must be collected.",
-        fieldDetails: "New Monthly Rent (₹), Additional Deposit Required (₹), Updated Tenure.",
+        title: "Verify Rent / Lease Preview",
+        description:
+          "Open the amendment detail page to inspect the computed Rent/Lease Preview: old vs new tenure, expected return date shift, total contract value change, and demands cancelled or added.",
+        fieldDetails: "Current vs Proposed End Date, Total Contract Value Difference, Blockers.",
       },
       {
         step: 4,
-        title: "Sign-Off & Issue Legal Addendum",
-        description: "Click 'Execute Amendment'. Prints legal addendum document to be signed by customer.",
-        fieldDetails: "Addendum Reference, Signed Document Upload.",
+        title: "Approve & Implement Safely",
+        description:
+          "Click 'Approve decision' then 'Implement approved rent/lease tenure amendment' (or item amendment). System atomically updates tenure, total value, ProductPossession expected return date, and future uncollected demands while preserving all paid receipts.",
+        fieldDetails: "Audit Log Entry, Updated Schedule, Possession Expected Return Date.",
       },
     ],
     criticalRules: [
-      "Settled payments are never modified; only future schedule obligations adjust.",
-      "SFEMI ID cannot be changed mid-contract for SFEMI subscriptions without batch admin authorization.",
+      "Collected payments are never overwritten or deleted; shortening cannot remove months that already have collected rent.",
+      "Minimum Rent/Lease tenure is strictly 1 month; short-term use (1 day / 2 days / 1 week) still bills 1 full month.",
+      "Advance EMI (Lucky Plan) contracts remain locked after batch draw/waiver and cannot execute tenure amendments here.",
     ],
-    staffOperationalTip: "When swapping furniture, ensure the pickup of the old furniture and delivery of the new item are scheduled on the same truck trip.",
+    staffOperationalTip:
+      "If a customer on a 12-month rent contract wants to return immediately at Month 6 without waiting, you can either shorten tenure via LEASE_TERM_CHANGE or go straight to Lifecycle > Initiate Return > Approve Inspection > Refund Deposit & Close (Months 7-12 auto-cancel).",
     scopeOfImprovement: [
-      "Provide customer digital OTP signature on the addendum document via SMS.",
+      "Provide customer digital OTP signature on the tenure addendum document via SMS/WhatsApp.",
+    ],
+  },
+  {
+    id: "short-term-rent-minimum-one-month",
+    intent: "Manage Short-Time Rent (1 Day / 2 Days / 1 Week) with Full 1-Month Rental",
+    category: "sales-contracts",
+    routePrefix: "/admin/subscriptions",
+    actionHref: "/admin/rent-lease",
+    actionLabel: "Open Rent/Lease",
+    breadcrumbSteps: [
+      "Create & Activate Rent Contract",
+      "Collect Security Deposit + Month 1 Rent",
+      "Handover / Deliver Goods",
+      "Initiate Early Return (Day 1–7)",
+      "Approve Inspection (Cancels Month 2+ Only)",
+      "Settle Deposit & Close Contract",
+    ],
+    stepByStepGuide: [
+      {
+        step: 1,
+        title: "Create Contract & Collect Month 1 Rent",
+        description:
+          "Create the RENT contract (minimum 1 month tenure) and collect both Security Deposit and Month 1 rent upfront via Finance Collect.",
+        fieldDetails: "Tenure >= 1 month, Security Deposit Demand, Month 1 Rent Demand.",
+      },
+      {
+        step: 2,
+        title: "Handover / Delivery Guarantees Month 1 Billing",
+        description:
+          "When delivery is marked DELIVERED or Possession is marked Handover, the backend guarantees Month 1's full monthly demand exists — even if start_date was set in the future.",
+        fieldDetails: "Delivery DELIVERED or Possession WITH_CUSTOMER.",
+      },
+      {
+        step: 3,
+        title: "Process Return After 1 Day, 2 Days, or 1 Week",
+        description:
+          "Open Lifecycle (/admin/subscriptions/[id]/lifecycle), click 'Initiate Return', then Create -> Record -> Approve Return Inspection. Future Month 2+ demands are cancelled automatically, while Month 1 is NEVER cancelled.",
+        fieldDetails: "Actual Return Date, Inspection Outcome (SELLABLE / MAINTENANCE_REQUIRED).",
+      },
+      {
+        step: 4,
+        title: "Refund Deposit & Close Contract",
+        description:
+          "Click 'Refund Deposit & Close Contract'. If Month 1 was paid, full deposit (minus any damage) is refunded and contract closes. If Month 1 is unpaid, settlement blocks closure until full Month 1 rent is collected.",
+        fieldDetails: "Short-term rental banner, Month 1 Paid Check, Deposit Refund Payout.",
+      },
+    ],
+    criticalRules: [
+      "No daily or weekly pro-rata rent reduction is applied: 1 day, 2 days, or 1 week usage always owes 1 full month rental.",
+      "Only Month 2+ uncollected demands are cancelled on early return.",
+    ],
+    staffOperationalTip:
+      "Always collect Month 1 rent alongside the Security Deposit at handover so short-term returns settle in one click without chasing rent.",
+    scopeOfImprovement: [
+      "Add optional upfront Month 1 rent collection checkbox directly inside the Rent Contract creation form.",
     ],
   },
   {
@@ -2590,43 +2670,56 @@ export const ACTION_PLAYBOOKS: ActionPlaybook[] = [
   },
   {
     id: "rental-return-inspection",
-    intent: "Conduct Rental Return Pickup, Damage Grading & Deposit Offset",
+    intent: "Post-Activation Return Pickup, Inspection, Asset Release & Contract Close",
     category: "delivery",
-    routePrefix: "/admin/refunds",
-    actionHref: "/admin/refunds/inspection",
-    actionLabel: "Return Inspection",
-    breadcrumbSteps: ["Delivery & Logistics", "Rental Returns", "Schedule Return Pickup", "On-Site Condition Grading (Fair Wear vs Damage)", "Calculate Repair Deductions", "Handover to Workshop Refurbishing", "Release Remaining Deposit"],
+    routePrefix: "/admin/subscriptions",
+    actionHref: "/admin/rent-lease",
+    actionLabel: "Rent/Lease Hub",
+    breadcrumbSteps: [
+      "Open Contract Lifecycle",
+      "Initiate Return (RETURN_PENDING)",
+      "Create & Record Inspection",
+      "Approve Inspection (Stock +1 & Cancel Month 2+)",
+      "Release Asset to Pool",
+      "Refund Deposit & Close Contract",
+    ],
     stepByStepGuide: [
       {
         step: 1,
-        title: "Schedule Return Pickup Trip",
-        description: "When customer contract concludes, open Return Inspections. Assign pickup truck and inspection technician.",
-        fieldDetails: "Contract ID, Pickup Address, Scheduled Pickup Date.",
+        title: "Initiate Return on Contract Lifecycle",
+        description:
+          "Open /admin/subscriptions/[id]/lifecycle and click 'Initiate Return'. Records actual_return_date, moves contract to RETURN_PENDING, and queues return pickup on the delivery desk.",
+        fieldDetails: "Actual Return Date, Return Condition Notes.",
       },
       {
         step: 2,
-        title: "On-Site Physical Inspection & Grading",
-        description: "Inspect returned furniture: Grade A (Excellent / Normal Wear), Grade B (Minor Polish Scratches), Grade C (Broken Hardware / Deep Gouges / Burns).",
-        fieldDetails: "Condition Grade (A/B/C), Inspection Checklist, Photo Evidence.",
+        title: "Create & Record Return Inspection",
+        description:
+          "Under Return Inspection, create the inspection record, then enter Condition (GOOD/FAIR/DAMAGED), Outcome (SELLABLE, MAINTENANCE_REQUIRED, DAMAGED, SCRAPPED), Damage Deduction (₹), and Deposit Refund (₹).",
+        fieldDetails: "Condition, Outcome, Damage Deduction (₹), Deposit Refund (₹).",
       },
       {
         step: 3,
-        title: "Assess Repair & Polish Deductions",
-        description: "If Grade B or C, input standard damage deduction from rate card (e.g. ₹500 for re-polishing, ₹1,200 for fabric reupholstery). Customer signs agreement.",
-        fieldDetails: "Damage Deduction (₹), Customer Agreement Signature.",
+        title: "Approve Inspection (Stock, Asset & Schedule Sync)",
+        description:
+          "Click 'Approve Inspection & Tag Unit'. Closes delivery as RETURNED (+1 stock), routes/tags RentalAsset, approves deposit refund, moves contract to RETURNED, and cancels uncollected Month 2+ demands (Month 1 is always preserved).",
+        fieldDetails: "Optional Asset Tag / Barcode, Approved Refund Amount.",
       },
       {
         step: 4,
-        title: "Transfer Asset to Refurbishment Bay",
-        description: "Furniture returns to warehouse under 'IN_SERVICE' status. Once polished and cleaned, asset transitions back to 'AVAILABLE' for next customer.",
-        fieldDetails: "Warehouse Bay, Refurbishing Job ID, Next Available Date.",
+        title: "Release Unit (If Under Repair) & Settle Contract",
+        description:
+          "If routed to maintenance, click 'Release to available' once repaired. Then open Subscription Detail and click 'Refund Deposit & Close Contract' to pay out the deposit and move the contract to CLOSED.",
+        fieldDetails: "Rental Asset Release, Payout Account, Contract Status -> CLOSED.",
       },
     ],
     criticalRules: [
       "Normal fair wear-and-tear cannot be charged to the customer under rental agreements.",
-      "Any damage deduction must have an accompanying photo and customer signed inspection slip.",
+      "Month 1 rental is never cancelled on short-term returns (1 day / 2 days / 1 week); unused Month 2+ demands are cancelled automatically.",
+      "Returned stock and rental asset status stay locked from re-hire until inspection approval (and release if under repair).",
     ],
-    staffOperationalTip: "Clearly explain what counts as 'normal wear' vs 'damage' during contract sign-up to set transparent customer expectations.",
+    staffOperationalTip:
+      "Use 'Approve Inspection & Tag Unit' even if the contract started without a pre-assigned asset tag — the system auto-generates a clean RA-* tag for reuse.",
     scopeOfImprovement: [
       "Create a standardized visual photo guide for delivery staff showing Grade A, B, and C condition benchmarks.",
     ],
@@ -3619,6 +3712,67 @@ export const ADMIN_HELP_TOPICS: AdminHelpTopic[] = [
           },
         ],
       },
+      {
+        name: "Short-Time Rent (1 Day / 2 Days / 1 Week) — Minimum 1-Month Rule",
+        description: "Ensure customers who return within 1 day, 2 days, or 1 week pay full Month 1 rental before contract closure.",
+        steps: [
+          {
+            step: 1,
+            title: "Activate & Handover (Month 1 Guaranteed)",
+            description: "Upon delivery (DELIVERED) or possession handover (WITH_CUSTOMER), Month 1 rent demand is guaranteed even if start_date was in the future.",
+          },
+          {
+            step: 2,
+            title: "Initiate Return & Approve Inspection",
+            description: "In /admin/subscriptions/[id]/lifecycle, initiate return and approve inspection. Only Month 2+ uncollected demands are cancelled; Month 1 remains billable.",
+          },
+          {
+            step: 3,
+            title: "Collect Month 1 Rent & Close",
+            description: "In 'Refund Deposit & Close Contract', if Month 1 is unpaid the system blocks closure until collected. Once paid, refund the security deposit and close the contract.",
+          },
+        ],
+      },
+      {
+        name: "Extend or Shorten Active Rent/Lease Contract Tenure",
+        description: "Extend a 6-month contract by +3/+6/+9/+12 months, or shorten a 12-month contract to 6 months cleanly.",
+        steps: [
+          {
+            step: 1,
+            title: "Create Tenure Amendment",
+            description: "Open /admin/subscriptions/[id]/amend (or /admin/contract-amendments/new). Choose 'Tenure extension' (+3/+6/+9/+12 months) or 'Contract tenure change (extend / shorten)' (set exact new_tenure_months, min 1).",
+            actionHref: "/admin/contract-amendments/new",
+            actionLabel: "New Amendment",
+          },
+          {
+            step: 2,
+            title: "Review Preview & Blockers",
+            description: "Verify the Rent/Lease Preview showing old vs new tenure, shifted expected return date, total value change, and demands added or cancelled.",
+            importantNote: "Shortening cannot drop months that already have collected rent.",
+          },
+          {
+            step: 3,
+            title: "Approve & Implement",
+            description: "Approve and click 'Implement approved rent/lease tenure amendment'. Updates contract tenure, expected return date, and future billing demands atomically.",
+          },
+        ],
+      },
+      {
+        name: "Sudden Early Closure (e.g. 12-Month Contract Closed at Month 6)",
+        description: "Close an active long-term rental early upon physical return without charging unused future months.",
+        steps: [
+          {
+            step: 1,
+            title: "Initiate Return & Approve Inspection",
+            description: "Open Lifecycle > Initiate Return > Create, Record & Approve Return Inspection. Months 7-12 (uncollected future periods) are automatically cancelled.",
+          },
+          {
+            step: 2,
+            title: "Settle Earned Rent & Refund Deposit",
+            description: "Click 'Refund Deposit & Close Contract' on Subscription Detail. Verify Months 1-6 are paid, deduct any inspection damage, pay out the deposit refund, and move contract to CLOSED.",
+          },
+        ],
+      },
     ],
     setupRequirements: [
       {
@@ -4272,6 +4426,27 @@ export const ADMIN_HELP_TOPICS: AdminHelpTopic[] = [
             step: 5,
             title: "Auto-GPS & System Verification",
             description: "Tapping submit logs GPS coordinates and automatically marks the delivery DELIVERED, activating asset custody under Rule CTRL-RENT-2.",
+          },
+        ],
+      },
+      {
+        name: "Rent/Lease Return Pickup, Inspection & Asset Release",
+        description: "Bring rented furniture back into stock, cancel Month 2+ unbilled rent, and release the asset for the next customer.",
+        steps: [
+          {
+            step: 1,
+            title: "Initiate Return on Contract Lifecycle",
+            description: "Open /admin/subscriptions/[id]/lifecycle and click 'Initiate Return'. Contract moves to RETURN_PENDING and delivery moves to RETURN_REQUESTED.",
+          },
+          {
+            step: 2,
+            title: "Record & Approve Return Inspection",
+            description: "Create/record condition & outcome (SELLABLE, MAINTENANCE_REQUIRED, DAMAGED, SCRAPPED), then click 'Approve Inspection & Tag Unit' to post +1 stock and cancel unused Month 2+ rent (Month 1 stays owed).",
+          },
+          {
+            step: 3,
+            title: "Release Unit & Settle Contract",
+            description: "If under repair, click 'Release to available' once ready. Then click 'Refund Deposit & Close Contract' on the contract page to refund deposit and close.",
           },
         ],
       },

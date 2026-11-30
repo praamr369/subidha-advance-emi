@@ -141,6 +141,11 @@ def record_handover(
         except ValidationError:
             pass
 
+    if subscription.plan_type in (PlanType.RENT, PlanType.LEASE):
+        from contracts.services.rent_lease_billing_service import ensure_minimum_first_month_demand
+
+        ensure_minimum_first_month_demand(subscription=subscription, performed_by=handed_over_by)
+
     log_audit(
         action_type=AuditLog.ActionType.CONTRACT_POSSESSION_UPDATED,
         instance=subscription,
@@ -158,7 +163,24 @@ def initiate_return(
     actual_return_date=None,
     return_condition_notes: str = "",
 ) -> ProductPossession:
-    if possession.status not in (PossessionStatus.WITH_CUSTOMER, PossessionStatus.RETURN_DUE):
+    from deliveries.services.delivery_service import get_current_subscription_delivery
+    from subscriptions.models import DeliveryStatus
+
+    subscription = possession.subscription
+    if possession.status == PossessionStatus.PENDING_HANDOVER:
+        delivery = get_current_subscription_delivery(subscription)
+        delivered = bool(
+            (delivery is not None and delivery.status == DeliveryStatus.DELIVERED)
+            or subscription.status == SubscriptionStatus.HANDED_OVER
+        )
+        if not delivered:
+            raise ValidationError(
+                f"Cannot initiate return; current status is '{possession.status}'."
+            )
+        possession.handover_date = possession.handover_date or (
+            timezone.localdate(delivery.delivered_at) if (delivery and delivery.delivered_at) else timezone.localdate()
+        )
+    elif possession.status not in (PossessionStatus.WITH_CUSTOMER, PossessionStatus.RETURN_DUE):
         raise ValidationError(
             f"Cannot initiate return; current status is '{possession.status}'."
         )
@@ -169,7 +191,7 @@ def initiate_return(
     if return_condition_notes:
         possession.return_condition_notes = return_condition_notes.strip()
     possession.save(update_fields=[
-        "status", "actual_return_date", "returned_to", "return_condition_notes", "updated_at",
+        "status", "handover_date", "actual_return_date", "returned_to", "return_condition_notes", "updated_at",
     ])
 
     # The product is back but not yet inspected, so the contract is
