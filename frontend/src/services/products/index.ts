@@ -496,3 +496,493 @@ export async function cloneProductRelationships(sourceId: number | string, targe
     retryCount: 0,
   });
 }
+
+export type PriceDirection = "UP" | "DOWN" | "FLAT" | "INITIAL" | "NONE";
+
+export type ProductTimelinePosture = {
+  product_id: number;
+  product_code: string;
+  name: string;
+  item_type: string;
+  stock_type: string;
+  sku: string | null;
+  brand: string;
+  category: string;
+  subcategory: string;
+  unit_of_measure: string;
+  hsn_sac_code: string;
+  gst_rate: string;
+  is_active: boolean;
+  is_published: boolean;
+  capabilities: {
+    emi: boolean;
+    direct_sale: boolean;
+    rent: boolean;
+    lease: boolean;
+  };
+  base_price: string;
+  pim_id: number | null;
+  pim_base_price: string | null;
+  pim_cost_price: string | null;
+  pim_is_published: boolean;
+  inventory_item_id: number | null;
+  stock_tracking_status: string;
+  valuation_method: string | null;
+  current_stock_qty: string;
+  reorder_level_qty: string;
+  standard_unit_cost: string | null;
+  purchase_unit_cost: string | null;
+  manufacturing_cost_enabled: boolean;
+  manufacturing_raw_material_cost: string;
+  manufacturing_labour_cost: string;
+  manufacturing_overhead_cost: string;
+  manufacturing_output_qty: string;
+  manufacturing_unit_cost: string | null;
+  service_catalog_code: string | null;
+  service_standard_price: string | null;
+  effective_selling_price: string;
+  configured_unit_cost: string | null;
+  configured_cost_source: string;
+  rent_monthly_yield_percent: string;
+  lease_monthly_yield_percent: string;
+  estimated_monthly_rent: string;
+  estimated_monthly_lease: string;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type ProductTimelineSummary = {
+  distinct_vendors_count: number;
+  purchase_count: number;
+  total_purchased_qty: string;
+  total_purchased_taxable: string;
+  total_purchased_cost: string;
+  latest_buy_unit_price: string | null;
+  previous_buy_unit_price: string | null;
+  buy_price_change_amount: string | null;
+  buy_price_change_percent: string | null;
+  buy_price_trend: PriceDirection;
+  avg_buy_unit_price: string | null;
+  min_buy_unit_price: string | null;
+  max_buy_unit_price: string | null;
+  bom_count: number;
+  active_bom_no: string | null;
+  production_jobs_count: number;
+  total_manufactured_qty: string;
+  total_manufacturing_cost: string;
+  latest_mfg_unit_cost: string | null;
+  avg_mfg_unit_cost: string | null;
+  min_mfg_unit_cost: string | null;
+  max_mfg_unit_cost: string | null;
+  used_in_boms_count: number;
+  consumed_in_jobs_count: number;
+  sales_count: number;
+  credit_notes_count: number;
+  contracts_count: number;
+  total_sold_qty: string;
+  gross_sales_revenue: string;
+  credit_notes_total: string;
+  net_sales_revenue: string;
+  net_sales_incl_tax: string;
+  total_contract_value: string;
+  latest_sell_unit_price: string | null;
+  previous_sell_unit_price: string | null;
+  sell_price_change_amount: string | null;
+  sell_price_change_percent: string | null;
+  sell_price_trend: PriceDirection;
+  avg_sell_unit_price: string | null;
+  min_sell_unit_price: string | null;
+  max_sell_unit_price: string | null;
+  effective_unit_cost: string | null;
+  current_selling_price: string;
+  current_unit_spread: string | null;
+  current_margin_percent: string | null;
+  realized_cogs: string;
+  realized_gross_profit: string;
+  realized_gross_margin_percent: string | null;
+  net_cash_spread: string;
+};
+
+export type ProductVendorSummaryRow = {
+  vendor_id: number | null;
+  vendor_name: string;
+  vendor_code: string;
+  vendor_sku: string;
+  base_quote_price: string | null;
+  latest_rfq_price: string | null;
+  lead_time_days: number | null;
+  min_order_qty: string | null;
+  purchase_count: number;
+  total_qty_bought: string;
+  total_spend: string;
+  min_buy_unit_price: string | null;
+  max_buy_unit_price: string | null;
+  avg_buy_unit_price: string | null;
+  latest_buy_date: string | null;
+  latest_buy_unit_price: string | null;
+  is_catalog_linked: boolean;
+};
+
+export type ProductPurchaseEventRow = {
+  id: string;
+  source_type: string;
+  source_model: string;
+  source_id: number;
+  doc_id: number;
+  date: string | null;
+  timestamp: string;
+  ref_no: string;
+  status: string;
+  vendor_id: number | null;
+  vendor_name: string;
+  vendor_code: string;
+  branch_name: string;
+  quantity: string;
+  unit_price: string;
+  previous_unit_price?: string | null;
+  price_delta?: string | null;
+  price_delta_percent?: string | null;
+  price_direction?: PriceDirection;
+  taxable_value: string;
+  tax_amount: string;
+  line_total: string;
+  notes: string;
+};
+
+export type ProductManufacturingData = {
+  boms: Array<{
+    id: number;
+    bom_no: string;
+    revision_no: number;
+    status: string;
+    is_default: boolean;
+    effective_from: string | null;
+    effective_to: string | null;
+    est_material_cost_per_unit: string;
+    est_service_cost_per_unit: string;
+    est_total_bom_cost_per_unit: string;
+    materials: Array<{
+      id: number;
+      product_id: number;
+      product_code: string;
+      product_name: string;
+      item_type: string;
+      unit_of_measure: string;
+      quantity_per_unit: string;
+      wastage_percent: string;
+      est_unit_cost: string;
+      est_line_cost: string;
+      notes: string;
+    }>;
+    services: Array<{
+      id: number;
+      service_code: string;
+      service_name: string;
+      quantity: string;
+      standard_rate: string;
+      est_cost: string;
+      notes: string;
+    }>;
+    notes: string;
+  }>;
+  production_jobs: Array<{
+    id: string;
+    job_id: number;
+    job_no: string;
+    date: string | null;
+    timestamp: string;
+    job_type: string;
+    status: string;
+    bom_no: string | null;
+    planned_output_qty: string;
+    completed_output_qty: string;
+    total_issued_cost: string;
+    total_scrap_cost: string;
+    labor_cost: string;
+    overhead_cost: string;
+    total_production_cost: string;
+    unit_cost: string | null;
+    previous_unit_price?: string | null;
+    price_delta?: string | null;
+    price_delta_percent?: string | null;
+    price_direction?: PriceDirection;
+    materials_used: Array<{
+      id: number;
+      product_id: number;
+      product_code: string;
+      product_name: string;
+      entry_kind: string;
+      quantity: string;
+      unit_cost: string | null;
+      line_total_cost: string;
+      is_posted: boolean;
+    }>;
+    labor_items: Array<{
+      id: number;
+      activity_name: string;
+      hours_worked: string | null;
+      piece_count: number | null;
+      wage_amount: string;
+    }>;
+    notes: string;
+  }>;
+  used_in_boms: Array<{
+    id: string;
+    bom_no: string;
+    bom_status: string;
+    revision_no: number;
+    finished_good_product_id: number;
+    finished_good_code: string;
+    finished_good_name: string;
+    quantity_per_unit: string;
+    wastage_percent: string;
+    notes: string;
+  }>;
+  consumed_in_jobs: Array<{
+    id: string;
+    date: string | null;
+    timestamp: string;
+    job_id: number;
+    job_no: string;
+    job_status: string;
+    entry_kind: string;
+    finished_good_product_id: number;
+    finished_good_code: string;
+    finished_good_name: string;
+    quantity: string;
+    unit_cost: string | null;
+    line_total_cost: string;
+    is_posted: boolean;
+  }>;
+};
+
+export type ProductSaleEventRow = {
+  id: string;
+  channel: string;
+  source_model: string;
+  source_id: number;
+  doc_id: number;
+  date: string | null;
+  timestamp: string;
+  ref_no: string;
+  status: string;
+  customer_id: number | null;
+  customer_name: string;
+  quantity: string;
+  list_unit_price: string;
+  discount_amount: string;
+  unit_price: string;
+  previous_unit_price?: string | null;
+  price_delta?: string | null;
+  price_delta_percent?: string | null;
+  price_direction?: PriceDirection;
+  taxable_value: string;
+  tax_amount: string;
+  line_total: string;
+  est_unit_cost: string | null;
+  est_cogs: string | null;
+  est_profit: string | null;
+  margin_percent: string | null;
+};
+
+export type ProductContractTimelineRow = {
+  id: string;
+  subscription_id: number;
+  subscription_number: string;
+  plan_type: string;
+  status: string;
+  date: string | null;
+  timestamp: string;
+  tenure_months: number;
+  quantity: string;
+  customer_id: number | null;
+  customer_name: string;
+  unit_price: string;
+  previous_unit_price?: string | null;
+  price_delta?: string | null;
+  price_delta_percent?: string | null;
+  price_direction?: PriceDirection;
+  monthly_amount: string;
+  total_amount: string;
+  role: string;
+};
+
+export type ProductPriceHistoryPoint = {
+  id: string;
+  date: string | null;
+  channel: string;
+  kind: "BUY" | "MANUFACTURE" | "SELL" | "CONTRACT";
+  ref_no: string;
+  party_name: string;
+  unit_price: string;
+  previous_unit_price?: string | null;
+  price_delta?: string | null;
+  price_delta_percent?: string | null;
+  price_direction: PriceDirection;
+};
+
+export type ProductUnifiedTimelineRow = {
+  id: string;
+  date: string;
+  timestamp: string;
+  event_type: string;
+  category_label: string;
+  ref_no: string;
+  party_name: string;
+  party_type: string;
+  status: string;
+  quantity: string | null;
+  unit_price: string | null;
+  unit_cost: string | null;
+  tax_amount: string | null;
+  total_amount: string | null;
+  price_delta: string | null;
+  price_delta_percent: string | null;
+  price_direction: PriceDirection;
+  estimated_profit: string | null;
+  notes: string;
+  link_href: string | null;
+};
+
+export type ProductTimelineSheetData = {
+  product: ProductTimelinePosture;
+  summary: ProductTimelineSummary;
+  vendors: ProductVendorSummaryRow[];
+  vendor_quotes: Array<{
+    id: string;
+    date: string | null;
+    timestamp: string;
+    request_no: string;
+    vendor_id: number;
+    vendor_name: string;
+    quoted_price: string;
+    available_quantity: string;
+    delivery_charge: string;
+    lead_time_days: number;
+    status: string;
+  }>;
+  purchases: ProductPurchaseEventRow[];
+  open_po_and_opening: Array<{
+    id: string;
+    kind: string;
+    date: string | null;
+    timestamp: string;
+    ref_no: string;
+    status: string;
+    vendor_id: number | null;
+    vendor_name: string;
+    quantity: string;
+    unit_price: string | null;
+    tax_amount: string;
+    line_total: string;
+    notes: string;
+  }>;
+  manufacturing: ProductManufacturingData;
+  sales: ProductSaleEventRow[];
+  credit_notes: Array<{
+    id: string;
+    date: string | null;
+    ref_no: string;
+    original_invoice_no: string | null;
+    status: string;
+    customer_name: string;
+    quantity: string;
+    taxable_value: string;
+    tax_amount: string;
+    line_total: string;
+    reason: string;
+  }>;
+  contracts: ProductContractTimelineRow[];
+  stock_movements: Array<{
+    id: string;
+    date: string | null;
+    movement_type: string;
+    quantity_in: string;
+    quantity_out: string;
+    location_name: string;
+    reference_model: string;
+    reference_id: string;
+    notes: string;
+  }>;
+  price_history: ProductPriceHistoryPoint[];
+  audit_logs: Array<{
+    id: string;
+    date: string | null;
+    action_type: string;
+    model_name: string;
+    actor: string;
+    metadata: Record<string, unknown>;
+  }>;
+  timeline_counts: Record<string, number>;
+  timeline: ProductUnifiedTimelineRow[];
+};
+
+export type ProductTimelineOverviewItem = {
+  product_id: number;
+  product_code: string;
+  name: string;
+  item_type: string;
+  stock_type: string;
+  category: string;
+  unit_of_measure: string;
+  base_price: string;
+  configured_cost: string | null;
+  sourcing_mode: "VENDOR" | "MANUFACTURED" | "BOTH" | "UNCONFIGURED";
+  vendors: string[];
+  purchase_count: number;
+  purchased_qty: string;
+  purchased_spend: string;
+  latest_buy_price: string | null;
+  buy_price_direction: PriceDirection;
+  buy_price_delta: string | null;
+  buy_price_delta_percent: string | null;
+  production_jobs_count: number;
+  manufactured_qty: string;
+  latest_mfg_unit_cost: string | null;
+  sales_count: number;
+  sold_qty: string;
+  sales_revenue: string;
+  latest_sell_price: string | null;
+  sell_price_direction: PriceDirection;
+  sell_price_delta: string | null;
+  contracts_count: number;
+  contract_value: string;
+  est_cogs: string;
+  est_gross_profit: string;
+  margin_percent: string | null;
+};
+
+export type ProductTimelineOverviewResponse = {
+  totals: {
+    products_count: number;
+    total_purchased_spend: string;
+    total_manufacturing_cost: string;
+    total_sales_revenue: string;
+    total_contract_value: string;
+    total_est_gross_profit: string;
+  };
+  item_type_counts: Record<string, number>;
+  results: ProductTimelineOverviewItem[];
+};
+
+export async function getProductTimelineSheet(
+  productId: number | string,
+  params?: { event_type?: string; date_from?: string; date_to?: string }
+): Promise<ProductTimelineSheetData> {
+  const sp = new URLSearchParams();
+  if (params?.event_type) sp.set("event_type", params.event_type);
+  if (params?.date_from) sp.set("date_from", params.date_from);
+  if (params?.date_to) sp.set("date_to", params.date_to);
+  const qs = sp.toString();
+  return request<ProductTimelineSheetData>(`/admin/products/${productId}/timeline/${qs ? `?${qs}` : ""}`);
+}
+
+export async function getProductsTimelineOverview(
+  params?: { q?: string; item_type?: string }
+): Promise<ProductTimelineOverviewResponse> {
+  const sp = new URLSearchParams();
+  if (params?.q) sp.set("q", params.q);
+  if (params?.item_type) sp.set("item_type", params.item_type);
+  const qs = sp.toString();
+  return request<ProductTimelineOverviewResponse>(`/admin/products/timeline-overview/${qs ? `?${qs}` : ""}`);
+}

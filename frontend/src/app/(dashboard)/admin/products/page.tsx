@@ -5,7 +5,7 @@ import { formatRupee } from "@/lib/utils/currency";
 import Link from "next/link";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { Download, RefreshCw, Search, SlidersHorizontal, X, Layers, ExternalLink, ChevronRight, ChevronDown, GitBranch, CheckCircle2, AlertCircle, Star, Package2, CircleHelp, QrCode, Boxes, Sparkles, Eye, EyeOff, Puzzle, Factory, Wrench, Box, Share2 } from "lucide-react";
+import { Download, RefreshCw, Search, SlidersHorizontal, X, Layers, ExternalLink, ChevronRight, ChevronDown, GitBranch, CheckCircle2, AlertCircle, Star, Package2, CircleHelp, QrCode, Boxes, Sparkles, Eye, EyeOff, Puzzle, Factory, Wrench, Box, Share2, History } from "lucide-react";
 import PimHelpGuideTab from "@/components/admin/help/PimHelpGuideTab";
 import PimPurchaseStockPanel from "@/components/admin/pim/PimPurchaseStockPanel";
 import { pimService, type PimProduct, type PimCategory, type PimTreeSummary } from "@/services/pim";
@@ -1523,7 +1523,16 @@ export default function AdminProductsPage() {
             <ItemTypeBadge value={row.item_type} />
             <StockTypeBadge value={row.stock_type} />
           </div>
-          <div className="text-[10px] text-muted-foreground/60">{formatDateTime(row.created_at)}</div>
+          <div className="flex items-center gap-2 pt-0.5">
+            <Link
+              href={`/admin/products/${row.id}/timeline`}
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/5 px-1.5 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/10"
+            >
+              <History className="h-2.5 w-2.5" /> Timeline &amp; P&amp;L Sheet
+            </Link>
+            <span className="text-[10px] text-muted-foreground/60">{formatDateTime(row.created_at)}</span>
+          </div>
         </div>
       ),
     },
@@ -1619,6 +1628,7 @@ export default function AdminProductsPage() {
       breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Products" }]}
       actions={[
         { onClick: () => openWorkflow("admin.createProduct"), label: "+ Create Product (Drawer)", variant: "primary" },
+        { href: "/admin/products/timeline", label: "Timeline & P&L Matrix", variant: "secondary" },
         { href: "/admin/products/create", label: "Create Product (Page)", variant: "secondary" },
         { href: "/admin/products/masters", label: "Manage Masters", variant: "secondary" },
         { onClick: () => setActiveTab("cost-stock"), label: "Item Cost & Stock", variant: "secondary" },

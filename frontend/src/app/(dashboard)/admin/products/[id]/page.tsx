@@ -8,10 +8,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Package, FileText, Zap, FileCheck, RefreshCw, ExternalLink,
   CheckCircle2, AlertCircle, Clock, Tag, Layers, Lock, BarChart3,
-  ShoppingCart, Home, Truck, Star, ChevronRight, ArrowRight,
+  ShoppingCart, Home, Truck, Star, ChevronRight, ArrowRight, History,
 } from "lucide-react";
 
 import ProductQuickActions from "@/components/admin/products/ProductQuickActions";
+import ProductTimelineSheet from "@/components/admin/products/ProductTimelineSheet";
 import ERPDetailGrid from "@/components/erp/ERPDetailGrid";
 import ERPEmptyState from "@/components/erp/ERPEmptyState";
 import ERPErrorState from "@/components/erp/ERPErrorState";
@@ -41,7 +42,7 @@ type SubscriptionUsageRow = {
   start_date?: string | null;
 };
 
-type TabKey = "overview" | "blueprint" | "operations" | "contracts";
+type TabKey = "overview" | "blueprint" | "operations" | "contracts" | "timeline";
 
 function dateText(value: string | null | undefined): string {
   if (!value) return "—";
@@ -251,6 +252,7 @@ export default function AdminProductDetailPage() {
 
   const tabs: { id: TabKey; label: string; icon: typeof Package }[] = [
     { id: "overview", label: "Overview", icon: BarChart3 },
+    { id: "timeline", label: "Timeline & P&L Sheet", icon: History },
     { id: "blueprint", label: "Blueprint & Specs", icon: FileText },
     { id: "operations", label: "Operations", icon: Zap },
     { id: "contracts", label: "Contracts & Usage", icon: FileCheck },
@@ -274,6 +276,7 @@ export default function AdminProductDetailPage() {
       ]}
       actions={[
         { href: "/admin/products", label: "← Register", variant: "secondary" },
+        { href: productId ? `/admin/products/${productId}/timeline` : "/admin/products/timeline", label: "Full Timeline Sheet", variant: "secondary" },
         { href: productId ? `/admin/products/${productId}/edit` : "/admin/products", label: "Edit Blueprint", variant: "primary" },
       ]}
       stats={[
@@ -700,6 +703,11 @@ export default function AdminProductDetailPage() {
                 </div>
               )}
             </div>
+          )}
+
+          {/* ── TAB: TIMELINE & P&L SHEET ── */}
+          {activeTab === "timeline" && productId && (
+            <ProductTimelineSheet productId={productId} compactHeader />
           )}
         </div>
       ) : null}

@@ -286,6 +286,7 @@ export const ADMIN_ROUTE_TREE: AdminRouteRegistryItem[] = [
   // â”€â”€ 10. Inventory & Stock â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   item("Inventory & Stock", "Inventory Dashboard", ROUTES.admin.inventory, "Inventory operations workspace."),
   item("Inventory & Stock", "Products", ROUTES.admin.products, "Product catalog used by contract and sale workflows."),
+  item("Inventory & Stock", "Product Timeline & P&L Matrix", ROUTES.admin.productsTimeline, "Chronological product price, vendor sourcing, manufacturing cost, and profit/loss ledger across all product types."),
   item("Inventory & Stock", "Product Workspace", ROUTES.admin.productsWorkspace, "Product operations workspace."),
   item("Inventory & Stock", "Product Masters", ROUTES.admin.productsMasters, "Product category, subcategory, and UOM setup."),
   item("Inventory & Stock", "PIM Products", ROUTES.admin.pimProducts, "Enterprise PIM â€” category-specific attributes and SKU variants."),

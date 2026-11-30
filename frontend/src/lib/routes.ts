@@ -228,6 +228,7 @@ export const ROUTES = {
     batches: "/admin/batches",
     batchesCreate: "/admin/batches/create",
     products: "/admin/products",
+    productsTimeline: "/admin/products/timeline",
     brochures: "/admin/brochures",
     brochureSettings: "/admin/brochures/settings",
     brochureEnquiries: "/admin/brochures/enquiries",

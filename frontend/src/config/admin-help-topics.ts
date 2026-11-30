@@ -3431,6 +3431,27 @@ export const ADMIN_HELP_TOPICS: AdminHelpTopic[] = [
           },
         ],
       },
+      {
+        name: "Product Timeline, Vendor Sourcing, Manufacturing & P&L Sheet",
+        description:
+          "Trace full price movements (up/down), vendor purchases, manufacturing BOM/job costs, raw material consumption, and realized gross profit/loss across Finished Goods, Raw Materials, Accessories, and Services.",
+        steps: [
+          {
+            step: 1,
+            title: "Open All Products Timeline & P&L Matrix",
+            description:
+              "Compare every item type in one table: base/selling price, latest buy cost, manufacturing cost, vendor count, units bought/sold, sales + contract revenue, and realized profit & margin %.",
+            actionHref: "/admin/products/timeline",
+            actionLabel: "Open Timeline & P&L Matrix",
+          },
+          {
+            step: 2,
+            title: "Inspect Per-Product Timeline Sheet",
+            description:
+              "Click Timeline & P&L Sheet on any product row (or open the Timeline & P&L Sheet tab in Product Detail) to view vendor quotes & purchase bills with price deltas, BOM recipes & production runs (or where raw materials/services are consumed), sales & contracts, and export CSV or print.",
+          },
+        ],
+      },
     ],
     setupRequirements: [
       {

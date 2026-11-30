@@ -66,6 +66,10 @@ from api.v1.views import customer
 from products.services.catalog_master_service import (
     build_product_catalog_options,
 )
+from products_core.services.product_timeline_service import (
+    build_all_products_timeline_overview,
+    build_product_timeline_sheet,
+)
 from inventory.services.inventory_profile_service import prepare_inventory_profile_for_product
 from subscriptions.models import (
     AuditLog,
@@ -3089,6 +3093,29 @@ class ProductAdminViewSet(AdminOnlyModelViewSet):
         Direct-sale paid/due are allocated pro-rata by line value."""
         product = self.get_object()
         return Response(build_catalog_product_posture(product.id), status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["get"], url_path="timeline")
+    def timeline(self, request, pk=None):
+        """Complete sourcing, manufacturing, selling, price-trend, and P&L timeline sheet."""
+        product = self.get_object()
+        event_type = request.query_params.get("event_type", "").strip() or None
+        date_from = request.query_params.get("date_from", "").strip() or None
+        date_to = request.query_params.get("date_to", "").strip() or None
+        payload = build_product_timeline_sheet(
+            product,
+            event_type=event_type,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        return Response(payload, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=["get"], url_path="timeline-overview")
+    def timeline_overview(self, request):
+        """Catalog-wide Price, Sourcing, Manufacturing & P&L overview across all product types."""
+        q = request.query_params.get("q", "").strip()
+        item_type = request.query_params.get("item_type", "").strip()
+        payload = build_all_products_timeline_overview(q=q, item_type=item_type)
+        return Response(payload, status=status.HTTP_200_OK)
 
     def get_queryset(self):
         queryset = super().get_queryset()
