@@ -236,8 +236,9 @@ export type IssueTimeline = {
   customer: ControlSearchRow | null;
   service_cases: ControlSearchRow[];
   warranty_claims: ControlSearchRow[];
+  service_warranty_requests?: ControlSearchRow[];
   returns: ControlSearchRow[];
-  counts: { service_cases: number; warranty_claims: number };
+  counts: { service_cases: number; warranty_claims: number; service_warranty_requests?: number };
 };
 
 export function serviceControlResolve(params: {

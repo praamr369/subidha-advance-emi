@@ -96,6 +96,21 @@ from api.v1.views.admin_warranty_coverage import warranty_dashboard_summary_view
 from api.v1.views.admin_warranty_coverage import warranty_invoice_check_view
 from api.v1.views.admin_warranty_coverage import warranty_service_record_detail_view
 from api.v1.views.admin_warranty_coverage import warranty_service_records_view
+from api.v1.views.service_warranty_views import (
+    admin_service_technician_detail_view,
+    admin_service_technicians_view,
+    admin_service_warranty_assign_technician_view,
+    admin_service_warranty_bill_download_view,
+    admin_service_warranty_ledger_view,
+    admin_service_warranty_options_view,
+    admin_service_warranty_request_detail_view,
+    admin_service_warranty_requests_view,
+    admin_service_warranty_services_materials_view,
+    admin_service_warranty_settle_ledger_view,
+    admin_service_warranty_status_view,
+    admin_service_warranty_upload_bill_view,
+    admin_service_warranty_verify_view,
+)
 urlpatterns = [
 
     # ── GSTR Report + 2B Reconciliation ─────────────────────────────────────
@@ -186,6 +201,20 @@ urlpatterns = [
     path("warranty-service-records/<int:record_id>/", warranty_service_record_detail_view),
     path("warranty-invoice-check/<int:invoice_id>/", warranty_invoice_check_view),
     path("warranty-dashboard-summary/", warranty_dashboard_summary_view),
+    # Global Service & Warranty Requests, Technicians, Materials & Ledger
+    path("service-technicians/", admin_service_technicians_view),
+    path("service-technicians/<int:tech_id>/", admin_service_technician_detail_view),
+    path("service-warranty-options/", admin_service_warranty_options_view),
+    path("service-warranty-requests/", admin_service_warranty_requests_view),
+    path("service-warranty-requests/<int:request_id>/", admin_service_warranty_request_detail_view),
+    path("service-warranty-requests/<int:request_id>/bill/", admin_service_warranty_bill_download_view),
+    path("service-warranty-requests/<int:request_id>/upload-bill/", admin_service_warranty_upload_bill_view),
+    path("service-warranty-requests/<int:request_id>/verify-warranty/", admin_service_warranty_verify_view),
+    path("service-warranty-requests/<int:request_id>/assign-technician/", admin_service_warranty_assign_technician_view),
+    path("service-warranty-requests/<int:request_id>/services-materials/", admin_service_warranty_services_materials_view),
+    path("service-warranty-requests/<int:request_id>/settle-ledger/", admin_service_warranty_settle_ledger_view),
+    path("service-warranty-requests/<int:request_id>/status/", admin_service_warranty_status_view),
+    path("service-warranty-ledger/", admin_service_warranty_ledger_view),
 
     # ── Partial Payment Split ─────────────────────────────────────────────────
     path("subscriptions/<int:subscription_id>/partial-payment/preview/", partial_payment_preview_view),

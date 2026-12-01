@@ -104,9 +104,11 @@ export default function AdminServiceDeskOverviewPage() {
         { label: "Service Desk" },
       ]}
       actions={[
-        { href: ROUTES.admin.serviceDeskCases, label: "Cases", variant: "primary" },
+        { href: ROUTES.admin.warrantyClaims, label: "Warranty & Add-On Services", variant: "primary" },
+        { href: ROUTES.admin.warrantyServiceSchedule, label: "Service Schedule", variant: "secondary" },
+        { href: ROUTES.admin.serviceDeskCases, label: "Cases", variant: "secondary" },
         { href: ROUTES.admin.serviceDeskComplaints, label: "Complaints", variant: "secondary" },
-        { href: ROUTES.admin.serviceDeskReturns, label: "Returns", variant: "primary" },
+        { href: ROUTES.admin.serviceDeskReturns, label: "Returns", variant: "secondary" },
         { href: ROUTES.admin.serviceDeskTickets, label: "Service Tickets", variant: "secondary" },
       ]}
       stats={[
@@ -323,6 +325,13 @@ export default function AdminServiceDeskOverviewPage() {
                       href: ROUTES.admin.serviceDeskTickets,
                       icon: <Wrench className="h-4 w-4" />,
                       badge: "Service",
+                    },
+                    {
+                      title: "Warranty & Add-On Services",
+                      description: "Bill verification for free warranty, walk-in registration, carpenter/polish hiring, raw materials, and service profit ledger.",
+                      href: ROUTES.admin.warrantyClaims,
+                      icon: <Wrench className="h-4 w-4" />,
+                      badge: "Warranty & Ledger",
                     },
                   ],
                 },

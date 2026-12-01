@@ -31,6 +31,13 @@ from api.v1.views.customer_warranty import (
     warranty_extended_plans_view,
     warranty_service_history_view,
 )
+from api.v1.views.service_warranty_views import (
+    customer_service_catalog_view,
+    customer_service_request_bill_download_view,
+    customer_service_request_detail_view,
+    customer_service_request_upload_bill_view,
+    customer_service_requests_view,
+)
 
 urlpatterns = [
     path("check/<int:product_id>/", warranty_check_view, name="warranty-check"),
@@ -44,6 +51,31 @@ urlpatterns = [
         "service-history/",
         warranty_service_history_view,
         name="warranty-service-history",
+    ),
+    path(
+        "service-catalog/",
+        customer_service_catalog_view,
+        name="warranty-service-catalog",
+    ),
+    path(
+        "service-requests/",
+        customer_service_requests_view,
+        name="warranty-service-requests",
+    ),
+    path(
+        "service-requests/<int:request_id>/",
+        customer_service_request_detail_view,
+        name="warranty-service-request-detail",
+    ),
+    path(
+        "service-requests/<int:request_id>/upload-bill/",
+        customer_service_request_upload_bill_view,
+        name="warranty-service-request-upload-bill",
+    ),
+    path(
+        "service-requests/<int:request_id>/bill/",
+        customer_service_request_bill_download_view,
+        name="warranty-service-request-bill",
     ),
     path(
         "extended-plans/<int:product_id>/",

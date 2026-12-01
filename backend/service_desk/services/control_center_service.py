@@ -18,7 +18,7 @@ from django.db.models import Q
 from billing.models import BillingCreditNote, BillingDebitNote, DirectSale
 from contracts.models import Subscription
 from customers.models import Customer
-from service_desk.models import ServiceDeskCase, WarrantyClaim
+from service_desk.models import ServiceDeskCase, ServiceWarrantyRequest, WarrantyClaim
 
 GROUP_LIMIT = 15
 
@@ -82,6 +82,21 @@ def _warranty_row(claim: WarrantyClaim) -> dict[str, Any]:
         "customer_phone": (customer.phone if customer else None),
         "amount": None,
         "date": _iso(claim.claim_submitted_at),
+    }
+
+
+def _service_warranty_row(req: ServiceWarrantyRequest) -> dict[str, Any]:
+    return {
+        "kind": "service_warranty_request",
+        "id": req.id,
+        "label": req.request_no,
+        "sublabel": f"{req.get_service_mode_display()} · {req.issue_title}",
+        "href": f"/admin/warranty/claims?request={req.id}",
+        "status": req.status,
+        "customer_name": req.customer_name,
+        "customer_phone": req.customer_phone,
+        "amount": _money(req.total_service_charge),
+        "date": _iso(req.created_at),
     }
 
 
@@ -197,6 +212,20 @@ def build_service_control_search(query: str) -> dict[str, Any]:
     )
     add("warranty_claim", "Warranty claims", [_warranty_row(c) for c in claims])
 
+    # Global Service & Warranty Requests (warranty + add-on chargeable services)
+    srv_q = (
+        Q(request_no__icontains=q)
+        | Q(customer_name__icontains=q)
+        | Q(customer_phone__icontains=q)
+        | Q(product_name_snapshot__icontains=q)
+        | Q(issue_title__icontains=q)
+        | Q(assigned_person_name__icontains=q)
+    )
+    if is_num:
+        srv_q |= Q(id=int(q))
+    srv_requests = ServiceWarrantyRequest.objects.filter(srv_q).order_by("-created_at")[:GROUP_LIMIT]
+    add("service_warranty_request", "Service & Warranty Requests", [_service_warranty_row(r) for r in srv_requests])
+
     # Returns (credit + debit notes by note_no / id)
     note_rows: list[dict[str, Any]] = []
     cn_q = Q(note_no__icontains=q)
@@ -270,10 +299,24 @@ def resolve_issue_timeline(
         else []
     )
 
+    srv_filter = Q()
+    if customer_id:
+        srv_filter |= Q(customer_id=customer_id)
+    if direct_sale_id:
+        srv_filter |= Q(direct_sale_id=direct_sale_id)
+    if subscription_id:
+        srv_filter |= Q(subscription_id=subscription_id)
+    srv_requests = (
+        list(ServiceWarrantyRequest.objects.filter(srv_filter).order_by("-created_at")[:50])
+        if srv_filter
+        else []
+    )
+
     return {
         "customer": _customer_row(customer) if customer else None,
         "service_cases": [_case_row(c) for c in cases],
         "warranty_claims": [_warranty_row(c) for c in claims],
+        "service_warranty_requests": [_service_warranty_row(r) for r in srv_requests],
         "returns": [
             _note_row(c.credit_note, "Credit note (return)")
             for c in cases
@@ -282,5 +325,6 @@ def resolve_issue_timeline(
         "counts": {
             "service_cases": len(cases),
             "warranty_claims": len(claims),
+            "service_warranty_requests": len(srv_requests),
         },
     }

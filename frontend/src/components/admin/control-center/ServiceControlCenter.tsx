@@ -240,11 +240,13 @@ export default function ServiceControlCenter() {
             <p className="text-sm text-muted-foreground">Loading issue history…</p>
           ) : timeline ? (
             <div className="space-y-4">
+              <TimelineList title="Service & Warranty Requests" rows={timeline.service_warranty_requests || []} />
               <TimelineList title="Service cases" rows={timeline.service_cases} />
               <TimelineList title="Warranty claims" rows={timeline.warranty_claims} />
               <TimelineList title="Returns / notes" rows={timeline.returns} />
               {timeline.service_cases.length === 0 &&
               timeline.warranty_claims.length === 0 &&
+              (timeline.service_warranty_requests?.length ?? 0) === 0 &&
               timeline.returns.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No product issues recorded yet.</p>
               ) : null}
