@@ -34,7 +34,13 @@ function matchesFilter(ev: CalendarEventPayload, filter: CalendarFilterKey): boo
     case "STOCK":
       return st === "STOCK";
     case "DUE":
-      return st === "EMI_DUE" || st === "RENT_DUE" || st === "SUBSCRIPTION_EMI";
+      return (
+        st === "EMI_DUE" ||
+        st === "RENT_DUE" ||
+        st === "SUBSCRIPTION_EMI" ||
+        st === "DIRECT_SALE_DUE" ||
+        st === "LEGACY_DUE"
+      );
     default:
       return true;
   }

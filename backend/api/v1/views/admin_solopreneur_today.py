@@ -57,7 +57,9 @@ def build_solopreneur_today_payload() -> dict:
         total=models.Sum("amount")
     )["total"] or MONEY_ZERO
 
+    from django.db.models import Q
     from billing.models import DirectSale, DirectSaleStatus, ReceiptDocument, BillingDocumentStatus
+    from accounting.models import CustomerOpeningOutstanding
 
     ds_outstanding_qs = DirectSale.objects.filter(
         balance_total__gt=MONEY_ZERO,
@@ -67,6 +69,37 @@ def build_solopreneur_today_payload() -> dict:
     ds_outstanding_total = ds_outstanding_qs.aggregate(
         total=models.Sum("balance_total")
     )["total"] or MONEY_ZERO
+
+    ds_due_today_qs = ds_outstanding_qs.filter(
+        Q(outstanding_due_date=today) | Q(outstanding_due_date__isnull=True, sale_date=today)
+    )
+    ds_due_today_count = ds_due_today_qs.count()
+    ds_due_today_total = ds_due_today_qs.aggregate(total=models.Sum("balance_total"))["total"] or MONEY_ZERO
+
+    ds_overdue_qs = ds_outstanding_qs.filter(
+        Q(outstanding_due_date__lt=today) | Q(outstanding_due_date__isnull=True, sale_date__lt=today)
+    )
+    ds_overdue_count = ds_overdue_qs.count()
+    ds_overdue_total = ds_overdue_qs.aggregate(total=models.Sum("balance_total"))["total"] or MONEY_ZERO
+
+    legacy_unsettled = list(
+        CustomerOpeningOutstanding.objects.filter(is_settled=False)
+    )
+    legacy_due_today_count = 0
+    legacy_due_today_total = MONEY_ZERO
+    legacy_overdue_count = 0
+    legacy_overdue_total = MONEY_ZERO
+    for leg in legacy_unsettled:
+        rem = leg.balance_remaining
+        if rem <= MONEY_ZERO:
+            continue
+        leg_due = leg.outstanding_due_date or leg.entry_date
+        if leg_due == today:
+            legacy_due_today_count += 1
+            legacy_due_today_total += rem
+        elif leg_due < today:
+            legacy_overdue_count += 1
+            legacy_overdue_total += rem
 
     # Yesterday's collections (all sources: EMI, Direct Sale, Advance)
     yesterday_payments_total = ReceiptDocument.objects.filter(
@@ -81,6 +114,14 @@ def build_solopreneur_today_payload() -> dict:
         "emis_overdue_total": _money(emis_overdue_total),
         "ds_outstanding_count": ds_outstanding_count,
         "ds_outstanding_total": _money(ds_outstanding_total),
+        "ds_due_today_count": ds_due_today_count,
+        "ds_due_today_total": _money(ds_due_today_total),
+        "ds_overdue_count": ds_overdue_count,
+        "ds_overdue_total": _money(ds_overdue_total),
+        "legacy_due_today_count": legacy_due_today_count,
+        "legacy_due_today_total": _money(legacy_due_today_total),
+        "legacy_overdue_count": legacy_overdue_count,
+        "legacy_overdue_total": _money(legacy_overdue_total),
         "yesterday_collections_total": _money(yesterday_payments_total),
     }
 
@@ -244,6 +285,32 @@ def build_solopreneur_today_payload() -> dict:
             "href": "/admin/outstandings",
             "severity": "red",
             "count": emis_overdue_count,
+            "category": "collections",
+        })
+
+    # 3i. Strict Direct Sale overdue & scheduled due-today alerts
+    if ds_overdue_count > 0:
+        action_queue.append({
+            "label": f"STRICT: {ds_overdue_count} overdue Direct Sale balance(s) — ₹{_money(ds_overdue_total)}",
+            "href": "/admin/outstandings?operation=direct_sale&state=overdue",
+            "severity": "red",
+            "count": ds_overdue_count,
+            "category": "collections",
+        })
+    if ds_due_today_count > 0:
+        action_queue.append({
+            "label": f"{ds_due_today_count} Direct Sale balance(s) due today — ₹{_money(ds_due_today_total)}",
+            "href": "/admin/outstandings?operation=direct_sale&state=due_today",
+            "severity": "amber",
+            "count": ds_due_today_count,
+            "category": "collections",
+        })
+    if legacy_overdue_count > 0:
+        action_queue.append({
+            "label": f"{legacy_overdue_count} overdue Legacy balance(s) — ₹{_money(legacy_overdue_total)}",
+            "href": "/admin/opening-balances/customers",
+            "severity": "red",
+            "count": legacy_overdue_count,
             "category": "collections",
         })
 

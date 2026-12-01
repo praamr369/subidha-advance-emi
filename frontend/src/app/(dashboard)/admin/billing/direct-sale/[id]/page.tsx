@@ -22,7 +22,8 @@ import ERPSectionShell from "@/components/erp/ERPSectionShell";
 import StatusBadge from "@/components/ui/status-badge";
 import DirectSaleCollectDrawer from "@/features/direct-sale/components/DirectSaleCollectDrawer";
 import AddPostDeliveryItemModal from "@/features/direct-sale/components/AddPostDeliveryItemModal";
-import { PackagePlus } from "lucide-react";
+import OutstandingSchedulePenaltyDrawer from "@/components/outstandings/OutstandingSchedulePenaltyDrawer";
+import { CalendarClock, PackagePlus } from "lucide-react";
 import { ROUTES } from "@/lib/routes";
 import { formatRupee } from "@/lib/utils/currency";
 import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
@@ -66,6 +67,7 @@ export default function AdminDirectSaleDetailPage() {
   const [postDeliveryOpen, setPostDeliveryOpen] = useState(false);
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
   const [upiQrModalOpen, setUpiQrModalOpen] = useState(false);
+  const [schedulePenaltyOpen, setSchedulePenaltyOpen] = useState(false);
 
   const loadSale = useCallback(async () => {
     if (!saleId || Number.isNaN(saleId)) {
@@ -319,6 +321,18 @@ export default function AdminDirectSaleDetailPage() {
                   Collect Balance ({formatRupee(sale.balance_total)})
                 </button>
               ) : null}
+              {(balanceNumber > 0 ||
+                Number(sale.penalty_summary?.penalty_totals?.outstanding_total || 0) > 0 ||
+                (sale.penalty_summary?.penalties?.length ?? 0) > 0) ? (
+                <button
+                  type="button"
+                  onClick={() => setSchedulePenaltyOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-500/20 transition dark:text-amber-300"
+                >
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  Schedule Date / Penalty / Remind
+                </button>
+              ) : null}
             </div>
           </div>
 
@@ -333,6 +347,21 @@ export default function AdminDirectSaleDetailPage() {
                 <div className="rounded-xl border border-border bg-background p-3.5 space-y-1">
                   <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Sale Date</div>
                   <div className="font-medium text-foreground">{formatDate(sale.sale_date)}</div>
+                </div>
+                <div className="rounded-xl border border-border bg-background p-3.5 space-y-1">
+                  <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                    Scheduled Collection Due Date
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground">
+                      {sale.outstanding_due_date ? formatDate(sale.outstanding_due_date) : "Not scheduled"}
+                    </span>
+                    {Number(sale.penalty_summary?.penalty_totals?.outstanding_total || 0) > 0 ? (
+                      <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+                        Penalty Due: {formatRupee(sale.penalty_summary?.penalty_totals?.outstanding_total)}
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
                 <div className="rounded-xl border border-border bg-background p-3.5 space-y-1">
                   <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Tax Mode</div>
@@ -621,6 +650,18 @@ export default function AdminDirectSaleDetailPage() {
         onClose={() => setCollectOpen(false)}
         onCollected={() => {
           setCollectOpen(false);
+          void loadSale();
+        }}
+      />
+
+      <OutstandingSchedulePenaltyDrawer
+        open={schedulePenaltyOpen}
+        sourceType="DIRECT_SALE"
+        sourceId={sale.id}
+        titleLabel={sale.billing_invoice_no || sale.sale_no || `Direct Sale #${sale.id}`}
+        customerLabel={`${customerName}${customerPhone ? ` · ${customerPhone}` : ""}`}
+        onClose={() => setSchedulePenaltyOpen(false)}
+        onUpdated={() => {
           void loadSale();
         }}
       />

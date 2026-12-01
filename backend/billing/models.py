@@ -111,6 +111,20 @@ class BillingSourceType(models.TextChoices):
     NOTE_ADJUSTMENT = "NOTE_ADJUSTMENT", "Note Adjustment"
 
 
+class OutstandingPenaltyMode(models.TextChoices):
+    MANUAL_ONLY = "MANUAL_ONLY", "Manual Only"
+    FIXED = "FIXED", "Fixed Amount"
+    PERCENT = "PERCENT", "Percentage of Balance"
+    DAILY_FIXED = "DAILY_FIXED", "Daily Fixed Rate"
+
+
+class OutstandingPenaltyStatus(models.TextChoices):
+    ASSESSED = "ASSESSED", "Assessed"
+    PARTIALLY_PAID = "PARTIALLY_PAID", "Partially Paid"
+    PAID = "PAID", "Paid"
+    WAIVED = "WAIVED", "Waived"
+
+
 class DirectSaleStatus(models.TextChoices):
     DRAFT = "DRAFT", "Draft"
     CONFIRMED = "CONFIRMED", "Confirmed"
@@ -266,6 +280,23 @@ class DirectSale(BillingTimeStampedModel):
         validators=[MinValueValidator(MONEY_ZERO)],
     )
     transport_notes = models.TextField(blank=True, default="")
+    # Scheduled collection date & manual overdue penalty setup for direct-sale credit/outstanding
+    outstanding_due_date = models.DateField(null=True, blank=True, db_index=True)
+    collection_schedule_notes = models.TextField(blank=True, default="")
+    penalty_enabled = models.BooleanField(default=False)
+    penalty_mode = models.CharField(
+        max_length=24,
+        choices=OutstandingPenaltyMode.choices,
+        default=OutstandingPenaltyMode.MANUAL_ONLY,
+    )
+    penalty_rate_or_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    penalty_grace_days = models.PositiveIntegerField(default=0)
+    penalty_notes = models.TextField(blank=True, default="")
 
     class Meta:
         db_table = "billing_direct_sales"
@@ -274,6 +305,7 @@ class DirectSale(BillingTimeStampedModel):
             models.Index(fields=["sale_date", "status", "customer"]),
             models.Index(fields=["delivery_required", "status"]),
             models.Index(fields=["branch", "sale_date", "status"]),
+            models.Index(fields=["outstanding_due_date", "status"]),
         ]
 
     def clean(self):
@@ -1438,3 +1470,158 @@ class CreditNoteApplication(BillingTimeStampedModel):
 
     def __str__(self):
         return f"CN {self.credit_note_id} → INV {self.invoice_id}: {self.amount}"
+
+
+class OutstandingPenaltySource(models.TextChoices):
+    DIRECT_SALE = "DIRECT_SALE", "Direct Sale"
+    LEGACY_RECEIVABLE = "LEGACY_RECEIVABLE", "Legacy Opening Outstanding"
+
+
+class OutstandingPenalty(BillingTimeStampedModel):
+    """Append-only manual overdue penalty record for Direct Sales and Legacy Outstandings."""
+
+    source_type = models.CharField(
+        max_length=24,
+        choices=OutstandingPenaltySource.choices,
+        db_index=True,
+    )
+    direct_sale = models.ForeignKey(
+        DirectSale,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="outstanding_penalties",
+    )
+    opening_outstanding = models.ForeignKey(
+        "accounting.CustomerOpeningOutstanding",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="outstanding_penalties",
+    )
+    customer = models.ForeignKey(
+        Customer,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="outstanding_penalties",
+    )
+    branch = models.ForeignKey(
+        "branch_control.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="outstanding_penalties",
+    )
+    assessed_date = models.DateField(default=timezone.localdate, db_index=True)
+    due_date_snapshot = models.DateField(null=True, blank=True)
+    amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    paid_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    waived_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=OutstandingPenaltyStatus.choices,
+        default=OutstandingPenaltyStatus.ASSESSED,
+        db_index=True,
+    )
+    reason = models.TextField(blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+    assessed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="assessed_outstanding_penalties",
+    )
+    waived_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="waived_outstanding_penalties",
+    )
+    waived_at = models.DateTimeField(null=True, blank=True)
+    waiver_reason = models.TextField(blank=True, default="")
+    finance_account = models.ForeignKey(
+        FinanceAccount,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="settled_outstanding_penalties",
+    )
+    payment_method = models.CharField(max_length=24, blank=True, default="")
+    reference_no = models.CharField(max_length=80, blank=True, default="")
+    paid_at = models.DateTimeField(null=True, blank=True)
+    assessed_journal_entry = models.ForeignKey(
+        JournalEntry,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="assessed_outstanding_penalties",
+    )
+    settlement_journal_entry = models.ForeignKey(
+        JournalEntry,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="settled_outstanding_penalties",
+    )
+
+    class Meta:
+        db_table = "billing_outstanding_penalties"
+        ordering = ["-assessed_date", "-id"]
+        indexes = [
+            models.Index(fields=["source_type", "status", "assessed_date"]),
+            models.Index(fields=["direct_sale", "status"]),
+            models.Index(fields=["opening_outstanding", "status"]),
+            models.Index(fields=["customer", "status"]),
+        ]
+
+    @property
+    def balance_remaining(self) -> Decimal:
+        remaining = (
+            Decimal(str(self.amount or MONEY_ZERO))
+            - Decimal(str(self.paid_amount or MONEY_ZERO))
+            - Decimal(str(self.waived_amount or MONEY_ZERO))
+        )
+        return remaining if remaining > MONEY_ZERO else MONEY_ZERO
+
+    def clean(self):
+        errors = {}
+        if self.source_type == OutstandingPenaltySource.DIRECT_SALE and not self.direct_sale_id:
+            errors["direct_sale"] = "Direct sale is required for a direct-sale penalty."
+        if self.source_type == OutstandingPenaltySource.LEGACY_RECEIVABLE and not self.opening_outstanding_id:
+            errors["opening_outstanding"] = "Legacy opening outstanding is required for a legacy penalty."
+        if self.direct_sale_id and self.opening_outstanding_id:
+            errors["opening_outstanding"] = "Penalty cannot target both direct sale and legacy outstanding."
+        if Decimal(str(self.paid_amount or MONEY_ZERO)) + Decimal(str(self.waived_amount or MONEY_ZERO)) > Decimal(str(self.amount or MONEY_ZERO)):
+            errors["amount"] = "Paid plus waived amount cannot exceed penalty amount."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if self.branch_id is None:
+            if self.direct_sale_id:
+                self.branch = self.direct_sale.branch
+            else:
+                self.branch = _default_branch()
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        target = self.direct_sale.sale_no if self.direct_sale_id else f"LEGACY-{self.opening_outstanding_id}"
+        return f"Penalty #{self.pk or 'new'} ({target}): {self.amount}"

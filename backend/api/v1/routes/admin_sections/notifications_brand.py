@@ -7,8 +7,15 @@ from api.v1.views.admin_brand_data import AdminBrandDataSocialLinkActionView
 from api.v1.views.admin_brand_data import AdminBrandDataSourcesView
 from api.v1.views.admin_brand_data import AdminBrandDataYoutubePreviewView
 from api.v1.views.admin_brand_data import AdminBrandDirectProfileView
-from api.v1.views.admin_outstandings import AdminOutstandingsExportCsvView
-from api.v1.views.admin_outstandings import AdminOutstandingsView
+from api.v1.views.admin_outstandings import (
+    AdminOutstandingPenaltyAssessView,
+    AdminOutstandingPenaltyCollectView,
+    AdminOutstandingPenaltyWaiveView,
+    AdminOutstandingRemindView,
+    AdminOutstandingSchedulePenaltyView,
+    AdminOutstandingsExportCsvView,
+    AdminOutstandingsView,
+)
 from api.v1.views.notifications import AdminNotificationArchiveView
 from api.v1.views.notifications import AdminNotificationDismissAllView
 from api.v1.views.notifications import AdminNotificationListView
@@ -23,6 +30,26 @@ urlpatterns = [
     path("notifications/dismiss-all/", AdminNotificationDismissAllView.as_view()),
     path("outstandings/", AdminOutstandingsView.as_view()),
     path("outstandings/export.csv", AdminOutstandingsExportCsvView.as_view()),
+    path(
+        "outstandings/<str:source_type>/<int:source_id>/penalty-setup/",
+        AdminOutstandingSchedulePenaltyView.as_view(),
+    ),
+    path(
+        "outstandings/<str:source_type>/<int:source_id>/assess-penalty/",
+        AdminOutstandingPenaltyAssessView.as_view(),
+    ),
+    path(
+        "outstandings/<str:source_type>/<int:source_id>/remind/",
+        AdminOutstandingRemindView.as_view(),
+    ),
+    path(
+        "outstandings/penalties/<int:penalty_id>/collect/",
+        AdminOutstandingPenaltyCollectView.as_view(),
+    ),
+    path(
+        "outstandings/penalties/<int:penalty_id>/waive/",
+        AdminOutstandingPenaltyWaiveView.as_view(),
+    ),
     path("brand-data/sources/", AdminBrandDataSourcesView.as_view()),
     path("brand-data/import/manual/preview/", AdminBrandDataManualPreviewView.as_view()),
     path("brand-data/import/google-business/preview/", AdminBrandDataGoogleBusinessPreviewView.as_view()),

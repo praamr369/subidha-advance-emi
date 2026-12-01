@@ -140,6 +140,11 @@ type FormState = {
   transport_boy_phone: string;
   van_fare: string;
   transport_notes: string;
+  outstanding_due_date: string;
+  penalty_enabled: boolean;
+  penalty_mode: "MANUAL_ONLY" | "FIXED" | "PERCENT" | "DAILY_FIXED";
+  penalty_rate_or_amount: string;
+  penalty_grace_days: string;
   notes: string;
   terms: string;
   new_customer_name: string;
@@ -452,6 +457,11 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     transport_boy_phone: "",
     van_fare: "",
     transport_notes: "",
+    outstanding_due_date: "",
+    penalty_enabled: false,
+    penalty_mode: "MANUAL_ONLY",
+    penalty_rate_or_amount: "0.00",
+    penalty_grace_days: "0",
     notes: "",
     terms: "",
     new_customer_name: "",
@@ -707,6 +717,25 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
       key: "grand_total",
       header: "Amount",
       render: (row) => accountingMoney(row.grand_total),
+    },
+    {
+      key: "outstanding_due_date",
+      header: "Schedule Due / Penalty",
+      render: (row) => {
+        const balance = Number(row.balance_total || 0);
+        const penDue = Number(row.penalty_summary?.penalty_totals?.outstanding_total || 0);
+        if (balance <= 0 && penDue <= 0) return <span className="text-xs text-muted-foreground">Settled</span>;
+        return (
+          <div className="space-y-0.5 text-xs">
+            <div className="font-medium text-foreground">
+              {row.outstanding_due_date ? accountingDate(row.outstanding_due_date) : "Unset"}
+            </div>
+            {penDue > 0 ? (
+              <div className="font-semibold text-red-700">+Penalty {accountingMoney(String(penDue))}</div>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       key: "delivery_required",
@@ -1102,6 +1131,11 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
       transport_boy_phone: "",
       van_fare: "",
       transport_notes: "",
+      outstanding_due_date: "",
+      penalty_enabled: false,
+      penalty_mode: "MANUAL_ONLY",
+      penalty_rate_or_amount: "0.00",
+      penalty_grace_days: "0",
       notes: "",
       terms: "",
       new_customer_name: "",
@@ -1731,6 +1765,13 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
       transport_boy_phone: form.transport_boy_phone.trim(),
       van_fare: form.van_fare.trim() ? Number(form.van_fare).toFixed(2) : "0.00",
       transport_notes: form.transport_notes.trim(),
+      outstanding_due_date: form.outstanding_due_date.trim() || null,
+      penalty_enabled: form.penalty_enabled,
+      penalty_mode: form.penalty_mode,
+      penalty_rate_or_amount: form.penalty_rate_or_amount.trim()
+        ? Number(form.penalty_rate_or_amount).toFixed(2)
+        : "0.00",
+      penalty_grace_days: form.penalty_grace_days ? Number(form.penalty_grace_days) : 0,
       notes: finalNotes,
       terms: finalTerms,
       accessories_configured: lines.some((l) => Boolean(l.accessories_configured || l.is_accessory)),
@@ -2445,6 +2486,18 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                         />
                       </label>
                       <label className="grid gap-2 text-sm">
+                        <span className="font-medium text-foreground">Scheduled Outstanding Due Date</span>
+                        <input
+                          type="date"
+                          value={form.outstanding_due_date}
+                          onChange={(event) =>
+                            setForm((current) => ({ ...current, outstanding_due_date: event.target.value }))
+                          }
+                          disabled={submitting}
+                          className={FIELD_CLASS}
+                        />
+                      </label>
+                      <label className="grid gap-2 text-sm">
                         <span className="font-medium text-foreground">Tax Mode</span>
                         <select
                           value={form.tax_mode}
@@ -2584,6 +2637,76 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                         Delivery required
                       </label>
                     </div>
+                    {totals.balance > 0 ? (
+                      <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={form.penalty_enabled}
+                              onChange={(event) =>
+                                setForm((current) => ({ ...current, penalty_enabled: event.target.checked }))
+                              }
+                              disabled={submitting}
+                            />
+                            Configure Manual Penalty Rule on Unpaid Balance Failure
+                          </label>
+                          <span className="text-[11px] text-muted-foreground">
+                            Applied manually if customer misses scheduled due date
+                          </span>
+                        </div>
+                        {form.penalty_enabled ? (
+                          <div className="grid gap-3 md:grid-cols-3">
+                            <label className="grid gap-1 text-xs">
+                              <span className="font-medium text-foreground">Penalty Mode</span>
+                              <select
+                                value={form.penalty_mode}
+                                onChange={(event) =>
+                                  setForm((current) => ({
+                                    ...current,
+                                    penalty_mode: event.target.value as FormState["penalty_mode"],
+                                  }))
+                                }
+                                disabled={submitting}
+                                className={FIELD_CLASS}
+                              >
+                                <option value="MANUAL_ONLY">Manual Entry Only</option>
+                                <option value="FIXED">Fixed Flat Amount (₹)</option>
+                                <option value="PERCENT">Percentage of Balance (%)</option>
+                                <option value="DAILY_FIXED">Daily Fixed Rate (₹/day)</option>
+                              </select>
+                            </label>
+                            <label className="grid gap-1 text-xs">
+                              <span className="font-medium text-foreground">Rate / Amount</span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={form.penalty_rate_or_amount}
+                                onChange={(event) =>
+                                  setForm((current) => ({ ...current, penalty_rate_or_amount: event.target.value }))
+                                }
+                                disabled={submitting}
+                                className={FIELD_CLASS}
+                              />
+                            </label>
+                            <label className="grid gap-1 text-xs">
+                              <span className="font-medium text-foreground">Grace Days</span>
+                              <input
+                                type="number"
+                                min="0"
+                                value={form.penalty_grace_days}
+                                onChange={(event) =>
+                                  setForm((current) => ({ ...current, penalty_grace_days: event.target.value }))
+                                }
+                                disabled={submitting}
+                                className={FIELD_CLASS}
+                              />
+                            </label>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                       <label className="grid gap-2 text-sm">
                         <span className="font-medium text-foreground">GSTIN</span>

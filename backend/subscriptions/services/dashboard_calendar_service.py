@@ -325,4 +325,109 @@ def fetch_dashboard_calendar_events(start_date: date, end_date: date, user) -> L
     except Exception as e:
         logger.warning("Calendar events error in EMIs/Demands: %s", e)
 
+    # 9. Direct Sale & Legacy Opening Outstanding Scheduled Collection Due Dates
+    try:
+        from django.db.models import Q
+        from django.utils import timezone as _tz
+        from billing.models import DirectSale, DirectSaleStatus, OutstandingPenalty, OutstandingPenaltyStatus
+        from accounting.models import CustomerOpeningOutstanding
+
+        today_dt = _tz.localdate()
+
+        ds_due = (
+            DirectSale.objects.select_related("customer")
+            .filter(status=DirectSaleStatus.INVOICED)
+            .filter(
+                Q(balance_total__gt=0)
+                | Q(
+                    outstanding_penalties__status__in=[
+                        OutstandingPenaltyStatus.ASSESSED,
+                        OutstandingPenaltyStatus.PARTIALLY_PAID,
+                    ]
+                )
+            )
+            .filter(
+                Q(outstanding_due_date__range=dr)
+                | Q(outstanding_due_date__isnull=True, sale_date__range=dr)
+            )
+            .distinct()
+        )
+        ds_ids = list(ds_due.values_list("id", flat=True))
+        ds_penalties = {}
+        if ds_ids:
+            for pen in OutstandingPenalty.objects.filter(
+                direct_sale_id__in=ds_ids,
+                status__in=[OutstandingPenaltyStatus.ASSESSED, OutstandingPenaltyStatus.PARTIALLY_PAID],
+            ):
+                ds_penalties[pen.direct_sale_id] = ds_penalties.get(pen.direct_sale_id, 0) + float(pen.balance_remaining)
+
+        for sale in ds_due:
+            eff_due = sale.outstanding_due_date or sale.sale_date
+            cust_name = (sale.customer.name if sale.customer else sale.customer_name_snapshot) or "Customer"
+            is_overdue = eff_due < today_dt
+            pen_due = ds_penalties.get(sale.id, 0)
+            if float(sale.balance_total or 0) <= 0 and pen_due <= 0:
+                continue
+            pen_suffix = f" (+Penalty {_fmt_money(pen_due)})" if pen_due > 0 else ""
+            sched_tag = "Due" if sale.outstanding_due_date else "Sale Bal"
+            events.append(_ev(
+                f"ds-due-{sale.id}",
+                eff_due.isoformat(),
+                f"Direct Sale {sched_tag} · {sale.sale_no or f'DS-{sale.id}'} · {_fmt_money(sale.balance_total)}{pen_suffix}",
+                "DIRECT_SALE_DUE",
+                f"/admin/billing/direct-sale/{sale.id}",
+                False,
+                "red" if is_overdue else "orange",
+                cust_name,
+            ))
+
+        legacy_due = (
+            CustomerOpeningOutstanding.objects.select_related("customer")
+            .filter(
+                Q(is_settled=False)
+                | Q(
+                    outstanding_penalties__status__in=[
+                        OutstandingPenaltyStatus.ASSESSED,
+                        OutstandingPenaltyStatus.PARTIALLY_PAID,
+                    ]
+                )
+            )
+            .filter(
+                Q(outstanding_due_date__range=dr)
+                | Q(outstanding_due_date__isnull=True, entry_date__range=dr)
+            )
+            .distinct()
+        )
+        legacy_ids = list(legacy_due.values_list("id", flat=True))
+        legacy_penalties = {}
+        if legacy_ids:
+            for pen in OutstandingPenalty.objects.filter(
+                opening_outstanding_id__in=legacy_ids,
+                status__in=[OutstandingPenaltyStatus.ASSESSED, OutstandingPenaltyStatus.PARTIALLY_PAID],
+            ):
+                legacy_penalties[pen.opening_outstanding_id] = legacy_penalties.get(pen.opening_outstanding_id, 0) + float(pen.balance_remaining)
+
+        for out in legacy_due:
+            rem = out.balance_remaining
+            pen_due = legacy_penalties.get(out.id, 0)
+            if rem <= 0 and pen_due <= 0:
+                continue
+            eff_due = out.outstanding_due_date or out.entry_date
+            is_overdue = eff_due < today_dt
+            pen_due = legacy_penalties.get(out.id, 0)
+            pen_suffix = f" (+Penalty {_fmt_money(pen_due)})" if pen_due > 0 else ""
+            sched_tag = "Due" if out.outstanding_due_date else "Legacy Bal"
+            events.append(_ev(
+                f"legacy-due-{out.id}",
+                eff_due.isoformat(),
+                f"Legacy {sched_tag} · #{out.id} · {_fmt_money(rem)}{pen_suffix}",
+                "LEGACY_DUE",
+                "/admin/opening-balances/customers",
+                False,
+                "red" if is_overdue else "orange",
+                out.customer.name if out.customer else out.customer_name,
+            ))
+    except Exception as e:
+        logger.warning("Calendar events error in DirectSale/Legacy due dates: %s", e)
+
     return events

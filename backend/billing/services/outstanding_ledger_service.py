@@ -7,7 +7,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 
 from core.services.operational_visibility import (
@@ -15,7 +15,14 @@ from core.services.operational_visibility import (
     invoice_active_q,
     subscription_collectible_q,
 )
-from billing.models import BillingDocumentStatus, BillingInvoice, DirectSale
+from billing.models import (
+    BillingDocumentStatus,
+    BillingInvoice,
+    DirectSale,
+    OutstandingPenalty,
+    OutstandingPenaltyStatus,
+)
+from billing.services.outstanding_schedule_penalty_service import resolve_penalty_suggestion
 from subscriptions.models import Emi, EmiStatus, FinancialLedger, LedgerEntryType, PlanType, q2
 
 MONEY_ZERO = Decimal("0.00")
@@ -124,7 +131,7 @@ def parse_outstanding_filters(params) -> OutstandingLedgerFilters:
         state = STATE_ALL
 
     operation = (params.get("operation") or OP_ALL).strip().lower()
-    if operation not in {OP_ALL, OP_ADVANCE_EMI, OP_RENT, OP_LEASE, OP_DIRECT_SALE, OP_BILLING_INVOICE}:
+    if operation not in {OP_ALL, OP_ADVANCE_EMI, OP_RENT, OP_LEASE, OP_DIRECT_SALE, OP_BILLING_INVOICE, OP_LEGACY_RECEIVABLE}:
         operation = OP_ALL
 
     age_bucket = (params.get("age_bucket") or AGE_ALL).strip().lower()
@@ -269,24 +276,80 @@ def _collect_subscription_rows(*, today: date) -> list[dict[str, Any]]:
     return rows
 
 
+def _penalty_totals_map(*, direct_sale_ids: list[int] | None = None, legacy_ids: list[int] | None = None) -> dict[tuple[str, int], dict[str, Decimal]]:
+    result: dict[tuple[str, int], dict[str, Decimal]] = {}
+    if direct_sale_ids:
+        for pen in OutstandingPenalty.objects.filter(direct_sale_id__in=direct_sale_ids):
+            key = ("DIRECT_SALE", pen.direct_sale_id)
+            bucket = result.setdefault(key, {"assessed": MONEY_ZERO, "paid": MONEY_ZERO, "waived": MONEY_ZERO, "outstanding": MONEY_ZERO})
+            bucket["assessed"] = q2(bucket["assessed"] + _money(pen.amount))
+            bucket["paid"] = q2(bucket["paid"] + _money(pen.paid_amount))
+            bucket["waived"] = q2(bucket["waived"] + _money(pen.waived_amount))
+            if pen.status in {OutstandingPenaltyStatus.ASSESSED, OutstandingPenaltyStatus.PARTIALLY_PAID}:
+                bucket["outstanding"] = q2(bucket["outstanding"] + _money(pen.balance_remaining))
+    if legacy_ids:
+        for pen in OutstandingPenalty.objects.filter(opening_outstanding_id__in=legacy_ids):
+            key = ("LEGACY_RECEIVABLE", pen.opening_outstanding_id)
+            bucket = result.setdefault(key, {"assessed": MONEY_ZERO, "paid": MONEY_ZERO, "waived": MONEY_ZERO, "outstanding": MONEY_ZERO})
+            bucket["assessed"] = q2(bucket["assessed"] + _money(pen.amount))
+            bucket["paid"] = q2(bucket["paid"] + _money(pen.paid_amount))
+            bucket["waived"] = q2(bucket["waived"] + _money(pen.waived_amount))
+            if pen.status in {OutstandingPenaltyStatus.ASSESSED, OutstandingPenaltyStatus.PARTIALLY_PAID}:
+                bucket["outstanding"] = q2(bucket["outstanding"] + _money(pen.balance_remaining))
+    return result
+
+
 def _collect_direct_sale_rows(*, today: date) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    sales = (
+    sales = list(
         DirectSale.objects.select_related("customer")
         .prefetch_related(Prefetch("lines"), Prefetch("billing_invoices"))
         .filter(direct_sale_active_q())
         .filter(billing_invoices__status=BillingDocumentStatus.POSTED)
+        .filter(
+            Q(balance_total__gt=MONEY_ZERO)
+            | Q(
+                outstanding_penalties__status__in=[
+                    OutstandingPenaltyStatus.ASSESSED,
+                    OutstandingPenaltyStatus.PARTIALLY_PAID,
+                ]
+            )
+        )
         .distinct()
-        .filter(balance_total__gt=MONEY_ZERO)
-        .order_by("sale_date", "id")
+        .order_by("outstanding_due_date", "sale_date", "id")
     )
+    penalty_map = _penalty_totals_map(direct_sale_ids=[s.id for s in sales])
     for sale in sales:
         outstanding = _money(sale.balance_total)
-        if outstanding <= MONEY_ZERO:
+        pen_totals = penalty_map.get(
+            ("DIRECT_SALE", sale.id),
+            {"assessed": MONEY_ZERO, "paid": MONEY_ZERO, "waived": MONEY_ZERO, "outstanding": MONEY_ZERO},
+        )
+        if outstanding <= MONEY_ZERO and pen_totals["outstanding"] <= MONEY_ZERO:
             continue
         paid_amount = _money(sale.received_total)
-        due_date = sale.sale_date
+        due_date = sale.outstanding_due_date or sale.sale_date
         overdue_days = _overdue_days(due_date=due_date, today=today)
+        suggestion = resolve_penalty_suggestion(
+            principal_balance=outstanding,
+            due_date=due_date,
+            penalty_enabled=bool(sale.penalty_enabled),
+            penalty_mode=sale.penalty_mode,
+            penalty_rate_or_amount=_money(sale.penalty_rate_or_amount),
+            penalty_grace_days=int(sale.penalty_grace_days or 0),
+            as_of_date=today,
+        )
+        risk_flags: list[str] = []
+        if overdue_days >= 30:
+            risk_flags.append("OVERDUE_30_PLUS")
+        if overdue_days > 0:
+            risk_flags.append("STRICT_DIRECT_SALE_OVERDUE")
+        if not sale.outstanding_due_date:
+            risk_flags.append("SCHEDULE_UNSET")
+        if suggestion.get("is_past_grace"):
+            risk_flags.append("PAST_GRACE")
+        if pen_totals["outstanding"] > MONEY_ZERO:
+            risk_flags.append("PENALTY_DUE")
         customer = sale.customer
         latest_invoice = sale.billing_invoices.order_by("-id").first()
         lines = list(sale.lines.all()[:3])
@@ -306,6 +369,18 @@ def _collect_direct_sale_rows(*, today: date) -> list[dict[str, Any]]:
                 "batch_code": None,
                 "lucky_number": None,
                 "due_date": due_date.isoformat() if due_date else None,
+                "scheduled_due_date": sale.outstanding_due_date.isoformat() if sale.outstanding_due_date else None,
+                "is_due_date_scheduled": bool(sale.outstanding_due_date),
+                "collection_schedule_notes": sale.collection_schedule_notes or "",
+                "penalty_enabled": bool(sale.penalty_enabled),
+                "penalty_mode": sale.penalty_mode,
+                "penalty_rate_or_amount": _money_string(_money(sale.penalty_rate_or_amount)),
+                "penalty_grace_days": int(sale.penalty_grace_days or 0),
+                "penalty_notes": sale.penalty_notes or "",
+                "penalty_assessed": _money_string(pen_totals["assessed"]),
+                "penalty_outstanding": _money_string(pen_totals["outstanding"]),
+                "suggested_penalty_amount": suggestion["suggested_amount"],
+                "total_with_penalty": _money_string(q2(outstanding + pen_totals["outstanding"])),
                 "original_amount": _money_string(_money(sale.grand_total)),
                 "paid_amount": _money_string(paid_amount),
                 "waived_amount": _money_string(MONEY_ZERO),
@@ -317,7 +392,7 @@ def _collect_direct_sale_rows(*, today: date) -> list[dict[str, Any]]:
                 "detail_url": f"/admin/billing/direct-sale/{sale.id}",
                 "customer_url": f"/admin/customers/{customer.id}" if customer else "",
                 "payment_url": f"/admin/finance/collect?workflow=direct-sale&sale_id={sale.id}",
-                "risk_flags": ["OVERDUE_30_PLUS"] if overdue_days >= 30 else [],
+                "risk_flags": risk_flags,
                 "_due_date_obj": due_date,
                 "_operation_weight": 4,
                 "_outstanding_decimal": outstanding,
@@ -382,15 +457,51 @@ def _collect_standalone_invoice_rows(*, today: date) -> list[dict[str, Any]]:
 def _collect_opening_outstanding_rows(*, today: date) -> list[dict[str, Any]]:
     from accounting.models import CustomerOpeningOutstanding
     rows: list[dict[str, Any]] = []
-    outstandings = CustomerOpeningOutstanding.objects.select_related("customer").filter(is_settled=False).order_by("entry_date", "id")
+    outstandings = list(
+        CustomerOpeningOutstanding.objects.select_related("customer")
+        .filter(
+            Q(is_settled=False)
+            | Q(
+                outstanding_penalties__status__in=[
+                    OutstandingPenaltyStatus.ASSESSED,
+                    OutstandingPenaltyStatus.PARTIALLY_PAID,
+                ]
+            )
+        )
+        .distinct()
+        .order_by("outstanding_due_date", "entry_date", "id")
+    )
+    penalty_map = _penalty_totals_map(legacy_ids=[o.id for o in outstandings])
     for out in outstandings:
         original = _money(out.outstanding_amount)
         collected = _money(out.collected_amount or MONEY_ZERO)
         amount = _money(out.balance_remaining)
-        if amount <= MONEY_ZERO:
+        pen_totals = penalty_map.get(
+            ("LEGACY_RECEIVABLE", out.id),
+            {"assessed": MONEY_ZERO, "paid": MONEY_ZERO, "waived": MONEY_ZERO, "outstanding": MONEY_ZERO},
+        )
+        if amount <= MONEY_ZERO and pen_totals["outstanding"] <= MONEY_ZERO:
             continue
-        due_date = out.entry_date
+        due_date = out.outstanding_due_date or out.entry_date
         overdue_days = _overdue_days(due_date=due_date, today=today)
+        suggestion = resolve_penalty_suggestion(
+            principal_balance=amount,
+            due_date=due_date,
+            penalty_enabled=bool(out.penalty_enabled),
+            penalty_mode=out.penalty_mode,
+            penalty_rate_or_amount=_money(out.penalty_rate_or_amount),
+            penalty_grace_days=int(out.penalty_grace_days or 0),
+            as_of_date=today,
+        )
+        risk_flags: list[str] = []
+        if overdue_days >= 30:
+            risk_flags.append("OVERDUE_30_PLUS")
+        if not out.outstanding_due_date:
+            risk_flags.append("SCHEDULE_UNSET")
+        if suggestion.get("is_past_grace"):
+            risk_flags.append("PAST_GRACE")
+        if pen_totals["outstanding"] > MONEY_ZERO:
+            risk_flags.append("PENALTY_DUE")
         rows.append(
             {
                 "id": f"LEGACY-OUT-{out.id}",
@@ -406,6 +517,18 @@ def _collect_opening_outstanding_rows(*, today: date) -> list[dict[str, Any]]:
                 "batch_code": None,
                 "lucky_number": None,
                 "due_date": due_date.isoformat() if due_date else None,
+                "scheduled_due_date": out.outstanding_due_date.isoformat() if out.outstanding_due_date else None,
+                "is_due_date_scheduled": bool(out.outstanding_due_date),
+                "collection_schedule_notes": out.collection_schedule_notes or "",
+                "penalty_enabled": bool(out.penalty_enabled),
+                "penalty_mode": out.penalty_mode,
+                "penalty_rate_or_amount": _money_string(_money(out.penalty_rate_or_amount)),
+                "penalty_grace_days": int(out.penalty_grace_days or 0),
+                "penalty_notes": out.penalty_notes or "",
+                "penalty_assessed": _money_string(pen_totals["assessed"]),
+                "penalty_outstanding": _money_string(pen_totals["outstanding"]),
+                "suggested_penalty_amount": suggestion["suggested_amount"],
+                "total_with_penalty": _money_string(q2(amount + pen_totals["outstanding"])),
                 "original_amount": _money_string(original),
                 "paid_amount": _money_string(collected),
                 "waived_amount": _money_string(MONEY_ZERO),
@@ -415,10 +538,10 @@ def _collect_opening_outstanding_rows(*, today: date) -> list[dict[str, Any]]:
                 "status": "OVERDUE" if overdue_days > 0 else "DUE",
                 "collection_allowed": True,
                 "admin_verified": out.admin_verified,
-                "detail_url": "",
+                "detail_url": "/admin/opening-balances/customers",
                 "customer_url": f"/admin/customers/{out.customer_id}" if out.customer_id else "",
                 "payment_url": f"/admin/finance/collect?workflow=legacy-receivable&outstanding={out.id}",
-                "risk_flags": ["OVERDUE_30_PLUS"] if overdue_days >= 30 else [],
+                "risk_flags": risk_flags,
                 "_due_date_obj": due_date,
                 "_operation_weight": 6,
                 "_outstanding_decimal": amount,
@@ -507,9 +630,14 @@ def _summary(rows: list[dict[str, Any]], *, today: date) -> dict[str, Any]:
     legacy = MONEY_ZERO
     overdue_count = 0
     serious_30_plus_count = 0
+    direct_sale_overdue_count = 0
+    legacy_overdue_count = 0
+    total_penalty_outstanding = MONEY_ZERO
     for row in rows:
         out = _money(row.get("outstanding_amount"))
+        pen_out = _money(row.get("penalty_outstanding"))
         total += out
+        total_penalty_outstanding += pen_out
         state = row.get("_state")
         if state == STATE_OVERDUE:
             overdue_amount += out
@@ -528,10 +656,14 @@ def _summary(rows: list[dict[str, Any]], *, today: date) -> dict[str, Any]:
             lease += out
         elif op == OP_DIRECT_SALE:
             direct_sale += out
+            if state == STATE_OVERDUE:
+                direct_sale_overdue_count += 1
         elif op == OP_BILLING_INVOICE:
             invoice += out
         elif op == OP_LEGACY_RECEIVABLE:
             legacy += out
+            if state == STATE_OVERDUE:
+                legacy_overdue_count += 1
 
         if int(row.get("overdue_days") or 0) >= 30:
             serious_30_plus_count += 1
@@ -546,7 +678,10 @@ def _summary(rows: list[dict[str, Any]], *, today: date) -> dict[str, Any]:
         "direct_sale_outstanding": _money_string(direct_sale),
         "billing_invoice_outstanding": _money_string(invoice),
         "legacy_receivable_outstanding": _money_string(legacy),
+        "total_penalty_outstanding": _money_string(total_penalty_outstanding),
         "overdue_count": overdue_count,
+        "direct_sale_overdue_count": direct_sale_overdue_count,
+        "legacy_overdue_count": legacy_overdue_count,
         "serious_30_plus_count": serious_30_plus_count,
     }
 
@@ -597,10 +732,13 @@ def build_outstanding_csv(*, filters: OutstandingLedgerFilters) -> str:
         "batch_code",
         "lucky_number",
         "due_date",
+        "scheduled_due_date",
         "original_amount",
         "paid_amount",
         "waived_amount",
         "outstanding_amount",
+        "penalty_outstanding",
+        "total_with_penalty",
         "overdue_days",
         "age_bucket",
         "status",

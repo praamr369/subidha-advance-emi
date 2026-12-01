@@ -8,7 +8,8 @@ from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils import timezone
 
-from billing.models import BillingInvoice
+from billing.models import BillingInvoice, DirectSale
+from accounting.models import CustomerOpeningOutstanding
 from subscriptions.models import Customer, Payment, Subscription
 
 MONEY_ZERO = Decimal("0.00")
@@ -39,6 +40,10 @@ class ReminderType(models.TextChoices):
     EMI_DUE = "EMI_DUE", "EMI Due"
     EMI_OVERDUE = "EMI_OVERDUE", "EMI Overdue"
     RENT_DUE = "RENT_DUE", "Rent / Lease Due"
+    DIRECT_SALE_DUE = "DIRECT_SALE_DUE", "Direct Sale Due"
+    DIRECT_SALE_OVERDUE = "DIRECT_SALE_OVERDUE", "Direct Sale Overdue (Strict)"
+    LEGACY_DUE = "LEGACY_DUE", "Legacy Outstanding Due"
+    LEGACY_OVERDUE = "LEGACY_OVERDUE", "Legacy Outstanding Overdue"
     FOLLOWUP = "FOLLOWUP", "Follow Up"
 
 
@@ -88,6 +93,21 @@ class PaymentReminder(ReminderTimeStampedModel):
         blank=True,
         related_name="payment_reminders",
     )
+    target_direct_sale = models.ForeignKey(
+        DirectSale,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="payment_reminders",
+    )
+    target_opening_outstanding = models.ForeignKey(
+        CustomerOpeningOutstanding,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="payment_reminders",
+    )
+    is_strict = models.BooleanField(default=False, db_index=True)
     due_date = models.DateField(db_index=True)
     amount_due = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(MONEY_ZERO)])
     status = models.CharField(

@@ -10,6 +10,7 @@ from accounting.models import (
     ChartOfAccount,
     CustomerOpeningOutstanding,
     FinanceAccount,
+    FinanceAccountKind,
     JournalEntryType,
     LegacyReceivableCollection,
 )
@@ -175,6 +176,11 @@ def settle_legacy_receivable(
         receivable.notes = f"{receivable.notes}\nCollection {collection.collection_no}: {notes}".strip()
         fields.append("notes")
     receivable.save(update_fields=fields)
+
+    if receivable.is_settled:
+        from reminders.services.reminder_generation_service import auto_cancel_settled_outstanding_reminders
+
+        auto_cancel_settled_outstanding_reminders(opening_outstanding_id=receivable.id)
 
     return {
         "created": True,

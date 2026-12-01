@@ -63,6 +63,7 @@ from contracts.services.document_numbering_service import get_document_numbering
 from api.v1.permissions import IsAdmin
 from api.v1.serializers.accounting_phase3 import AccountingBookQuerySerializer
 from api.v1.serializers.billing import (
+    AssessOutstandingPenaltySerializer,
     BillingInstallmentMirrorSerializer,
     BillingCreditNoteSerializer,
     BillingDebitNoteSerializer,
@@ -76,10 +77,13 @@ from api.v1.serializers.billing import (
     DirectSaleSerializer,
     EmiPaymentReceiptGenerateSerializer,
     EmptyBillingActionSerializer,
+    OutstandingSchedulePenaltySerializer,
     PostDeliveryItemAddSerializer,
     ReceiptDocumentSerializer,
     ReceiptVoidSerializer,
+    TriggerOutstandingReminderSerializer,
 )
+from api.v1.serializers.reminders import PaymentReminderSerializer
 from api.v1.serializers.operational_cancellation import OperationalCancellationActionSerializer
 
 
@@ -240,6 +244,12 @@ class DirectSaleViewSet(AdminBillingModelViewSet):
             return OperationalCancellationActionSerializer
         if self.action == "add_post_delivery_item":
             return PostDeliveryItemAddSerializer
+        if self.action == "schedule_penalty":
+            return OutstandingSchedulePenaltySerializer
+        if self.action == "assess_penalty":
+            return AssessOutstandingPenaltySerializer
+        if self.action == "remind":
+            return TriggerOutstandingReminderSerializer
         return super().get_serializer_class()
 
     @action(detail=True, methods=["post"], url_path="confirm")
@@ -365,6 +375,88 @@ class DirectSaleViewSet(AdminBillingModelViewSet):
             build_finalize_invoice_api_response(
                 sale=sale, updated=updated, request=request
             )
+        )
+
+    @action(detail=True, methods=["post", "patch"], url_path="schedule-penalty")
+    def schedule_penalty(self, request, pk=None):
+        sale = self.get_object()
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        from billing.services.outstanding_schedule_penalty_service import (
+            update_outstanding_schedule_and_penalty_config,
+        )
+
+        try:
+            summary = update_outstanding_schedule_and_penalty_config(
+                source_type="DIRECT_SALE",
+                source_id=sale.id,
+                performed_by=request.user,
+                **serializer.validated_data,
+            )
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        sale.refresh_from_db()
+        return Response(
+            {
+                "updated": True,
+                "summary": summary,
+                "direct_sale": DirectSaleSerializer(sale, context=self.get_serializer_context()).data,
+            }
+        )
+
+    @action(detail=True, methods=["post"], url_path="assess-penalty")
+    def assess_penalty(self, request, pk=None):
+        sale = self.get_object()
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        from billing.services.outstanding_schedule_penalty_service import (
+            assess_manual_outstanding_penalty,
+            build_penalty_summary_for_target,
+        )
+
+        try:
+            penalty = assess_manual_outstanding_penalty(
+                source_type="DIRECT_SALE",
+                source_id=sale.id,
+                performed_by=request.user,
+                **serializer.validated_data,
+            )
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        sale.refresh_from_db()
+        summary = build_penalty_summary_for_target(
+            source_type="DIRECT_SALE",
+            source_id=sale.id,
+            target=sale,
+        )
+        return Response(
+            {
+                "penalty_id": penalty.id,
+                "summary": summary,
+                "direct_sale": DirectSaleSerializer(sale, context=self.get_serializer_context()).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=True, methods=["post"], url_path="remind")
+    def remind(self, request, pk=None):
+        sale = self.get_object()
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        from reminders.services.reminder_generation_service import create_strict_outstanding_reminder
+
+        try:
+            reminder = create_strict_outstanding_reminder(
+                source_type="DIRECT_SALE",
+                source_id=sale.id,
+                performed_by=request.user,
+                **serializer.validated_data,
+            )
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        return Response(
+            {"created": True, "reminder": PaymentReminderSerializer(reminder).data},
+            status=status.HTTP_201_CREATED,
         )
 
     @action(detail=True, methods=["get"], url_path="signing-link")
@@ -570,6 +662,12 @@ class BillingInvoiceViewSet(AdminBillingModelViewSet):
             return OperationalCancellationActionSerializer
         if self.action == "add_post_delivery_item":
             return PostDeliveryItemAddSerializer
+        if self.action == "schedule_penalty":
+            return OutstandingSchedulePenaltySerializer
+        if self.action == "assess_penalty":
+            return AssessOutstandingPenaltySerializer
+        if self.action == "remind":
+            return TriggerOutstandingReminderSerializer
         return super().get_serializer_class()
 
     @action(detail=True, methods=["post"], url_path="approve")

@@ -170,8 +170,49 @@ export default function AdminRemindersPage() {
       header: "Channel",
       render: (row) => <ChannelBadge channel={row.channel} />,
     },
-    { key: "reminder_type", header: "Type" },
-    { key: "target_customer_name", header: "Customer" },
+    {
+      key: "reminder_type",
+      header: "Type",
+      render: (row) => {
+        const labelMap: Record<string, string> = {
+          DIRECT_SALE_DUE: "Direct Sale Due",
+          DIRECT_SALE_OVERDUE: "Direct Sale Overdue",
+          LEGACY_DUE: "Legacy Due",
+          LEGACY_OVERDUE: "Legacy Overdue",
+          EMI_DUE: "SFEMI Due",
+          EMI_OVERDUE: "SFEMI Overdue",
+          RENT_DUE: "Rent / Lease Due",
+          RETAIL_DUE: "Retail Invoice Due",
+          FOLLOWUP: "Follow Up",
+        };
+        const ref = row.target_direct_sale_no
+          ? row.target_direct_sale_no
+          : row.target_opening_outstanding
+          ? `OB-${row.target_opening_outstanding}`
+          : row.target_invoice_no || "";
+        return (
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5">
+              <span className="font-medium text-foreground">
+                {labelMap[row.reminder_type] || row.reminder_type}
+              </span>
+              {row.is_strict ? (
+                <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-red-700">
+                  STRICT
+                </span>
+              ) : null}
+            </div>
+            {ref ? <div className="text-[11px] text-muted-foreground font-mono">{ref}</div> : null}
+          </div>
+        );
+      },
+    },
+    {
+      key: "target_customer_name",
+      header: "Customer",
+      render: (row) =>
+        row.target_customer_name || row.target_opening_outstanding_customer || "—",
+    },
     { key: "amount_due", header: "Amount Due", render: (row) => accountingMoney(row.amount_due) },
     {
       key: "status",

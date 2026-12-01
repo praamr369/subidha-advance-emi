@@ -198,6 +198,22 @@ _WHATSAPP_TEMPLATES: dict[str, str] = {
         "Dear {name}, your rental instalment of ₹{amount} is due on {due_date}. "
         "Please make the payment on time. Thank you — SUBIDHA CORE."
     ),
+    ReminderType.DIRECT_SALE_DUE: (
+        "Dear {name}, your Direct Sale balance of ₹{amount} (Ref: {ref}) is scheduled for payment on {due_date}. "
+        "Please clear your dues on the scheduled date to avoid late-payment penalties. — SUBIDHA CORE."
+    ),
+    ReminderType.DIRECT_SALE_OVERDUE: (
+        "URGENT PAYMENT NOTICE: Dear {name}, your Direct Sale outstanding of ₹{amount} (Ref: {ref}) was due on {due_date} "
+        "and is strictly OVERDUE. Clear payment immediately to prevent manual late-payment penalty charges. — SUBIDHA CORE."
+    ),
+    ReminderType.LEGACY_DUE: (
+        "Dear {name}, your previous account balance of ₹{amount} (Ref: {ref}) is scheduled for collection on {due_date}. "
+        "Please settle on time. Thank you — SUBIDHA CORE."
+    ),
+    ReminderType.LEGACY_OVERDUE: (
+        "PAYMENT REMINDER: Dear {name}, your previous account balance of ₹{amount} (Ref: {ref}) was due on {due_date} "
+        "and is now overdue. Please clear the balance immediately to avoid late-payment charges. — SUBIDHA CORE."
+    ),
     ReminderType.RETAIL_DUE: (
         "Dear {name}, a payment of ₹{amount} is due on {due_date}. "
         "Please make the payment on time. Thank you — SUBIDHA CORE."
@@ -216,13 +232,24 @@ _DEFAULT_WHATSAPP_TEMPLATE = (
 
 def _format_whatsapp_message(reminder: PaymentReminder) -> str:
     customer = reminder.target_customer
-    name = getattr(customer, "name", "Valued Customer") if customer else "Valued Customer"
+    name = getattr(customer, "name", None)
+    if not name and reminder.target_direct_sale_id:
+        name = getattr(reminder.target_direct_sale, "customer_name_snapshot", None)
+    if not name and reminder.target_opening_outstanding_id:
+        name = getattr(reminder.target_opening_outstanding, "customer_name", None)
+    name = name or "Valued Customer"
     amount = f"{reminder.amount_due:.2f}"
     due_date = reminder.due_date.strftime("%d %b %Y") if reminder.due_date else "—"
 
     subscription = reminder.target_subscription
     if subscription:
         ref = getattr(subscription, "contract_reference", None) or f"#{subscription.id}"
+    elif reminder.target_direct_sale_id:
+        ref = getattr(reminder.target_direct_sale, "sale_no", None) or f"DS-{reminder.target_direct_sale_id}"
+    elif reminder.target_opening_outstanding_id:
+        ref = f"OB-{reminder.target_opening_outstanding_id}"
+    elif reminder.target_invoice_id:
+        ref = getattr(reminder.target_invoice, "document_no", None) or f"INV-{reminder.target_invoice_id}"
     else:
         ref = "—"
 
@@ -282,7 +309,13 @@ def generate_whatsapp_link(*, reminder_id: int, performed_by=None) -> dict:
     confirming to record the manual send in the audit log.
     """
     reminder = get_object_or_404(
-        PaymentReminder.objects.select_related("target_customer", "target_subscription"),
+        PaymentReminder.objects.select_related(
+            "target_customer",
+            "target_subscription",
+            "target_direct_sale",
+            "target_opening_outstanding",
+            "target_invoice",
+        ),
         pk=reminder_id,
     )
 

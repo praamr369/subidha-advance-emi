@@ -24,6 +24,7 @@ export type PaymentReminder = {
   reminder_no?: string;
   channel: string;
   reminder_type: string;
+  is_strict?: boolean;
   target_customer?: number | null;
   target_customer_name?: string | null;
   target_subscription?: number | null;
@@ -31,6 +32,10 @@ export type PaymentReminder = {
   target_invoice_no?: string | null;
   target_payment?: number | null;
   target_payment_reference?: string | null;
+  target_direct_sale?: number | null;
+  target_direct_sale_no?: string | null;
+  target_opening_outstanding?: number | null;
+  target_opening_outstanding_customer?: string | null;
   due_date: string;
   amount_due: string;
   status: string;

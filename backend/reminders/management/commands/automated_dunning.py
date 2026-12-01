@@ -2,6 +2,7 @@ from datetime import date
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 from reminders.services.emi_reminder_jobs import generate_emi_due_reminders_for_date, generate_emi_overdue_reminders
+from reminders.services.reminder_generation_service import generate_payment_reminders
 from reminders.models import PaymentReminder, ReminderStatus
 from reminders.services.reminder_service import _audit
 from django.conf import settings
@@ -30,9 +31,25 @@ class Command(BaseCommand):
         overdue_result = generate_emi_overdue_reminders(as_of=today)
         self.stdout.write(f"Overdue: created {overdue_result['created_count']}, skipped {overdue_result['skipped_count']}")
 
-        pending = PaymentReminder.objects.filter(
+        self.stdout.write("Generating direct sale, legacy & retail reminders...")
+        unified_result = generate_payment_reminders(due_date_on_or_before=today)
+        self.stdout.write(f"Direct Sale / Legacy / Retail: created {unified_result['created_count']}, skipped {unified_result['skipped_count']}")
+
+        pending = PaymentReminder.objects.select_related(
+            "target_customer",
+            "target_subscription",
+            "target_direct_sale",
+            "target_opening_outstanding",
+        ).filter(
             status=ReminderStatus.PENDING,
-            reminder_type__in=["EMI_DUE", "EMI_OVERDUE"]
+            reminder_type__in=[
+                "EMI_DUE",
+                "EMI_OVERDUE",
+                "DIRECT_SALE_DUE",
+                "DIRECT_SALE_OVERDUE",
+                "LEGACY_DUE",
+                "LEGACY_OVERDUE",
+            ],
         )
         self.stdout.write(f"Found {pending.count()} pending reminders to dispatch via WhatsApp.")
 
@@ -48,21 +65,38 @@ class Command(BaseCommand):
 
         for reminder in pending:
             customer = reminder.target_customer
-            if not customer or not customer.phone:
+            phone = (
+                (getattr(customer, "phone", None) or "").strip()
+                or (reminder.customer_contact or "").strip()
+            )
+            if not phone:
                 continue
-            
-            phone = customer.phone
+
             digits = "".join(c for c in phone if c.isdigit())
             if len(digits) == 10:
                 digits = f"91{digits}"
-                
+
             amount = f"{reminder.amount_due:.2f}"
             due_date = reminder.due_date.strftime("%d %b %Y") if reminder.due_date else "today"
-            name = getattr(customer, "name", "Customer")
-            
+            name = (
+                getattr(customer, "name", None)
+                or getattr(reminder.target_direct_sale, "customer_name_snapshot", None)
+                or getattr(reminder.target_opening_outstanding, "customer_name", None)
+                or "Customer"
+            )
+
             # Map reminder type to a theoretical template name
-            template_name = "payment_reminder_due" if reminder.reminder_type == "EMI_DUE" else "payment_reminder_overdue"
-            ref = getattr(reminder.target_subscription, "contract_reference", "") or str(getattr(reminder.target_subscription, "id", ""))
+            template_name = (
+                "payment_reminder_due"
+                if reminder.reminder_type in {"EMI_DUE", "DIRECT_SALE_DUE", "LEGACY_DUE"}
+                else "payment_reminder_overdue"
+            )
+            ref = (
+                getattr(reminder.target_subscription, "contract_reference", "")
+                or getattr(reminder.target_direct_sale, "sale_no", "")
+                or (f"OB-{reminder.target_opening_outstanding_id}" if reminder.target_opening_outstanding_id else "")
+                or str(getattr(reminder.target_subscription, "id", "") or reminder.id)
+            )
             
             payload = {
                 "messaging_product": "whatsapp",

@@ -5034,6 +5034,27 @@ class CustomerOpeningOutstanding(AccountingTimeStampedModel):
         help_text="Sum of real collections posted against this opening receivable.",
     )
     entry_date = models.DateField(db_index=True)
+    outstanding_due_date = models.DateField(null=True, blank=True, db_index=True)
+    collection_schedule_notes = models.TextField(blank=True, default="")
+    penalty_enabled = models.BooleanField(default=False)
+    penalty_mode = models.CharField(
+        max_length=24,
+        choices=[
+            ("MANUAL_ONLY", "Manual Only"),
+            ("FIXED", "Fixed Amount"),
+            ("PERCENT", "Percentage of Balance"),
+            ("DAILY_FIXED", "Daily Fixed Rate"),
+        ],
+        default="MANUAL_ONLY",
+    )
+    penalty_rate_or_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[MinValueValidator(Decimal("0.00"))],
+    )
+    penalty_grace_days = models.PositiveIntegerField(default=0)
+    penalty_notes = models.TextField(blank=True, default="")
     notes = models.TextField(blank=True, default="")
     is_settled = models.BooleanField(default=False, db_index=True)
     settled_at = models.DateTimeField(null=True, blank=True)

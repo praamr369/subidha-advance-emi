@@ -458,6 +458,11 @@ def collect_direct_sale_payment(
         cashier_user_id=getattr(collected_by, "id", None),
     )
 
+    if outstanding_after <= Decimal("0.00"):
+        from reminders.services.reminder_generation_service import auto_cancel_settled_outstanding_reminders
+
+        auto_cancel_settled_outstanding_reminders(direct_sale_id=sale.id)
+
     return {
         "created": True,
         "direct_sale": sale,

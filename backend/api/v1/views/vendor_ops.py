@@ -644,6 +644,10 @@ class AdminCustomerOpeningOutstandingView(APIView):
 
     def get(self, request):
         from decimal import Decimal
+        from django.utils import timezone as tz
+        from billing.services.outstanding_schedule_penalty_service import build_penalty_summary_for_target
+
+        today = tz.localdate()
         qs = CustomerOpeningOutstanding.objects.select_related("migration_row", "migration_row__batch").all().order_by("-entry_date", "customer_name")
         settled = request.query_params.get("settled")
         if settled == "true":
@@ -656,6 +660,14 @@ class AdminCustomerOpeningOutstandingView(APIView):
             remaining = obj.balance_remaining
             if not obj.is_settled:
                 total += remaining
+            pen_summary = build_penalty_summary_for_target(
+                source_type="LEGACY_RECEIVABLE",
+                source_id=obj.id,
+                target=obj,
+                as_of_date=today,
+            )
+            eff_due = obj.outstanding_due_date or obj.entry_date
+            overdue_days = max((today - eff_due).days, 0) if (not obj.is_settled and eff_due) else 0
             rows.append({
                 "id": obj.id,
                 "customer_id": obj.customer_id,
@@ -666,6 +678,16 @@ class AdminCustomerOpeningOutstandingView(APIView):
                 "collected_amount": str(obj.collected_amount or Decimal("0.00")),
                 "balance_remaining": str(remaining),
                 "entry_date": obj.entry_date,
+                "outstanding_due_date": obj.outstanding_due_date.isoformat() if obj.outstanding_due_date else None,
+                "effective_due_date": eff_due.isoformat() if eff_due else None,
+                "overdue_days": overdue_days,
+                "collection_schedule_notes": obj.collection_schedule_notes or "",
+                "penalty_enabled": bool(obj.penalty_enabled),
+                "penalty_mode": obj.penalty_mode,
+                "penalty_rate_or_amount": str(obj.penalty_rate_or_amount),
+                "penalty_grace_days": int(obj.penalty_grace_days or 0),
+                "penalty_notes": obj.penalty_notes or "",
+                "penalty_summary": pen_summary,
                 "notes": obj.notes,
                 "is_settled": obj.is_settled,
                 "settled_at": obj.settled_at,
@@ -745,17 +767,59 @@ class AdminCustomerOpeningOutstandingDetailView(APIView):
         if "admin_verification_notes" in request.data:
             obj.admin_verification_notes = (request.data["admin_verification_notes"] or "").strip()
         obj.save()
-        
+
+        schedule_keys = {
+            "outstanding_due_date",
+            "collection_schedule_notes",
+            "penalty_enabled",
+            "penalty_mode",
+            "penalty_rate_or_amount",
+            "penalty_grace_days",
+            "penalty_notes",
+        }
+        if any(k in request.data for k in schedule_keys):
+            from api.v1.serializers.billing import OutstandingSchedulePenaltySerializer
+            from billing.services.outstanding_schedule_penalty_service import (
+                update_outstanding_schedule_and_penalty_config,
+            )
+
+            sched_data = {k: request.data[k] for k in schedule_keys if k in request.data}
+            sched_ser = OutstandingSchedulePenaltySerializer(data=sched_data)
+            sched_ser.is_valid(raise_exception=True)
+            update_outstanding_schedule_and_penalty_config(
+                source_type="LEGACY_RECEIVABLE",
+                source_id=obj.id,
+                performed_by=request.user,
+                **sched_ser.validated_data,
+            )
+            obj.refresh_from_db()
+
+        from billing.services.outstanding_schedule_penalty_service import build_penalty_summary_for_target
+
+        pen_summary = build_penalty_summary_for_target(
+            source_type="LEGACY_RECEIVABLE",
+            source_id=obj.id,
+            target=obj,
+        )
         return Response({
             "id": obj.id,
             "customer_id": obj.customer_id,
             "customer_url": f"/admin/customers/{obj.customer_id}" if obj.customer_id else None,
             "customer_name": obj.customer_name,
-            "is_settled": obj.is_settled, 
+            "is_settled": obj.is_settled,
             "settled_at": obj.settled_at and obj.settled_at.isoformat(),
             "admin_verified": obj.admin_verified,
             "admin_verified_at": obj.admin_verified_at,
             "admin_verification_notes": obj.admin_verification_notes,
+            "outstanding_due_date": obj.outstanding_due_date.isoformat() if obj.outstanding_due_date else None,
+            "effective_due_date": (obj.outstanding_due_date or obj.entry_date).isoformat(),
+            "collection_schedule_notes": obj.collection_schedule_notes or "",
+            "penalty_enabled": bool(obj.penalty_enabled),
+            "penalty_mode": obj.penalty_mode,
+            "penalty_rate_or_amount": str(obj.penalty_rate_or_amount),
+            "penalty_grace_days": int(obj.penalty_grace_days or 0),
+            "penalty_notes": obj.penalty_notes or "",
+            "penalty_summary": pen_summary,
         })
 
     def delete(self, request, pk: int):

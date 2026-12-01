@@ -133,6 +133,62 @@ class DirectSaleDeliveredSerializer(serializers.Serializer):
     delivery_reference = serializers.CharField(required=False, allow_blank=True)
 
 
+class OutstandingSchedulePenaltySerializer(serializers.Serializer):
+    outstanding_due_date = serializers.DateField(required=False, allow_null=True)
+    collection_schedule_notes = serializers.CharField(required=False, allow_blank=True)
+    penalty_enabled = serializers.BooleanField(required=False)
+    penalty_mode = serializers.ChoiceField(
+        choices=["MANUAL_ONLY", "FIXED", "PERCENT", "DAILY_FIXED"],
+        required=False,
+    )
+    penalty_rate_or_amount = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal("0.00"),
+        required=False,
+    )
+    penalty_grace_days = serializers.IntegerField(min_value=0, required=False)
+    penalty_notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class AssessOutstandingPenaltySerializer(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    assessed_date = serializers.DateField(required=False)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    post_to_ledger = serializers.BooleanField(required=False, default=True)
+
+
+class CollectOutstandingPenaltySerializer(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    finance_account_id = serializers.IntegerField(min_value=1)
+    receipt_date = serializers.DateField(required=False)
+    payment_method = serializers.CharField(required=False, allow_blank=True, max_length=24, default="")
+    reference_no = serializers.CharField(required=False, allow_blank=True, max_length=80, default="")
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class WaiveOutstandingPenaltySerializer(serializers.Serializer):
+    amount = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        min_value=Decimal("0.01"),
+        required=False,
+        allow_null=True,
+    )
+    waiver_reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class TriggerOutstandingReminderSerializer(serializers.Serializer):
+    channel = serializers.ChoiceField(
+        choices=["INTERNAL", "EMAIL", "SMS", "WHATSAPP"],
+        required=False,
+        default="INTERNAL",
+    )
+    scheduled_for = serializers.DateTimeField(required=False, allow_null=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
 class DirectSaleCollectionSerializer(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=12, decimal_places=2)
     receipt_date = serializers.DateField(required=False)
@@ -537,6 +593,8 @@ class DirectSaleSerializer(serializers.ModelSerializer):
     payment_method_display = serializers.SerializerMethodField()
     payment_reference_display = serializers.SerializerMethodField()
     can_add_post_delivery_item = serializers.SerializerMethodField()
+    effective_due_date = serializers.SerializerMethodField()
+    penalty_summary = serializers.SerializerMethodField()
 
     class Meta:
         model = DirectSale
@@ -598,6 +656,15 @@ class DirectSaleSerializer(serializers.ModelSerializer):
             "transport_boy_phone",
             "van_fare",
             "transport_notes",
+            "outstanding_due_date",
+            "effective_due_date",
+            "collection_schedule_notes",
+            "penalty_enabled",
+            "penalty_mode",
+            "penalty_rate_or_amount",
+            "penalty_grace_days",
+            "penalty_notes",
+            "penalty_summary",
             "notes",
             "billing_invoice_id",
             "billing_invoice_no",
@@ -881,6 +948,19 @@ class DirectSaleSerializer(serializers.ModelSerializer):
             return False
         inv_status = self._latest_invoice_status(obj)
         return (obj.status or "").upper() in {"INVOICED", "DELIVERED"} or inv_status in {"POSTED", "APPROVED"}
+
+    def get_effective_due_date(self, obj):
+        due = obj.outstanding_due_date or obj.sale_date
+        return due.isoformat() if due else None
+
+    def get_penalty_summary(self, obj):
+        from billing.services.outstanding_schedule_penalty_service import build_penalty_summary_for_target
+
+        return build_penalty_summary_for_target(
+            source_type="DIRECT_SALE",
+            source_id=obj.id,
+            target=obj,
+        )
 
     def get_operational_state(self, obj):
         return self._operational_state(obj)["operational_state"]
@@ -1741,6 +1821,8 @@ class CustomerDirectSaleListSerializer(serializers.ModelSerializer):
     invoice_number = serializers.SerializerMethodField()
     paid_amount = serializers.DecimalField(source="received_total", max_digits=12, decimal_places=2, read_only=True)
     outstanding_amount = serializers.SerializerMethodField()
+    penalty_outstanding = serializers.SerializerMethodField()
+    total_due_with_penalty = serializers.SerializerMethodField()
     delivery_status = serializers.SerializerMethodField()
     item_count = serializers.SerializerMethodField()
     item_names = serializers.SerializerMethodField()
@@ -1754,10 +1836,13 @@ class CustomerDirectSaleListSerializer(serializers.ModelSerializer):
             "document_number",
             "invoice_number",
             "sale_date",
+            "outstanding_due_date",
             "status",
             "grand_total",
             "paid_amount",
             "outstanding_amount",
+            "penalty_outstanding",
+            "total_due_with_penalty",
             "delivery_required",
             "delivery_status",
             "item_count",
@@ -1766,6 +1851,21 @@ class CustomerDirectSaleListSerializer(serializers.ModelSerializer):
             "invoice_pdf_url",
         ]
         read_only_fields = fields
+
+    def _open_penalty_decimal(self, obj) -> Decimal:
+        from billing.models import OutstandingPenalty, OutstandingPenaltyStatus
+
+        pens = OutstandingPenalty.objects.filter(
+            direct_sale_id=obj.id,
+            status__in=[OutstandingPenaltyStatus.ASSESSED, OutstandingPenaltyStatus.PARTIALLY_PAID],
+        )
+        return sum((Decimal(str(p.balance_remaining)) for p in pens), Decimal("0.00")).quantize(Decimal("0.01"))
+
+    def get_penalty_outstanding(self, obj):
+        return self._open_penalty_decimal(obj)
+
+    def get_total_due_with_penalty(self, obj):
+        return (Decimal(str(self.get_outstanding_amount(obj))) + self._open_penalty_decimal(obj)).quantize(Decimal("0.01"))
 
     def get_invoice_number(self, obj):
         invoice = getattr(obj, "_customer_invoice", None)
@@ -1822,6 +1922,8 @@ class CustomerDirectSaleDetailSerializer(serializers.ModelSerializer):
     tax_mode = serializers.CharField(read_only=True)
     paid_amount = serializers.DecimalField(source="received_total", max_digits=12, decimal_places=2, read_only=True)
     outstanding_amount = serializers.SerializerMethodField()
+    penalty_outstanding = serializers.SerializerMethodField()
+    total_due_with_penalty = serializers.SerializerMethodField()
     status = serializers.CharField(read_only=True)
     delivery_status = serializers.SerializerMethodField()
     customer_snapshot = serializers.SerializerMethodField()
@@ -1838,6 +1940,7 @@ class CustomerDirectSaleDetailSerializer(serializers.ModelSerializer):
             "invoice_number",
             "invoice_date",
             "sale_date",
+            "outstanding_due_date",
             "status",
             "tax_mode",
             "customer_gstin",
@@ -1854,10 +1957,27 @@ class CustomerDirectSaleDetailSerializer(serializers.ModelSerializer):
             "grand_total",
             "paid_amount",
             "outstanding_amount",
+            "penalty_outstanding",
+            "total_due_with_penalty",
             "receipts",
             "invoice_pdf_url",
         ]
         read_only_fields = fields
+
+    def _open_penalty_decimal(self, obj) -> Decimal:
+        from billing.models import OutstandingPenalty, OutstandingPenaltyStatus
+
+        pens = OutstandingPenalty.objects.filter(
+            direct_sale_id=obj.id,
+            status__in=[OutstandingPenaltyStatus.ASSESSED, OutstandingPenaltyStatus.PARTIALLY_PAID],
+        )
+        return sum((Decimal(str(p.balance_remaining)) for p in pens), Decimal("0.00")).quantize(Decimal("0.01"))
+
+    def get_penalty_outstanding(self, obj):
+        return self._open_penalty_decimal(obj)
+
+    def get_total_due_with_penalty(self, obj):
+        return (Decimal(str(self.get_outstanding_amount(obj))) + self._open_penalty_decimal(obj)).quantize(Decimal("0.01"))
 
     def get_invoice_number(self, obj):
         invoice = getattr(obj, "_customer_invoice", None)

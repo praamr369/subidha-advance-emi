@@ -11,6 +11,7 @@ import ERPSectionShell from "@/components/erp/ERPSectionShell";
 import DataTable, { type Column } from "@/components/ui/DataTable";
 import { DataTableShell, DetailPanel } from "@/components/ui/operations";
 import StatusBadge from "@/components/ui/status-badge";
+import OutstandingSchedulePenaltyDrawer from "@/components/outstandings/OutstandingSchedulePenaltyDrawer";
 import { ROUTES } from "@/lib/routes";
 import { formatRupee } from "@/lib/utils/currency";
 import {
@@ -49,6 +50,13 @@ export default function AdminOutstandingsPage() {
   const [toDate, setToDate] = useState("");
   const [minAmount, setMinAmount] = useState("");
   const [maxAmount, setMaxAmount] = useState("");
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [drawerTarget, setDrawerTarget] = useState<{
+    sourceType: "DIRECT_SALE" | "LEGACY_RECEIVABLE";
+    sourceId: number;
+    titleLabel: string;
+    customerLabel: string;
+  } | null>(null);
 
   const filters = useMemo<OutstandingFilters>(
     () => ({
@@ -88,7 +96,7 @@ export default function AdminOutstandingsPage() {
     return () => {
       active = false;
     };
-  }, [filters]);
+  }, [filters, refreshTick]);
 
   const rows = payload?.results ?? [];
   const summary = payload?.summary;
@@ -154,8 +162,25 @@ export default function AdminOutstandingsPage() {
       { key: "product_summary", title: "Product" },
       {
         key: "due_date",
-        title: "Due Date",
-        render: (row) => formatDate(row.due_date),
+        title: "Due / Schedule Date",
+        render: (row) => (
+          <div className="space-y-1">
+            <div className="font-medium text-foreground">{formatDate(row.due_date)}</div>
+            {row.operation_type === "direct_sale" || row.operation_type === "legacy_receivable" ? (
+              <div className="text-[10px]">
+                {row.is_due_date_scheduled ? (
+                  <span className="rounded bg-blue-50 px-1.5 py-0.5 font-semibold text-blue-700">
+                    Scheduled
+                  </span>
+                ) : (
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
+                    Default (Unset)
+                  </span>
+                )}
+              </div>
+            ) : null}
+          </div>
+        ),
       },
       {
         key: "outstanding_amount",
@@ -164,6 +189,11 @@ export default function AdminOutstandingsPage() {
           <div className="space-y-1 text-right">
             <div className="font-semibold">{formatRupee(row.outstanding_amount)}</div>
             <div className="text-xs text-muted-foreground">Paid: {formatRupee(row.paid_amount)}</div>
+            {Number(row.penalty_outstanding || 0) > 0 ? (
+              <div className="text-[11px] font-semibold text-red-700">
+                +Penalty: {formatRupee(row.penalty_outstanding)}
+              </div>
+            ) : null}
           </div>
         ),
       },
@@ -179,7 +209,17 @@ export default function AdminOutstandingsPage() {
       {
         key: "status",
         title: "Due Status",
-        render: (row) => <StatusBadge status={row.status} hideIcon />,
+        render: (row) => (
+          <div className="space-y-1">
+            <StatusBadge status={row.status} hideIcon />
+            {row.risk_flags?.includes("STRICT_DIRECT_SALE_OVERDUE") ? (
+              <div className="text-[10px] font-bold uppercase text-red-700">Strict Direct Sale</div>
+            ) : null}
+            {row.risk_flags?.includes("PAST_GRACE") ? (
+              <div className="text-[10px] font-semibold text-amber-700">Past grace</div>
+            ) : null}
+          </div>
+        ),
       },
       {
         key: "actions",
@@ -200,6 +240,8 @@ export default function AdminOutstandingsPage() {
               : row.operation_type === "lease"
               ? "View Lease Contract"
               : "View Contract";
+          const supportsSchedulePenalty =
+            row.operation_type === "direct_sale" || row.operation_type === "legacy_receivable";
 
           return (
             <div className="flex flex-col gap-1.5">
@@ -210,6 +252,22 @@ export default function AdminOutstandingsPage() {
                 >
                   Open Collection Workspace
                 </Link>
+              ) : null}
+              {supportsSchedulePenalty ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDrawerTarget({
+                      sourceType: row.operation_type === "direct_sale" ? "DIRECT_SALE" : "LEGACY_RECEIVABLE",
+                      sourceId: row.source_id,
+                      titleLabel: `${row.contract_reference || row.document_no || row.id}`,
+                      customerLabel: `${row.customer_name}${row.customer_phone ? ` · ${row.customer_phone}` : ""}`,
+                    })
+                  }
+                  className="inline-flex items-center justify-center rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-800 transition hover:bg-amber-500/20 dark:text-amber-300"
+                >
+                  Schedule / Penalty / Remind
+                </button>
               ) : null}
               {row.customer_url ? (
                 <Link className="text-xs text-muted-foreground hover:underline" href={row.customer_url}>
@@ -292,9 +350,13 @@ export default function AdminOutstandingsPage() {
               <div className="text-xs text-amber-700">Past due date — action required</div>
             </div>
             <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 space-y-1">
-              <div className="text-xs font-medium text-red-700 uppercase tracking-wide">30+ Day risk</div>
-              <div className="text-lg font-semibold text-red-900">{summary?.serious_30_plus_count ?? 0} rows</div>
-              <div className="text-xs text-red-700">Serious overdue — escalate to Collections & Cashier</div>
+              <div className="text-xs font-medium text-red-700 uppercase tracking-wide">30+ Day risk &amp; Penalty Due</div>
+              <div className="text-lg font-semibold text-red-900">
+                {summary?.serious_30_plus_count ?? 0} rows · {formatRupee(summary?.total_penalty_outstanding || "0.00")}
+              </div>
+              <div className="text-xs text-red-700">
+                Strict DS Overdue: {summary?.direct_sale_overdue_count ?? 0} · Legacy Overdue: {summary?.legacy_overdue_count ?? 0}
+              </div>
             </div>
           </div>
         </ERPSectionShell>
@@ -434,6 +496,15 @@ export default function AdminOutstandingsPage() {
           </ERPSectionShell>
         ) : null}
       </div>
+      <OutstandingSchedulePenaltyDrawer
+        open={Boolean(drawerTarget)}
+        sourceType={drawerTarget?.sourceType ?? "DIRECT_SALE"}
+        sourceId={drawerTarget?.sourceId ?? null}
+        titleLabel={drawerTarget?.titleLabel}
+        customerLabel={drawerTarget?.customerLabel}
+        onClose={() => setDrawerTarget(null)}
+        onUpdated={() => setRefreshTick((n) => n + 1)}
+      />
     </ERPPageShell>
   );
 }

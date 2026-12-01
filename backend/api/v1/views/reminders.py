@@ -28,13 +28,28 @@ class PaymentReminderViewSet(viewsets.ModelViewSet):
         "target_subscription",
         "target_invoice",
         "target_payment",
+        "target_direct_sale",
+        "target_opening_outstanding",
         "sent_by",
     ).all()
     serializer_class = PaymentReminderSerializer
     http_method_names = ["get", "post", "patch", "head", "options"]
-    search_fields = ["template_key", "notes", "last_error"]
-    ordering_fields = ["due_date", "scheduled_for", "created_at"]
-    ordering = ["scheduled_for", "due_date", "-created_at", "-id"]
+    search_fields = ["template_key", "notes", "last_error", "target_customer__name", "target_direct_sale__sale_no"]
+    ordering_fields = ["due_date", "scheduled_for", "created_at", "is_strict"]
+    ordering = ["-is_strict", "scheduled_for", "due_date", "-created_at", "-id"]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        reminder_type = self.request.query_params.get("reminder_type")
+        status_val = self.request.query_params.get("status")
+        is_strict = self.request.query_params.get("is_strict")
+        if reminder_type:
+            qs = qs.filter(reminder_type=reminder_type)
+        if status_val:
+            qs = qs.filter(status=status_val)
+        if is_strict in {"true", "1", "yes"}:
+            qs = qs.filter(is_strict=True)
+        return qs
 
     def get_permissions(self):
         if self.action in {"list", "retrieve"}:
