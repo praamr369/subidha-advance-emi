@@ -53,6 +53,32 @@ class DashboardMemoView(APIView):
         )
         return Response({"id": memo.id, "status": "success"}, status=status.HTTP_201_CREATED)
 
+    def patch(self, request, pk=None):
+        if pk is None:
+            return Response({"error": "Memo id is required"}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            if getattr(request.user, "is_staff", False) or getattr(request.user, "is_superuser", False):
+                memo = DashboardMemo.objects.get(pk=pk)
+                if memo.user_id != request.user.id and memo.source_type not in {"DIRECT_SALE", "LEGACY_RECEIVABLE"}:
+                    return Response({"error": "Not found"}, status=status.HTTP_404_NOT_FOUND)
+            else:
+                memo = DashboardMemo.objects.get(pk=pk, user=request.user)
+        except DashboardMemo.DoesNotExist:
+            return Response({"error": "Not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        update_fields = []
+        for field in ("date", "title", "description", "color_code"):
+            if field in request.data and request.data[field] is not None:
+                setattr(memo, field, request.data[field])
+                update_fields.append(field)
+        if "is_completed" in request.data:
+            memo.is_completed = bool(request.data["is_completed"])
+            update_fields.append("is_completed")
+        if update_fields:
+            update_fields.append("updated_at")
+            memo.save(update_fields=update_fields)
+        return Response({"id": memo.id, "is_completed": memo.is_completed, "status": "success"})
+
     def delete(self, request, pk):
         try:
             memo = DashboardMemo.objects.get(pk=pk, user=request.user)

@@ -12,6 +12,8 @@ from billing.models import (
     BillingDocumentStatus,
     BillingInvoice,
     DirectSale,
+    DirectSaleCollectionInstallment,
+    DirectSaleInstallmentStatus,
     DirectSaleStatus,
     OutstandingPenalty,
     OutstandingPenaltyStatus,
@@ -72,10 +74,10 @@ def generate_payment_reminders(*, due_date_on_or_before: date | None = None, per
     created_count = 0
     skipped_count = 0
 
-    # 1. Strict Direct Sale outstanding reminders (use scheduled outstanding_due_date or sale_date)
+    # 1. Strict Direct Sale outstanding reminders (honoring installment schedule parts when present)
     direct_sales = (
         DirectSale.objects.select_related("customer")
-        .prefetch_related("billing_invoices")
+        .prefetch_related("billing_invoices", "collection_installments")
         .filter(
             status=DirectSaleStatus.INVOICED,
             billing_invoices__status=BillingDocumentStatus.POSTED,
@@ -89,15 +91,79 @@ def generate_payment_reminders(*, due_date_on_or_before: date | None = None, per
                 ]
             )
         )
-        .filter(
-            Q(outstanding_due_date__lte=effective_due_date)
-            | Q(outstanding_due_date__isnull=True, sale_date__lte=effective_due_date)
-        )
         .distinct()
     )
     for sale in direct_sales:
-        ds_due_date = sale.outstanding_due_date or sale.sale_date
         penalty_due = _open_penalty_total(direct_sale_id=sale.id)
+        latest_invoice = sale.billing_invoices.filter(status=BillingDocumentStatus.POSTED).order_by("-id").first()
+        contact = (
+            (sale.customer.phone or sale.customer.email)
+            if sale.customer
+            else (sale.customer_phone_snapshot or sale.customer_snapshot_email or "")
+        )
+        active_insts = sorted(
+            [i for i in sale.collection_installments.all() if i.is_active],
+            key=lambda x: x.installment_no,
+        )
+        unpaid_due_insts = [
+            i
+            for i in active_insts
+            if i.status in {DirectSaleInstallmentStatus.PENDING, DirectSaleInstallmentStatus.PARTIAL}
+            and i.due_date <= effective_due_date
+        ]
+        if active_insts:
+            if not unpaid_due_insts:
+                continue
+            total_parts = len(active_insts)
+            for idx, inst in enumerate(unpaid_due_insts):
+                ds_due_date = inst.due_date
+                is_overdue = ds_due_date < today
+                reminder_type = ReminderType.DIRECT_SALE_OVERDUE if is_overdue else ReminderType.DIRECT_SALE_DUE
+                if _existing_direct_sale_reminder(sale, reminder_type, ds_due_date):
+                    skipped_count += 1
+                    continue
+                if is_overdue:
+                    PaymentReminder.objects.filter(
+                        target_direct_sale=sale,
+                        due_date=ds_due_date,
+                        reminder_type__in=[ReminderType.DIRECT_SALE_DUE, ReminderType.RETAIL_DUE],
+                        status__in=[ReminderStatus.DRAFT, ReminderStatus.PENDING],
+                    ).update(
+                        status=ReminderStatus.CANCELLED,
+                        notes="Superseded by strict Direct Sale overdue reminder.",
+                    )
+                inst_penalty = penalty_due if idx == 0 else Decimal("0.00")
+                amount_due = _money(inst.balance_remaining) + inst_penalty
+                overdue_days = max((today - ds_due_date).days, 0)
+                part_tag = f"Part {inst.installment_no}/{total_parts}"
+                strict_note = (
+                    f"STRICT DIRECT SALE OVERDUE {part_tag} ({overdue_days}d past {ds_due_date.isoformat()})"
+                    if is_overdue
+                    else f"Strict Direct Sale scheduled collection {part_tag} on {ds_due_date.isoformat()}"
+                )
+                if inst_penalty > Decimal("0.00"):
+                    strict_note += f" | Includes assessed unpaid penalty ₹{inst_penalty:.2f}"
+                create_payment_reminder(
+                    performed_by=performed_by,
+                    channel=ReminderChannel.INTERNAL,
+                    reminder_type=reminder_type,
+                    target_customer=sale.customer,
+                    target_direct_sale=sale,
+                    target_invoice=latest_invoice,
+                    is_strict=True,
+                    due_date=ds_due_date,
+                    amount_due=amount_due,
+                    status=ReminderStatus.PENDING,
+                    customer_contact=contact,
+                    notes=f"{strict_note} — {sale.sale_no or f'DS-{sale.id}'}",
+                    template_key=reminder_type,
+                )
+                created_count += 1
+            continue
+
+        ds_due_date = sale.outstanding_due_date or sale.sale_date
+        if ds_due_date > effective_due_date:
+            continue
         total_due = _money(sale.balance_total) + penalty_due
         if total_due <= Decimal("0.00"):
             continue
@@ -115,12 +181,6 @@ def generate_payment_reminders(*, due_date_on_or_before: date | None = None, per
                 status=ReminderStatus.CANCELLED,
                 notes="Superseded by strict Direct Sale overdue reminder.",
             )
-        latest_invoice = sale.billing_invoices.filter(status=BillingDocumentStatus.POSTED).order_by("-id").first()
-        contact = (
-            (sale.customer.phone or sale.customer.email)
-            if sale.customer
-            else (sale.customer_phone_snapshot or sale.customer_snapshot_email or "")
-        )
         overdue_days = max((today - ds_due_date).days, 0)
         strict_note = (
             f"STRICT DIRECT SALE OVERDUE ({overdue_days}d past {ds_due_date.isoformat()})"

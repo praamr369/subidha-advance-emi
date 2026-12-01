@@ -80,6 +80,11 @@ def recalculate_direct_sale_settlement(sale: DirectSale) -> DirectSale:
     sale.received_total = active_receipt_total
     sale.balance_total = _money(sale.grand_total) - active_receipt_total
     sale.save(update_fields=["received_total", "balance_total", "updated_at"])
+    from billing.services.outstanding_schedule_penalty_service import (
+        reconcile_direct_sale_installments_from_settlement,
+    )
+
+    reconcile_direct_sale_installments_from_settlement(sale)
     return sale
 
 
@@ -725,6 +730,14 @@ def create_direct_sale(*, payload: dict, created_by):
     accessories_configured = bool(payload.pop("accessories_configured", False))
     initial_payment_method = (payload.pop("payment_method", "") or "").strip().upper()
     initial_payment_reference = (payload.pop("payment_reference", "") or "").strip()
+    custom_installments = payload.pop("custom_installments", None)
+    schedule_requested = bool(
+        custom_installments
+        or payload.get("outstanding_due_date") is not None
+        or "collection_installments_count" in payload
+        or "collection_interval_value" in payload
+        or "collection_interval_unit" in payload
+    )
     requested_tax_mode = payload.get("tax_mode")
     resolved_tax_mode = resolve_operational_tax_mode(requested_tax_mode=requested_tax_mode)
     payload["tax_mode"] = resolved_tax_mode
@@ -793,6 +806,21 @@ def create_direct_sale(*, payload: dict, created_by):
         **payload,
     )
     _replace_direct_sale_lines(sale=sale, line_payloads=line_payloads)
+    if schedule_requested and _money(sale.balance_total) > Decimal("0.00"):
+        from billing.services.outstanding_schedule_penalty_service import (
+            configure_direct_sale_collection_schedule,
+        )
+
+        configure_direct_sale_collection_schedule(
+            direct_sale_id=sale.id,
+            performed_by=created_by,
+            installments_count=payload.get("collection_installments_count"),
+            interval_value=payload.get("collection_interval_value"),
+            interval_unit=payload.get("collection_interval_unit"),
+            first_due_date=payload.get("outstanding_due_date"),
+            custom_installments=custom_installments,
+            sale=sale,
+        )
     _sync_direct_sale_purchase_needs(sale=sale, line_payloads=line_payloads, actor=created_by)
     _sync_direct_sale_invoice(sale=sale, line_payloads=line_payloads)
     from billing.services.direct_sale_delivery_bridge_service import sync_direct_sale_delivery_case
@@ -940,12 +968,35 @@ def update_direct_sale(*, direct_sale_id: int, payload: dict, updated_by):
     payload["balance_total"] = totals["grand_total"] - received_total
     if "van_fare" in payload:
         payload["van_fare"] = _money(payload.get("van_fare"))
+    custom_installments = payload.pop("custom_installments", None)
+    schedule_requested = bool(
+        custom_installments
+        or "outstanding_due_date" in payload
+        or "collection_installments_count" in payload
+        or "collection_interval_value" in payload
+        or "collection_interval_unit" in payload
+    )
     for key, value in payload.items():
         setattr(sale, key, value)
     sale.save()
 
     if lines is not None:
         _replace_direct_sale_lines(sale=sale, line_payloads=line_payloads)
+    if schedule_requested and _money(sale.balance_total) > Decimal("0.00"):
+        from billing.services.outstanding_schedule_penalty_service import (
+            configure_direct_sale_collection_schedule,
+        )
+
+        configure_direct_sale_collection_schedule(
+            direct_sale_id=sale.id,
+            performed_by=updated_by,
+            installments_count=payload.get("collection_installments_count"),
+            interval_value=payload.get("collection_interval_value"),
+            interval_unit=payload.get("collection_interval_unit"),
+            first_due_date=payload.get("outstanding_due_date"),
+            custom_installments=custom_installments,
+            sale=sale,
+        )
     _sync_direct_sale_purchase_needs(sale=sale, line_payloads=line_payloads, actor=updated_by)
     _sync_direct_sale_invoice(sale=sale, line_payloads=line_payloads)
     from billing.services.direct_sale_delivery_bridge_service import sync_direct_sale_delivery_case

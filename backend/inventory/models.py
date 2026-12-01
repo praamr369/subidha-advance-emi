@@ -1786,6 +1786,11 @@ class ServiceType(models.TextChoices):
     OTHER = "OTHER", "Other"
 
 
+class ServiceFulfillmentMode(models.TextChoices):
+    IN_HOUSE_STAFF = "IN_HOUSE_STAFF", "Worker / Labour Staff"
+    THIRD_PARTY = "THIRD_PARTY", "3rd-Party Service Provider"
+
+
 class ServiceCatalogItem(InventoryTimeStampedModel):
     """Admin-managed catalog of services (installation, warranty, maintenance, etc.)."""
 
@@ -1820,23 +1825,246 @@ class ServiceCatalogItem(InventoryTimeStampedModel):
     hsn_sac_code = models.CharField(max_length=20, blank=True, default="")
     notes = models.TextField(blank=True, default="")
 
+    # Workforce / 3rd-Party Fulfillment & Estimated Cost Setup
+    fulfillment_mode = models.CharField(
+        max_length=24,
+        choices=ServiceFulfillmentMode.choices,
+        default=ServiceFulfillmentMode.IN_HOUSE_STAFF,
+        db_index=True,
+    )
+    third_party_vendor = models.ForeignKey(
+        Vendor,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="third_party_services",
+    )
+    third_party_provider_name = models.CharField(max_length=160, blank=True, default="")
+    third_party_provider_phone = models.CharField(max_length=30, blank=True, default="")
+    third_party_provider_details = models.TextField(blank=True, default="")
+    estimated_labour_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    estimated_material_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    estimated_other_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    estimated_duration_hours = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0.00"))],
+    )
+
     class Meta:
         db_table = "inventory_service_catalog_items"
         ordering = ["category", "name", "id"]
         indexes = [
             models.Index(fields=["status", "category"]),
+            models.Index(fields=["fulfillment_mode", "status"]),
         ]
+
+    @property
+    def total_estimated_cost(self) -> Decimal:
+        return (
+            Decimal(str(self.estimated_labour_cost or MONEY_ZERO))
+            + Decimal(str(self.estimated_material_cost or MONEY_ZERO))
+            + Decimal(str(self.estimated_other_cost or MONEY_ZERO))
+        ).quantize(Decimal("0.01"))
+
+    @property
+    def estimated_margin(self) -> Decimal:
+        return (
+            Decimal(str(self.standard_price or MONEY_ZERO)) - self.total_estimated_cost
+        ).quantize(Decimal("0.01"))
+
+    def recalculate_estimated_costs(self, *, save: bool = False) -> None:
+        if self.pk:
+            materials = list(self.default_materials.all())
+            if materials:
+                self.estimated_material_cost = sum(
+                    (
+                        Decimal(str(m.default_quantity or Decimal("1.000")))
+                        * Decimal(str(m.estimated_unit_cost or MONEY_ZERO))
+                        for m in materials
+                    ),
+                    MONEY_ZERO,
+                ).quantize(Decimal("0.01"))
+            if self.fulfillment_mode == ServiceFulfillmentMode.IN_HOUSE_STAFF:
+                staff_rows = list(self.staff_assignments.all())
+                if staff_rows:
+                    self.estimated_labour_cost = sum(
+                        (Decimal(str(s.labour_charge or MONEY_ZERO)) for s in staff_rows),
+                        MONEY_ZERO,
+                    ).quantize(Decimal("0.01"))
+        if save and self.pk:
+            self.save(
+                update_fields=[
+                    "estimated_labour_cost",
+                    "estimated_material_cost",
+                    "updated_at",
+                ]
+            )
+
+    def clean(self):
+        if self.fulfillment_mode == ServiceFulfillmentMode.THIRD_PARTY and self.third_party_vendor_id:
+            if not (self.third_party_provider_name or "").strip():
+                self.third_party_provider_name = self.third_party_vendor.name or ""
+            if not (self.third_party_provider_phone or "").strip():
+                self.third_party_provider_phone = (
+                    self.third_party_vendor.phone or self.third_party_vendor.whatsapp or ""
+                )
 
     def save(self, *args, **kwargs):
         self.code = (self.code or "").strip().upper()
         self.name = (self.name or "").strip()
         self.category = (self.category or "").strip()
         self.hsn_sac_code = (self.hsn_sac_code or "").strip()
+        self.third_party_provider_name = (self.third_party_provider_name or "").strip()
+        self.third_party_provider_phone = (self.third_party_provider_phone or "").strip()
+        self.third_party_provider_details = (self.third_party_provider_details or "").strip()
         self.full_clean()
         super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.code} – {self.name}"
+
+
+class ServiceCatalogMaterial(InventoryTimeStampedModel):
+    """Default raw materials or spare parts required when delivering a catalog service."""
+
+    service = models.ForeignKey(
+        ServiceCatalogItem,
+        on_delete=models.CASCADE,
+        related_name="default_materials",
+    )
+    inventory_item = models.ForeignKey(
+        InventoryItem,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="service_catalog_materials",
+    )
+    material_name = models.CharField(max_length=200)
+    unit_of_measure = models.CharField(max_length=30, default="PCS")
+    default_quantity = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal("1.000"),
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    estimated_unit_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    is_billable_to_customer = models.BooleanField(default=False)
+    customer_charge_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    sort_order = models.PositiveSmallIntegerField(default=1)
+    notes = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "inventory_service_catalog_materials"
+        ordering = ["sort_order", "id"]
+
+    @property
+    def estimated_total_cost(self) -> Decimal:
+        return (
+            Decimal(str(self.default_quantity or Decimal("1.000")))
+            * Decimal(str(self.estimated_unit_cost or MONEY_ZERO))
+        ).quantize(Decimal("0.01"))
+
+    def save(self, *args, **kwargs):
+        if self.inventory_item_id and not (self.material_name or "").strip():
+            prod = getattr(self.inventory_item, "product", None)
+            self.material_name = (prod.name if prod else None) or self.inventory_item.sku or f"Item #{self.inventory_item_id}"
+        self.material_name = (self.material_name or "").strip()
+        self.unit_of_measure = (self.unit_of_measure or "PCS").strip()
+        self.notes = (self.notes or "").strip()
+        if not self.is_billable_to_customer:
+            self.customer_charge_amount = MONEY_ZERO
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+
+class ServiceCatalogStaffAssignment(InventoryTimeStampedModel):
+    """In-house staff or labour specialists attached to a catalog service."""
+
+    service = models.ForeignKey(
+        ServiceCatalogItem,
+        on_delete=models.CASCADE,
+        related_name="staff_assignments",
+    )
+    employee = models.ForeignKey(
+        "accounting.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="service_catalog_assignments",
+    )
+    technician = models.ForeignKey(
+        "service_desk.ServiceTechnician",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="catalog_service_assignments",
+    )
+    staff_name = models.CharField(max_length=160)
+    staff_phone = models.CharField(max_length=30, blank=True, default="")
+    role_label = models.CharField(max_length=60, blank=True, default="TECHNICIAN")
+    labour_charge = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    is_primary = models.BooleanField(default=False)
+    sort_order = models.PositiveSmallIntegerField(default=1)
+    notes = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "inventory_service_catalog_staff"
+        ordering = ["sort_order", "id"]
+
+    def save(self, *args, **kwargs):
+        if self.employee_id:
+            if not (self.staff_name or "").strip():
+                self.staff_name = self.employee.name or ""
+            if not (self.staff_phone or "").strip():
+                self.staff_phone = self.employee.phone or ""
+            if not (self.role_label or "").strip() and self.employee.designation:
+                self.role_label = self.employee.designation
+        elif self.technician_id:
+            if not (self.staff_name or "").strip():
+                self.staff_name = self.technician.name or ""
+            if not (self.staff_phone or "").strip():
+                self.staff_phone = self.technician.phone or ""
+            if not (self.role_label or "").strip():
+                self.role_label = self.technician.role or "TECHNICIAN"
+        self.staff_name = (self.staff_name or "").strip()
+        self.staff_phone = (self.staff_phone or "").strip()
+        self.role_label = (self.role_label or "TECHNICIAN").strip()
+        self.notes = (self.notes or "").strip()
+        self.full_clean()
+        super().save(*args, **kwargs)
 
 
 # ---------------------------------------------------------------------------

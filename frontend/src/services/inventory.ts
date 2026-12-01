@@ -1141,30 +1141,134 @@ export type FGServiceLink = {
   notes: string;
 };
 
+export type ServiceFulfillmentMode = "IN_HOUSE_STAFF" | "THIRD_PARTY";
+
+export type ServiceCatalogMaterialLine = {
+  id?: number;
+  inventory_item_id?: number | null;
+  inventory_sku?: string | null;
+  material_name: string;
+  unit_of_measure: string;
+  default_quantity: string;
+  estimated_unit_cost: string;
+  estimated_total_cost?: string;
+  is_billable_to_customer?: boolean;
+  customer_charge_amount?: string;
+  sort_order?: number;
+  notes?: string;
+};
+
+export type ServiceCatalogStaffLine = {
+  id?: number;
+  employee_id?: number | null;
+  employee_code?: string | null;
+  technician_id?: number | null;
+  staff_name: string;
+  staff_phone: string;
+  role_label: string;
+  labour_charge: string;
+  is_primary?: boolean;
+  sort_order?: number;
+  notes?: string;
+};
+
 export type ServiceCatalogItem = {
   id: number;
   product_id?: number;
+  pim_product_id?: number | null;
+  source_product_id?: number | null;
   service_name?: string;
   service_type?: string;
   price?: string;
   code?: string;
   name?: string;
+  description?: string;
   category?: string;
   service_type_label?: string;
   standard_price?: string;
   tax_rate_percent?: string;
   status?: string;
   hsn_sac_code?: string;
+  notes?: string;
+  fulfillment_mode?: ServiceFulfillmentMode;
+  fulfillment_mode_label?: string;
+  third_party_vendor_id?: number | null;
+  third_party_vendor_name?: string | null;
+  third_party_provider_name?: string;
+  third_party_provider_phone?: string;
+  third_party_provider_details?: string;
+  estimated_labour_cost?: string;
+  estimated_material_cost?: string;
+  estimated_other_cost?: string;
+  total_estimated_cost?: string;
+  estimated_margin?: string;
+  estimated_duration_hours?: string | null;
+  default_materials?: ServiceCatalogMaterialLine[];
+  staff_assignments?: ServiceCatalogStaffLine[];
   created_at?: string | null;
   updated_at?: string | null;
+};
+
+export type ServiceCatalogOptions = {
+  raw_materials: Array<{
+    id: number;
+    sku: string | null;
+    name: string;
+    stock_item_type: string;
+    unit_of_measure: string;
+    unit_cost: string;
+    current_stock: string;
+  }>;
+  employees: Array<{
+    id: number;
+    employee_code: string;
+    name: string;
+    phone: string;
+    designation: string;
+    department: string;
+    employment_type?: string;
+    employment_type_label?: string;
+    has_staff_login?: boolean;
+    staff_username?: string | null;
+    base_salary?: string;
+    daily_wage_rate: string;
+    hourly_wage_rate: string;
+    piece_rate_amount: string;
+  }>;
+  technicians: Array<{
+    id: number;
+    name: string;
+    phone: string;
+    role: string;
+    role_label: string;
+    engagement_type: string;
+    engagement_type_label?: string;
+    employee_id?: number | null;
+    staff_username?: string | null;
+    default_labour_rate: string;
+  }>;
+  vendors: Array<{
+    id: number;
+    vendor_code: string;
+    name: string;
+    phone: string;
+    contact_person: string;
+    address: string;
+  }>;
+  roles: Array<{ value: string; label: string }>;
+  service_types: Array<{ value: string; label: string }>;
+  fulfillment_modes: Array<{ value: string; label: string }>;
 };
 
 export type ServiceCatalogSummary = {
   total_services: number;
   active_count: number;
   inactive_count: number;
+  in_house_count?: number;
+  third_party_count?: number;
   categories: string[];
   service_types: Array<{ value: string; label: string }>;
+  fulfillment_modes?: Array<{ value: string; label: string }>;
 };
 
 export type ServiceType = "INSTALLATION" | "DELIVERY" | "WARRANTY" | "MAINTENANCE" | "POLISH" | "REPAIR" | "ADDON" | "OTHER";
@@ -1351,6 +1455,7 @@ export async function listServiceCatalog(params?: {
   status?: string;
   category?: string;
   service_type?: string;
+  fulfillment_mode?: string;
 }): Promise<{ count: number; page: number; page_size: number; num_pages: number; summary: ServiceCatalogSummary; results: ServiceCatalogItem[] }> {
   const query = new URLSearchParams();
   if (params?.page) query.append("page", String(params.page));
@@ -1359,9 +1464,23 @@ export async function listServiceCatalog(params?: {
   if (params?.status) query.append("status", params.status);
   if (params?.category) query.append("category", params.category);
   if (params?.service_type) query.append("service_type", params.service_type);
+  if (params?.fulfillment_mode) query.append("fulfillment_mode", params.fulfillment_mode);
   const qs = query.toString();
   const url = qs ? `/admin/inventory/service-catalog/?${qs}` : "/admin/inventory/service-catalog/";
   return apiFetch(url, { method: "GET" });
+}
+
+export async function getServiceCatalogOptions(): Promise<ServiceCatalogOptions> {
+  return apiFetch<ServiceCatalogOptions>("/admin/inventory/service-catalog/options/", { method: "GET" });
+}
+
+export async function syncServiceCatalogWithPim(): Promise<{
+  status: string;
+  synced_from_pim: number;
+  synced_from_products: number;
+  synced_to_pim: number;
+}> {
+  return apiFetch("/admin/inventory/service-catalog/sync-pim/", { method: "POST" });
 }
 
 export async function exportServiceCatalogToCSV(params?: {

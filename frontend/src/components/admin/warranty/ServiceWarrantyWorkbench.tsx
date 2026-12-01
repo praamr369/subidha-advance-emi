@@ -3,14 +3,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
+  Building2,
   CheckCircle2,
   ExternalLink,
+  FileText,
   Hammer,
   IndianRupee,
+  KeyRound,
   Package,
+  Pencil,
   Phone,
   Plus,
+  Printer,
   RefreshCw,
+  Scale,
   Search,
   ShieldCheck,
   Trash2,
@@ -26,6 +32,7 @@ import { apiFetch } from "@/lib/api";
 import { apiPaths } from "@/lib/api-paths";
 import { serviceDeskCustomerLookup, type CustomerLookupResult } from "@/services/service-desk";
 import {
+  applyAdminServiceCatalogDefaults,
   assignAdminServiceTechnician,
   createAdminServiceTechnician,
   createAdminServiceWarrantyRequest,
@@ -35,7 +42,10 @@ import {
   listAdminServiceTechnicians,
   listAdminServiceWarrantyRequests,
   openAuthenticatedBillFile,
+  openServiceDocumentPdf,
   settleAdminServiceLedger,
+  syncAdminServiceWorkerAccounts,
+  updateAdminServiceEstimateVariance,
   updateAdminServiceRequestStatus,
   updateAdminServicesAndMaterials,
   updateAdminServiceTechnician,
@@ -139,11 +149,18 @@ export default function ServiceWarrantyWorkbench() {
     auto_approve_warranty: false,
   });
   const [createBillFile, setCreateBillFile] = useState<File | null>(null);
+  const [createCatalogServiceId, setCreateCatalogServiceId] = useState("");
 
   // Inspector sub-forms for selected request
   const [verifyNotes, setVerifyNotes] = useState("");
   const [assignForm, setAssignForm] = useState({
+    fulfillment_mode: "IN_HOUSE_STAFF" as "IN_HOUSE_STAFF" | "THIRD_PARTY",
+    employee_id: "",
     technician_id: "",
+    third_party_vendor_id: "",
+    third_party_provider_name: "",
+    third_party_provider_phone: "",
+    third_party_provider_details: "",
     assigned_person_name: "",
     assigned_person_phone: "",
     assigned_person_role: "TECHNICIAN",
@@ -156,6 +173,16 @@ export default function ServiceWarrantyWorkbench() {
   const [serviceLines, setServiceLines] = useState<ServiceWarrantyServiceLine[]>([]);
   const [materialLines, setMaterialLines] = useState<ServiceWarrantyMaterialLine[]>([]);
   const [otherExpenseCost, setOtherExpenseCost] = useState("0.00");
+  const [estimateForm, setEstimateForm] = useState({
+    estimated_customer_charge: "0.00",
+    estimated_labour_cost: "0.00",
+    estimated_material_cost: "0.00",
+    estimated_other_cost: "0.00",
+    estimate_locked: false,
+    estimate_variance_reason: "",
+    actual_labour_cost: "0.00",
+    actual_other_cost: "0.00",
+  });
 
   // Settlement / Ledger form
   const [settleForm, setSettleForm] = useState({
@@ -168,28 +195,118 @@ export default function ServiceWarrantyWorkbench() {
     post_to_ledger: true,
   });
 
-  // Technician creation form
+  // Worker / Technician creation & edit state
+  const [techFilter, setTechFilter] = useState("ALL");
+  const [editingTechId, setEditingTechId] = useState<number | null>(null);
   const [newTechForm, setNewTechForm] = useState({
+    employee_id: "",
+    vendor_id: "",
     name: "",
     phone: "",
     alternate_phone: "",
     role: "CARPENTER",
-    engagement_type: "CONTRACTOR",
+    engagement_type: "MONTHLY_LABOUR",
     default_labour_rate: "0.00",
+    hourly_rate: "0.00",
+    daily_rate: "0.00",
+    monthly_salary: "0.00",
+    project_rate: "0.00",
+    create_employee_profile: true,
+    create_staff_login: false,
+    username: "",
+    temporary_password: "",
     address: "",
     notes: "",
   });
+
+  function resetTechForm() {
+    setEditingTechId(null);
+    setNewTechForm({
+      employee_id: "",
+      vendor_id: "",
+      name: "",
+      phone: "",
+      alternate_phone: "",
+      role: "CARPENTER",
+      engagement_type: "MONTHLY_LABOUR",
+      default_labour_rate: "0.00",
+      hourly_rate: "0.00",
+      daily_rate: "0.00",
+      monthly_salary: "0.00",
+      project_rate: "0.00",
+      create_employee_profile: true,
+      create_staff_login: false,
+      username: "",
+      temporary_password: "",
+      address: "",
+      notes: "",
+    });
+  }
+
+  function inferTechRoleFromDesignation(designation?: string | null) {
+    const d = (designation || "").trim().toUpperCase();
+    if (d.includes("CARPENTER")) return "CARPENTER";
+    if (d.includes("POLISH")) return "POLISH_MAN";
+    if (d.includes("UPHOLSTER") || d.includes("CUSHION")) return "UPHOLSTERER";
+    if (d.includes("ENGINEER")) return "ENGINEER";
+    if (d.includes("INSTALL") || d.includes("DELIVERY") || d.includes("ASSEMBL")) return "INSTALLER";
+    if (d.includes("ELECTRIC")) return "ELECTRICIAN";
+    if (d.includes("TECHNICIAN") || d.includes("FITTER") || d.includes("REPAIR")) return "TECHNICIAN";
+    return "OTHER";
+  }
+
+  function startEditTechnician(t: ServiceTechnician) {
+    setEditingTechId(t.id);
+    setNewTechForm({
+      employee_id: t.employee_id ? String(t.employee_id) : "",
+      vendor_id: t.vendor_id ? String(t.vendor_id) : "",
+      name: t.name,
+      phone: t.phone,
+      alternate_phone: t.alternate_phone || "",
+      role: t.role,
+      engagement_type: t.engagement_type,
+      default_labour_rate: t.default_labour_rate || "0.00",
+      hourly_rate: t.hourly_rate || "0.00",
+      daily_rate: t.daily_rate || "0.00",
+      monthly_salary: t.monthly_salary || "0.00",
+      project_rate: t.project_rate || "0.00",
+      create_employee_profile: t.engagement_type !== "VENDOR_PARTNER",
+      create_staff_login: false,
+      username: t.staff_username || "",
+      temporary_password: "",
+      address: t.address || "",
+      notes: t.notes || "",
+    });
+  }
+
+  const filteredTechnicians = useMemo(() => {
+    if (techFilter === "ALL") return technicians;
+    if (techFilter === "STAFF_LOGIN") return technicians.filter((t) => Boolean(t.has_staff_login));
+    if (techFilter === "MONTHLY") {
+      return technicians.filter((t) => t.engagement_type === "MONTHLY_LABOUR" || t.engagement_type === "IN_HOUSE");
+    }
+    if (techFilter === "FREELANCE") {
+      return technicians.filter((t) => t.engagement_type === "FREELANCE" || t.engagement_type === "CONTRACTOR");
+    }
+    return technicians.filter((t) => t.engagement_type === techFilter);
+  }, [technicians, techFilter]);
 
   const syncInspectorFromRequest = useCallback(
     (req: ServiceWarrantyRequest, opts?: ServiceWarrantyOptions | null) => {
       setSelectedReq(req);
       setVerifyNotes(req.warranty_verification_notes || "");
       setAssignForm({
+        fulfillment_mode: req.fulfillment_mode || "IN_HOUSE_STAFF",
+        employee_id: req.assigned_employee_id ? String(req.assigned_employee_id) : "",
         technician_id: req.technician_id ? String(req.technician_id) : "",
+        third_party_vendor_id: req.third_party_vendor_id ? String(req.third_party_vendor_id) : "",
+        third_party_provider_name: req.third_party_provider_name || "",
+        third_party_provider_phone: req.third_party_provider_phone || "",
+        third_party_provider_details: req.third_party_provider_details || "",
         assigned_person_name: req.assigned_person_name || "",
         assigned_person_phone: req.assigned_person_phone || "",
         assigned_person_role: req.assigned_person_role || "TECHNICIAN",
-        engagement_type: "CONTRACTOR",
+        engagement_type: req.assigned_employee_id ? "IN_HOUSE" : "CONTRACTOR",
         assigned_person_labour_details: req.assigned_person_labour_details || "",
         technician_labour_cost: req.technician_labour_cost || "0.00",
         scheduled_date: req.scheduled_date || "",
@@ -198,6 +315,16 @@ export default function ServiceWarrantyWorkbench() {
       setServiceLines(req.service_lines ? [...req.service_lines] : []);
       setMaterialLines(req.material_lines ? [...req.material_lines] : []);
       setOtherExpenseCost(req.other_expense_cost || "0.00");
+      setEstimateForm({
+        estimated_customer_charge: req.estimated_customer_charge || "0.00",
+        estimated_labour_cost: req.estimated_labour_cost || "0.00",
+        estimated_material_cost: req.estimated_material_cost || "0.00",
+        estimated_other_cost: req.estimated_other_cost || "0.00",
+        estimate_locked: Boolean(req.estimate_locked),
+        estimate_variance_reason: req.estimate_variance_reason || "",
+        actual_labour_cost: req.technician_labour_cost || "0.00",
+        actual_other_cost: req.other_expense_cost || "0.00",
+      });
 
       const defaultFaId = opts?.finance_accounts?.[0]?.id
         ? String(opts.finance_accounts[0].id)
@@ -304,6 +431,12 @@ export default function ServiceWarrantyWorkbench() {
           (acc, l) => acc + Number(l.quantity || 1) * Number(l.unit_charge || 0),
           0
         );
+    const svcTax = isFree
+      ? 0
+      : serviceLines.reduce((acc, l) => {
+          const base = Number(l.quantity || 1) * Number(l.unit_charge || 0);
+          return acc + (base * Number(l.tax_rate_percent || 0)) / 100;
+        }, 0);
     const matBillable = isFree
       ? 0
       : materialLines.reduce(
@@ -311,7 +444,7 @@ export default function ServiceWarrantyWorkbench() {
             acc + (m.is_billable_to_customer ? Number(m.customer_charge_amount || 0) : 0),
           0
         );
-    const totalCharge = svcCharge + matBillable;
+    const totalCharge = svcCharge + svcTax + matBillable;
     const labourCost = Number(assignForm.technician_labour_cost || selectedReq?.technician_labour_cost || 0);
     const matCost = materialLines.reduce(
       (acc, m) => acc + Number(m.quantity || 1) * Number(m.unit_cost || 0),
@@ -381,8 +514,20 @@ export default function ServiceWarrantyWorkbench() {
     setBusy(true);
     try {
       const created = await createAdminServiceWarrantyRequest(fd);
+      let finalReq = created;
+      if (createCatalogServiceId) {
+        try {
+          finalReq = await applyAdminServiceCatalogDefaults(created.id, {
+            service_catalog_item_id: Number(createCatalogServiceId),
+            replace_existing: true,
+          });
+        } catch {
+          // Request created even if optional template defaults fail
+        }
+      }
       setShowCreateModal(false);
       setCreateBillFile(null);
+      setCreateCatalogServiceId("");
       setCreateForm({
         customer_id: "",
         customer_name: "",
@@ -401,8 +546,8 @@ export default function ServiceWarrantyWorkbench() {
         issue_description: "",
         auto_approve_warranty: false,
       });
-      setNotice(`Created ${created.request_no} for ${created.customer_name}.`);
-      await loadAll(created.id);
+      setNotice(`Created ${finalReq.request_no} for ${finalReq.customer_name}.`);
+      await loadAll(finalReq.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not register service request.");
     } finally {
@@ -446,7 +591,22 @@ export default function ServiceWarrantyWorkbench() {
     setError(null);
     try {
       await assignAdminServiceTechnician(selectedReq.id, {
-        technician_id: assignForm.technician_id ? Number(assignForm.technician_id) : null,
+        fulfillment_mode: assignForm.fulfillment_mode,
+        employee_id:
+          assignForm.fulfillment_mode === "IN_HOUSE_STAFF" && assignForm.employee_id
+            ? Number(assignForm.employee_id)
+            : null,
+        technician_id:
+          assignForm.fulfillment_mode === "IN_HOUSE_STAFF" && assignForm.technician_id
+            ? Number(assignForm.technician_id)
+            : null,
+        third_party_vendor_id:
+          assignForm.fulfillment_mode === "THIRD_PARTY" && assignForm.third_party_vendor_id
+            ? Number(assignForm.third_party_vendor_id)
+            : null,
+        third_party_provider_name: assignForm.third_party_provider_name,
+        third_party_provider_phone: assignForm.third_party_provider_phone,
+        third_party_provider_details: assignForm.third_party_provider_details,
         assigned_person_name: assignForm.assigned_person_name,
         assigned_person_phone: assignForm.assigned_person_phone,
         assigned_person_role: assignForm.assigned_person_role,
@@ -456,14 +616,51 @@ export default function ServiceWarrantyWorkbench() {
         scheduled_date: assignForm.scheduled_date || null,
         save_to_directory: assignForm.save_to_directory,
       });
-      setNotice("Technician / specialist assigned and labour fee updated.");
+      setNotice(
+        assignForm.fulfillment_mode === "THIRD_PARTY"
+          ? "3rd-party service provider assigned and cost updated."
+          : "Staff / specialist assigned and labour fee updated."
+      );
       await refreshSelected(selectedReq.id);
       if (assignForm.save_to_directory) {
         const techRes = await listAdminServiceTechnicians();
         setTechnicians(techRes.results || []);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to assign technician.");
+      setError(err instanceof Error ? err.message : "Failed to assign technician / provider.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleApplyCatalogDefaults(catalogItemId: number) {
+    if (!selectedReq) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await applyAdminServiceCatalogDefaults(selectedReq.id, {
+        service_catalog_item_id: catalogItemId,
+        replace_existing: false,
+      });
+      setNotice("Applied catalog service, raw materials, workforce & initial estimate.");
+      await refreshSelected(selectedReq.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not apply catalog service defaults.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveEstimateVariance() {
+    if (!selectedReq) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await updateAdminServiceEstimateVariance(selectedReq.id, estimateForm);
+      setNotice("Estimate & Over/Under-Estimate variance analysis saved.");
+      await refreshSelected(selectedReq.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save estimate / variance.");
     } finally {
       setBusy(false);
     }
@@ -541,22 +738,84 @@ export default function ServiceWarrantyWorkbench() {
     setBusy(true);
     setError(null);
     try {
-      await createAdminServiceTechnician(newTechForm);
-      setNewTechForm({
-        name: "",
-        phone: "",
-        alternate_phone: "",
-        role: "CARPENTER",
-        engagement_type: "CONTRACTOR",
-        default_labour_rate: "0.00",
-        address: "",
-        notes: "",
-      });
-      const techRes = await listAdminServiceTechnicians();
-      setTechnicians(techRes.results || []);
-      setNotice("Service specialist added to directory.");
+      const payload = {
+        employee_id: newTechForm.employee_id ? Number(newTechForm.employee_id) : null,
+        vendor_id: newTechForm.vendor_id ? Number(newTechForm.vendor_id) : null,
+        name: newTechForm.name,
+        phone: newTechForm.phone,
+        alternate_phone: newTechForm.alternate_phone,
+        role: newTechForm.role,
+        engagement_type: newTechForm.engagement_type,
+        default_labour_rate: newTechForm.default_labour_rate,
+        hourly_rate: newTechForm.hourly_rate,
+        daily_rate: newTechForm.daily_rate,
+        monthly_salary: newTechForm.monthly_salary,
+        project_rate: newTechForm.project_rate,
+        is_worker_staff: newTechForm.engagement_type !== "VENDOR_PARTNER",
+        create_employee_profile:
+          newTechForm.engagement_type !== "VENDOR_PARTNER" && newTechForm.create_employee_profile,
+        create_staff_login:
+          newTechForm.engagement_type !== "VENDOR_PARTNER" && newTechForm.create_staff_login,
+        username: newTechForm.username,
+        temporary_password: newTechForm.temporary_password,
+        address: newTechForm.address,
+        notes: newTechForm.notes,
+      };
+      const saved =
+        editingTechId !== null
+          ? await updateAdminServiceTechnician(editingTechId, payload)
+          : await createAdminServiceTechnician(payload);
+      const wasEditing = editingTechId !== null;
+      resetTechForm();
+      await loadAll();
+      setNotice(
+        saved.temporary_password
+          ? `${wasEditing ? "Worker updated" : "Worker added"} & Staff Login ready! Username: @${saved.staff_username} · Temporary Password: ${saved.temporary_password}`
+          : saved.staff_username
+            ? `${wasEditing ? "Updated" : "Added"} worker connected with Staff Login (@${saved.staff_username}).`
+            : wasEditing
+              ? "Worker profile updated."
+              : "Worker / Labour specialist added to directory."
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create technician.");
+      setError(err instanceof Error ? err.message : "Could not save worker.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSyncWorkers() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await syncAdminServiceWorkerAccounts();
+      await loadAll();
+      setNotice(
+        `Synced ${res.total_workers} worker staff account(s): ${res.created} added, ${res.updated} updated.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to sync worker staff accounts.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleQuickCreateStaffLogin(tech: ServiceTechnician) {
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await updateAdminServiceTechnician(tech.id, {
+        create_employee_profile: true,
+        create_staff_login: true,
+      });
+      await loadAll();
+      setNotice(
+        updated.temporary_password
+          ? `Staff login created for ${updated.name}! Username: @${updated.staff_username} · Password: ${updated.temporary_password}`
+          : `Connected Staff Login @${updated.staff_username} for ${updated.name}.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create staff login.");
     } finally {
       setBusy(false);
     }
@@ -664,7 +923,7 @@ export default function ServiceWarrantyWorkbench() {
           <div className="flex flex-wrap gap-2">
             {[
               { key: "requests", label: "Service & Warranty Requests", icon: Wrench },
-              { key: "technicians", label: `Technicians & Providers (${technicians.length})`, icon: Users },
+              { key: "technicians", label: `Workers & Labour Staff (${technicians.length})`, icon: Users },
               { key: "ledger", label: "Service Ledger & Profit", icon: IndianRupee },
               { key: "legacy", label: `Subscription Claims (${legacyClaims.length})`, icon: ShieldCheck },
             ].map((t) => {
@@ -869,6 +1128,30 @@ export default function ServiceWarrantyWorkbench() {
                       </div>
 
                       <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void openServiceDocumentPdf(selectedReq.id, "PROFORMA")}
+                          className={BTN_GHOST}
+                          title="Generate / Print Service Proforma (Customer Estimate)"
+                        >
+                          <FileText className="size-3.5 text-indigo-600" /> Service Proforma
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void openServiceDocumentPdf(selectedReq.id, "INVOICE")}
+                          className={BTN_GHOST}
+                          title="Generate / Print Service Invoice for Customer"
+                        >
+                          <Printer className="size-3.5 text-emerald-600" /> Service Invoice
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void openServiceDocumentPdf(selectedReq.id, "BUSINESS_SHEET")}
+                          className={BTN_GHOST}
+                          title="Internal Business Sheet (Workforce Labour, Raw Materials Cost & Variance)"
+                        >
+                          <Scale className="size-3.5 text-amber-600" /> Business Sheet
+                        </button>
                         {selectedReq.status !== "IN_PROGRESS" &&
                         selectedReq.status !== "COMPLETED" &&
                         selectedReq.status !== "SETTLED_ON_LEDGER" &&
@@ -979,143 +1262,327 @@ export default function ServiceWarrantyWorkbench() {
                       </div>
                     </div>
 
-                    {/* 2. Assign / Hire Engineer, Technician, Carpenter, Polish Man */}
+                    {/* 2. Assign Staff / Technician OR 3rd-Party Service Provider */}
                     <div className="rounded-xl border border-border bg-muted/20 p-3.5 space-y-3">
-                      <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-foreground">
-                        <Hammer className="size-4 text-primary" /> Assign / Hire Engineer, Technician, Carpenter or Polish Man
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-foreground">
+                          <Hammer className="size-4 text-primary" /> Workforce Staff / Specialist OR 3rd-Party Provider
+                        </div>
+                        <div className="flex gap-1 rounded-lg border border-border bg-background p-0.5 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() => setAssignForm((p) => ({ ...p, fulfillment_mode: "IN_HOUSE_STAFF" }))}
+                            className={`rounded px-2.5 py-1 font-semibold transition ${
+                              assignForm.fulfillment_mode === "IN_HOUSE_STAFF"
+                                ? "bg-primary text-primary-foreground"
+                                : "text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            Worker / Labour Staff
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAssignForm((p) => ({ ...p, fulfillment_mode: "THIRD_PARTY" }))}
+                            className={`rounded px-2.5 py-1 font-semibold transition ${
+                              assignForm.fulfillment_mode === "THIRD_PARTY"
+                                ? "bg-amber-600 text-white"
+                                : "text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            3rd-Party Service (No Staff Needed)
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="grid gap-2.5 sm:grid-cols-3">
-                        <div className="sm:col-span-2">
-                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
-                            Pick from Specialist Directory (or enter new below)
-                          </label>
-                          <select
-                            className={SEL}
-                            value={assignForm.technician_id}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              const t = technicians.find((x) => String(x.id) === val);
-                              setAssignForm((prev) => ({
-                                ...prev,
-                                technician_id: val,
-                                assigned_person_name: t ? t.name : prev.assigned_person_name,
-                                assigned_person_phone: t ? t.phone : prev.assigned_person_phone,
-                                assigned_person_role: t ? t.role : prev.assigned_person_role,
-                                engagement_type: t ? t.engagement_type : prev.engagement_type,
-                                technician_labour_cost:
-                                  t && Number(prev.technician_labour_cost) === 0
-                                    ? t.default_labour_rate
-                                    : prev.technician_labour_cost,
-                              }));
-                            }}
-                          >
-                            <option value="">-- Enter Person Manually / Hire External --</option>
-                            {technicians.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.name} ({t.role_label}) · {t.phone} · Std ₹{t.default_labour_rate}
-                              </option>
-                            ))}
-                          </select>
+                      {assignForm.fulfillment_mode === "THIRD_PARTY" ? (
+                        <div className="space-y-2.5 rounded-lg border border-amber-200 bg-amber-50/40 dark:border-amber-900 dark:bg-amber-950/20 p-3">
+                          <div className="text-[11px] font-medium text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
+                            <Building2 className="size-3.5" /> 3rd-Party Service: No internal staff attached needed — enter 3rd-party provider details only.
+                          </div>
+                          <div className="grid gap-2.5 sm:grid-cols-3">
+                            <div>
+                              <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                                Link Vendor (Optional)
+                              </label>
+                              <select
+                                className={SEL}
+                                value={assignForm.third_party_vendor_id}
+                                onChange={(e) => {
+                                  const vid = e.target.value;
+                                  const v = (options?.vendors || []).find((x) => String(x.id) === vid);
+                                  setAssignForm((p) => ({
+                                    ...p,
+                                    third_party_vendor_id: vid,
+                                    third_party_provider_name: v ? v.name : p.third_party_provider_name,
+                                    third_party_provider_phone: v ? v.phone : p.third_party_provider_phone,
+                                    third_party_provider_details:
+                                      v && !p.third_party_provider_details ? v.address : p.third_party_provider_details,
+                                  }));
+                                }}
+                              >
+                                <option value="">-- Direct 3rd-Party Provider --</option>
+                                {(options?.vendors || []).map((v) => (
+                                  <option key={v.id} value={v.id}>
+                                    {v.name} ({v.phone || v.vendor_code})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                                3rd-Party Provider Name *
+                              </label>
+                              <input
+                                className={INP}
+                                placeholder="e.g. Maa Kali Service Agency"
+                                value={assignForm.third_party_provider_name}
+                                onChange={(e) =>
+                                  setAssignForm((p) => ({ ...p, third_party_provider_name: e.target.value }))
+                                }
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                                3rd-Party Phone *
+                              </label>
+                              <input
+                                className={INP}
+                                placeholder="10-digit mobile"
+                                value={assignForm.third_party_provider_phone}
+                                onChange={(e) =>
+                                  setAssignForm((p) => ({ ...p, third_party_provider_phone: e.target.value }))
+                                }
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                                Scheduled Visit Date
+                              </label>
+                              <input
+                                type="date"
+                                className={INP}
+                                value={assignForm.scheduled_date}
+                                onChange={(e) =>
+                                  setAssignForm((p) => ({ ...p, scheduled_date: e.target.value }))
+                                }
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                                3rd-Party Provider Charge (₹)
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                className={INP}
+                                value={assignForm.technician_labour_cost}
+                                onChange={(e) =>
+                                  setAssignForm((p) => ({ ...p, technician_labour_cost: e.target.value }))
+                                }
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                                Provider Details / Notes
+                              </label>
+                              <input
+                                className={INP}
+                                placeholder="Agency contact / service terms"
+                                value={assignForm.third_party_provider_details}
+                                onChange={(e) =>
+                                  setAssignForm((p) => ({ ...p, third_party_provider_details: e.target.value }))
+                                }
+                              />
+                            </div>
+                          </div>
                         </div>
+                      ) : (
+                        <div className="grid gap-2.5 sm:grid-cols-3">
+                          <div className="sm:col-span-2">
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                              Pick Worker / Labour Staff Account or Specialist
+                            </label>
+                            <select
+                              className={SEL}
+                              value={
+                                assignForm.employee_id
+                                  ? `emp:${assignForm.employee_id}`
+                                  : assignForm.technician_id
+                                    ? `tech:${assignForm.technician_id}`
+                                    : ""
+                              }
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (val.startsWith("emp:")) {
+                                  const eid = val.slice(4);
+                                  const emp = (options?.employees || []).find((x) => String(x.id) === eid);
+                                  const empRate =
+                                    emp && Number(emp.piece_rate_amount || emp.daily_wage_rate || emp.hourly_wage_rate || 0) > 0
+                                      ? String(emp.piece_rate_amount || emp.daily_wage_rate || emp.hourly_wage_rate)
+                                      : assignForm.technician_labour_cost;
+                                  const empEng =
+                                    emp?.employment_type === "HOURLY"
+                                      ? "HOURLY_WAGE"
+                                      : emp?.employment_type === "DAILY_WAGE"
+                                        ? "DAILY_WAGE"
+                                        : emp?.employment_type === "PIECE_RATE"
+                                          ? "PROJECT_WORK"
+                                          : emp?.employment_type === "TEMPORARY"
+                                            ? "FREELANCE"
+                                            : "MONTHLY_LABOUR";
+                                  setAssignForm((prev) => ({
+                                    ...prev,
+                                    employee_id: eid,
+                                    technician_id: "",
+                                    assigned_person_name: emp ? emp.name : prev.assigned_person_name,
+                                    assigned_person_phone: emp ? emp.phone : prev.assigned_person_phone,
+                                    assigned_person_role: emp?.designation || "TECHNICIAN",
+                                    engagement_type: empEng,
+                                    technician_labour_cost:
+                                      Number(prev.technician_labour_cost) === 0 ? empRate : prev.technician_labour_cost,
+                                  }));
+                                } else if (val.startsWith("tech:")) {
+                                  const tid = val.slice(5);
+                                  const t = technicians.find((x) => String(x.id) === tid);
+                                  setAssignForm((prev) => ({
+                                    ...prev,
+                                    employee_id: "",
+                                    technician_id: tid,
+                                    assigned_person_name: t ? t.name : prev.assigned_person_name,
+                                    assigned_person_phone: t ? t.phone : prev.assigned_person_phone,
+                                    assigned_person_role: t ? t.role : prev.assigned_person_role,
+                                    engagement_type: t ? t.engagement_type : prev.engagement_type,
+                                    technician_labour_cost:
+                                      t && Number(prev.technician_labour_cost) === 0
+                                        ? t.default_labour_rate
+                                        : prev.technician_labour_cost,
+                                  }));
+                                } else {
+                                  setAssignForm((prev) => ({ ...prev, employee_id: "", technician_id: "" }));
+                                }
+                              }}
+                            >
+                              <option value="">-- Enter Worker Manually / Hire External --</option>
+                              {(options?.employees || []).length > 0 ? (
+                                <optgroup label="Worker &amp; Labour Staff Accounts">
+                                  {(options?.employees || []).map((emp) => (
+                                    <option key={`emp-${emp.id}`} value={`emp:${emp.id}`}>
+                                      [{emp.employment_type_label || "Worker"}] {emp.name} ({emp.designation || emp.employee_code}) · {emp.phone || "No Phone"}{emp.staff_username ? ` · @${emp.staff_username}` : ""}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ) : null}
+                              <optgroup label="Service Workers &amp; Freelance Specialists">
+                                {technicians.map((t) => (
+                                  <option key={`tech-${t.id}`} value={`tech:${t.id}`}>
+                                    {t.name} ({t.role_label} · {t.engagement_type_label}) · {t.phone}{t.staff_username ? ` · @${t.staff_username}` : ""} · Std ₹{t.default_labour_rate}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            </select>
+                          </div>
 
-                        <div>
-                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
-                            Scheduled Visit Date
-                          </label>
-                          <input
-                            type="date"
-                            className={INP}
-                            value={assignForm.scheduled_date}
-                            onChange={(e) =>
-                              setAssignForm((p) => ({ ...p, scheduled_date: e.target.value }))
-                            }
-                          />
-                        </div>
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                              Scheduled Visit Date
+                            </label>
+                            <input
+                              type="date"
+                              className={INP}
+                              value={assignForm.scheduled_date}
+                              onChange={(e) =>
+                                setAssignForm((p) => ({ ...p, scheduled_date: e.target.value }))
+                              }
+                            />
+                          </div>
 
-                        <div>
-                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
-                            Person Name *
-                          </label>
-                          <input
-                            className={INP}
-                            placeholder="e.g. Ramesh Mistri"
-                            value={assignForm.assigned_person_name}
-                            onChange={(e) =>
-                              setAssignForm((p) => ({ ...p, assigned_person_name: e.target.value }))
-                            }
-                          />
-                        </div>
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                              Person Name *
+                            </label>
+                            <input
+                              className={INP}
+                              placeholder="e.g. Ramesh Mistri"
+                              value={assignForm.assigned_person_name}
+                              onChange={(e) =>
+                                setAssignForm((p) => ({ ...p, assigned_person_name: e.target.value }))
+                              }
+                            />
+                          </div>
 
-                        <div>
-                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
-                            Labour / Phone Number *
-                          </label>
-                          <input
-                            className={INP}
-                            placeholder="10-digit mobile"
-                            value={assignForm.assigned_person_phone}
-                            onChange={(e) =>
-                              setAssignForm((p) => ({ ...p, assigned_person_phone: e.target.value }))
-                            }
-                          />
-                        </div>
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                              Labour / Phone Number *
+                            </label>
+                            <input
+                              className={INP}
+                              placeholder="10-digit mobile"
+                              value={assignForm.assigned_person_phone}
+                              onChange={(e) =>
+                                setAssignForm((p) => ({ ...p, assigned_person_phone: e.target.value }))
+                              }
+                            />
+                          </div>
 
-                        <div>
-                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
-                            Role / Trade *
-                          </label>
-                          <select
-                            className={SEL}
-                            value={assignForm.assigned_person_role}
-                            onChange={(e) =>
-                              setAssignForm((p) => ({ ...p, assigned_person_role: e.target.value }))
-                            }
-                          >
-                            {(options?.roles || []).map((r) => (
-                              <option key={r.value} value={r.value}>
-                                {r.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                              Role / Trade *
+                            </label>
+                            <select
+                              className={SEL}
+                              value={assignForm.assigned_person_role}
+                              onChange={(e) =>
+                                setAssignForm((p) => ({ ...p, assigned_person_role: e.target.value }))
+                              }
+                            >
+                              {(options?.roles || []).map((r) => (
+                                <option key={r.value} value={r.value}>
+                                  {r.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
 
-                        <div>
-                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
-                            Technician / Labour Cost (₹)
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            className={INP}
-                            value={assignForm.technician_labour_cost}
-                            onChange={(e) =>
-                              setAssignForm((p) => ({ ...p, technician_labour_cost: e.target.value }))
-                            }
-                          />
-                        </div>
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                              Workforce / Labour Cost (₹)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              className={INP}
+                              value={assignForm.technician_labour_cost}
+                              onChange={(e) =>
+                                setAssignForm((p) => ({ ...p, technician_labour_cost: e.target.value }))
+                              }
+                            />
+                          </div>
 
-                        <div className="sm:col-span-2">
-                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
-                            Labour Details / Contract Notes
-                          </label>
-                          <input
-                            className={INP}
-                            placeholder="ID / skill / agreed labour terms / visit instructions"
-                            value={assignForm.assigned_person_labour_details}
-                            onChange={(e) =>
-                              setAssignForm((p) => ({
-                                ...p,
-                                assigned_person_labour_details: e.target.value,
-                              }))
-                            }
-                          />
+                          <div className="sm:col-span-2">
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                              Labour Details / Contract Notes
+                            </label>
+                            <input
+                              className={INP}
+                              placeholder="ID / skill / agreed labour terms / visit instructions"
+                              value={assignForm.assigned_person_labour_details}
+                              onChange={(e) =>
+                                setAssignForm((p) => ({
+                                  ...p,
+                                  assigned_person_labour_details: e.target.value,
+                                }))
+                              }
+                            />
+                          </div>
                         </div>
-                      </div>
+                      )}
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        {!assignForm.technician_id ? (
+                        {assignForm.fulfillment_mode === "IN_HOUSE_STAFF" &&
+                        !assignForm.technician_id &&
+                        !assignForm.employee_id ? (
                           <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
                             <input
                               type="checkbox"
@@ -1135,7 +1602,10 @@ export default function ServiceWarrantyWorkbench() {
                           onClick={() => void handleAssignTechnician()}
                           className={BTN_PRIMARY}
                         >
-                          <UserPlus className="size-3.5" /> Assign Specialist &amp; Labour Cost
+                          <UserPlus className="size-3.5" />
+                          {assignForm.fulfillment_mode === "THIRD_PARTY"
+                            ? "Assign 3rd-Party Provider & Charge"
+                            : "Assign Staff / Specialist & Labour Cost"}
                         </button>
                       </div>
                     </div>
@@ -1195,10 +1665,39 @@ export default function ServiceWarrantyWorkbench() {
                                             : cat
                                               ? cat.standard_price
                                               : row.unit_charge,
+                                          tax_rate_percent: selectedReq.is_free_warranty_service
+                                            ? "0.00"
+                                            : cat
+                                              ? cat.tax_rate_percent
+                                              : row.tax_rate_percent,
                                         }
                                       : row
                                   )
                                 );
+                                if (cat?.default_materials && cat.default_materials.length > 0) {
+                                  setMaterialLines((prev) => {
+                                    const existingNames = new Set(
+                                      prev.map((m) => m.material_name.trim().toLowerCase())
+                                    );
+                                    const additions = cat.default_materials!
+                                      .filter((dm) => !existingNames.has(dm.material_name.trim().toLowerCase()))
+                                      .map((dm) => ({
+                                        inventory_item_id: dm.inventory_item_id ?? null,
+                                        material_name: dm.material_name,
+                                        unit_of_measure: dm.unit_of_measure || "PCS",
+                                        quantity: dm.default_quantity || "1.000",
+                                        unit_cost: dm.estimated_unit_cost || "0.00",
+                                        stock_location_id: options?.stock_locations?.[0]?.id ?? null,
+                                        is_billable_to_customer:
+                                          Boolean(dm.is_billable_to_customer) &&
+                                          !selectedReq.is_free_warranty_service,
+                                        customer_charge_amount: selectedReq.is_free_warranty_service
+                                          ? "0.00"
+                                          : dm.customer_charge_amount || "0.00",
+                                      }));
+                                    return additions.length > 0 ? [...prev, ...additions] : prev;
+                                  });
+                                }
                               }}
                             >
                               <option value="">Custom Service</option>
@@ -1483,6 +1982,20 @@ export default function ServiceWarrantyWorkbench() {
                         </div>
                         {!selectedReq.ledger_posted ? (
                           <div className="flex flex-wrap gap-2">
+                            {serviceLines.some((l) => l.service_catalog_item_id) ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => {
+                                  const firstCatId = serviceLines.find((l) => l.service_catalog_item_id)?.service_catalog_item_id;
+                                  if (firstCatId) void handleApplyCatalogDefaults(firstCatId);
+                                }}
+                                className={BTN_GHOST}
+                                title="Pull attached raw materials, workforce & initial estimate from the selected Service Catalog item"
+                              >
+                                Apply Catalog Defaults
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               disabled={busy}
@@ -1501,6 +2014,229 @@ export default function ServiceWarrantyWorkbench() {
                             </button>
                           </div>
                         ) : null}
+                      </div>
+                    </div>
+
+                    {/* 3B. Estimate Cost Setup & Over/Under-Estimate Variance Management */}
+                    <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 dark:border-indigo-900 dark:bg-indigo-950/20 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-indigo-950 dark:text-indigo-200">
+                          <Scale className="size-4 text-indigo-600" /> Estimate Setup &amp; Over / Under-Estimate Variance
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                              selectedReq.estimate_variance_status === "UNDER_ESTIMATED"
+                                ? "bg-rose-100 text-rose-800"
+                                : selectedReq.estimate_variance_status === "OVER_ESTIMATED"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : selectedReq.estimate_variance_status === "ON_ESTIMATE"
+                                    ? "bg-blue-100 text-blue-800"
+                                    : "bg-muted text-muted-foreground"
+                            }`}
+                          >
+                            {selectedReq.estimate_variance_status_label || "Not Estimated"}
+                            {selectedReq.estimate_variance_status &&
+                            selectedReq.estimate_variance_status !== "NOT_ESTIMATED"
+                              ? ` (${Number(selectedReq.estimate_variance_amount || 0) >= 0 ? "+" : ""}${fmtMoney(selectedReq.estimate_variance_amount)})`
+                              : ""}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEstimateForm((p) => ({
+                                ...p,
+                                estimated_customer_charge: liveTotals.totalCharge.toFixed(2),
+                                estimated_labour_cost: liveTotals.labourCost.toFixed(2),
+                                estimated_material_cost: liveTotals.matCost.toFixed(2),
+                                estimated_other_cost: liveTotals.otherCost.toFixed(2),
+                              }))
+                            }
+                            className={BTN_GHOST}
+                          >
+                            Copy Current as Estimate
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-2.5 sm:grid-cols-4 text-xs">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                            Est. Customer Charge (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            disabled={estimateForm.estimate_locked}
+                            className={INP}
+                            value={estimateForm.estimated_customer_charge}
+                            onChange={(e) =>
+                              setEstimateForm((p) => ({ ...p, estimated_customer_charge: e.target.value }))
+                            }
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                            Est. Workforce Labour (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            disabled={estimateForm.estimate_locked}
+                            className={INP}
+                            value={estimateForm.estimated_labour_cost}
+                            onChange={(e) =>
+                              setEstimateForm((p) => ({ ...p, estimated_labour_cost: e.target.value }))
+                            }
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                            Est. Raw Materials (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            disabled={estimateForm.estimate_locked}
+                            className={INP}
+                            value={estimateForm.estimated_material_cost}
+                            onChange={(e) =>
+                              setEstimateForm((p) => ({ ...p, estimated_material_cost: e.target.value }))
+                            }
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                            Est. Other Expense (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            disabled={estimateForm.estimate_locked}
+                            className={INP}
+                            value={estimateForm.estimated_other_cost}
+                            onChange={(e) =>
+                              setEstimateForm((p) => ({ ...p, estimated_other_cost: e.target.value }))
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      {/* Side-by-side Est vs Actual summary */}
+                      <div className="overflow-x-auto rounded-lg border border-border bg-card">
+                        <table className="min-w-full divide-y divide-border text-xs">
+                          <thead className="bg-muted/40 text-left text-[11px] uppercase text-muted-foreground">
+                            <tr>
+                              <th className="px-3 py-2">Cost Head</th>
+                              <th className="px-3 py-2 text-right">Estimated</th>
+                              <th className="px-3 py-2 text-right">Actual</th>
+                              <th className="px-3 py-2 text-right">Variance (Act - Est)</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border tabular-nums">
+                            {[
+                              {
+                                label: "Workforce / 3rd-Party Labour",
+                                est: Number(estimateForm.estimated_labour_cost || 0),
+                                act: Number(estimateForm.actual_labour_cost || liveTotals.labourCost),
+                              },
+                              {
+                                label: "Raw Materials Cost",
+                                est: Number(estimateForm.estimated_material_cost || 0),
+                                act: liveTotals.matCost,
+                              },
+                              {
+                                label: "Other Expense",
+                                est: Number(estimateForm.estimated_other_cost || 0),
+                                act: Number(estimateForm.actual_other_cost || liveTotals.otherCost),
+                              },
+                            ].map((r) => {
+                              const diff = r.act - r.est;
+                              return (
+                                <tr key={r.label}>
+                                  <td className="px-3 py-1.5 font-medium">{r.label}</td>
+                                  <td className="px-3 py-1.5 text-right">{fmtMoney(r.est)}</td>
+                                  <td className="px-3 py-1.5 text-right">{fmtMoney(r.act)}</td>
+                                  <td
+                                    className={`px-3 py-1.5 text-right font-semibold ${
+                                      diff > 0 ? "text-rose-600" : diff < 0 ? "text-emerald-700" : ""
+                                    }`}
+                                  >
+                                    {diff > 0 ? `+${fmtMoney(diff)} (Under-est)` : diff < 0 ? `${fmtMoney(diff)} (Over-est)` : "₹0.00"}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {!selectedReq.ledger_posted ? (
+                        <div className="grid gap-2.5 sm:grid-cols-2 text-xs">
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                              Post-Service Actual Workforce / Labour Charge (₹)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              className={INP}
+                              value={estimateForm.actual_labour_cost}
+                              onChange={(e) =>
+                                setEstimateForm((p) => ({ ...p, actual_labour_cost: e.target.value }))
+                              }
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                              Post-Service Actual Other Expense (₹)
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              className={INP}
+                              value={estimateForm.actual_other_cost}
+                              onChange={(e) =>
+                                setEstimateForm((p) => ({ ...p, actual_other_cost: e.target.value }))
+                              }
+                            />
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          className={`${INP} flex-1 min-w-[220px]`}
+                          placeholder="Reason for over-estimate or under-estimate (e.g. extra polish coat, overtime labour)…"
+                          value={estimateForm.estimate_variance_reason}
+                          onChange={(e) =>
+                            setEstimateForm((p) => ({ ...p, estimate_variance_reason: e.target.value }))
+                          }
+                        />
+                        <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <input
+                            type="checkbox"
+                            checked={estimateForm.estimate_locked}
+                            onChange={(e) =>
+                              setEstimateForm((p) => ({ ...p, estimate_locked: e.target.checked }))
+                            }
+                          />
+                          Lock Baseline Estimate
+                        </label>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleSaveEstimateVariance()}
+                          className={BTN_PRIMARY}
+                        >
+                          Save Estimate / Variance
+                        </button>
                       </div>
                     </div>
 
@@ -1676,9 +2412,83 @@ export default function ServiceWarrantyWorkbench() {
               onSubmit={(e) => void handleCreateTechnician(e)}
               className="lg:col-span-4 space-y-3 rounded-xl border border-border bg-card p-4 h-fit"
             >
-              <h3 className="text-sm font-bold text-foreground">
-                Add Engineer / Technician / Carpenter / Polish Man
-              </h3>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-foreground">
+                    {editingTechId !== null
+                      ? `Edit Worker: ${newTechForm.name}`
+                      : "Add Worker / Labour Staff / Freelance Specialist"}
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Worker profiles only (Monthly Labour, Freelance, Hourly, Daily, Project/Work-Oriented). No HR/office staff.
+                  </p>
+                </div>
+                {editingTechId !== null ? (
+                  <button
+                    type="button"
+                    onClick={resetTechForm}
+                    className="rounded border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    Cancel
+                  </button>
+                ) : null}
+              </div>
+
+              {(options?.employees || []).length > 0 && newTechForm.engagement_type !== "VENDOR_PARTNER" ? (
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                    Link Existing Worker Profile (Optional)
+                  </label>
+                  <select
+                    className={SEL}
+                    value={newTechForm.employee_id}
+                    onChange={(e) => {
+                      const eid = e.target.value;
+                      const emp = (options?.employees || []).find((x) => String(x.id) === eid);
+                      if (!emp) {
+                        setNewTechForm((p) => ({ ...p, employee_id: "" }));
+                        return;
+                      }
+                      const empEng =
+                        emp.employment_type === "HOURLY"
+                          ? "HOURLY_WAGE"
+                          : emp.employment_type === "DAILY_WAGE"
+                            ? "DAILY_WAGE"
+                            : emp.employment_type === "PIECE_RATE"
+                              ? "PROJECT_WORK"
+                              : emp.employment_type === "TEMPORARY"
+                                ? "FREELANCE"
+                                : "MONTHLY_LABOUR";
+                      setNewTechForm((p) => ({
+                        ...p,
+                        employee_id: eid,
+                        vendor_id: "",
+                        name: emp.name,
+                        phone: emp.phone,
+                        role: inferTechRoleFromDesignation(emp.designation),
+                        engagement_type: empEng,
+                        hourly_rate: emp.hourly_wage_rate || "0.00",
+                        daily_rate: emp.daily_wage_rate || "0.00",
+                        monthly_salary: emp.base_salary || "0.00",
+                        project_rate: emp.piece_rate_amount || "0.00",
+                        default_labour_rate:
+                          Number(emp.piece_rate_amount || emp.daily_wage_rate || emp.hourly_wage_rate || 0) > 0
+                            ? String(emp.piece_rate_amount || emp.daily_wage_rate || emp.hourly_wage_rate)
+                            : p.default_labour_rate,
+                      }));
+                    }}
+                  >
+                    <option value="">-- Create New Worker Profile --</option>
+                    {(options?.employees || []).map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} · {emp.employment_type_label || "Worker"} · {emp.phone}
+                        {emp.staff_username ? ` (@${emp.staff_username})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
               <input
                 className={INP}
                 placeholder="Full Name *"
@@ -1716,22 +2526,170 @@ export default function ServiceWarrantyWorkbench() {
                 <select
                   className={SEL}
                   value={newTechForm.engagement_type}
-                  onChange={(e) => setNewTechForm((p) => ({ ...p, engagement_type: e.target.value }))}
+                  onChange={(e) => {
+                    const nextEng = e.target.value;
+                    setNewTechForm((p) => ({
+                      ...p,
+                      engagement_type: nextEng,
+                      employee_id: nextEng === "VENDOR_PARTNER" ? "" : p.employee_id,
+                      vendor_id: nextEng === "VENDOR_PARTNER" ? p.vendor_id : "",
+                      create_employee_profile: nextEng === "VENDOR_PARTNER" ? false : p.create_employee_profile,
+                      create_staff_login: nextEng === "VENDOR_PARTNER" ? false : p.create_staff_login,
+                    }));
+                  }}
                 >
-                  <option value="CONTRACTOR">External Contractor / Labour</option>
-                  <option value="IN_HOUSE">In-House Staff</option>
-                  <option value="VENDOR_PARTNER">Vendor / Service Partner</option>
+                  <option value="MONTHLY_LABOUR">Monthly Labour Staff</option>
+                  <option value="FREELANCE">Freelance Worker</option>
+                  <option value="CONTRACTOR">External Contractor</option>
+                  <option value="HOURLY_WAGE">Hourly Wage Worker</option>
+                  <option value="DAILY_WAGE">Daily Wage Worker</option>
+                  <option value="PROJECT_WORK">Project / Work-Oriented Staff</option>
+                  <option value="VENDOR_PARTNER">3rd-Party Vendor / Partner</option>
                 </select>
               </div>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                className={INP}
-                placeholder="Default Labour Rate (₹)"
-                value={newTechForm.default_labour_rate}
-                onChange={(e) => setNewTechForm((p) => ({ ...p, default_labour_rate: e.target.value }))}
-              />
+
+              {newTechForm.engagement_type === "VENDOR_PARTNER" && (options?.vendors || []).length > 0 ? (
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
+                    Link 3rd-Party Vendor Master (Optional)
+                  </label>
+                  <select
+                    className={SEL}
+                    value={newTechForm.vendor_id}
+                    onChange={(e) => {
+                      const vid = e.target.value;
+                      const v = (options?.vendors || []).find((x) => String(x.id) === vid);
+                      setNewTechForm((p) => ({
+                        ...p,
+                        vendor_id: vid,
+                        name: v ? v.name : p.name,
+                        phone: v && v.phone ? v.phone : p.phone,
+                        address: v && v.address ? v.address : p.address,
+                      }));
+                    }}
+                  >
+                    <option value="">-- Unlinked / Custom 3rd-Party Provider --</option>
+                    {(options?.vendors || []).map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name} ({v.vendor_code}) · {v.phone || "No Phone"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold text-muted-foreground">
+                    Per-Job Std Rate (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className={INP}
+                    value={newTechForm.default_labour_rate}
+                    onChange={(e) => setNewTechForm((p) => ({ ...p, default_labour_rate: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold text-muted-foreground">
+                    Monthly Salary (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className={INP}
+                    value={newTechForm.monthly_salary}
+                    onChange={(e) => setNewTechForm((p) => ({ ...p, monthly_salary: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold text-muted-foreground">
+                    Hourly Wage (₹/hr)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className={INP}
+                    value={newTechForm.hourly_rate}
+                    onChange={(e) => setNewTechForm((p) => ({ ...p, hourly_rate: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-semibold text-muted-foreground">
+                    Daily Wage (₹/day)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    className={INP}
+                    value={newTechForm.daily_rate}
+                    onChange={(e) => setNewTechForm((p) => ({ ...p, daily_rate: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[10px] font-semibold text-muted-foreground">
+                  Project / Piece-Work Rate (₹)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  className={INP}
+                  value={newTechForm.project_rate}
+                  onChange={(e) => setNewTechForm((p) => ({ ...p, project_rate: e.target.value }))}
+                />
+              </div>
+
+              <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-2.5">
+                <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newTechForm.create_employee_profile}
+                    disabled={newTechForm.engagement_type === "VENDOR_PARTNER"}
+                    onChange={(e) =>
+                      setNewTechForm((p) => ({ ...p, create_employee_profile: e.target.checked }))
+                    }
+                  />
+                  Maintain interconnected Worker Profile for payroll/attendance
+                </label>
+                <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newTechForm.create_staff_login}
+                    disabled={newTechForm.engagement_type === "VENDOR_PARTNER"}
+                    onChange={(e) =>
+                      setNewTechForm((p) => ({ ...p, create_staff_login: e.target.checked }))
+                    }
+                  />
+                  Create Staff Portal Login Account (Worker sees assigned jobs)
+                </label>
+                {newTechForm.create_staff_login ? (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <input
+                      className={INP}
+                      placeholder="Username (auto if blank)"
+                      value={newTechForm.username}
+                      onChange={(e) => setNewTechForm((p) => ({ ...p, username: e.target.value }))}
+                    />
+                    <input
+                      className={INP}
+                      placeholder="Temp Password (auto if blank)"
+                      value={newTechForm.temporary_password}
+                      onChange={(e) =>
+                        setNewTechForm((p) => ({ ...p, temporary_password: e.target.value }))
+                      }
+                    />
+                  </div>
+                ) : null}
+              </div>
+
               <textarea
                 rows={2}
                 className={INP}
@@ -1740,55 +2698,171 @@ export default function ServiceWarrantyWorkbench() {
                 onChange={(e) => setNewTechForm((p) => ({ ...p, notes: e.target.value }))}
               />
               <button type="submit" disabled={busy} className={`${BTN_PRIMARY} w-full justify-center`}>
-                <Plus className="size-3.5" /> Add Specialist
+                {editingTechId !== null ? (
+                  <>
+                    <CheckCircle2 className="size-3.5" /> Update Worker Mapping
+                  </>
+                ) : (
+                  <>
+                    <Plus className="size-3.5" /> Add Worker &amp; Save Mapping
+                  </>
+                )}
               </button>
             </form>
 
-            <div className="lg:col-span-8 overflow-x-auto rounded-xl border border-border bg-card">
-              <table className="min-w-full divide-y divide-border text-sm">
-                <thead className="bg-muted/50 text-left text-xs uppercase text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-3">Name</th>
-                    <th className="px-4 py-3">Role</th>
-                    <th className="px-4 py-3">Phone</th>
-                    <th className="px-4 py-3">Type</th>
-                    <th className="px-4 py-3">Default Rate</th>
-                    <th className="px-4 py-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {technicians.map((t) => (
-                    <tr key={t.id}>
-                      <td className="px-4 py-3 font-semibold">{t.name}</td>
-                      <td className="px-4 py-3 text-xs">{t.role_label}</td>
-                      <td className="px-4 py-3 text-xs font-mono">
-                        <span className="inline-flex items-center gap-1">
-                          <Phone className="size-3 text-primary" /> {t.phone}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-xs">{t.engagement_type_label}</td>
-                      <td className="px-4 py-3 text-xs tabular-nums">{fmtMoney(t.default_labour_rate)}</td>
-                      <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void updateAdminServiceTechnician(t.id, { is_active: !t.is_active }).then(() =>
-                              loadAll()
-                            )
-                          }
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                            t.is_active
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-zinc-200 text-zinc-600"
-                          }`}
-                        >
-                          {t.is_active ? "Active" : "Inactive"}
-                        </button>
-                      </td>
-                    </tr>
+            <div className="lg:col-span-8 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-2.5">
+                <div className="flex flex-wrap gap-1.5 text-[11px]">
+                  {[
+                    { key: "ALL", label: "All Workers" },
+                    { key: "MONTHLY", label: "Monthly Labour" },
+                    { key: "FREELANCE", label: "Freelance" },
+                    { key: "HOURLY_WAGE", label: "Hourly Wage" },
+                    { key: "DAILY_WAGE", label: "Daily Wage" },
+                    { key: "PROJECT_WORK", label: "Project / Work" },
+                    { key: "STAFF_LOGIN", label: "Staff Login Connected" },
+                  ].map((pill) => (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      onClick={() => setTechFilter(pill.key)}
+                      className={`rounded-full px-2.5 py-1 font-semibold transition ${
+                        techFilter === pill.key
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
                   ))}
-                </tbody>
-              </table>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleSyncWorkers()}
+                  className={BTN_GHOST}
+                  title="Import & sync worker EmployeeProfiles and Staff Accounts (excludes HR/office staff)"
+                >
+                  <RefreshCw className="size-3.5" /> Sync Worker Staff Accounts
+                </button>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-border bg-card">
+                <table className="min-w-full divide-y divide-border text-sm">
+                  <thead className="bg-muted/50 text-left text-xs uppercase text-muted-foreground">
+                    <tr>
+                      <th className="px-4 py-3">Worker Name</th>
+                      <th className="px-4 py-3">Trade / Role</th>
+                      <th className="px-4 py-3">Phone</th>
+                      <th className="px-4 py-3">Pay Model</th>
+                      <th className="px-4 py-3">Staff Account</th>
+                      <th className="px-4 py-3">Rates</th>
+                      <th className="px-4 py-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {filteredTechnicians.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-8 text-center text-xs text-muted-foreground">
+                          No workers mapped yet. Add a worker on the left or click &ldquo;Sync Worker Staff Accounts&rdquo; to connect existing workshop/labour staff.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredTechnicians.map((t) => (
+                        <tr key={t.id}>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-foreground">{t.name}</div>
+                            {t.employee_code ? (
+                              <div className="text-[11px] font-mono text-muted-foreground">
+                                {t.employee_code}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="px-4 py-3 text-xs">{t.role_label}</td>
+                          <td className="px-4 py-3 text-xs font-mono">
+                            <span className="inline-flex items-center gap-1">
+                              <Phone className="size-3 text-primary" /> {t.phone}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-xs">
+                            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium">
+                              {t.engagement_type_label}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-xs">
+                            {t.has_staff_login && t.staff_username ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200">
+                                <KeyRound className="size-3" /> @{t.staff_username}
+                              </span>
+                            ) : t.engagement_type !== "VENDOR_PARTNER" ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleQuickCreateStaffLogin(t)}
+                                className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-muted"
+                              >
+                                <UserPlus className="size-3" /> + Staff Login
+                              </button>
+                            ) : (
+                              <span className="text-muted-foreground">3rd-Party</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-xs tabular-nums space-y-0.5">
+                            <div>Std {fmtMoney(t.default_labour_rate)}</div>
+                            {Number(t.monthly_salary || 0) > 0 ? (
+                              <div className="text-[11px] text-muted-foreground">
+                                {fmtMoney(t.monthly_salary)}/mo
+                              </div>
+                            ) : null}
+                            {Number(t.hourly_rate || 0) > 0 ? (
+                              <div className="text-[11px] text-muted-foreground">
+                                {fmtMoney(t.hourly_rate)}/hr
+                              </div>
+                            ) : null}
+                            {Number(t.daily_rate || 0) > 0 ? (
+                              <div className="text-[11px] text-muted-foreground">
+                                {fmtMoney(t.daily_rate)}/day
+                              </div>
+                            ) : null}
+                            {Number(t.project_rate || 0) > 0 ? (
+                              <div className="text-[11px] text-muted-foreground">
+                                {fmtMoney(t.project_rate)}/job
+                              </div>
+                            ) : null}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void updateAdminServiceTechnician(t.id, { is_active: !t.is_active }).then(() =>
+                                    loadAll()
+                                  )
+                                }
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                  t.is_active
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : "bg-zinc-200 text-zinc-600"
+                                }`}
+                              >
+                                {t.is_active ? "Active" : "Inactive"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => startEditTechnician(t)}
+                                className="rounded border border-border p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                title="Edit worker, pay rates, or linked staff profile"
+                              >
+                                <Pencil className="size-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         ) : null}
@@ -2122,6 +3196,32 @@ export default function ServiceWarrantyWorkbench() {
                     onChange={(e) => setCreateForm((p) => ({ ...p, product_name: e.target.value }))}
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                  Service Catalog Template (Optional — auto-attaches raw materials, staff/3rd-party &amp; estimate)
+                </label>
+                <select
+                  className={SEL}
+                  value={createCatalogServiceId}
+                  onChange={(e) => {
+                    const cid = e.target.value;
+                    setCreateCatalogServiceId(cid);
+                    const cat = options?.service_catalog.find((c) => String(c.id) === cid);
+                    if (cat && !createForm.issue_title.trim()) {
+                      setCreateForm((p) => ({ ...p, issue_title: cat.name }));
+                    }
+                  }}
+                >
+                  <option value="">-- Custom / Choose Service Later --</option>
+                  {(options?.service_catalog || []).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      [{c.code}] {c.name} · ₹{c.standard_price}
+                      {c.fulfillment_mode === "THIRD_PARTY" ? " (3rd-Party)" : ""}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>

@@ -29,6 +29,16 @@ export type ServiceTechnicianRole =
   | "ELECTRICIAN"
   | "OTHER";
 
+export type ServiceTechnicianEngagementType =
+  | "IN_HOUSE"
+  | "MONTHLY_LABOUR"
+  | "CONTRACTOR"
+  | "FREELANCE"
+  | "HOURLY_WAGE"
+  | "DAILY_WAGE"
+  | "PROJECT_WORK"
+  | "VENDOR_PARTNER";
+
 export type ServiceTechnician = {
   id: number;
   name: string;
@@ -36,9 +46,25 @@ export type ServiceTechnician = {
   alternate_phone: string;
   role: ServiceTechnicianRole;
   role_label: string;
-  engagement_type: "IN_HOUSE" | "CONTRACTOR" | "VENDOR_PARTNER";
+  engagement_type: ServiceTechnicianEngagementType;
   engagement_type_label: string;
+  employee_id?: number | null;
+  employee_code?: string | null;
+  employment_type?: string | null;
+  employment_type_label?: string | null;
+  staff_user_id?: number | null;
+  staff_username?: string | null;
+  has_staff_login?: boolean;
+  vendor_id?: number | null;
+  vendor_name?: string | null;
+  employment_status?: string | null;
   default_labour_rate: string;
+  hourly_rate?: string;
+  daily_rate?: string;
+  monthly_salary?: string;
+  project_rate?: string;
+  is_worker_staff?: boolean;
+  temporary_password?: string;
   address: string;
   notes: string;
   is_active: boolean;
@@ -53,6 +79,8 @@ export type ServiceWarrantyServiceLine = {
   quantity: string;
   unit_charge: string;
   line_total_charge?: string;
+  tax_rate_percent?: string;
+  tax_amount?: string;
   technician_share?: string;
   notes?: string;
 };
@@ -123,17 +151,41 @@ export type ServiceWarrantyRequest = {
   warranty_verified_at?: string | null;
   warranty_verification_notes?: string;
   technician_id?: number | null;
+  fulfillment_mode?: "IN_HOUSE_STAFF" | "THIRD_PARTY";
+  assigned_employee_id?: number | null;
+  assigned_employee_name?: string | null;
+  third_party_vendor_id?: number | null;
+  third_party_vendor_name?: string | null;
+  third_party_provider_name?: string;
+  third_party_provider_phone?: string;
+  third_party_provider_details?: string;
   assigned_person_name: string;
   assigned_person_phone: string;
   assigned_person_role: string;
   assigned_person_labour_details?: string;
   assigned_at?: string | null;
   is_free_warranty_service: boolean;
+  tax_total?: string;
   total_service_charge: string;
   technician_labour_cost?: string;
   raw_material_cost?: string;
   other_expense_cost?: string;
   net_service_profit?: string;
+  estimated_customer_charge?: string;
+  estimated_labour_cost?: string;
+  estimated_material_cost?: string;
+  estimated_other_cost?: string;
+  estimated_total_cost?: string;
+  estimate_locked?: boolean;
+  estimate_variance_status?: "NOT_ESTIMATED" | "ON_ESTIMATE" | "OVER_ESTIMATED" | "UNDER_ESTIMATED";
+  estimate_variance_status_label?: string;
+  estimate_variance_amount?: string;
+  estimate_variance_reason?: string;
+  estimate_reviewed_at?: string | null;
+  proforma_no?: string;
+  proforma_generated_at?: string | null;
+  service_invoice_no?: string;
+  service_invoice_generated_at?: string | null;
   customer_payment_status: string;
   customer_paid_amount: string;
   customer_payment_method?: string;
@@ -165,6 +217,37 @@ export type ServiceCatalogEntry = {
   service_type: string;
   standard_price: string;
   tax_rate_percent: string;
+  fulfillment_mode?: "IN_HOUSE_STAFF" | "THIRD_PARTY";
+  third_party_vendor_id?: number | null;
+  third_party_vendor_name?: string | null;
+  third_party_provider_name?: string;
+  third_party_provider_phone?: string;
+  third_party_provider_details?: string;
+  estimated_labour_cost?: string;
+  estimated_material_cost?: string;
+  estimated_other_cost?: string;
+  total_estimated_cost?: string;
+  default_materials?: Array<{
+    id?: number;
+    inventory_item_id?: number | null;
+    material_name: string;
+    unit_of_measure: string;
+    default_quantity: string;
+    estimated_unit_cost: string;
+    is_billable_to_customer?: boolean;
+    customer_charge_amount?: string;
+    notes?: string;
+  }>;
+  staff_assignments?: Array<{
+    id?: number;
+    employee_id?: number | null;
+    technician_id?: number | null;
+    staff_name: string;
+    staff_phone: string;
+    role_label: string;
+    labour_charge: string;
+    is_primary?: boolean;
+  }>;
 };
 
 export type ServiceWarrantyOptions = {
@@ -182,10 +265,37 @@ export type ServiceWarrantyOptions = {
   stock_locations: { id: number; code: string; name: string }[];
   finance_accounts: { id: number; name: string; kind: string }[];
   technicians: ServiceTechnician[];
+  employees?: {
+    id: number;
+    employee_code: string;
+    name: string;
+    phone: string;
+    designation: string;
+    department: string;
+    employment_type?: string;
+    employment_type_label?: string;
+    has_staff_login?: boolean;
+    staff_username?: string | null;
+    base_salary?: string;
+    daily_wage_rate: string;
+    hourly_wage_rate: string;
+    piece_rate_amount: string;
+  }[];
+  vendors?: {
+    id: number;
+    vendor_code: string;
+    name: string;
+    phone: string;
+    contact_person: string;
+    address: string;
+  }[];
   products: { id: number; name: string; product_code: string }[];
   roles: { value: string; label: string }[];
+  engagement_types?: { value: string; label: string }[];
   categories: { value: string; label: string }[];
   modes: { value: string; label: string }[];
+  fulfillment_modes?: { value: string; label: string }[];
+  variance_statuses?: { value: string; label: string }[];
 };
 
 export type ServiceWarrantyListResponse = {
@@ -326,7 +436,18 @@ export function createAdminServiceTechnician(payload: {
   alternate_phone?: string;
   role: string;
   engagement_type: string;
+  employee_id?: number | null;
+  vendor_id?: number | null;
   default_labour_rate: string;
+  hourly_rate?: string;
+  daily_rate?: string;
+  monthly_salary?: string;
+  project_rate?: string;
+  is_worker_staff?: boolean;
+  create_employee_profile?: boolean;
+  create_staff_login?: boolean;
+  username?: string;
+  temporary_password?: string;
   address?: string;
   notes?: string;
 }) {
@@ -344,7 +465,18 @@ export function updateAdminServiceTechnician(
     alternate_phone: string;
     role: string;
     engagement_type: string;
+    employee_id: number | null;
+    vendor_id: number | null;
     default_labour_rate: string;
+    hourly_rate: string;
+    daily_rate: string;
+    monthly_salary: string;
+    project_rate: string;
+    is_worker_staff: boolean;
+    create_employee_profile: boolean;
+    create_staff_login: boolean;
+    username: string;
+    temporary_password: string;
     address: string;
     notes: string;
     is_active: boolean;
@@ -352,6 +484,71 @@ export function updateAdminServiceTechnician(
 ) {
   return apiFetch<ServiceTechnician>(apiPaths.warranty.adminTechnicianDetail(id), {
     method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function syncAdminServiceWorkerAccounts() {
+  return apiFetch<{
+    created: number;
+    updated: number;
+    total_workers: number;
+    count: number;
+    results: ServiceTechnician[];
+  }>(apiPaths.warranty.adminTechniciansSyncWorkers, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export type StaffServiceJob = {
+  id: number;
+  request_no: string;
+  service_mode: string;
+  service_mode_label: string;
+  category: string;
+  category_label: string;
+  status: string;
+  status_label: string;
+  customer_name: string;
+  customer_phone: string;
+  customer_address: string;
+  product_name: string;
+  issue_title: string;
+  issue_details: string;
+  scheduled_date: string | null;
+  assigned_person_labour_details: string;
+  technician_labour_cost: string;
+  labour_paid_amount: string;
+  labour_payout_status: string;
+  labour_payout_status_label: string;
+  services: Array<{
+    id: number;
+    service_name: string;
+    quantity: string;
+    is_free_under_warranty: boolean;
+  }>;
+  materials: Array<{
+    id: number;
+    material_name: string;
+    quantity: string;
+    unit_of_measure: string;
+  }>;
+  created_at: string | null;
+};
+
+export function listStaffServiceJobs() {
+  return apiFetch<{ count: number; results: StaffServiceJob[] }>(
+    apiPaths.warranty.staffServiceJobs
+  );
+}
+
+export function updateStaffServiceJobStatus(
+  id: number | string,
+  payload: { status: "IN_PROGRESS" | "COMPLETED"; note?: string }
+) {
+  return apiFetch<StaffServiceJob>(apiPaths.warranty.staffServiceJobStatus(id), {
+    method: "POST",
     body: JSON.stringify(payload),
   });
 }
@@ -408,7 +605,13 @@ export function verifyAdminWarrantyBill(
 export function assignAdminServiceTechnician(
   id: number | string,
   payload: {
+    fulfillment_mode?: "IN_HOUSE_STAFF" | "THIRD_PARTY";
+    employee_id?: number | null;
     technician_id?: number | null;
+    third_party_vendor_id?: number | null;
+    third_party_provider_name?: string;
+    third_party_provider_phone?: string;
+    third_party_provider_details?: string;
     assigned_person_name?: string;
     assigned_person_phone?: string;
     assigned_person_role?: string;
@@ -423,6 +626,46 @@ export function assignAdminServiceTechnician(
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function applyAdminServiceCatalogDefaults(
+  id: number | string,
+  payload: { service_catalog_item_id: number; replace_existing?: boolean }
+) {
+  return apiFetch<ServiceWarrantyRequest>(apiPaths.warranty.adminServiceWarrantyApplyCatalog(id), {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateAdminServiceEstimateVariance(
+  id: number | string,
+  payload: {
+    estimated_customer_charge?: string;
+    estimated_labour_cost?: string;
+    estimated_material_cost?: string;
+    estimated_other_cost?: string;
+    estimate_locked?: boolean;
+    estimate_variance_reason?: string;
+    actual_labour_cost?: string;
+    actual_other_cost?: string;
+  }
+) {
+  return apiFetch<ServiceWarrantyRequest>(apiPaths.warranty.adminServiceWarrantyEstimateVariance(id), {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function openServiceDocumentPdf(
+  id: number | string,
+  docType: "PROFORMA" | "INVOICE" | "BUSINESS_SHEET",
+  isCustomer = false
+) {
+  const path = isCustomer
+    ? apiPaths.warranty.serviceRequestDocument(id, docType === "BUSINESS_SHEET" ? "PROFORMA" : docType)
+    : apiPaths.warranty.adminServiceWarrantyDocument(id, docType);
+  return openAuthenticatedBillFile(path, `${docType.toLowerCase()}-${id}.pdf`);
 }
 
 export function updateAdminServicesAndMaterials(

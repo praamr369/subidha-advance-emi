@@ -30,9 +30,15 @@ from inventory.models import (
     InventoryItemType,
     ServiceCatalogItem,
     ServiceCatalogItemStatus,
+    ServiceCatalogMaterial,
+    ServiceCatalogStaffAssignment,
+    ServiceFulfillmentMode,
     ServiceType,
 )
-from inventory.services.service_catalog_list_service import build_service_catalog_list
+from inventory.services.service_catalog_list_service import (
+    build_service_catalog_list,
+    serialize_service_catalog_item,
+)
 
 MONEY_ZERO = Decimal("0.00")
 QUANTITY_ZERO = Decimal("0.000")
@@ -70,7 +76,12 @@ class ServiceCatalogItemSerializer(serializers.ModelSerializer):
         fields = [
             "id", "code", "name", "description", "category", "service_type",
             "standard_price", "tax_rate_percent", "status",
-            "hsn_sac_code", "notes", "created_at", "updated_at",
+            "hsn_sac_code", "notes",
+            "fulfillment_mode", "third_party_vendor", "third_party_provider_name",
+            "third_party_provider_phone", "third_party_provider_details",
+            "estimated_labour_cost", "estimated_material_cost",
+            "estimated_other_cost", "estimated_duration_hours",
+            "created_at", "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
@@ -82,6 +93,10 @@ class ServiceCatalogItemWriteSerializer(serializers.ModelSerializer):
             "code", "name", "description", "category", "service_type",
             "standard_price", "tax_rate_percent", "status",
             "hsn_sac_code", "notes",
+            "fulfillment_mode", "third_party_vendor", "third_party_provider_name",
+            "third_party_provider_phone", "third_party_provider_details",
+            "estimated_labour_cost", "estimated_material_cost",
+            "estimated_other_cost", "estimated_duration_hours",
         ]
 
 
@@ -421,6 +436,126 @@ def _paginate(queryset, request, serializer_fn):
 # Service Catalog CRUD
 # ---------------------------------------------------------------------------
 
+def _apply_service_catalog_nested_relations(item: ServiceCatalogItem, data: dict) -> None:
+    """Persist attached default raw materials and workforce staff/labour assignments."""
+    materials_updated = False
+    if "default_materials" in data and isinstance(data.get("default_materials"), list):
+        materials_updated = True
+        item.default_materials.all().delete()
+        for idx, row in enumerate(data["default_materials"], start=1):
+            if not isinstance(row, dict):
+                continue
+            inv_id = row.get("inventory_item_id") or row.get("inventory_item")
+            inv_item = None
+            if inv_id not in (None, ""):
+                inv_item = InventoryItem.objects.select_related("product").filter(pk=inv_id).first()
+            name = (
+                row.get("material_name")
+                or (inv_item.product.name if inv_item and inv_item.product_id else (inv_item.sku if inv_item else ""))
+                or ""
+            ).strip()
+            if not name:
+                continue
+            uom = (row.get("unit_of_measure") or (inv_item.unit_of_measure if inv_item else "PCS") or "PCS").strip()
+            qty = Decimal(str(row.get("default_quantity") or row.get("quantity") or "1.000")).quantize(Decimal("0.001"))
+            if qty <= QUANTITY_ZERO:
+                qty = Decimal("1.000")
+            raw_cost = row.get("estimated_unit_cost", row.get("unit_cost"))
+            if raw_cost in (None, "") and inv_item is not None:
+                unit_cost = Decimal(str(inv_item.standard_unit_cost or inv_item.purchase_unit_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
+            else:
+                unit_cost = Decimal(str(raw_cost if raw_cost not in (None, "") else MONEY_ZERO)).quantize(Decimal("0.01"))
+            is_billable = bool(row.get("is_billable_to_customer", False))
+            cust_charge = (
+                Decimal(str(row.get("customer_charge_amount") or MONEY_ZERO)).quantize(Decimal("0.01"))
+                if is_billable
+                else MONEY_ZERO
+            )
+            ServiceCatalogMaterial.objects.create(
+                service=item,
+                inventory_item=inv_item,
+                material_name=name,
+                unit_of_measure=uom,
+                default_quantity=qty,
+                estimated_unit_cost=max(MONEY_ZERO, unit_cost),
+                is_billable_to_customer=is_billable,
+                customer_charge_amount=max(MONEY_ZERO, cust_charge),
+                sort_order=int(row.get("sort_order") or idx),
+                notes=(row.get("notes") or "")[:255],
+            )
+        if not item.default_materials.exists() and "estimated_material_cost" not in data:
+            item.estimated_material_cost = MONEY_ZERO
+
+    if item.fulfillment_mode == ServiceFulfillmentMode.THIRD_PARTY:
+        # 3rd-party service does not require internal staff; clear staff rows if mode switched.
+        if "staff_assignments" in data or item.staff_assignments.exists():
+            item.staff_assignments.all().delete()
+    elif "staff_assignments" in data and isinstance(data.get("staff_assignments"), list):
+        from accounting.models import EmployeeProfile
+        from service_desk.models import ServiceTechnician
+
+        item.staff_assignments.all().delete()
+        for idx, row in enumerate(data["staff_assignments"], start=1):
+            if not isinstance(row, dict):
+                continue
+            emp = None
+            tech = None
+            emp_id = row.get("employee_id") or row.get("employee")
+            tech_id = row.get("technician_id") or row.get("technician")
+            if emp_id not in (None, ""):
+                emp = EmployeeProfile.objects.filter(pk=emp_id).first()
+            if tech_id not in (None, ""):
+                tech = ServiceTechnician.objects.select_related("employee").filter(pk=tech_id).first()
+            if emp is not None and tech is None:
+                tech = ServiceTechnician.objects.filter(employee=emp).first()
+            if tech is not None and emp is None and tech.employee_id:
+                emp = tech.employee
+            staff_name = (
+                row.get("staff_name")
+                or (emp.name if emp else "")
+                or (tech.name if tech else "")
+                or ""
+            ).strip()
+            if not staff_name:
+                continue
+            staff_phone = (
+                row.get("staff_phone")
+                or (emp.phone if emp else "")
+                or (tech.phone if tech else "")
+                or ""
+            ).strip()
+            role_label = (
+                row.get("role_label")
+                or (emp.designation if emp and emp.designation else "")
+                or (tech.role if tech else "")
+                or "TECHNICIAN"
+            ).strip()
+            raw_charge = row.get("labour_charge")
+            if raw_charge in (None, "") and tech is not None:
+                labour_charge = Decimal(str(tech.default_labour_rate or MONEY_ZERO)).quantize(Decimal("0.01"))
+            else:
+                labour_charge = Decimal(str(raw_charge if raw_charge not in (None, "") else MONEY_ZERO)).quantize(Decimal("0.01"))
+            ServiceCatalogStaffAssignment.objects.create(
+                service=item,
+                employee=emp,
+                technician=tech,
+                staff_name=staff_name,
+                staff_phone=staff_phone,
+                role_label=role_label,
+                labour_charge=max(MONEY_ZERO, labour_charge),
+                is_primary=bool(row.get("is_primary", idx == 1)),
+                sort_order=int(row.get("sort_order") or idx),
+                notes=(row.get("notes") or "")[:255],
+            )
+        if not item.staff_assignments.exists() and "estimated_labour_cost" not in data:
+            item.estimated_labour_cost = MONEY_ZERO
+
+    if materials_updated or ("staff_assignments" in data and item.staff_assignments.exists()):
+        item.recalculate_estimated_costs(save=True)
+    else:
+        item.save(update_fields=["estimated_material_cost", "estimated_labour_cost", "updated_at"])
+
+
 class AdminServiceCatalogListCreateView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
 
@@ -440,6 +575,7 @@ class AdminServiceCatalogListCreateView(APIView):
         status_filter = (request.query_params.get("status") or "").strip().upper()
         category = (request.query_params.get("category") or "").strip()
         service_type = (request.query_params.get("service_type") or "").strip().upper()
+        fulfillment_mode = (request.query_params.get("fulfillment_mode") or "").strip().upper()
 
         # Build the service catalog list with KPI aggregation
         payload = build_service_catalog_list(
@@ -447,6 +583,7 @@ class AdminServiceCatalogListCreateView(APIView):
             status=status_filter if status_filter else None,
             category=category if category else None,
             service_type=service_type if service_type else None,
+            fulfillment_mode=fulfillment_mode if fulfillment_mode else None,
             page=page,
             page_size=page_size,
         )
@@ -455,31 +592,67 @@ class AdminServiceCatalogListCreateView(APIView):
 
     @transaction.atomic
     def post(self, request):
-        ser = ServiceCatalogItemWriteSerializer(data=request.data)
+        data = dict(request.data)
+        if data.get("third_party_vendor") in ("", None) and data.get("third_party_vendor_id") not in ("", None):
+            data["third_party_vendor"] = data["third_party_vendor_id"]
+        ser = ServiceCatalogItemWriteSerializer(data=data)
         ser.is_valid(raise_exception=True)
-        item = ServiceCatalogItem(**ser.validated_data)
+        validated = dict(ser.validated_data)
+        if validated.get("fulfillment_mode") == ServiceFulfillmentMode.THIRD_PARTY:
+            vendor = validated.get("third_party_vendor")
+            p_name = (validated.get("third_party_provider_name") or (vendor.name if vendor else "")).strip()
+            p_phone = (validated.get("third_party_provider_phone") or (vendor.phone or vendor.whatsapp if vendor else "")).strip()
+            if not p_name or not p_phone:
+                return Response(
+                    {"detail": "3rd-party service requires provider name and phone number."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        item = ServiceCatalogItem(**validated)
         item.save()
-        return Response(ServiceCatalogItemSerializer(item).data, status=status.HTTP_201_CREATED)
+        _apply_service_catalog_nested_relations(item, data)
+        item.refresh_from_db()
+        return Response(serialize_service_catalog_item(item), status=status.HTTP_201_CREATED)
 
 
 class AdminServiceCatalogDetailView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
 
     def _get(self, pk):
-        return get_object_or_404(ServiceCatalogItem, pk=pk)
+        return get_object_or_404(
+            ServiceCatalogItem.objects.select_related("third_party_vendor").prefetch_related(
+                "default_materials__inventory_item__product",
+                "staff_assignments__employee",
+                "staff_assignments__technician",
+            ),
+            pk=pk,
+        )
 
     def get(self, request, pk):
-        return Response(ServiceCatalogItemSerializer(self._get(pk)).data)
+        return Response(serialize_service_catalog_item(self._get(pk)))
 
     @transaction.atomic
     def patch(self, request, pk):
         item = self._get(pk)
-        ser = ServiceCatalogItemWriteSerializer(item, data=request.data, partial=True)
+        data = dict(request.data)
+        if "third_party_vendor_id" in data and "third_party_vendor" not in data:
+            data["third_party_vendor"] = data["third_party_vendor_id"] or None
+        ser = ServiceCatalogItemWriteSerializer(item, data=data, partial=True)
         ser.is_valid(raise_exception=True)
         for k, v in ser.validated_data.items():
             setattr(item, k, v)
+        if item.fulfillment_mode == ServiceFulfillmentMode.THIRD_PARTY:
+            vendor = item.third_party_vendor
+            p_name = (item.third_party_provider_name or (vendor.name if vendor else "")).strip()
+            p_phone = (item.third_party_provider_phone or (vendor.phone or vendor.whatsapp if vendor else "")).strip()
+            if not p_name or not p_phone:
+                return Response(
+                    {"detail": "3rd-party service requires provider name and phone number."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         item.save()
-        return Response(ServiceCatalogItemSerializer(item).data)
+        _apply_service_catalog_nested_relations(item, data)
+        item.refresh_from_db()
+        return Response(serialize_service_catalog_item(self._get(item.pk)))
 
     @transaction.atomic
     def delete(self, request, pk):
@@ -491,6 +664,130 @@ class AdminServiceCatalogDetailView(APIView):
             )
         item.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AdminServiceCatalogOptionsView(APIView):
+    """Lookup options for configuring services: raw materials, worker/labour staff, technicians, 3rd-party vendors."""
+
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def get(self, request):
+        from accounting.models import EmployeeProfile, Vendor
+        from service_desk.models import ServiceTechnician, ServiceTechnicianRole
+        from service_desk.services.service_warranty_service import filter_worker_employees
+
+        materials = (
+            InventoryItem.objects.select_related("product")
+            .filter(
+                is_active=True,
+                stock_item_type__in=[InventoryItemType.RAW_MATERIAL, InventoryItemType.ACCESSORY],
+            )
+            .order_by("stock_item_type", "product__name", "id")[:500]
+        )
+        employees = filter_worker_employees(
+            EmployeeProfile.objects.select_related("staff_identity__user")
+            .filter(is_active=True)
+            .order_by("name", "id")[:300]
+        )
+        technicians = (
+            ServiceTechnician.objects.select_related("employee__staff_identity__user", "staff_user")
+            .filter(is_active=True)
+            .order_by("role", "name", "id")[:300]
+        )
+        vendors = Vendor.objects.filter(is_active=True).order_by("name", "id")[:300]
+
+        def _staff_info(emp: EmployeeProfile):
+            identity = getattr(emp, "staff_identity", None)
+            u = identity.user if identity and identity.user_id else None
+            return (
+                bool(u is not None and identity.login_enabled),
+                u.username if u else None,
+            )
+
+        return Response(
+            {
+                "raw_materials": [
+                    {
+                        "id": m.id,
+                        "sku": m.sku,
+                        "name": m.product.name if m.product_id else (m.sku or f"Item #{m.id}"),
+                        "stock_item_type": m.stock_item_type,
+                        "unit_of_measure": m.unit_of_measure,
+                        "unit_cost": str(m.standard_unit_cost or m.purchase_unit_cost or MONEY_ZERO),
+                        "current_stock": str(m.current_stock_quantity()),
+                    }
+                    for m in materials
+                ],
+                "employees": [
+                    {
+                        "id": e.id,
+                        "employee_code": e.employee_code,
+                        "name": e.name,
+                        "phone": e.phone,
+                        "designation": e.designation,
+                        "department": e.department,
+                        "employment_type": e.employment_type,
+                        "employment_type_label": e.get_employment_type_display(),
+                        "has_staff_login": _staff_info(e)[0],
+                        "staff_username": _staff_info(e)[1],
+                        "base_salary": str(e.base_salary or MONEY_ZERO),
+                        "daily_wage_rate": str(e.daily_wage_rate or MONEY_ZERO),
+                        "hourly_wage_rate": str(e.hourly_wage_rate or MONEY_ZERO),
+                        "piece_rate_amount": str(e.piece_rate_amount or MONEY_ZERO),
+                    }
+                    for e in employees
+                ],
+                "technicians": [
+                    {
+                        "id": t.id,
+                        "name": t.name,
+                        "phone": t.phone,
+                        "role": t.role,
+                        "role_label": t.get_role_display(),
+                        "engagement_type": t.engagement_type,
+                        "engagement_type_label": t.get_engagement_type_display(),
+                        "employee_id": t.employee_id,
+                        "staff_username": (
+                            t.staff_user.username
+                            if t.staff_user_id
+                            else (
+                                t.employee.staff_identity.user.username
+                                if t.employee_id and getattr(t.employee, "staff_identity", None)
+                                else None
+                            )
+                        ),
+                        "default_labour_rate": str(t.default_labour_rate or MONEY_ZERO),
+                    }
+                    for t in technicians
+                ],
+                "vendors": [
+                    {
+                        "id": v.id,
+                        "vendor_code": v.vendor_code,
+                        "name": v.name,
+                        "phone": v.phone or v.whatsapp or "",
+                        "contact_person": v.contact_person,
+                        "address": v.address,
+                    }
+                    for v in vendors
+                ],
+                "roles": [{"value": k, "label": v} for k, v in ServiceTechnicianRole.choices],
+                "service_types": [{"value": v, "label": l} for v, l in ServiceType.choices],
+                "fulfillment_modes": [{"value": v, "label": l} for v, l in ServiceFulfillmentMode.choices],
+            }
+        )
+
+
+class AdminServiceCatalogSyncPimView(APIView):
+    """Synchronize all SERVICE records bi-directionally across ServiceCatalogItem, Product, and PimProduct."""
+
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def post(self, request):
+        from inventory.services.service_catalog_sync_service import sync_all_services
+
+        stats = sync_all_services()
+        return Response({"status": "ok", **stats})
 
 
 # ---------------------------------------------------------------------------

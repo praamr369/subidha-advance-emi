@@ -13,6 +13,8 @@ interface MemoSetupDialogProps {
 }
 
 const MEMO_PRESETS = [
+  { label: "Direct Sale Due", title: "Direct Sale Collection Due", color: "red", icon: "🧾" },
+  { label: "Legacy Customer Due", title: "Legacy Old Customer Collection", color: "orange", icon: "📒" },
   { label: "EMI Collection", title: "EMI Collection Due", color: "red", icon: "💰" },
   { label: "Outstanding", title: "Outstanding Follow-up", color: "red", icon: "⚠️" },
   { label: "Payment Reminder", title: "Payment Reminder", color: "orange", icon: "🔔" },

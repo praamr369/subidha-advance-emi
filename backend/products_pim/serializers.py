@@ -467,6 +467,7 @@ class PimProductListSerializer(serializers.ModelSerializer):
     full_name = serializers.SerializerMethodField()
     current_stock_qty = serializers.SerializerMethodField()
     image = serializers.SerializerMethodField()
+    service_catalog_summary = serializers.SerializerMethodField()
 
     class Meta:
         model = PimProduct
@@ -475,8 +476,39 @@ class PimProductListSerializer(serializers.ModelSerializer):
             "subcategory", "subcategory_name", "base_price",
             "is_active", "is_published", "product_type", "variant_count",
             "parent_id", "parent_code", "parent_name", "parent_is_published", "child_count",
-            "attributes", "current_stock_qty", "image",
+            "attributes", "current_stock_qty", "image", "service_catalog_summary",
         ]
+
+    def get_service_catalog_summary(self, obj):
+        if getattr(obj, "product_type", None) != "SERVICE" or getattr(obj, "parent_id", None):
+            return None
+        from inventory.models import ServiceCatalogItem
+
+        code = (obj.code or "").strip().upper()
+        if not code:
+            return None
+        svc = (
+            ServiceCatalogItem.objects.prefetch_related("default_materials", "staff_assignments")
+            .filter(code__iexact=code)
+            .first()
+        )
+        if svc is None:
+            return None
+        return {
+            "id": svc.id,
+            "code": svc.code,
+            "service_type": svc.service_type,
+            "fulfillment_mode": svc.fulfillment_mode,
+            "third_party_provider_name": svc.third_party_provider_name,
+            "third_party_provider_phone": svc.third_party_provider_phone,
+            "estimated_labour_cost": str(svc.estimated_labour_cost),
+            "estimated_material_cost": str(svc.estimated_material_cost),
+            "estimated_other_cost": str(svc.estimated_other_cost),
+            "total_estimated_cost": str(svc.total_estimated_cost),
+            "materials_count": svc.default_materials.count(),
+            "staff_count": svc.staff_assignments.count(),
+            "staff_names": [s.staff_name for s in svc.staff_assignments.all()[:4]],
+        }
 
     def get_image(self, obj):
         return resolve_pim_image_url(obj)
@@ -560,6 +592,7 @@ class PimProductDetailSerializer(serializers.ModelSerializer):
     current_stock_qty = serializers.SerializerMethodField()
     image = serializers.SerializerMethodField()
     costing_summary = serializers.SerializerMethodField()
+    service_catalog_summary = serializers.SerializerMethodField()
 
     class Meta:
         model = PimProduct
@@ -576,8 +609,29 @@ class PimProductDetailSerializer(serializers.ModelSerializer):
             "is_emi_enabled", "is_rent_enabled", "is_lease_enabled", "is_direct_sale_enabled",
             "attributes", "variants", "variant_count",
             "inherited_attribute_values", "variant_attribute_values", "current_stock_qty", "image",
-            "costing_summary",
+            "costing_summary", "service_catalog_summary",
         ]
+
+    def get_service_catalog_summary(self, obj):
+        if getattr(obj, "product_type", None) != "SERVICE" or getattr(obj, "parent_id", None):
+            return None
+        from inventory.models import ServiceCatalogItem
+        from inventory.services.service_catalog_list_service import serialize_service_catalog_item
+
+        code = (obj.code or "").strip().upper()
+        if not code:
+            return None
+        svc = (
+            ServiceCatalogItem.objects.select_related("third_party_vendor")
+            .prefetch_related(
+                "default_materials__inventory_item__product",
+                "staff_assignments__employee",
+                "staff_assignments__technician",
+            )
+            .filter(code__iexact=code)
+            .first()
+        )
+        return serialize_service_catalog_item(svc) if svc else None
 
     def get_costing_summary(self, obj):
         from inventory.services.valuation_service import compute_product_costing_summary

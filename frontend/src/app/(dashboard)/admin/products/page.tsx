@@ -193,7 +193,7 @@ function filtersFromParams(params: URLSearchParams): FilterState {
     q: params.get("q") ?? "",
     category: params.get("category") ?? "",
     subcategory: params.get("subcategory") ?? "",
-    item_type: params.get("item_type") ?? "",
+    item_type: params.get("item_type") ?? params.get("type") ?? "",
     stock_type: params.get("stock_type") ?? "",
     readiness: params.get("readiness") ?? "",
     capability: params.get("capability") ?? "",
@@ -352,13 +352,37 @@ function PimProductRow({
             </span>
           )}
           {p.product_type === "SERVICE" && (
-            <span
-              className="inline-flex items-center gap-1 text-[10px] font-bold text-teal-700 bg-teal-50 border border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800 rounded-full px-2 py-0.5"
-              title="Service: Labor, assembly, polishing, or delivery charge"
-            >
-              <Wrench className="h-3 w-3 text-teal-600 dark:text-teal-400" />
-              <span>Service</span>
-            </span>
+            <>
+              <span
+                className="inline-flex items-center gap-1 text-[10px] font-bold text-teal-700 bg-teal-50 border border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800 rounded-full px-2 py-0.5"
+                title="Service: Labor, assembly, polishing, or delivery charge"
+              >
+                <Wrench className="h-3 w-3 text-teal-600 dark:text-teal-400" />
+                <span>Service</span>
+              </span>
+              {p.service_catalog_summary ? (
+                <Link
+                  href={`/admin/inventory/service-catalog?q=${encodeURIComponent(p.code)}`}
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-primary bg-primary/5 border border-primary/20 rounded-full px-2 py-0.5 hover:bg-primary/10"
+                  title="Configure raw materials, staff/3rd-party & estimated cost in Service Catalog"
+                >
+                  {p.service_catalog_summary.fulfillment_mode === "THIRD_PARTY"
+                    ? `3rd-Party${p.service_catalog_summary.third_party_provider_name ? `: ${p.service_catalog_summary.third_party_provider_name}` : ""}`
+                    : `Staff (${p.service_catalog_summary.staff_count})`}
+                  {" · "}
+                  {p.service_catalog_summary.materials_count} mat
+                  {" · Est ₹"}
+                  {p.service_catalog_summary.total_estimated_cost}
+                </Link>
+              ) : (
+                <Link
+                  href={`/admin/inventory/service-catalog?q=${encodeURIComponent(p.code)}`}
+                  className="inline-flex items-center gap-1 text-[10px] font-medium text-muted-foreground border border-border rounded-full px-2 py-0.5 hover:bg-muted"
+                >
+                  Configure in Service Catalog
+                </Link>
+              )}
+            </>
           )}
         </div>
         {isChild && p.parent_code && (
@@ -587,9 +611,11 @@ function PimPager({
 function PimPanel({
   onSwitchTab,
   onSyncRegister,
+  initialTypeFilter,
 }: {
   onSwitchTab?: (tab: "subscription" | "pim" | "cost-stock" | "help") => void;
   onSyncRegister?: () => void;
+  initialTypeFilter?: "ALL" | "FINISHED_GOOD" | "ACCESSORY" | "RAW_MATERIAL" | "SERVICE";
 } = {}) {
   const [pimProducts, setPimProducts] = useState<PimProduct[]>([]);
   const [pimCategories, setPimCategories] = useState<PimCategory[]>([]);
@@ -610,7 +636,9 @@ function PimPanel({
   const [bulkPublishResult, setBulkPublishResult] = useState<string | null>(null);
   const [togglingPimId, setTogglingPimId] = useState<number | null>(null);
   const [pimStockFilter, setPimStockFilter] = useState<"ALL" | "IN_STOCK" | "OUT_OF_STOCK">("ALL");
-  const [pimTypeFilter, setPimTypeFilter] = useState<"ALL" | "FINISHED_GOOD" | "ACCESSORY" | "RAW_MATERIAL" | "SERVICE">("ALL");
+  const [pimTypeFilter, setPimTypeFilter] = useState<"ALL" | "FINISHED_GOOD" | "ACCESSORY" | "RAW_MATERIAL" | "SERVICE">(
+    initialTypeFilter ?? "ALL"
+  );
   const [qrModalStockMode, setQrModalStockMode] = useState<boolean>(false);
   const [qrModalItem, setQrModalItem] = useState<QRLabelItem | null>(null);
   const [qrModalItems, setQrModalItems] = useState<QRLabelItem[] | null>(null);
@@ -1628,6 +1656,7 @@ export default function AdminProductsPage() {
       breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Products" }]}
       actions={[
         { onClick: () => openWorkflow("admin.createProduct"), label: "+ Create Product (Drawer)", variant: "primary" },
+        { href: "/admin/inventory/service-catalog", label: "Service Catalog", variant: "secondary" },
         { href: "/admin/products/timeline", label: "Timeline & P&L Matrix", variant: "secondary" },
         { href: "/admin/products/create", label: "Create Product (Page)", variant: "secondary" },
         { href: "/admin/products/masters", label: "Manage Masters", variant: "secondary" },
@@ -1692,7 +1721,19 @@ export default function AdminProductsPage() {
         {activeTab === "help" && <PimHelpGuideTab />}
 
         {/* PIM panel */}
-        {activeTab === "pim" && <PimPanel onSwitchTab={setActiveTab} onSyncRegister={handleSyncRegister} />}
+        {activeTab === "pim" && (
+          <PimPanel
+            onSwitchTab={setActiveTab}
+            onSyncRegister={handleSyncRegister}
+            initialTypeFilter={
+              (["FINISHED_GOOD", "ACCESSORY", "RAW_MATERIAL", "SERVICE"].includes(
+                (searchParams.get("type") || "").toUpperCase()
+              )
+                ? (searchParams.get("type") || "").toUpperCase()
+                : "ALL") as "ALL" | "FINISHED_GOOD" | "ACCESSORY" | "RAW_MATERIAL" | "SERVICE"
+            }
+          />
+        )}
 
         {/* Subscription products section */}
         {activeTab === "subscription" && <>

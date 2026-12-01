@@ -23,6 +23,10 @@ from api.v1.views.staff_tasks import (
     StaffTaskCompleteView,
     StaffTaskListView,
 )
+from api.v1.views.service_warranty_views import (
+    staff_assigned_service_jobs_view,
+    staff_service_job_status_view,
+)
 
 urlpatterns = [
     path("dashboard/", StaffDashboardView.as_view(), name="staff-dashboard"),
@@ -34,6 +38,8 @@ urlpatterns = [
     path("reports/", StaffReportsView.as_view(), name="staff-reports"),
     path("tasks/", StaffTaskListView.as_view(), name="staff-tasks"),
     path("tasks/<int:pk>/complete/", StaffTaskCompleteView.as_view(), name="staff-task-complete"),
+    path("service-jobs/", staff_assigned_service_jobs_view, name="staff-service-jobs"),
+    path("service-jobs/<int:request_id>/status/", staff_service_job_status_view, name="staff-service-job-status"),
     # Self-service leave
     path("leave-types/", StaffLeaveTypeListView.as_view(), name="staff-leave-types"),
     path("leave-requests/", StaffLeaveRequestsView.as_view(), name="staff-leave-requests"),

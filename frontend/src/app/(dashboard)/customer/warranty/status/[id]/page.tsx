@@ -10,6 +10,7 @@ import { apiPaths } from "@/lib/api-paths";
 import {
   getCustomerServiceRequest,
   openAuthenticatedBillFile,
+  openServiceDocumentPdf,
   uploadCustomerWarrantyBill,
   type ServiceWarrantyRequest,
 } from "@/services/service-warranty";
@@ -288,6 +289,23 @@ export default function CustomerWarrantyAndServiceStatusPage() {
                   <span>Paid: ₹{serviceReq.customer_paid_amount}</span>
                 </div>
               ) : null}
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void openServiceDocumentPdf(serviceReq.id, "PROFORMA", true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+                >
+                  <ExternalLink className="size-3.5" /> Service Proforma (PDF)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void openServiceDocumentPdf(serviceReq.id, "INVOICE", true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+                >
+                  <ExternalLink className="size-3.5" /> Service Invoice (PDF)
+                </button>
+              </div>
 
               {serviceReq.resolution_notes ? (
                 <div className="rounded-xl bg-emerald-50/70 p-3 text-xs text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">

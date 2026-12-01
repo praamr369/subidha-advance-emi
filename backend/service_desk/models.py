@@ -1006,13 +1006,18 @@ class ServiceTechnicianRole(models.TextChoices):
 
 
 class ServiceTechnicianEngagementType(models.TextChoices):
-    IN_HOUSE = "IN_HOUSE", "In-House Staff"
-    CONTRACTOR = "CONTRACTOR", "External Contractor / Freelancer"
-    VENDOR_PARTNER = "VENDOR_PARTNER", "Authorized Service Partner / Vendor"
+    IN_HOUSE = "IN_HOUSE", "Regular / Monthly Labour Staff"
+    MONTHLY_LABOUR = "MONTHLY_LABOUR", "Monthly Labour Staff"
+    CONTRACTOR = "CONTRACTOR", "Freelance / External Contractor"
+    FREELANCE = "FREELANCE", "Freelance Worker"
+    HOURLY_WAGE = "HOURLY_WAGE", "Hourly Wage Worker"
+    DAILY_WAGE = "DAILY_WAGE", "Daily Wage Worker"
+    PROJECT_WORK = "PROJECT_WORK", "Project / Work-Oriented Staff"
+    VENDOR_PARTNER = "VENDOR_PARTNER", "Authorized 3rd-Party Partner / Vendor"
 
 
 class ServiceTechnician(ServiceDeskTimeStampedModel):
-    """Master directory of engineers, technicians, carpenters, polish men, and service providers."""
+    """Master directory of workshop workers, technicians, carpenters, polishers, freelance labour, and 3rd-party providers."""
 
     name = models.CharField(max_length=160)
     phone = models.CharField(max_length=30, db_index=True)
@@ -1036,6 +1041,13 @@ class ServiceTechnician(ServiceDeskTimeStampedModel):
         blank=True,
         related_name="service_technician_profiles",
     )
+    staff_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="service_worker_profiles",
+    )
     vendor = models.ForeignKey(
         "accounting.Vendor",
         on_delete=models.SET_NULL,
@@ -1049,6 +1061,31 @@ class ServiceTechnician(ServiceDeskTimeStampedModel):
         default=MONEY_ZERO,
         validators=[MinValueValidator(MONEY_ZERO)],
     )
+    hourly_rate = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    daily_rate = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    monthly_salary = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    project_rate = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    is_worker_staff = models.BooleanField(default=True, db_index=True)
     address = models.TextField(blank=True, default="")
     notes = models.TextField(blank=True, default="")
     is_active = models.BooleanField(default=True, db_index=True)
@@ -1076,6 +1113,10 @@ class ServiceTechnician(ServiceDeskTimeStampedModel):
         self.alternate_phone = (self.alternate_phone or "").strip()
         self.address = (self.address or "").strip()
         self.notes = (self.notes or "").strip()
+        if self.employee_id and not self.staff_user_id:
+            identity = getattr(self.employee, "staff_identity", None)
+            if identity is not None and identity.user_id:
+                self.staff_user_id = identity.user_id
         self.full_clean()
         super().save(*args, **kwargs)
 
@@ -1133,6 +1174,18 @@ class LabourPayoutStatus(models.TextChoices):
     NOT_APPLICABLE = "NOT_APPLICABLE", "Not Applicable"
     UNPAID = "UNPAID", "Payable / Unpaid"
     PAID = "PAID", "Paid"
+
+
+class ServiceRequestFulfillmentMode(models.TextChoices):
+    IN_HOUSE_STAFF = "IN_HOUSE_STAFF", "Worker / Labour Staff"
+    THIRD_PARTY = "THIRD_PARTY", "3rd-Party Service Provider"
+
+
+class EstimateVarianceStatus(models.TextChoices):
+    NOT_ESTIMATED = "NOT_ESTIMATED", "Not Estimated"
+    ON_ESTIMATE = "ON_ESTIMATE", "On Estimate"
+    OVER_ESTIMATED = "OVER_ESTIMATED", "Over-Estimated (Cost Saved)"
+    UNDER_ESTIMATED = "UNDER_ESTIMATED", "Under-Estimated (Cost Overrun)"
 
 
 class ServiceWarrantyRequest(ServiceDeskTimeStampedModel):
@@ -1254,7 +1307,30 @@ class ServiceWarrantyRequest(ServiceDeskTimeStampedModel):
     warranty_verified_at = models.DateTimeField(null=True, blank=True)
     warranty_verification_notes = models.TextField(blank=True, default="")
 
-    # Assigned Engineer / Technician / Carpenter / Polish Man
+    # Assigned Engineer / Technician / Carpenter / Polish Man OR 3rd-Party Provider
+    fulfillment_mode = models.CharField(
+        max_length=24,
+        choices=ServiceRequestFulfillmentMode.choices,
+        default=ServiceRequestFulfillmentMode.IN_HOUSE_STAFF,
+        db_index=True,
+    )
+    assigned_employee = models.ForeignKey(
+        "accounting.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_service_warranty_requests",
+    )
+    third_party_vendor = models.ForeignKey(
+        "accounting.Vendor",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="third_party_service_warranty_requests",
+    )
+    third_party_provider_name = models.CharField(max_length=160, blank=True, default="")
+    third_party_provider_phone = models.CharField(max_length=30, blank=True, default="")
+    third_party_provider_details = models.TextField(blank=True, default="")
     technician = models.ForeignKey(
         ServiceTechnician,
         on_delete=models.SET_NULL,
@@ -1274,6 +1350,71 @@ class ServiceWarrantyRequest(ServiceDeskTimeStampedModel):
         related_name="assigned_service_warranty_requests",
     )
     assigned_at = models.DateTimeField(null=True, blank=True)
+
+    # Estimate Setup & Post-Service Over/Under-Estimate Variance
+    estimated_customer_charge = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    estimated_labour_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    estimated_material_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    estimated_other_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    estimated_total_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    estimate_locked = models.BooleanField(default=False)
+    estimate_variance_status = models.CharField(
+        max_length=24,
+        choices=EstimateVarianceStatus.choices,
+        default=EstimateVarianceStatus.NOT_ESTIMATED,
+        db_index=True,
+    )
+    estimate_variance_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+    )
+    estimate_variance_reason = models.TextField(blank=True, default="")
+    estimate_reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_service_estimates",
+    )
+    estimate_reviewed_at = models.DateTimeField(null=True, blank=True)
+
+    # Service Proforma & Invoice Document Metadata
+    tax_total = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    proforma_no = models.CharField(max_length=40, blank=True, default="", db_index=True)
+    proforma_generated_at = models.DateTimeField(null=True, blank=True)
+    service_invoice_no = models.CharField(max_length=40, blank=True, default="", db_index=True)
+    service_invoice_generated_at = models.DateTimeField(null=True, blank=True)
 
     # Financial & Profit Truth (backend computed)
     is_free_warranty_service = models.BooleanField(default=False, db_index=True)
@@ -1406,8 +1547,13 @@ class ServiceWarrantyRequest(ServiceDeskTimeStampedModel):
             raise ValidationError(errors)
 
     def recalculate_financials(self, *, save: bool = False):
+        service_lines = list(self.service_lines.all())
         service_lines_total = sum(
-            (Decimal(str(line.line_total_charge or MONEY_ZERO)) for line in self.service_lines.all()),
+            (Decimal(str(line.line_total_charge or MONEY_ZERO)) for line in service_lines),
+            MONEY_ZERO,
+        )
+        service_tax_total = sum(
+            (Decimal(str(line.tax_amount or MONEY_ZERO)) for line in service_lines),
             MONEY_ZERO,
         )
         billable_material_total = sum(
@@ -1423,10 +1569,14 @@ class ServiceWarrantyRequest(ServiceDeskTimeStampedModel):
             MONEY_ZERO,
         )
         if self.is_free_warranty_service:
+            self.tax_total = MONEY_ZERO
             self.total_service_charge = MONEY_ZERO
             self.customer_payment_status = ServicePaymentStatus.NOT_APPLICABLE
         else:
-            self.total_service_charge = (service_lines_total + billable_material_total).quantize(Decimal("0.01"))
+            self.tax_total = service_tax_total.quantize(Decimal("0.01"))
+            self.total_service_charge = (
+                service_lines_total + billable_material_total + self.tax_total
+            ).quantize(Decimal("0.01"))
             if self.total_service_charge <= MONEY_ZERO:
                 self.customer_payment_status = ServicePaymentStatus.NOT_APPLICABLE
             elif self.customer_paid_amount >= self.total_service_charge:
@@ -1446,6 +1596,27 @@ class ServiceWarrantyRequest(ServiceDeskTimeStampedModel):
         else:
             self.labour_payout_status = LabourPayoutStatus.UNPAID
 
+        # Estimate & Variance Calculation (Over-Estimate vs Under-Estimate)
+        est_labour = Decimal(str(self.estimated_labour_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
+        est_material = Decimal(str(self.estimated_material_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
+        est_other = Decimal(str(self.estimated_other_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
+        est_total = (est_labour + est_material + est_other).quantize(Decimal("0.01"))
+        self.estimated_total_cost = est_total
+        actual_total_cost = (labour + self.raw_material_cost + other).quantize(Decimal("0.01"))
+
+        if est_total <= MONEY_ZERO and Decimal(str(self.estimated_customer_charge or MONEY_ZERO)) <= MONEY_ZERO:
+            self.estimate_variance_status = EstimateVarianceStatus.NOT_ESTIMATED
+            self.estimate_variance_amount = MONEY_ZERO
+        else:
+            variance = (actual_total_cost - est_total).quantize(Decimal("0.01"))
+            self.estimate_variance_amount = variance
+            if variance > MONEY_ZERO:
+                self.estimate_variance_status = EstimateVarianceStatus.UNDER_ESTIMATED
+            elif variance < MONEY_ZERO:
+                self.estimate_variance_status = EstimateVarianceStatus.OVER_ESTIMATED
+            else:
+                self.estimate_variance_status = EstimateVarianceStatus.ON_ESTIMATE
+
         self.net_service_profit = (
             self.total_service_charge - labour - self.raw_material_cost - other
         ).quantize(Decimal("0.01"))
@@ -1453,11 +1624,15 @@ class ServiceWarrantyRequest(ServiceDeskTimeStampedModel):
         if save:
             self.save(
                 update_fields=[
+                    "tax_total",
                     "total_service_charge",
                     "raw_material_cost",
                     "net_service_profit",
                     "customer_payment_status",
                     "labour_payout_status",
+                    "estimated_total_cost",
+                    "estimate_variance_status",
+                    "estimate_variance_amount",
                     "updated_at",
                 ]
             )
@@ -1478,6 +1653,10 @@ class ServiceWarrantyRequest(ServiceDeskTimeStampedModel):
         self.assigned_person_phone = (self.assigned_person_phone or "").strip()
         self.assigned_person_role = (self.assigned_person_role or "").strip()
         self.assigned_person_labour_details = (self.assigned_person_labour_details or "").strip()
+        self.third_party_provider_name = (self.third_party_provider_name or "").strip()
+        self.third_party_provider_phone = (self.third_party_provider_phone or "").strip()
+        self.third_party_provider_details = (self.third_party_provider_details or "").strip()
+        self.estimate_variance_reason = (self.estimate_variance_reason or "").strip()
         self.warranty_verification_notes = (self.warranty_verification_notes or "").strip()
         self.resolution_notes = (self.resolution_notes or "").strip()
         self.full_clean()
@@ -1522,6 +1701,18 @@ class ServiceWarrantyServiceLine(ServiceDeskTimeStampedModel):
         default=MONEY_ZERO,
         validators=[MinValueValidator(MONEY_ZERO)],
     )
+    tax_rate_percent = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    tax_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
     technician_share = models.DecimalField(
         max_digits=12,
         decimal_places=2,
@@ -1540,6 +1731,12 @@ class ServiceWarrantyServiceLine(ServiceDeskTimeStampedModel):
         qty = Decimal(str(self.quantity or Decimal("1.000")))
         unit = Decimal(str(self.unit_charge or MONEY_ZERO))
         self.line_total_charge = (qty * unit).quantize(Decimal("0.01"))
+        rate = Decimal(str(self.tax_rate_percent or MONEY_ZERO))
+        self.tax_amount = (
+            (self.line_total_charge * rate / Decimal("100.00")).quantize(Decimal("0.01"))
+            if rate > MONEY_ZERO and self.line_total_charge > MONEY_ZERO
+            else MONEY_ZERO
+        )
         self.full_clean()
         super().save(*args, **kwargs)
 

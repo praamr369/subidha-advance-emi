@@ -8,50 +8,30 @@ from django.dispatch import receiver
 
 @receiver(post_save, sender='products_core.Product')
 def sync_service_product_to_catalog(sender, instance, created, update_fields, **kwargs):
-    """
-    When a Product with item_type=SERVICE is created or updated,
-    automatically create or update the corresponding ServiceCatalogItem.
-
-    This ensures services created from the Products admin page appear in the Service Catalog.
-    """
-    # Import here to avoid circular imports
-    from inventory.models import ServiceCatalogItem, ServiceCatalogItemStatus, ServiceType
-
-    # Only process SERVICE type products
-    if instance.item_type != 'SERVICE':
+    """When a Product with item_type=SERVICE is created or updated, sync ServiceCatalogItem."""
+    if getattr(instance, "item_type", None) != "SERVICE":
         return
+    from inventory.services.service_catalog_sync_service import sync_product_to_catalog_item
 
-    # Map product category to service category
-    service_category = instance.category or instance.category_master.name if instance.category_master else "Uncategorized"
+    sync_product_to_catalog_item(instance)
 
-    # Map GST rate to tax_rate_percent (GST rate is already a percentage)
-    tax_rate = instance.gst_rate or 18.00
 
-    # Get or create ServiceCatalogItem
-    catalog_item, item_created = ServiceCatalogItem.objects.get_or_create(
-        code=instance.product_code,
-        defaults={
-            'name': instance.name,
-            'description': instance.description,
-            'category': service_category,
-            'service_type': ServiceType.OTHER,  # Default service type
-            'standard_price': instance.base_price,
-            'tax_rate_percent': tax_rate,
-            'status': ServiceCatalogItemStatus.ACTIVE if instance.is_active else ServiceCatalogItemStatus.INACTIVE,
-            'hsn_sac_code': instance.hsn_sac_code,
-        }
-    )
+@receiver(post_save, sender='inventory.ServiceCatalogItem')
+def sync_catalog_service_to_pim(sender, instance, created, update_fields, **kwargs):
+    """When a ServiceCatalogItem is created or updated, sync Product(SERVICE) and PimProduct(SERVICE)."""
+    from inventory.services.service_catalog_sync_service import sync_catalog_item_to_product_and_pim
 
-    # If item already exists, update it
-    if not item_created:
-        catalog_item.name = instance.name
-        catalog_item.description = instance.description
-        catalog_item.category = service_category
-        catalog_item.standard_price = instance.base_price
-        catalog_item.tax_rate_percent = tax_rate
-        catalog_item.status = ServiceCatalogItemStatus.ACTIVE if instance.is_active else ServiceCatalogItemStatus.INACTIVE
-        catalog_item.hsn_sac_code = instance.hsn_sac_code
-        catalog_item.save()
+    sync_catalog_item_to_product_and_pim(instance)
+
+
+@receiver(post_save, sender='products_pim.PimProduct')
+def sync_pim_service_to_catalog(sender, instance, created, update_fields, **kwargs):
+    """When a PimProduct with product_type=SERVICE is created or updated, sync Product and ServiceCatalogItem."""
+    if getattr(instance, "product_type", None) != "SERVICE" or getattr(instance, "parent_id", None):
+        return
+    from inventory.services.service_catalog_sync_service import sync_pim_product_to_catalog_item
+
+    sync_pim_product_to_catalog_item(instance)
 
 
 def ready():

@@ -369,6 +369,12 @@ def cancel_direct_sale(*, direct_sale_id: int, actor, reason: str, internal_note
     )
     sale.status = DirectSaleStatus.CANCELLED
 
+    from billing.services.outstanding_schedule_penalty_service import (
+        cancel_direct_sale_collection_schedule,
+    )
+
+    cancel_direct_sale_collection_schedule(sale=sale, performed_by=actor, reason=reason)
+
     cancellation = _create_cancellation(
         source_type=OperationalCancellation.SourceType.DIRECT_SALE,
         source_id=sale.id,

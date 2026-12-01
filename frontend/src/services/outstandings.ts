@@ -25,6 +25,34 @@ export type OutstandingAgeBucket =
   | "60_plus";
 
 export type PenaltyMode = "MANUAL_ONLY" | "FIXED" | "PERCENT" | "DAILY_FIXED";
+export type CollectionIntervalUnit = "DAYS" | "MONTHS";
+
+export type DirectSaleCollectionInstallmentItem = {
+  id: number;
+  installment_no: number;
+  due_date: string;
+  amount: string;
+  paid_amount: string;
+  balance_remaining: string;
+  status: "PENDING" | "PARTIAL" | "PAID" | "SUPERSEDED" | string;
+  paid_at: string | null;
+  notes: string;
+};
+
+export type DirectSaleCollectionPlan = {
+  installments_count: number;
+  interval_value: number;
+  interval_unit: CollectionIntervalUnit;
+  total_installments?: number;
+  paid_installments_count: number;
+  pending_installments_count: number;
+  next_installment_no: number | null;
+  next_due_date?: string | null;
+  next_due_amount: string | null;
+  remaining_scheduled_total?: string;
+  schedule_variance?: string;
+  installments?: DirectSaleCollectionInstallmentItem[];
+};
 
 export type OutstandingPenaltyItem = {
   id: number;
@@ -51,6 +79,7 @@ export type OutstandingPenaltySummary = {
   effective_due_date: string | null;
   collection_schedule_notes: string;
   principal_balance: string;
+  collection_plan?: DirectSaleCollectionPlan | null;
   penalty_config: {
     penalty_enabled: boolean;
     penalty_mode: PenaltyMode;
@@ -90,6 +119,7 @@ export type OutstandingRow = {
   due_date: string | null;
   scheduled_due_date?: string | null;
   is_due_date_scheduled?: boolean;
+  collection_plan?: DirectSaleCollectionPlan | null;
   collection_schedule_notes?: string;
   penalty_enabled?: boolean;
   penalty_mode?: PenaltyMode;
@@ -188,6 +218,10 @@ export function saveOutstandingSchedulePenalty(
   payload: {
     outstanding_due_date?: string | null;
     collection_schedule_notes?: string;
+    collection_installments_count?: number;
+    collection_interval_value?: number;
+    collection_interval_unit?: CollectionIntervalUnit;
+    custom_installments?: Array<{ due_date: string; amount: string; notes?: string }>;
     penalty_enabled?: boolean;
     penalty_mode?: PenaltyMode;
     penalty_rate_or_amount?: string;

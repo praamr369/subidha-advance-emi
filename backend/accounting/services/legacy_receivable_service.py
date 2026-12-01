@@ -182,6 +182,16 @@ def settle_legacy_receivable(
 
         auto_cancel_settled_outstanding_reminders(opening_outstanding_id=receivable.id)
 
+    if receivable.outstanding_due_date:
+        from billing.services.outstanding_schedule_penalty_service import sync_collection_memos_for_source
+
+        sync_collection_memos_for_source(
+            source_type="LEGACY_RECEIVABLE",
+            source_id=receivable.id,
+            performed_by=performed_by,
+            target=receivable,
+        )
+
     return {
         "created": True,
         "legacy_receivable": receivable,

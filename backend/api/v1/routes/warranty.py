@@ -35,6 +35,7 @@ from api.v1.views.service_warranty_views import (
     customer_service_catalog_view,
     customer_service_request_bill_download_view,
     customer_service_request_detail_view,
+    customer_service_request_document_pdf_view,
     customer_service_request_upload_bill_view,
     customer_service_requests_view,
 )
@@ -76,6 +77,11 @@ urlpatterns = [
         "service-requests/<int:request_id>/bill/",
         customer_service_request_bill_download_view,
         name="warranty-service-request-bill",
+    ),
+    path(
+        "service-requests/<int:request_id>/document/",
+        customer_service_request_document_pdf_view,
+        name="warranty-service-request-document",
     ),
     path(
         "extended-plans/<int:product_id>/",

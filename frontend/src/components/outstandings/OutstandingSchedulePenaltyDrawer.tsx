@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { BellRing, CalendarClock, CheckCircle2, Gavel, ShieldAlert, X } from "lucide-react";
 
 import { formatRupee } from "@/lib/utils/currency";
@@ -13,10 +13,34 @@ import {
   saveOutstandingSchedulePenalty,
   triggerOutstandingReminder,
   waiveOutstandingPenalty,
+  type CollectionIntervalUnit,
   type OutstandingPenaltyItem,
   type OutstandingPenaltySummary,
   type PenaltyMode,
 } from "@/services/outstandings";
+
+function addIntervalDate(baseIso: string, steps: number, value: number, unit: CollectionIntervalUnit): string {
+  if (!baseIso) return "";
+  const [y, m, d] = baseIso.split("-").map(Number);
+  if (!y || !m || !d) return "";
+  if (steps <= 0) return baseIso;
+  if (unit === "MONTHS") {
+    const targetMonthZero = (m - 1) + steps * value;
+    const targetYear = y + Math.floor(targetMonthZero / 12);
+    const targetMonth = (targetMonthZero % 12) + 1;
+    const maxDay = new Date(targetYear, targetMonth, 0).getDate();
+    const clampedDay = Math.min(d, maxDay);
+    return `${targetYear}-${String(targetMonth).padStart(2, "0")}-${String(clampedDay).padStart(2, "0")}`;
+  }
+  const dt = new Date(Date.UTC(y, m - 1, d + steps * value));
+  return dt.toISOString().slice(0, 10);
+}
+
+function defaultPlus30DaysIso(): string {
+  const dt = new Date();
+  dt.setDate(dt.getDate() + 30);
+  return dt.toISOString().slice(0, 10);
+}
 
 type Props = {
   open: boolean;
@@ -57,6 +81,11 @@ export default function OutstandingSchedulePenaltyDrawer({
 
   // Schedule + manual penalty config state
   const [dueDate, setDueDate] = useState("");
+  const [installmentsCount, setInstallmentsCount] = useState("1");
+  const [intervalValue, setIntervalValue] = useState("30");
+  const [intervalUnit, setIntervalUnit] = useState<CollectionIntervalUnit>("DAYS");
+  const [useCustomRows, setUseCustomRows] = useState(false);
+  const [customRows, setCustomRows] = useState<Array<{ due_date: string; amount: string }>>([]);
   const [scheduleNotes, setScheduleNotes] = useState("");
   const [penaltyEnabled, setPenaltyEnabled] = useState(false);
   const [penaltyMode, setPenaltyMode] = useState<PenaltyMode>("MANUAL_ONLY");
@@ -83,6 +112,17 @@ export default function OutstandingSchedulePenaltyDrawer({
     setSummary(data);
     setDueDate(data.outstanding_due_date ?? "");
     setScheduleNotes(data.collection_schedule_notes ?? "");
+    if (data.collection_plan) {
+      setInstallmentsCount(String(data.collection_plan.installments_count || 1));
+      setIntervalValue(String(data.collection_plan.interval_value || 30));
+      setIntervalUnit(data.collection_plan.interval_unit || "DAYS");
+    } else {
+      setInstallmentsCount("1");
+      setIntervalValue("30");
+      setIntervalUnit("DAYS");
+    }
+    setUseCustomRows(false);
+    setCustomRows([]);
     setPenaltyEnabled(Boolean(data.penalty_config.penalty_enabled));
     setPenaltyMode(data.penalty_config.penalty_mode || "MANUAL_ONLY");
     setPenaltyRate(data.penalty_config.penalty_rate_or_amount || "0.00");
@@ -92,6 +132,27 @@ export default function OutstandingSchedulePenaltyDrawer({
       setAssessAmount(data.suggestion.suggested_amount);
     }
   }, []);
+
+  const previewRows = useMemo(() => {
+    if (sourceType !== "DIRECT_SALE" || !summary) return [];
+    const balance = Math.max(Number(summary.principal_balance || 0), 0);
+    const count = Math.max(1, Math.min(60, Number(installmentsCount || 1) || 1));
+    const intVal = Math.max(1, Number(intervalValue || 30) || 30);
+    const firstDt = dueDate.trim() || defaultPlus30DaysIso();
+    if (balance <= 0) return [];
+    const perPart = Math.floor((balance * 100) / count) / 100;
+    const rows: Array<{ due_date: string; amount: string }> = [];
+    let allocated = 0;
+    for (let idx = 0; idx < count; idx++) {
+      const amt = idx === count - 1 ? Number((balance - allocated).toFixed(2)) : perPart;
+      allocated += amt;
+      rows.push({
+        due_date: addIntervalDate(firstDt, idx, intVal, intervalUnit),
+        amount: amt.toFixed(2),
+      });
+    }
+    return rows;
+  }, [sourceType, summary, installmentsCount, intervalValue, intervalUnit, dueDate]);
 
   const loadData = useCallback(async () => {
     if (!open || !sourceId) return;
@@ -131,9 +192,22 @@ export default function OutstandingSchedulePenaltyDrawer({
     setError(null);
     setNotice(null);
     try {
+      const effectiveFirstDue = dueDate.trim()
+        ? dueDate.trim()
+        : sourceType === "DIRECT_SALE"
+        ? defaultPlus30DaysIso()
+        : null;
       const updated = await saveOutstandingSchedulePenalty(sourceType, sourceId, {
-        outstanding_due_date: dueDate.trim() ? dueDate.trim() : null,
+        outstanding_due_date: effectiveFirstDue,
         collection_schedule_notes: scheduleNotes,
+        ...(sourceType === "DIRECT_SALE"
+          ? {
+              collection_installments_count: Math.max(1, Math.min(60, Number(installmentsCount || 1))),
+              collection_interval_value: Math.max(1, Number(intervalValue || 30)),
+              collection_interval_unit: intervalUnit,
+              ...(useCustomRows && customRows.length > 0 ? { custom_installments: customRows } : {}),
+            }
+          : {}),
         penalty_enabled: penaltyEnabled,
         penalty_mode: penaltyMode,
         penalty_rate_or_amount: penaltyRate || "0.00",
@@ -141,7 +215,7 @@ export default function OutstandingSchedulePenaltyDrawer({
         penalty_notes: penaltyNotes,
       });
       applySummary(updated);
-      setNotice("Scheduled collection date & manual penalty setup saved.");
+      setNotice("Scheduled collection plan & manual penalty setup saved.");
       onUpdated?.();
     } catch (err) {
       setError(errMsg(err, "Could not save schedule & penalty setup."));
@@ -355,7 +429,11 @@ export default function OutstandingSchedulePenaltyDrawer({
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="grid gap-1 text-xs font-medium text-foreground">
-                    <span>Scheduled Collection Due Date</span>
+                    <span>
+                      {sourceType === "DIRECT_SALE"
+                        ? "First / Next Scheduled Due Date"
+                        : "Scheduled Collection Due Date"}
+                    </span>
                     <input
                       type="date"
                       value={dueDate}
@@ -374,6 +452,188 @@ export default function OutstandingSchedulePenaltyDrawer({
                     />
                   </label>
                 </div>
+
+                {sourceType === "DIRECT_SALE" && Number(summary.principal_balance) > 0 ? (
+                  <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">
+                        Split Outstanding (₹{summary.principal_balance}) into Installment Intervals
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { label: "1 Mo (1×)", count: 1, val: 30, unit: "DAYS" as const },
+                          { label: "3 Mo (3×)", count: 3, val: 30, unit: "DAYS" as const },
+                          { label: "6 Mo (6×)", count: 6, val: 30, unit: "DAYS" as const },
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => {
+                              setInstallmentsCount(String(preset.count));
+                              setIntervalValue(String(preset.val));
+                              setIntervalUnit(preset.unit);
+                              setUseCustomRows(false);
+                              if (!dueDate.trim()) setDueDate(defaultPlus30DaysIso());
+                            }}
+                            className={`rounded border px-2 py-1 text-[11px] font-medium transition ${
+                              Number(installmentsCount) === preset.count && !useCustomRows
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-border bg-background text-foreground hover:bg-muted"
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <label className="grid gap-1 text-xs">
+                        <span className="font-medium text-foreground">No. of Times (z)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={60}
+                          value={installmentsCount}
+                          onChange={(e) => {
+                            setInstallmentsCount(e.target.value);
+                            setUseCustomRows(false);
+                          }}
+                          className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs"
+                        />
+                      </label>
+                      <label className="grid gap-1 text-xs">
+                        <span className="font-medium text-foreground">Interval Every</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={intervalValue}
+                          onChange={(e) => {
+                            setIntervalValue(e.target.value);
+                            setUseCustomRows(false);
+                          }}
+                          className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs"
+                        />
+                      </label>
+                      <label className="grid gap-1 text-xs">
+                        <span className="font-medium text-foreground">Interval Unit</span>
+                        <select
+                          value={intervalUnit}
+                          onChange={(e) => {
+                            const nextUnit = e.target.value as CollectionIntervalUnit;
+                            setIntervalUnit(nextUnit);
+                            if (nextUnit === "MONTHS" && intervalValue === "30") {
+                              setIntervalValue("1");
+                            } else if (nextUnit === "DAYS" && intervalValue === "1") {
+                              setIntervalValue("30");
+                            }
+                            setUseCustomRows(false);
+                          }}
+                          className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs"
+                        >
+                          <option value="DAYS">Days (Default 30 Days)</option>
+                          <option value="MONTHS">Calendar Months (Monthly)</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-medium text-muted-foreground">
+                          {useCustomRows ? "Custom Installment Dates & Amounts" : "Generated Schedule Preview"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!useCustomRows) {
+                              setCustomRows(previewRows);
+                              setUseCustomRows(true);
+                            } else {
+                              setUseCustomRows(false);
+                            }
+                          }}
+                          className="text-primary font-semibold hover:underline"
+                        >
+                          {useCustomRows ? "Reset to Auto Interval" : "Edit Individual Parts"}
+                        </button>
+                      </div>
+                      <div className="max-h-40 overflow-y-auto rounded border border-border bg-background divide-y divide-border text-xs">
+                        {(useCustomRows ? customRows : previewRows).map((item, idx) => (
+                          <div key={idx} className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                            <span className="font-semibold text-muted-foreground w-14">Part {idx + 1}</span>
+                            {useCustomRows ? (
+                              <>
+                                <input
+                                  type="date"
+                                  value={item.due_date}
+                                  onChange={(e) =>
+                                    setCustomRows((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, due_date: e.target.value } : r))
+                                    )
+                                  }
+                                  className="h-7 rounded border border-border px-2 text-xs"
+                                />
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0.01"
+                                  value={item.amount}
+                                  onChange={(e) =>
+                                    setCustomRows((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, amount: e.target.value } : r))
+                                    )
+                                  }
+                                  className="h-7 w-28 rounded border border-border px-2 text-xs text-right"
+                                />
+                              </>
+                            ) : (
+                              <>
+                                <span className="text-foreground">{item.due_date}</span>
+                                <span className="font-semibold text-foreground">{formatRupee(item.amount)}</span>
+                              </>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
+
+                {sourceType === "DIRECT_SALE" &&
+                summary.collection_plan?.installments &&
+                summary.collection_plan.installments.length > 0 ? (
+                  <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2">
+                    <div className="text-xs font-semibold text-foreground">
+                      Saved Active Installment Tracker (
+                      {summary.collection_plan.paid_installments_count}/
+                      {summary.collection_plan.total_installments ??
+                        summary.collection_plan.installments.length}{" "}
+                      Paid)
+                    </div>
+                    {Math.abs(Number(summary.collection_plan.schedule_variance || 0)) >= 0.01 ? (
+                      <div className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-900">
+                        Schedule mismatch detected: Sale balance differs from pending installments by{" "}
+                        {formatRupee(Math.abs(Number(summary.collection_plan.schedule_variance || 0)))}. Click{" "}
+                        <span className="font-semibold">Save Schedule & Penalty Setup</span> to re-balance parts.
+                      </div>
+                    ) : null}
+                    <div className="max-h-36 overflow-y-auto divide-y divide-border text-[11px]">
+                      {summary.collection_plan.installments.map((inst) => (
+                        <div key={inst.id} className="py-1.5 flex items-center justify-between gap-2">
+                          <span className="font-semibold">Part #{inst.installment_no}</span>
+                          <span>Due {inst.due_date}</span>
+                          <span>
+                            Rem {formatRupee(inst.balance_remaining)} / {formatRupee(inst.amount)}
+                          </span>
+                          <span className="rounded border border-border px-1.5 py-0.5 font-semibold">
+                            {inst.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
 
                 <label className="grid gap-1 text-xs font-medium text-foreground">
                   <span>Collection Commitment Notes</span>

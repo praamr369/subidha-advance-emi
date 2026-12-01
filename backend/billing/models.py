@@ -125,6 +125,18 @@ class OutstandingPenaltyStatus(models.TextChoices):
     WAIVED = "WAIVED", "Waived"
 
 
+class CollectionIntervalUnit(models.TextChoices):
+    DAYS = "DAYS", "Days (e.g. Every 30 Days)"
+    MONTHS = "MONTHS", "Calendar Months"
+
+
+class DirectSaleInstallmentStatus(models.TextChoices):
+    PENDING = "PENDING", "Pending"
+    PARTIAL = "PARTIAL", "Partially Paid"
+    PAID = "PAID", "Paid"
+    SUPERSEDED = "SUPERSEDED", "Superseded"
+
+
 class DirectSaleStatus(models.TextChoices):
     DRAFT = "DRAFT", "Draft"
     CONFIRMED = "CONFIRMED", "Confirmed"
@@ -282,6 +294,13 @@ class DirectSale(BillingTimeStampedModel):
     transport_notes = models.TextField(blank=True, default="")
     # Scheduled collection date & manual overdue penalty setup for direct-sale credit/outstanding
     outstanding_due_date = models.DateField(null=True, blank=True, db_index=True)
+    collection_installments_count = models.PositiveIntegerField(default=1)
+    collection_interval_value = models.PositiveIntegerField(default=30)
+    collection_interval_unit = models.CharField(
+        max_length=12,
+        choices=CollectionIntervalUnit.choices,
+        default=CollectionIntervalUnit.DAYS,
+    )
     collection_schedule_notes = models.TextField(blank=True, default="")
     penalty_enabled = models.BooleanField(default=False)
     penalty_mode = models.CharField(
@@ -1625,3 +1644,66 @@ class OutstandingPenalty(BillingTimeStampedModel):
     def __str__(self):
         target = self.direct_sale.sale_no if self.direct_sale_id else f"LEGACY-{self.opening_outstanding_id}"
         return f"Penalty #{self.pk or 'new'} ({target}): {self.amount}"
+
+
+class DirectSaleCollectionInstallment(BillingTimeStampedModel):
+    """Scheduled outstanding collection split (y balance over z intervals of e.g. 30 days / 1 month)."""
+
+    direct_sale = models.ForeignKey(
+        DirectSale,
+        on_delete=models.CASCADE,
+        related_name="collection_installments",
+    )
+    schedule_version = models.PositiveIntegerField(default=1)
+    is_active = models.BooleanField(default=True, db_index=True)
+    installment_no = models.PositiveIntegerField()
+    due_date = models.DateField(db_index=True)
+    amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    paid_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=DirectSaleInstallmentStatus.choices,
+        default=DirectSaleInstallmentStatus.PENDING,
+        db_index=True,
+    )
+    paid_at = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True, default="")
+
+    class Meta:
+        db_table = "billing_direct_sale_collection_installments"
+        ordering = ["installment_no", "id"]
+        unique_together = [("direct_sale", "schedule_version", "installment_no")]
+        indexes = [
+            models.Index(fields=["direct_sale", "is_active", "status", "due_date"]),
+            models.Index(fields=["is_active", "status", "due_date"]),
+        ]
+
+    @property
+    def balance_remaining(self) -> Decimal:
+        remaining = Decimal(str(self.amount or MONEY_ZERO)) - Decimal(str(self.paid_amount or MONEY_ZERO))
+        return remaining if remaining > MONEY_ZERO else MONEY_ZERO
+
+    def clean(self):
+        errors = {}
+        if self.installment_no is None or self.installment_no < 1:
+            errors["installment_no"] = "Installment number must be at least 1."
+        if Decimal(str(self.paid_amount or MONEY_ZERO)) > Decimal(str(self.amount or MONEY_ZERO)):
+            errors["paid_amount"] = "Paid amount cannot exceed installment amount."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"DS #{self.direct_sale_id} Part {self.installment_no} due {self.due_date}: {self.amount}"

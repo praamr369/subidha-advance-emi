@@ -166,6 +166,16 @@ export default function AdminOutstandingsPage() {
         render: (row) => (
           <div className="space-y-1">
             <div className="font-medium text-foreground">{formatDate(row.due_date)}</div>
+            {row.collection_plan && (row.collection_plan.installments_count || 1) > 1 ? (
+              <div className="text-[10px] font-semibold text-indigo-700">
+                Part {row.collection_plan.next_installment_no || row.collection_plan.paid_installments_count}/
+                {row.collection_plan.installments_count} · Every {row.collection_plan.interval_value}{" "}
+                {row.collection_plan.interval_unit === "MONTHS" ? "Mo" : "Days"}
+                {row.collection_plan.next_due_amount
+                  ? ` (${formatRupee(row.collection_plan.next_due_amount)})`
+                  : ""}
+              </div>
+            ) : null}
             {row.operation_type === "direct_sale" || row.operation_type === "legacy_receivable" ? (
               <div className="text-[10px]">
                 {row.is_due_date_scheduled ? (

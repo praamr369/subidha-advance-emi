@@ -14,17 +14,25 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
+from django.utils.crypto import get_random_string
 
 from accounting.models import (
     AccountingPostingProfile,
     ChartOfAccount,
     ChartOfAccountType,
+    EmployeeProfile,
+    EmployeeStatus,
+    EmploymentType,
     FinanceAccount,
     FinanceAccountCoaMapping,
     JournalEntryType,
+    Vendor,
 )
+from accounts.models import StaffIdentity, UserRole
 from accounting.services.journal_posting_service import (
     create_journal_entry,
     post_journal_entry,
@@ -42,12 +50,14 @@ from inventory.models import (
 from inventory.services.stock_movement_service import post_movement
 from products_core.models import Product
 from service_desk.models import (
+    EstimateVarianceStatus,
     LabourPayoutStatus,
     MONEY_ZERO,
     ServiceDeskCaseStatus,
     ServiceDeskCaseType,
     ServiceDeskWarrantyStatus,
     ServicePaymentStatus,
+    ServiceRequestFulfillmentMode,
     ServiceTechnician,
     ServiceTechnicianEngagementType,
     ServiceTechnicianRole,
@@ -220,6 +230,7 @@ def _sync_service_lines(
 
         if service_request.is_free_warranty_service:
             unit_charge = MONEY_ZERO
+            tax_rate = MONEY_ZERO
         else:
             raw_charge = row.get("unit_charge")
             if raw_charge in (None, "") and catalog_item is not None:
@@ -228,6 +239,13 @@ def _sync_service_lines(
                 unit_charge = _money(raw_charge)
             if unit_charge < MONEY_ZERO:
                 raise ValueError("Service unit charge cannot be negative.")
+            raw_tax = row.get("tax_rate_percent")
+            if raw_tax in (None, ""):
+                tax_rate = MONEY_ZERO
+            else:
+                tax_rate = _money(raw_tax)
+            if tax_rate < MONEY_ZERO:
+                raise ValueError("Service tax rate cannot be negative.")
 
         tech_share = _money(row.get("technician_share"))
         if tech_share < MONEY_ZERO:
@@ -240,6 +258,7 @@ def _sync_service_lines(
             service_type=service_type,
             quantity=qty,
             unit_charge=unit_charge,
+            tax_rate_percent=tax_rate,
             technician_share=tech_share,
             notes=(row.get("notes") or "").strip(),
         )
@@ -626,7 +645,13 @@ def assign_technician_to_request(
     *,
     request_id: int,
     assigned_by,
+    fulfillment_mode: str = ServiceRequestFulfillmentMode.IN_HOUSE_STAFF,
+    employee_id: int | None = None,
     technician_id: int | None = None,
+    third_party_vendor_id: int | None = None,
+    third_party_provider_name: str = "",
+    third_party_provider_phone: str = "",
+    third_party_provider_details: str = "",
     person_name: str = "",
     person_phone: str = "",
     person_role: str = ServiceTechnicianRole.TECHNICIAN,
@@ -638,48 +663,109 @@ def assign_technician_to_request(
 ) -> ServiceWarrantyRequest:
     req = ServiceWarrantyRequest.objects.select_for_update().get(pk=request_id)
     if req.status == ServiceWarrantyRequestStatus.CANCELLED:
-        raise ValueError("Cannot assign a technician to a cancelled service request.")
+        raise ValueError("Cannot assign a technician or provider to a cancelled service request.")
+
+    mode_norm = (fulfillment_mode or ServiceRequestFulfillmentMode.IN_HOUSE_STAFF).strip().upper()
+    if mode_norm not in ServiceRequestFulfillmentMode.values:
+        mode_norm = ServiceRequestFulfillmentMode.IN_HOUSE_STAFF
+
     technician = None
-    if technician_id:
-        technician = ServiceTechnician.objects.get(pk=technician_id)
-        person_name = (person_name or technician.name).strip()
-        person_phone = (person_phone or technician.phone).strip()
-        person_role = person_role or technician.role
-        if technician_labour_cost in (None, ""):
-            technician_labour_cost = technician.default_labour_rate
+    employee = None
+    vendor = None
+
+    if mode_norm == ServiceRequestFulfillmentMode.THIRD_PARTY:
+        if third_party_vendor_id:
+            vendor = Vendor.objects.get(pk=third_party_vendor_id)
+        p_name = (third_party_provider_name or person_name or (vendor.name if vendor else "")).strip()
+        p_phone = (third_party_provider_phone or person_phone or (vendor.phone or vendor.whatsapp if vendor else "")).strip()
+        p_details = (third_party_provider_details or labour_details or (vendor.address if vendor else "")).strip()
+        if not p_name or not p_phone:
+            raise ValueError("3rd-party service provider name and phone number are required.")
+
+        req.fulfillment_mode = ServiceRequestFulfillmentMode.THIRD_PARTY
+        req.assigned_employee = None
+        req.technician = None
+        req.third_party_vendor = vendor
+        req.third_party_provider_name = p_name
+        req.third_party_provider_phone = p_phone
+        req.third_party_provider_details = p_details
+        req.assigned_person_name = p_name
+        req.assigned_person_phone = p_phone
+        req.assigned_person_role = "THIRD_PARTY"
+        req.assigned_person_labour_details = p_details
     else:
-        person_name = (person_name or "").strip()
-        person_phone = (person_phone or "").strip()
+        if employee_id:
+            employee = EmployeeProfile.objects.select_related("staff_identity__user").get(pk=employee_id)
+            person_name = (person_name or employee.name).strip()
+            person_phone = (person_phone or employee.phone).strip()
+            if not person_role or person_role == ServiceTechnicianRole.TECHNICIAN:
+                person_role = employee.designation or ServiceTechnicianRole.TECHNICIAN
+            engagement_type = map_employment_type_to_engagement(employee.employment_type)
+            technician = ServiceTechnician.objects.filter(employee=employee).first()
+            if technician_labour_cost in (None, ""):
+                technician_labour_cost = (
+                    (technician.default_labour_rate if technician else MONEY_ZERO)
+                    or employee.piece_rate_amount
+                    or employee.daily_wage_rate
+                    or employee.hourly_wage_rate
+                    or MONEY_ZERO
+                )
+        elif technician_id:
+            technician = ServiceTechnician.objects.select_related("employee__staff_identity__user", "staff_user").get(pk=technician_id)
+            employee = technician.employee
+            person_name = (person_name or technician.name).strip()
+            person_phone = (person_phone or technician.phone).strip()
+            person_role = person_role or technician.role
+            engagement_type = technician.engagement_type
+            if technician_labour_cost in (None, ""):
+                technician_labour_cost = (
+                    technician.default_labour_rate
+                    or technician.project_rate
+                    or technician.daily_rate
+                    or technician.hourly_rate
+                    or MONEY_ZERO
+                )
+        else:
+            person_name = (person_name or "").strip()
+            person_phone = (person_phone or "").strip()
 
-    if not person_name or not person_phone:
-        raise ValueError("Technician/provider name and phone number are required.")
+        if not person_name or not person_phone:
+            raise ValueError("Staff / technician name and phone number are required.")
 
-    if person_role not in ServiceTechnicianRole.values:
-        person_role = ServiceTechnicianRole.OTHER
-    if engagement_type not in ServiceTechnicianEngagementType.values:
-        engagement_type = ServiceTechnicianEngagementType.CONTRACTOR
+        if person_role not in ServiceTechnicianRole.values and not employee_id:
+            person_role = ServiceTechnicianRole.OTHER
+        if engagement_type not in ServiceTechnicianEngagementType.values:
+            engagement_type = ServiceTechnicianEngagementType.CONTRACTOR
 
-    if technician is None and save_to_directory:
-        technician = ServiceTechnician.objects.create(
-            name=person_name,
-            phone=person_phone,
-            role=person_role,
-            engagement_type=engagement_type,
-            default_labour_rate=_money(technician_labour_cost),
-            notes=labour_details,
-        )
+        if technician is None and employee is None and save_to_directory:
+            tech_role = person_role if person_role in ServiceTechnicianRole.values else ServiceTechnicianRole.OTHER
+            technician = ServiceTechnician.objects.create(
+                name=person_name,
+                phone=person_phone,
+                role=tech_role,
+                engagement_type=engagement_type,
+                default_labour_rate=_money(technician_labour_cost),
+                notes=labour_details,
+            )
 
-    req.technician = technician
-    req.assigned_person_name = person_name
-    req.assigned_person_phone = person_phone
-    req.assigned_person_role = person_role
-    req.assigned_person_labour_details = (labour_details or "").strip()
+        req.fulfillment_mode = ServiceRequestFulfillmentMode.IN_HOUSE_STAFF
+        req.assigned_employee = employee
+        req.technician = technician
+        req.third_party_vendor = None
+        req.third_party_provider_name = ""
+        req.third_party_provider_phone = ""
+        req.third_party_provider_details = ""
+        req.assigned_person_name = person_name
+        req.assigned_person_phone = person_phone
+        req.assigned_person_role = person_role
+        req.assigned_person_labour_details = (labour_details or "").strip()
+
     if scheduled_date is not None:
         req.scheduled_date = scheduled_date
     if technician_labour_cost not in (None, ""):
         cost = _money(technician_labour_cost)
         if cost < MONEY_ZERO:
-            raise ValueError("Technician labour cost cannot be negative.")
+            raise ValueError("Technician / provider labour cost cannot be negative.")
         if req.ledger_posted and cost != req.technician_labour_cost:
             raise ValueError("Cannot change technician labour cost after the request has been posted to the accounting ledger.")
         req.technician_labour_cost = cost
@@ -701,15 +787,236 @@ def assign_technician_to_request(
         service_request=req,
         event_type="TECHNICIAN_ASSIGNED",
         actor=assigned_by,
-        note=f"Assigned {person_name} ({person_role}) · {person_phone}. Labour fee ₹{req.technician_labour_cost}.",
+        note=(
+            f"Assigned 3rd-party provider {req.assigned_person_name} · {req.assigned_person_phone}. Charge ₹{req.technician_labour_cost}."
+            if req.fulfillment_mode == ServiceRequestFulfillmentMode.THIRD_PARTY
+            else f"Assigned {req.assigned_person_name} ({req.assigned_person_role}) · {req.assigned_person_phone}. Labour fee ₹{req.technician_labour_cost}."
+        ),
         payload={
+            "fulfillment_mode": req.fulfillment_mode,
+            "employee_id": employee.id if employee else None,
             "technician_id": technician.id if technician else None,
+            "third_party_vendor_id": vendor.id if vendor else None,
             "assigned_person_name": req.assigned_person_name,
             "assigned_person_phone": req.assigned_person_phone,
             "assigned_person_role": req.assigned_person_role,
             "technician_labour_cost": str(req.technician_labour_cost),
             "scheduled_date": req.scheduled_date.isoformat() if req.scheduled_date else None,
         },
+    )
+    return req
+
+
+@transaction.atomic
+def update_service_estimate_and_variance(
+    *,
+    request_id: int,
+    actor,
+    estimated_customer_charge: Decimal | str | None = None,
+    estimated_labour_cost: Decimal | str | None = None,
+    estimated_material_cost: Decimal | str | None = None,
+    estimated_other_cost: Decimal | str | None = None,
+    estimate_locked: bool | None = None,
+    estimate_variance_reason: str | None = None,
+    actual_labour_cost: Decimal | str | None = None,
+    actual_other_cost: Decimal | str | None = None,
+) -> ServiceWarrantyRequest:
+    """Manage initial estimated cost setup and post-service over/under-estimate variance."""
+    req = ServiceWarrantyRequest.objects.select_for_update().get(pk=request_id)
+    if req.status == ServiceWarrantyRequestStatus.CANCELLED:
+        raise ValueError("Cannot update estimate or variance on a cancelled service request.")
+
+    if estimated_customer_charge not in (None, ""):
+        val = _money(estimated_customer_charge)
+        if val < MONEY_ZERO:
+            raise ValueError("Estimated customer charge cannot be negative.")
+        req.estimated_customer_charge = val
+    if estimated_labour_cost not in (None, ""):
+        val = _money(estimated_labour_cost)
+        if val < MONEY_ZERO:
+            raise ValueError("Estimated labour cost cannot be negative.")
+        req.estimated_labour_cost = val
+    if estimated_material_cost not in (None, ""):
+        val = _money(estimated_material_cost)
+        if val < MONEY_ZERO:
+            raise ValueError("Estimated material cost cannot be negative.")
+        req.estimated_material_cost = val
+    if estimated_other_cost not in (None, ""):
+        val = _money(estimated_other_cost)
+        if val < MONEY_ZERO:
+            raise ValueError("Estimated other cost cannot be negative.")
+        req.estimated_other_cost = val
+
+    if actual_labour_cost not in (None, ""):
+        val = _money(actual_labour_cost)
+        if val < MONEY_ZERO:
+            raise ValueError("Actual labour cost cannot be negative.")
+        if req.ledger_posted and val != req.technician_labour_cost:
+            raise ValueError("Cannot change actual labour cost after the request is posted to the accounting ledger.")
+        req.technician_labour_cost = val
+
+    if actual_other_cost not in (None, ""):
+        val = _money(actual_other_cost)
+        if val < MONEY_ZERO:
+            raise ValueError("Actual other cost cannot be negative.")
+        if req.ledger_posted and val != req.other_expense_cost:
+            raise ValueError("Cannot change actual other cost after the request is posted to the accounting ledger.")
+        req.other_expense_cost = val
+
+    if estimate_locked is not None:
+        req.estimate_locked = bool(estimate_locked)
+    if estimate_variance_reason is not None:
+        req.estimate_variance_reason = estimate_variance_reason.strip()
+    req.estimate_reviewed_by = actor
+    req.estimate_reviewed_at = timezone.now()
+    req.save()
+    req.recalculate_financials(save=True)
+
+    _record_event(
+        service_request=req,
+        event_type="ESTIMATE_VARIANCE_UPDATED",
+        actor=actor,
+        note=(
+            f"Estimate ₹{req.estimated_total_cost} vs Actual Cost ₹{(req.technician_labour_cost + req.raw_material_cost + req.other_expense_cost):.2f} "
+            f"({req.get_estimate_variance_status_display()}, Variance ₹{req.estimate_variance_amount})."
+        ),
+        payload={
+            "estimated_customer_charge": str(req.estimated_customer_charge),
+            "estimated_total_cost": str(req.estimated_total_cost),
+            "estimate_variance_status": req.estimate_variance_status,
+            "estimate_variance_amount": str(req.estimate_variance_amount),
+            "estimate_variance_reason": req.estimate_variance_reason,
+        },
+    )
+    return req
+
+
+@transaction.atomic
+def apply_catalog_service_defaults(
+    *,
+    request_id: int,
+    service_catalog_item_id: int,
+    actor,
+    replace_existing: bool = False,
+) -> ServiceWarrantyRequest:
+    """Attach a ServiceCatalogItem's default service line, raw materials, workforce/3rd-party, and estimate."""
+    req = ServiceWarrantyRequest.objects.select_for_update().get(pk=request_id)
+    if req.ledger_posted:
+        raise ValueError("Cannot apply catalog defaults after ledger posting.")
+    catalog = (
+        ServiceCatalogItem.objects.select_related("third_party_vendor")
+        .prefetch_related(
+            "default_materials__inventory_item__default_stock_location",
+            "staff_assignments__employee",
+            "staff_assignments__technician",
+        )
+        .get(pk=service_catalog_item_id)
+    )
+
+    if replace_existing:
+        req.service_lines.all().delete()
+        req.material_lines.filter(stock_deducted=False).delete()
+        if not req.estimate_locked:
+            req.estimated_customer_charge = MONEY_ZERO
+            req.estimated_labour_cost = MONEY_ZERO
+            req.estimated_material_cost = MONEY_ZERO
+            req.estimated_other_cost = MONEY_ZERO
+        req.other_expense_cost = MONEY_ZERO
+
+    ServiceWarrantyServiceLine.objects.create(
+        service_request=req,
+        service_catalog_item=catalog,
+        service_name=catalog.name,
+        service_type=catalog.service_type,
+        quantity=Decimal("1.000"),
+        unit_charge=MONEY_ZERO if req.is_free_warranty_service else _money(catalog.standard_price),
+        tax_rate_percent=MONEY_ZERO if req.is_free_warranty_service else _money(catalog.tax_rate_percent),
+    )
+
+    for mat in catalog.default_materials.all():
+        inv = mat.inventory_item
+        loc = inv.default_stock_location if inv else StockLocation.objects.filter(is_active=True).order_by("id").first()
+        is_billable = bool(mat.is_billable_to_customer) and not req.is_free_warranty_service
+        ServiceWarrantyMaterialLine.objects.create(
+            service_request=req,
+            inventory_item=inv,
+            material_name=mat.material_name,
+            unit_of_measure=mat.unit_of_measure,
+            quantity=mat.default_quantity,
+            unit_cost=mat.estimated_unit_cost,
+            is_billable_to_customer=is_billable,
+            customer_charge_amount=mat.customer_charge_amount if is_billable else MONEY_ZERO,
+            stock_location=loc,
+            notes=mat.notes,
+        )
+
+    # Apply staff / 3rd-party fulfillment defaults if request is not yet assigned (or replacing)
+    if replace_existing or not req.assigned_person_name:
+        if catalog.fulfillment_mode == ServiceRequestFulfillmentMode.THIRD_PARTY:
+            if catalog.third_party_provider_name and catalog.third_party_provider_phone:
+                req.fulfillment_mode = ServiceRequestFulfillmentMode.THIRD_PARTY
+                req.assigned_employee = None
+                req.technician = None
+                req.third_party_vendor = catalog.third_party_vendor
+                req.third_party_provider_name = catalog.third_party_provider_name
+                req.third_party_provider_phone = catalog.third_party_provider_phone
+                req.third_party_provider_details = catalog.third_party_provider_details
+                req.assigned_person_name = catalog.third_party_provider_name
+                req.assigned_person_phone = catalog.third_party_provider_phone
+                req.assigned_person_role = "THIRD_PARTY"
+                req.assigned_person_labour_details = catalog.third_party_provider_details
+                req.technician_labour_cost = _money(catalog.estimated_labour_cost)
+        else:
+            primary_staff = catalog.staff_assignments.order_by("-is_primary", "sort_order", "id").first()
+            if primary_staff is not None:
+                linked_tech = primary_staff.technician
+                linked_emp = primary_staff.employee or (linked_tech.employee if linked_tech else None)
+                if linked_emp is not None and linked_tech is None:
+                    linked_tech = ServiceTechnician.objects.filter(employee=linked_emp).first()
+                req.fulfillment_mode = ServiceRequestFulfillmentMode.IN_HOUSE_STAFF
+                req.third_party_vendor = None
+                req.third_party_provider_name = ""
+                req.third_party_provider_phone = ""
+                req.third_party_provider_details = ""
+                req.assigned_employee = linked_emp
+                req.technician = linked_tech
+                req.assigned_person_name = primary_staff.staff_name
+                req.assigned_person_phone = primary_staff.staff_phone
+                req.assigned_person_role = primary_staff.role_label
+                req.technician_labour_cost = _money(catalog.estimated_labour_cost or primary_staff.labour_charge)
+
+    if replace_existing or _money(catalog.estimated_other_cost) > MONEY_ZERO:
+        req.other_expense_cost = (
+            Decimal(str(req.other_expense_cost or 0)) + _money(catalog.estimated_other_cost)
+        ).quantize(Decimal("0.01"))
+
+    if not req.estimate_locked:
+        req.estimated_customer_charge = (
+            MONEY_ZERO
+            if req.is_free_warranty_service
+            else (Decimal(str(req.estimated_customer_charge or 0)) + _money(catalog.standard_price)).quantize(Decimal("0.01"))
+        )
+        req.estimated_labour_cost = (
+            Decimal(str(req.estimated_labour_cost or 0)) + _money(catalog.estimated_labour_cost)
+        ).quantize(Decimal("0.01"))
+        req.estimated_material_cost = (
+            Decimal(str(req.estimated_material_cost or 0)) + _money(catalog.estimated_material_cost)
+        ).quantize(Decimal("0.01"))
+        req.estimated_other_cost = (
+            Decimal(str(req.estimated_other_cost or 0)) + _money(catalog.estimated_other_cost)
+        ).quantize(Decimal("0.01"))
+
+    if not req.is_free_warranty_service and req.status == ServiceWarrantyRequestStatus.SUBMITTED:
+        req.status = ServiceWarrantyRequestStatus.ESTIMATED
+    req.save()
+    req.recalculate_financials(save=True)
+
+    _record_event(
+        service_request=req,
+        event_type="CATALOG_DEFAULTS_APPLIED",
+        actor=actor,
+        note=f"Applied catalog service '{catalog.name}' ({catalog.code}) with materials, workforce & estimate defaults.",
+        payload={"service_catalog_item_id": catalog.id, "code": catalog.code},
     )
     return req
 
@@ -1196,3 +1503,534 @@ def settle_and_post_service_ledger(
         },
     )
     return req
+
+
+# ---------------------------------------------------------------------------
+# Worker / Labour Staff Mapping, Filtering & Staff Portal Account Linking
+# ---------------------------------------------------------------------------
+
+WORKER_EXPLICIT_EMPLOYMENT_TYPES = {
+    EmploymentType.DAILY_WAGE,
+    EmploymentType.HOURLY,
+    EmploymentType.PIECE_RATE,
+    EmploymentType.MANUFACTURING,
+    EmploymentType.SERVICE,
+}
+
+NON_WORKER_DESIGNATION_KEYWORDS = (
+    "HR ",
+    "HUMAN RESOURCE",
+    "ACCOUNTANT",
+    "CASHIER",
+    "RECEPTION",
+    "CLERK",
+    "OFFICE ADMIN",
+    "TELECALLER",
+)
+
+WORKER_DESIGNATION_KEYWORDS = (
+    "TECHNICIAN",
+    "ENGINEER",
+    "CARPENTER",
+    "POLISH",
+    "UPHOLSTER",
+    "FITTER",
+    "WELDER",
+    "HELPER",
+    "LABOUR",
+    "LABOR",
+    "WORKER",
+    "ARTISAN",
+    "PAINTER",
+    "DRIVER",
+    "INSTALLER",
+    "SERVICE",
+    "MECHANIC",
+)
+
+
+def map_employment_type_to_engagement(employment_type: str) -> str:
+    value = (employment_type or "").strip().upper()
+    if value == EmploymentType.HOURLY:
+        return ServiceTechnicianEngagementType.HOURLY_WAGE
+    if value == EmploymentType.DAILY_WAGE:
+        return ServiceTechnicianEngagementType.DAILY_WAGE
+    if value == EmploymentType.PIECE_RATE:
+        return ServiceTechnicianEngagementType.PROJECT_WORK
+    if value == EmploymentType.PERMANENT_MONTHLY:
+        return ServiceTechnicianEngagementType.MONTHLY_LABOUR
+    if value in {EmploymentType.SERVICE, EmploymentType.MANUFACTURING}:
+        return ServiceTechnicianEngagementType.MONTHLY_LABOUR
+    if value == EmploymentType.TEMPORARY:
+        return ServiceTechnicianEngagementType.FREELANCE
+    return ServiceTechnicianEngagementType.CONTRACTOR
+
+
+def map_engagement_to_employment_type(engagement_type: str) -> str:
+    value = (engagement_type or "").strip().upper()
+    if value in {ServiceTechnicianEngagementType.MONTHLY_LABOUR, ServiceTechnicianEngagementType.IN_HOUSE}:
+        return EmploymentType.PERMANENT_MONTHLY
+    if value == ServiceTechnicianEngagementType.HOURLY_WAGE:
+        return EmploymentType.HOURLY
+    if value == ServiceTechnicianEngagementType.DAILY_WAGE:
+        return EmploymentType.DAILY_WAGE
+    if value == ServiceTechnicianEngagementType.PROJECT_WORK:
+        return EmploymentType.PIECE_RATE
+    if value in {ServiceTechnicianEngagementType.FREELANCE, ServiceTechnicianEngagementType.CONTRACTOR}:
+        return EmploymentType.SERVICE
+    return EmploymentType.SERVICE
+
+
+def _infer_role_from_designation(designation: str) -> str:
+    d = (designation or "").strip().upper()
+    if "CARPENTER" in d:
+        return ServiceTechnicianRole.CARPENTER
+    if "POLISH" in d:
+        return ServiceTechnicianRole.POLISH_MAN
+    if "UPHOLSTER" in d or "CUSHION" in d:
+        return ServiceTechnicianRole.UPHOLSTERER
+    if "ENGINEER" in d:
+        return ServiceTechnicianRole.ENGINEER
+    if "DELIVERY" in d or "INSTALL" in d or "ASSEMBL" in d:
+        return ServiceTechnicianRole.INSTALLER
+    if "ELECTRIC" in d:
+        return ServiceTechnicianRole.ELECTRICIAN
+    if "TECHNICIAN" in d or "FITTER" in d or "REPAIR" in d:
+        return ServiceTechnicianRole.TECHNICIAN
+    return ServiceTechnicianRole.OTHER
+
+
+STRICT_OFFICE_DEPARTMENTS = {
+    "HR",
+    "HUMAN RESOURCES",
+    "ADMIN",
+    "ADMINISTRATION",
+    "ACCOUNTING",
+    "ACCOUNTS",
+    "FINANCE",
+    "MANAGEMENT",
+}
+
+GENERAL_OFFICE_DEPARTMENTS = {
+    "OFFICE",
+    "SALES",
+    "MARKETING",
+}
+
+UNAVAILABLE_EMPLOYMENT_STATUSES = {
+    EmployeeStatus.DRAFT,
+    EmployeeStatus.INACTIVE,
+}
+
+
+def is_worker_employee(employee: EmployeeProfile) -> bool:
+    """Return True only for active worker/labour staff (excludes HR/office/accounting roles)."""
+    emp_type = (employee.employment_type or "").strip().upper()
+    dept = (employee.department or "").strip().upper()
+    desig = (employee.designation or "").strip().upper()
+    emp_status = (employee.employment_status or "").strip().upper()
+
+    if employee.service_technician_profiles.filter(is_active=True).exists():
+        return True
+    if not employee.is_active or emp_status in UNAVAILABLE_EMPLOYMENT_STATUSES:
+        return False
+    if emp_type in WORKER_EXPLICIT_EMPLOYMENT_TYPES:
+        return True
+    if dept in STRICT_OFFICE_DEPARTMENTS:
+        return False
+    if any(kw in desig for kw in NON_WORKER_DESIGNATION_KEYWORDS):
+        return False
+    if any(kw in desig for kw in WORKER_DESIGNATION_KEYWORDS):
+        return True
+    if dept in GENERAL_OFFICE_DEPARTMENTS:
+        return False
+    # Regular or temporary employees outside HR/office departments qualify as workers.
+    return emp_type in {EmploymentType.PERMANENT_MONTHLY, EmploymentType.TEMPORARY}
+
+
+def filter_worker_employees(qs):
+    """Return list of active worker EmployeeProfile objects excluding HR/office staff."""
+    items = list(qs.prefetch_related("service_technician_profiles"))
+    return [emp for emp in items if is_worker_employee(emp)]
+
+
+WORKER_UNSET = object()
+
+
+def _next_unique_worker_username(name: str, phone: str) -> str:
+    User = get_user_model()
+    digits = "".join(ch for ch in (phone or "") if ch.isdigit())[-6:]
+    slug = "".join(ch.lower() for ch in (name or "worker") if ch.isalnum())[:12] or "worker"
+    base = f"{slug}{digits}" if digits else slug
+    candidate = base
+    idx = 1
+    while User.objects.filter(username__iexact=candidate).exists():
+        idx += 1
+        candidate = f"{base}{idx}"
+    return candidate
+
+
+@transaction.atomic
+def create_or_update_service_worker(
+    *,
+    technician_id: int | None = None,
+    name: str = "",
+    phone: str = "",
+    alternate_phone: str | None = None,
+    role: str = ServiceTechnicianRole.TECHNICIAN,
+    engagement_type: str = ServiceTechnicianEngagementType.MONTHLY_LABOUR,
+    employee_id: int | None | object = WORKER_UNSET,
+    vendor_id: int | None | object = WORKER_UNSET,
+    default_labour_rate: Decimal | str | None = None,
+    hourly_rate: Decimal | str | None = None,
+    daily_rate: Decimal | str | None = None,
+    monthly_salary: Decimal | str | None = None,
+    project_rate: Decimal | str | None = None,
+    is_worker_staff: bool = True,
+    address: str | None = None,
+    notes: str | None = None,
+    is_active: bool = True,
+    create_employee_profile: bool = False,
+    create_staff_login: bool = False,
+    username: str = "",
+    temporary_password: str = "",
+    actor=None,
+) -> tuple[ServiceTechnician, str | None]:
+    """Create or update a ServiceTechnician worker and optionally link/create EmployeeProfile + StaffIdentity."""
+    User = get_user_model()
+    generated_password: str | None = None
+
+    tech = None
+    if technician_id is not None:
+        tech = ServiceTechnician.objects.select_for_update().select_related(
+            "employee__staff_identity__user",
+            "staff_user",
+            "vendor",
+        ).get(pk=technician_id)
+
+    employee = None
+    employee_explicitly_cleared = False
+    if employee_id is WORKER_UNSET:
+        if tech is not None and tech.employee_id is not None:
+            employee = tech.employee
+    elif employee_id in (None, ""):
+        employee_explicitly_cleared = True
+    else:
+        employee = EmployeeProfile.objects.select_related("staff_identity__user").get(pk=int(employee_id))
+
+    vendor = None
+    if vendor_id is WORKER_UNSET:
+        if tech is not None and tech.vendor_id is not None and engagement_type == ServiceTechnicianEngagementType.VENDOR_PARTNER:
+            vendor = tech.vendor
+    elif vendor_id not in (None, ""):
+        vendor = Vendor.objects.get(pk=int(vendor_id))
+
+    resolved_name = (name or (employee.name if employee else "") or (vendor.name if vendor else "") or (tech.name if tech else "")).strip()
+    resolved_phone = (phone or (employee.phone if employee else "") or (vendor.phone or vendor.whatsapp if vendor else "") or (tech.phone if tech else "")).strip()
+    if not resolved_name or not resolved_phone:
+        raise ValueError("Worker name and phone number are required.")
+
+    eng_norm = (engagement_type or (tech.engagement_type if tech else ServiceTechnicianEngagementType.MONTHLY_LABOUR)).strip().upper()
+    if eng_norm not in ServiceTechnicianEngagementType.values:
+        eng_norm = ServiceTechnicianEngagementType.CONTRACTOR
+
+    if eng_norm == ServiceTechnicianEngagementType.VENDOR_PARTNER and create_staff_login:
+        raise ValueError("3rd-party vendors do not use internal worker Staff Portal logins.")
+
+    # Prevent duplicate ServiceTechnician rows when creating against an existing employee or phone
+    if tech is None:
+        existing_tech = None
+        if employee is not None:
+            existing_tech = ServiceTechnician.objects.select_for_update().select_related(
+                "employee__staff_identity__user",
+                "staff_user",
+            ).filter(employee=employee).first()
+        if existing_tech is None:
+            existing_tech = ServiceTechnician.objects.select_for_update().select_related(
+                "employee__staff_identity__user",
+                "staff_user",
+            ).filter(phone=resolved_phone).first()
+        if existing_tech is not None:
+            tech = existing_tech
+            if employee is None and not employee_explicitly_cleared and existing_tech.employee_id is not None:
+                employee = existing_tech.employee
+
+    role_norm = (role or (tech.role if tech else ServiceTechnicianRole.TECHNICIAN)).strip().upper()
+    if role_norm not in ServiceTechnicianRole.values:
+        role_norm = ServiceTechnicianRole.OTHER
+
+    h_rate = _money(hourly_rate if hourly_rate not in (None, "") else (tech.hourly_rate if tech else (employee.hourly_wage_rate if employee else 0)))
+    d_rate = _money(daily_rate if daily_rate not in (None, "") else (tech.daily_rate if tech else (employee.daily_wage_rate if employee else 0)))
+    m_sal = _money(monthly_salary if monthly_salary not in (None, "") else (tech.monthly_salary if tech else (employee.base_salary if employee else 0)))
+    p_rate = _money(project_rate if project_rate not in (None, "") else (tech.project_rate if tech else (employee.piece_rate_amount if employee else 0)))
+    def_rate = _money(
+        default_labour_rate
+        if default_labour_rate not in (None, "")
+        else (
+            (tech.default_labour_rate if tech else MONEY_ZERO)
+            or p_rate
+            or d_rate
+            or h_rate
+        )
+    )
+    for r_label, r_val in (
+        ("default_labour_rate", def_rate),
+        ("hourly_rate", h_rate),
+        ("daily_rate", d_rate),
+        ("monthly_salary", m_sal),
+        ("project_rate", p_rate),
+    ):
+        if r_val < MONEY_ZERO:
+            raise ValueError(f"{r_label} cannot be negative.")
+
+    if (create_employee_profile or create_staff_login) and employee is None and eng_norm != ServiceTechnicianEngagementType.VENDOR_PARTNER:
+        existing_by_phone = EmployeeProfile.objects.select_related("staff_identity__user").filter(phone=resolved_phone).first()
+        if existing_by_phone is not None:
+            employee = existing_by_phone
+        else:
+            employee = EmployeeProfile.objects.create(
+                name=resolved_name,
+                phone=resolved_phone,
+                designation=ServiceTechnicianRole(role_norm).label,
+                department="WORKSHOP",
+                joining_date=timezone.localdate(),
+                employment_status=EmployeeStatus.ACTIVE if is_active else EmployeeStatus.INACTIVE,
+                employment_type=map_engagement_to_employment_type(eng_norm),
+                is_active=is_active,
+                base_salary=m_sal if m_sal > MONEY_ZERO else None,
+                daily_wage_rate=d_rate if d_rate > MONEY_ZERO else None,
+                hourly_wage_rate=h_rate if h_rate > MONEY_ZERO else None,
+                piece_rate_amount=p_rate if p_rate > MONEY_ZERO else None,
+                piece_rate_unit_label="Per Service Job" if p_rate > MONEY_ZERO else "",
+                payroll_eligible=eng_norm in {
+                    ServiceTechnicianEngagementType.MONTHLY_LABOUR,
+                    ServiceTechnicianEngagementType.IN_HOUSE,
+                    ServiceTechnicianEngagementType.HOURLY_WAGE,
+                    ServiceTechnicianEngagementType.DAILY_WAGE,
+                    ServiceTechnicianEngagementType.PROJECT_WORK,
+                },
+                address=(address or "").strip(),
+                notes=(notes or "").strip(),
+            )
+
+    staff_user = None
+    identity = None
+    if employee is not None:
+        identity = getattr(employee, "staff_identity", None)
+        if identity is not None and identity.user_id:
+            staff_user = identity.user
+        # Sync updated profile metadata & pay rates back to linked worker profile
+        emp_updates = []
+        if tech is not None and resolved_name and employee.name != resolved_name:
+            employee.name = resolved_name
+            emp_updates.append("name")
+        if tech is not None and resolved_phone and employee.phone != resolved_phone:
+            if not EmployeeProfile.objects.exclude(pk=employee.id).filter(phone=resolved_phone).exists():
+                employee.phone = resolved_phone
+                emp_updates.append("phone")
+        if eng_norm != ServiceTechnicianEngagementType.VENDOR_PARTNER:
+            mapped_emp_type = map_engagement_to_employment_type(eng_norm)
+            if tech is not None and employee.employment_type != mapped_emp_type:
+                employee.employment_type = mapped_emp_type
+                emp_updates.append("employment_type")
+        if tech is not None and employee.is_active != is_active:
+            employee.is_active = is_active
+            employee.employment_status = EmployeeStatus.ACTIVE if is_active else EmployeeStatus.INACTIVE
+            emp_updates.extend(["is_active", "employment_status"])
+        if hourly_rate not in (None, "") and h_rate > MONEY_ZERO and employee.hourly_wage_rate != h_rate:
+            employee.hourly_wage_rate = h_rate
+            emp_updates.append("hourly_wage_rate")
+        if daily_rate not in (None, "") and d_rate > MONEY_ZERO and employee.daily_wage_rate != d_rate:
+            employee.daily_wage_rate = d_rate
+            emp_updates.append("daily_wage_rate")
+        if monthly_salary not in (None, "") and m_sal > MONEY_ZERO and employee.base_salary != m_sal:
+            employee.base_salary = m_sal
+            emp_updates.append("base_salary")
+        if project_rate not in (None, "") and p_rate > MONEY_ZERO and employee.piece_rate_amount != p_rate:
+            employee.piece_rate_amount = p_rate
+            emp_updates.append("piece_rate_amount")
+        if emp_updates:
+            employee.save(update_fields=[*dict.fromkeys(emp_updates), "updated_at"])
+
+    if create_staff_login and employee is not None:
+        if staff_user is not None:
+            if identity is not None and not identity.login_enabled:
+                identity.login_enabled = True
+                identity.save(update_fields=["login_enabled", "updated_at"])
+            user_updates = []
+            if not staff_user.is_active and is_active:
+                staff_user.is_active = True
+                user_updates.append("is_active")
+            if (temporary_password or "").strip():
+                generated_password = temporary_password.strip()
+                staff_user.set_password(generated_password)
+                user_updates.append("password")
+                if identity is not None:
+                    identity.temporary_password_last_set_at = timezone.now()
+                    identity.save(update_fields=["temporary_password_last_set_at", "updated_at"])
+            if user_updates:
+                staff_user.save(update_fields=[*user_updates, "updated_at"])
+        else:
+            existing_user = User.objects.filter(phone=resolved_phone).first()
+            if existing_user is not None:
+                if existing_user.role != UserRole.STAFF:
+                    raise ValueError(
+                        f"Phone {resolved_phone} already belongs to a non-staff user ({existing_user.role})."
+                    )
+                staff_user = existing_user
+                if (temporary_password or "").strip():
+                    generated_password = temporary_password.strip()
+                    staff_user.set_password(generated_password)
+                    staff_user.save(update_fields=["password", "updated_at"])
+            else:
+                resolved_username = (username or "").strip() or _next_unique_worker_username(resolved_name, resolved_phone)
+                if User.objects.filter(username__iexact=resolved_username).exists():
+                    raise ValueError(f"Username '{resolved_username}' already exists.")
+                generated_password = (temporary_password or "").strip() or get_random_string(length=10)
+                staff_user = User.objects.create_user(
+                    username=resolved_username,
+                    password=generated_password,
+                    phone=resolved_phone,
+                    first_name=resolved_name[:150],
+                    role=UserRole.STAFF,
+                    is_active=is_active,
+                    is_staff=False,
+                    is_superuser=False,
+                )
+            if not hasattr(staff_user, "staff_identity") and not StaffIdentity.objects.filter(employee=employee).exists():
+                StaffIdentity.objects.create(
+                    user=staff_user,
+                    employee=employee,
+                    login_enabled=True,
+                    temporary_password_last_set_at=timezone.now() if generated_password else None,
+                    created_by=actor,
+                )
+
+    worker_flag = is_worker_staff if eng_norm != ServiceTechnicianEngagementType.VENDOR_PARTNER else False
+
+    if tech is None:
+        tech = ServiceTechnician.objects.create(
+            name=resolved_name,
+            phone=resolved_phone,
+            alternate_phone=(alternate_phone or "").strip(),
+            role=role_norm,
+            engagement_type=eng_norm,
+            employee=employee,
+            staff_user=staff_user,
+            vendor=vendor,
+            default_labour_rate=def_rate,
+            hourly_rate=h_rate,
+            daily_rate=d_rate,
+            monthly_salary=m_sal,
+            project_rate=p_rate,
+            is_worker_staff=worker_flag,
+            address=(address or "").strip(),
+            notes=(notes or "").strip(),
+            is_active=is_active,
+        )
+    else:
+        tech.name = resolved_name
+        tech.phone = resolved_phone
+        if alternate_phone is not None:
+            tech.alternate_phone = (alternate_phone or "").strip()
+        tech.role = role_norm
+        tech.engagement_type = eng_norm
+        tech.employee = None if employee_explicitly_cleared else employee
+        tech.staff_user = None if employee_explicitly_cleared else (staff_user or tech.staff_user)
+        tech.vendor = vendor
+        tech.default_labour_rate = def_rate
+        tech.hourly_rate = h_rate
+        tech.daily_rate = d_rate
+        tech.monthly_salary = m_sal
+        tech.project_rate = p_rate
+        tech.is_worker_staff = worker_flag
+        if address is not None:
+            tech.address = (address or "").strip()
+        if notes is not None:
+            tech.notes = (notes or "").strip()
+        tech.is_active = is_active
+        tech.save()
+
+    return tech, generated_password
+
+
+@transaction.atomic
+def sync_worker_employees_to_service_workers() -> dict[str, int]:
+    """Idempotently sync active worker EmployeeProfiles and their StaffIdentity accounts into ServiceTechnician."""
+    workers = filter_worker_employees(
+        EmployeeProfile.objects.select_related("staff_identity__user")
+        .filter(is_active=True)
+        .order_by("name", "id")
+    )
+    created_count = 0
+    updated_count = 0
+    for emp in workers:
+        if not (emp.phone or "").strip():
+            continue
+        identity = getattr(emp, "staff_identity", None)
+        staff_user = identity.user if identity and identity.user_id else None
+        eng_type = map_employment_type_to_engagement(emp.employment_type)
+        role_guess = _infer_role_from_designation(emp.designation)
+        h_rate = _money(emp.hourly_wage_rate)
+        d_rate = _money(emp.daily_wage_rate)
+        m_sal = _money(emp.base_salary)
+        p_rate = _money(emp.piece_rate_amount)
+        def_rate = p_rate or d_rate or h_rate or MONEY_ZERO
+
+        tech = ServiceTechnician.objects.filter(employee=emp).first()
+        if tech is None:
+            tech = ServiceTechnician.objects.filter(phone=emp.phone.strip(), employee__isnull=True).first()
+        if tech is None:
+            ServiceTechnician.objects.create(
+                name=emp.name.strip(),
+                phone=emp.phone.strip(),
+                role=role_guess,
+                engagement_type=eng_type,
+                employee=emp,
+                staff_user=staff_user,
+                default_labour_rate=def_rate,
+                hourly_rate=h_rate,
+                daily_rate=d_rate,
+                monthly_salary=m_sal,
+                project_rate=p_rate,
+                is_worker_staff=True,
+                address=emp.address or "",
+                notes=f"Synced from Worker Profile {emp.employee_code}".strip(),
+                is_active=emp.is_active,
+            )
+            created_count += 1
+        else:
+            changed = False
+            if tech.employee_id != emp.id:
+                tech.employee = emp
+                changed = True
+            if staff_user and tech.staff_user_id != staff_user.id:
+                tech.staff_user = staff_user
+                changed = True
+            if tech.engagement_type == ServiceTechnicianEngagementType.IN_HOUSE and eng_type != tech.engagement_type:
+                tech.engagement_type = eng_type
+                changed = True
+            if tech.hourly_rate == MONEY_ZERO and h_rate > MONEY_ZERO:
+                tech.hourly_rate = h_rate
+                changed = True
+            if tech.daily_rate == MONEY_ZERO and d_rate > MONEY_ZERO:
+                tech.daily_rate = d_rate
+                changed = True
+            if tech.monthly_salary == MONEY_ZERO and m_sal > MONEY_ZERO:
+                tech.monthly_salary = m_sal
+                changed = True
+            if tech.project_rate == MONEY_ZERO and p_rate > MONEY_ZERO:
+                tech.project_rate = p_rate
+                changed = True
+            if tech.default_labour_rate == MONEY_ZERO and def_rate > MONEY_ZERO:
+                tech.default_labour_rate = def_rate
+                changed = True
+            if changed:
+                tech.save()
+                updated_count += 1
+
+    return {
+        "created": created_count,
+        "updated": updated_count,
+        "total_workers": len(workers),
+    }

@@ -19,6 +19,8 @@ from billing.models import (
     BillingDocumentStatus,
     BillingInvoice,
     DirectSale,
+    DirectSaleCollectionInstallment,
+    DirectSaleInstallmentStatus,
     OutstandingPenalty,
     OutstandingPenaltyStatus,
 )
@@ -303,7 +305,16 @@ def _collect_direct_sale_rows(*, today: date) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     sales = list(
         DirectSale.objects.select_related("customer")
-        .prefetch_related(Prefetch("lines"), Prefetch("billing_invoices"))
+        .prefetch_related(
+            Prefetch("lines"),
+            Prefetch("billing_invoices"),
+            Prefetch(
+                "collection_installments",
+                queryset=DirectSaleCollectionInstallment.objects.filter(is_active=True).order_by(
+                    "installment_no", "id"
+                ),
+            ),
+        )
         .filter(direct_sale_active_q())
         .filter(billing_invoices__status=BillingDocumentStatus.POSTED)
         .filter(
@@ -328,7 +339,12 @@ def _collect_direct_sale_rows(*, today: date) -> list[dict[str, Any]]:
         if outstanding <= MONEY_ZERO and pen_totals["outstanding"] <= MONEY_ZERO:
             continue
         paid_amount = _money(sale.received_total)
-        due_date = sale.outstanding_due_date or sale.sale_date
+        active_installments = list(sale.collection_installments.all())
+        pending_installments = [
+            inst for inst in active_installments if inst.status != DirectSaleInstallmentStatus.PAID
+        ]
+        next_installment = pending_installments[0] if pending_installments else None
+        due_date = (next_installment.due_date if next_installment else None) or sale.outstanding_due_date or sale.sale_date
         overdue_days = _overdue_days(due_date=due_date, today=today)
         suggestion = resolve_penalty_suggestion(
             principal_balance=outstanding,
@@ -369,8 +385,25 @@ def _collect_direct_sale_rows(*, today: date) -> list[dict[str, Any]]:
                 "batch_code": None,
                 "lucky_number": None,
                 "due_date": due_date.isoformat() if due_date else None,
-                "scheduled_due_date": sale.outstanding_due_date.isoformat() if sale.outstanding_due_date else None,
-                "is_due_date_scheduled": bool(sale.outstanding_due_date),
+                "scheduled_due_date": (
+                    next_installment.due_date.isoformat()
+                    if next_installment
+                    else (sale.outstanding_due_date.isoformat() if sale.outstanding_due_date else None)
+                ),
+                "is_due_date_scheduled": bool(next_installment or sale.outstanding_due_date),
+                "collection_plan": {
+                    "installments_count": len(active_installments) or int(sale.collection_installments_count or 1),
+                    "paid_installments_count": sum(
+                        1 for i in active_installments if i.status == DirectSaleInstallmentStatus.PAID
+                    ),
+                    "pending_installments_count": len(pending_installments),
+                    "interval_value": int(sale.collection_interval_value or 30),
+                    "interval_unit": sale.collection_interval_unit or "DAYS",
+                    "next_installment_no": next_installment.installment_no if next_installment else None,
+                    "next_due_amount": _money_string(_money(next_installment.balance_remaining))
+                    if next_installment
+                    else None,
+                },
                 "collection_schedule_notes": sale.collection_schedule_notes or "",
                 "penalty_enabled": bool(sale.penalty_enabled),
                 "penalty_mode": sale.penalty_mode,

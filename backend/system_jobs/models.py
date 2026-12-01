@@ -164,6 +164,9 @@ class DashboardMemo(models.Model):
     description = models.TextField(blank=True, default="")
     color_code = models.CharField(max_length=20, blank=True, default="slate")
     is_completed = models.BooleanField(default=False, db_index=True)
+    source_type = models.CharField(max_length=24, blank=True, default="", db_index=True)
+    source_id = models.PositiveIntegerField(null=True, blank=True, db_index=True)
+    installment_no = models.PositiveIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -172,6 +175,7 @@ class DashboardMemo(models.Model):
         ordering = ["date", "-created_at"]
         indexes = [
             models.Index(fields=["user", "date"]),
+            models.Index(fields=["source_type", "source_id"]),
         ]
 
     def __str__(self):

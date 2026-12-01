@@ -13,11 +13,13 @@ Design invariants:
 
 from __future__ import annotations
 
+import calendar
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 
 from accounting.models import (
@@ -35,7 +37,10 @@ from accounting.services.finance_account_collection_guard import (
 from accounting.services.journal_posting_service import create_journal_entry, post_journal_entry
 from audit.models import AuditLog
 from billing.models import (
+    CollectionIntervalUnit,
     DirectSale,
+    DirectSaleCollectionInstallment,
+    DirectSaleInstallmentStatus,
     DirectSaleStatus,
     OutstandingPenalty,
     OutstandingPenaltyMode,
@@ -47,6 +52,15 @@ from subscriptions.services.audit_service import log_audit
 
 MONEY_ZERO = Decimal("0.00")
 _UNSET = object()
+_INACTIVE_DIRECT_SALE_STATUSES = {
+    DirectSaleStatus.CANCELLED,
+    DirectSaleStatus.CANCELLED_PRE_INVOICE,
+    DirectSaleStatus.CANCELLED_AFTER_DELIVERY,
+    DirectSaleStatus.REVERSED_POST_INVOICE,
+    DirectSaleStatus.RETURNED,
+    DirectSaleStatus.EXCHANGED_CLOSED,
+    DirectSaleStatus.ARCHIVED,
+}
 
 
 def _money(value: Any) -> Decimal:
@@ -135,6 +149,566 @@ def resolve_penalty_suggestion(
     }
 
 
+def _add_calendar_months(base_date: date, months: int) -> date:
+    total_months = (base_date.month - 1) + months
+    year = base_date.year + (total_months // 12)
+    month = (total_months % 12) + 1
+    max_day = calendar.monthrange(year, month)[1]
+    return date(year, month, min(base_date.day, max_day))
+
+
+def _add_interval_step(
+    base_date: date,
+    *,
+    steps: int,
+    interval_value: int,
+    interval_unit: str,
+) -> date:
+    if steps <= 0:
+        return base_date
+    unit = (interval_unit or CollectionIntervalUnit.DAYS).strip().upper()
+    if unit == CollectionIntervalUnit.MONTHS:
+        return _add_calendar_months(base_date, steps * interval_value)
+    return base_date + timedelta(days=steps * interval_value)
+
+
+def _split_amount_equally(total: Decimal, count: int) -> list[Decimal]:
+    total_dec = _money(total)
+    if count <= 1:
+        return [total_dec]
+    per_part = (total_dec / Decimal(str(count))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    parts = [per_part for _ in range(count - 1)]
+    remainder = q2(total_dec - sum(parts, MONEY_ZERO))
+    if remainder <= MONEY_ZERO:
+        per_part = (total_dec // Decimal(str(count))) if total_dec >= Decimal(str(count)) else Decimal("0.01")
+        per_part = q2(per_part)
+        parts = [per_part for _ in range(count - 1)]
+        remainder = q2(total_dec - sum(parts, MONEY_ZERO))
+    parts.append(remainder)
+    return parts
+
+
+def _serialize_installments_for_sale(sale: DirectSale) -> dict[str, Any]:
+    rows = list(
+        DirectSaleCollectionInstallment.objects.filter(direct_sale_id=sale.id, is_active=True)
+        .order_by("installment_no", "id")
+    )
+    paid_count = sum(1 for r in rows if r.status == DirectSaleInstallmentStatus.PAID)
+    pending_rows = [r for r in rows if r.status != DirectSaleInstallmentStatus.PAID]
+    next_row = pending_rows[0] if pending_rows else None
+    remaining_scheduled_total = sum((_money(r.balance_remaining) for r in pending_rows), MONEY_ZERO)
+    current_balance = _money(sale.balance_total)
+    schedule_variance = q2(current_balance - remaining_scheduled_total) if rows else MONEY_ZERO
+    return {
+        "installments_count": int(getattr(sale, "collection_installments_count", 1) or 1),
+        "interval_value": int(getattr(sale, "collection_interval_value", 30) or 30),
+        "interval_unit": getattr(sale, "collection_interval_unit", CollectionIntervalUnit.DAYS),
+        "total_installments": len(rows),
+        "paid_installments_count": paid_count,
+        "pending_installments_count": len(pending_rows),
+        "next_installment_no": next_row.installment_no if next_row else None,
+        "next_due_date": next_row.due_date.isoformat() if next_row else None,
+        "next_due_amount": f"{_money(next_row.balance_remaining):.2f}" if next_row else None,
+        "remaining_scheduled_total": f"{remaining_scheduled_total:.2f}",
+        "schedule_variance": f"{schedule_variance:.2f}",
+        "installments": [
+            {
+                "id": r.id,
+                "installment_no": r.installment_no,
+                "due_date": r.due_date.isoformat(),
+                "amount": f"{_money(r.amount):.2f}",
+                "paid_amount": f"{_money(r.paid_amount):.2f}",
+                "balance_remaining": f"{_money(r.balance_remaining):.2f}",
+                "status": r.status,
+                "paid_at": r.paid_at.isoformat() if r.paid_at else None,
+                "notes": r.notes,
+            }
+            for r in rows
+        ],
+    }
+
+
+@transaction.atomic
+def configure_direct_sale_collection_schedule(
+    *,
+    direct_sale_id: int,
+    performed_by=None,
+    installments_count: int | None = None,
+    interval_value: int | None = None,
+    interval_unit: str | None = None,
+    first_due_date: date | None = None,
+    custom_installments: list[dict[str, Any]] | None = None,
+    sale: DirectSale | None = None,
+) -> dict[str, Any]:
+    """
+    Create or replace (append-only via schedule_version) a Direct Sale installment schedule:
+    splits current unpaid balance `y` into `z` installments spaced by `interval_value` DAYS/MONTHS
+    (defaults to 30 days / 1 month).
+    """
+    if sale is None:
+        sale = DirectSale.objects.select_for_update(of=("self",)).get(pk=direct_sale_id)
+
+    count = int(installments_count if installments_count is not None else (sale.collection_installments_count or 1))
+    if count < 1 or count > 60:
+        raise ValueError("collection_installments_count must be between 1 and 60.")
+
+    unit = (
+        (interval_unit or sale.collection_interval_unit or CollectionIntervalUnit.DAYS)
+        .strip()
+        .upper()
+    )
+    if unit not in CollectionIntervalUnit.values:
+        raise ValueError(f"Invalid collection_interval_unit '{unit}'.")
+
+    default_val = 1 if unit == CollectionIntervalUnit.MONTHS else 30
+    interval_val = int(
+        interval_value
+        if interval_value is not None
+        else (sale.collection_interval_value or default_val)
+    )
+    if interval_val < 1 or interval_val > 365:
+        raise ValueError("collection_interval_value must be between 1 and 365.")
+
+    balance = _money(sale.balance_total)
+    max_version = (
+        DirectSaleCollectionInstallment.objects.filter(direct_sale_id=sale.id).aggregate(
+            m=Max("schedule_version")
+        )["m"]
+        or 0
+    )
+    next_version = int(max_version) + 1
+
+    # Retire prior active installment rows cleanly without DELETE
+    DirectSaleCollectionInstallment.objects.filter(
+        direct_sale_id=sale.id,
+        is_active=True,
+    ).update(
+        is_active=False,
+        status=DirectSaleInstallmentStatus.SUPERSEDED,
+        updated_at=timezone.now(),
+    )
+
+    if balance <= MONEY_ZERO:
+        sale.collection_installments_count = count
+        sale.collection_interval_value = interval_val
+        sale.collection_interval_unit = unit
+        sale.save(
+            update_fields=[
+                "collection_installments_count",
+                "collection_interval_value",
+                "collection_interval_unit",
+                "updated_at",
+            ]
+        )
+        sync_collection_memos_for_source(
+            source_type=OutstandingPenaltySource.DIRECT_SALE,
+            source_id=sale.id,
+            performed_by=performed_by,
+            target=sale,
+        )
+        return _serialize_installments_for_sale(sale)
+
+    planned_rows: list[tuple[date, Decimal, str]] = []
+    if custom_installments:
+        if len(custom_installments) > 60:
+            raise ValueError("Maximum 60 installments allowed per direct sale.")
+        running = MONEY_ZERO
+        for idx, item in enumerate(custom_installments, start=1):
+            raw_date = item.get("due_date")
+            if isinstance(raw_date, date):
+                due_dt = raw_date
+            else:
+                try:
+                    due_dt = date.fromisoformat(str(raw_date))
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"Installment #{idx}: invalid due_date.") from exc
+            amt = _money(item.get("amount"))
+            if amt <= MONEY_ZERO:
+                raise ValueError(f"Installment #{idx}: amount must be greater than zero.")
+            running = q2(running + amt)
+            planned_rows.append((due_dt, amt, (item.get("notes") or "").strip()))
+        if running != balance:
+            raise ValueError(
+                f"Custom installments total (₹{running:.2f}) must equal remaining balance (₹{balance:.2f})."
+            )
+        count = len(planned_rows)
+    else:
+        resolved_first_due = (
+            first_due_date
+            or sale.outstanding_due_date
+            or _add_interval_step(
+                sale.sale_date,
+                steps=1,
+                interval_value=interval_val,
+                interval_unit=unit,
+            )
+        )
+        amounts = _split_amount_equally(balance, count)
+        for idx, amt in enumerate(amounts):
+            due_dt = _add_interval_step(
+                resolved_first_due,
+                steps=idx,
+                interval_value=interval_val,
+                interval_unit=unit,
+            )
+            planned_rows.append((due_dt, amt, ""))
+
+    for idx, (due_dt, amt, note_txt) in enumerate(planned_rows, start=1):
+        DirectSaleCollectionInstallment.objects.create(
+            direct_sale=sale,
+            schedule_version=next_version,
+            is_active=True,
+            installment_no=idx,
+            due_date=due_dt,
+            amount=amt,
+            paid_amount=MONEY_ZERO,
+            status=DirectSaleInstallmentStatus.PENDING,
+            notes=note_txt,
+        )
+
+    sale.outstanding_due_date = planned_rows[0][0]
+    sale.collection_installments_count = count
+    sale.collection_interval_value = interval_val
+    sale.collection_interval_unit = unit
+    sale.save(
+        update_fields=[
+            "outstanding_due_date",
+            "collection_installments_count",
+            "collection_interval_value",
+            "collection_interval_unit",
+            "updated_at",
+        ]
+    )
+
+    from reminders.models import PaymentReminder, ReminderStatus
+
+    PaymentReminder.objects.filter(
+        target_direct_sale_id=sale.id,
+        status__in=[ReminderStatus.DRAFT, ReminderStatus.PENDING],
+    ).update(
+        status=ReminderStatus.CANCELLED,
+        notes=f"Superseded by installment collection schedule v{next_version}.",
+    )
+
+    log_audit(
+        action_type=AuditLog.ActionType.PAYMENT_FLAGGED,
+        instance=sale,
+        performed_by=performed_by,
+        metadata={
+            "event": "DIRECT_SALE_COLLECTION_SCHEDULE_CONFIGURED",
+            "direct_sale_id": sale.id,
+            "schedule_version": next_version,
+            "installments_count": count,
+            "interval_value": interval_val,
+            "interval_unit": unit,
+            "first_due_date": planned_rows[0][0].isoformat(),
+            "balance_scheduled": str(balance),
+        },
+    )
+    sync_collection_memos_for_source(
+        source_type=OutstandingPenaltySource.DIRECT_SALE,
+        source_id=sale.id,
+        performed_by=performed_by,
+        target=sale,
+    )
+    return _serialize_installments_for_sale(sale)
+
+
+@transaction.atomic
+def reconcile_direct_sale_installments_from_settlement(sale: DirectSale) -> None:
+    """
+    Keep active DirectSaleCollectionInstallment rows FIFO-reconciled with current `sale.balance_total`
+    (works seamlessly for forward partial/full collections AND receipt void reversals).
+    """
+    active = list(
+        DirectSaleCollectionInstallment.objects.select_for_update(of=("self",))
+        .filter(direct_sale_id=sale.id, is_active=True)
+        .order_by("installment_no", "id")
+    )
+    if not active:
+        return
+
+    plan_total = sum((_money(i.amount) for i in active), MONEY_ZERO)
+    current_balance = _money(sale.balance_total)
+    collected_toward_plan = q2(max(plan_total - current_balance, MONEY_ZERO))
+
+    now = timezone.now()
+    next_unpaid_due: date | None = None
+    remaining_credit = collected_toward_plan
+
+    for inst in active:
+        inst_amount = _money(inst.amount)
+        applied = min(remaining_credit, inst_amount)
+        remaining_credit = q2(max(remaining_credit - applied, MONEY_ZERO))
+        if applied >= inst_amount:
+            next_status = DirectSaleInstallmentStatus.PAID
+            next_paid_at = inst.paid_at or now
+        elif applied > MONEY_ZERO:
+            next_status = DirectSaleInstallmentStatus.PARTIAL
+            next_paid_at = None
+            if next_unpaid_due is None:
+                next_unpaid_due = inst.due_date
+        else:
+            next_status = DirectSaleInstallmentStatus.PENDING
+            next_paid_at = None
+            if next_unpaid_due is None:
+                next_unpaid_due = inst.due_date
+
+        if (
+            _money(inst.paid_amount) != applied
+            or inst.status != next_status
+            or inst.paid_at != next_paid_at
+        ):
+            inst.paid_amount = applied
+            inst.status = next_status
+            inst.paid_at = next_paid_at
+            inst.save(update_fields=["paid_amount", "status", "paid_at", "updated_at"])
+
+    target_due_date = next_unpaid_due or active[-1].due_date
+    if sale.outstanding_due_date != target_due_date:
+        sale.outstanding_due_date = target_due_date
+        sale.save(update_fields=["outstanding_due_date", "updated_at"])
+    sync_collection_memos_for_source(
+        source_type=OutstandingPenaltySource.DIRECT_SALE,
+        source_id=sale.id,
+        target=sale,
+    )
+
+
+def _resolve_memo_owner_user(performed_by=None):
+    if performed_by is not None and getattr(performed_by, "id", None) and getattr(performed_by, "is_authenticated", True):
+        return performed_by
+    from django.contrib.auth import get_user_model
+
+    UserModel = get_user_model()
+    return (
+        UserModel.objects.filter(is_active=True, is_staff=True).order_by("-is_superuser", "id").first()
+    )
+
+
+def sync_collection_memos_for_source(
+    *,
+    source_type: str,
+    source_id: int,
+    performed_by=None,
+    target=None,
+) -> None:
+    """
+    Create or update DashboardMemo rows on the scheduled collection date(s) for
+    Direct Sales and Legacy Opening Outstandings (append-only; never uses DELETE).
+    """
+    from system_jobs.models import DashboardMemo
+
+    norm_type = (source_type or "").strip().upper()
+    if norm_type == "LEGACY":
+        norm_type = OutstandingPenaltySource.LEGACY_RECEIVABLE
+    if target is None:
+        norm_type, target = _resolve_target_record(source_type=norm_type, source_id=source_id, lock=False)
+
+    existing_memos = list(
+        DashboardMemo.objects.filter(source_type=norm_type, source_id=target.id).order_by("installment_no", "id")
+    )
+    owner = _resolve_memo_owner_user(performed_by)
+    if owner is None and not existing_memos:
+        return
+    if owner is None and existing_memos:
+        owner = existing_memos[0].user
+
+    today = timezone.localdate()
+    desired_specs: list[tuple[int | None, date, str, str, str, bool]] = []
+
+    penalty_filter = (
+        {"direct_sale_id": target.id}
+        if norm_type == OutstandingPenaltySource.DIRECT_SALE
+        else {"opening_outstanding_id": target.id}
+    )
+    unpaid_penalty_total = sum(
+        (
+            _money(p.balance_remaining)
+            for p in OutstandingPenalty.objects.filter(**penalty_filter).exclude(
+                status__in=[OutstandingPenaltyStatus.PAID, OutstandingPenaltyStatus.WAIVED]
+            )
+        ),
+        MONEY_ZERO,
+    )
+    penalty_title_suffix = f" · +Penalty ₹{unpaid_penalty_total:,.2f}" if unpaid_penalty_total > MONEY_ZERO else ""
+    penalty_desc_suffix = f" | Unpaid Penalty ₹{unpaid_penalty_total:,.2f}" if unpaid_penalty_total > MONEY_ZERO else ""
+
+    if norm_type == OutstandingPenaltySource.DIRECT_SALE:
+        sale = target
+        if sale.status in _INACTIVE_DIRECT_SALE_STATUSES:
+            for existing in existing_memos:
+                if not existing.title.startswith("[Cancelled/Closed] ") and not existing.title.startswith("[Superseded] "):
+                    existing.title = f"[Cancelled/Closed] {existing.title}"[:255]
+                existing.is_completed = True
+                existing.color_code = "slate"
+                existing.save(update_fields=["title", "is_completed", "color_code", "updated_at"])
+            return
+
+        cust_name = (
+            getattr(sale.customer, "name", None) or sale.customer_name_snapshot or "Customer"
+        )
+        phone = (
+            getattr(sale.customer, "phone", None) or sale.customer_phone_snapshot or "No phone"
+        )
+        ref = sale.sale_no or f"DS-{sale.id}"
+        active_insts = list(
+            DirectSaleCollectionInstallment.objects.filter(
+                direct_sale_id=sale.id,
+                is_active=True,
+            ).order_by("installment_no", "id")
+        )
+        if active_insts:
+            total_parts = len(active_insts)
+            for inst in active_insts:
+                is_done = inst.status == DirectSaleInstallmentStatus.PAID
+                is_overdue = (not is_done) and inst.due_date < today
+                amt_val = _money(inst.amount if is_done else inst.balance_remaining)
+                part_label = f"Part {inst.installment_no}/{total_parts} · " if total_parts > 1 else ""
+                status_label = "Settled" if is_done else f"Due ₹{amt_val:,.2f}"
+                pen_t = "" if is_done else penalty_title_suffix
+                pen_d = "" if is_done else penalty_desc_suffix
+                title = f"Direct Sale Collection · {part_label}{ref} · ₹{amt_val:,.2f}{pen_t}"
+                desc = (
+                    f"Customer: {cust_name} ({phone}) | {status_label} | "
+                    f"Date: {inst.due_date.isoformat()}{pen_d}"
+                )
+                if sale.collection_schedule_notes:
+                    desc += f" | Note: {sale.collection_schedule_notes}"
+                color = "emerald" if is_done else ("red" if is_overdue else "orange")
+                desired_specs.append((inst.installment_no, inst.due_date, title[:255], desc, color, is_done))
+        elif sale.outstanding_due_date:
+            bal = _money(sale.balance_total)
+            is_done = bal <= MONEY_ZERO
+            is_overdue = (not is_done) and sale.outstanding_due_date < today
+            amt_val = _money(sale.grand_total if is_done else bal)
+            pen_t = "" if is_done else penalty_title_suffix
+            pen_d = "" if is_done else penalty_desc_suffix
+            title = f"Direct Sale Collection · {ref} · ₹{amt_val:,.2f}{pen_t}"
+            desc = (
+                f"Customer: {cust_name} ({phone}) | "
+                f"{'Settled' if is_done else f'Due ₹{amt_val:,.2f}'} | "
+                f"Date: {sale.outstanding_due_date.isoformat()}{pen_d}"
+            )
+            if sale.collection_schedule_notes:
+                desc += f" | Note: {sale.collection_schedule_notes}"
+            color = "emerald" if is_done else ("red" if is_overdue else "orange")
+            desired_specs.append((1, sale.outstanding_due_date, title[:255], desc, color, is_done))
+    elif norm_type == OutstandingPenaltySource.LEGACY_RECEIVABLE:
+        out = target
+        if out.outstanding_due_date:
+            rem = _money(out.balance_remaining)
+            is_done = bool(out.is_settled) or rem <= MONEY_ZERO
+            is_overdue = (not is_done) and out.outstanding_due_date < today
+            amt_val = _money(out.outstanding_amount if is_done else rem)
+            cust_name = (getattr(out.customer, "name", None) or out.customer_name or "Customer")
+            phone = (out.phone or getattr(out.customer, "phone", None) or "No phone")
+            pen_t = "" if is_done else penalty_title_suffix
+            pen_d = "" if is_done else penalty_desc_suffix
+            title = f"Legacy Collection · #OB-{out.id} · ₹{amt_val:,.2f}{pen_t}"
+            desc = (
+                f"Customer: {cust_name} ({phone}) | "
+                f"{'Settled' if is_done else f'Remaining ₹{amt_val:,.2f}'} | "
+                f"Date: {out.outstanding_due_date.isoformat()}{pen_d}"
+            )
+            note_part = out.collection_schedule_notes or out.notes
+            if note_part:
+                desc += f" | Note: {note_part}"
+            color = "emerald" if is_done else ("red" if is_overdue else "orange")
+            desired_specs.append((1, out.outstanding_due_date, title[:255], desc, color, is_done))
+
+    by_inst_no = {m.installment_no: m for m in existing_memos if m.installment_no is not None}
+    used_ids: set[int] = set()
+
+    for inst_no, due_dt, title, desc, color, is_done in desired_specs:
+        memo = by_inst_no.get(inst_no)
+        if memo is None:
+            memo = next((m for m in existing_memos if m.id not in used_ids), None)
+        if memo is not None:
+            used_ids.add(memo.id)
+            memo.date = due_dt
+            memo.title = title
+            memo.description = desc
+            memo.color_code = color
+            memo.is_completed = is_done
+            memo.installment_no = inst_no
+            memo.save(
+                update_fields=[
+                    "date",
+                    "title",
+                    "description",
+                    "color_code",
+                    "is_completed",
+                    "installment_no",
+                    "updated_at",
+                ]
+            )
+        else:
+            created = DashboardMemo.objects.create(
+                user=owner,
+                date=due_dt,
+                title=title,
+                description=desc,
+                color_code=color,
+                is_completed=is_done,
+                source_type=norm_type,
+                source_id=target.id,
+                installment_no=inst_no,
+            )
+            used_ids.add(created.id)
+
+    for leftover in existing_memos:
+        if leftover.id in used_ids:
+            continue
+        if not leftover.title.startswith("[Superseded] ") and not leftover.title.startswith("[Cancelled/Closed] "):
+            leftover.title = f"[Superseded] {leftover.title}"[:255]
+        leftover.is_completed = True
+        leftover.color_code = "slate"
+        leftover.save(update_fields=["title", "is_completed", "color_code", "updated_at"])
+
+
+def cancel_direct_sale_collection_schedule(
+    *,
+    sale: DirectSale,
+    performed_by=None,
+    reason: str = "",
+) -> None:
+    """
+    Append-only cleanup when a Direct Sale is cancelled/returned/reversed:
+    supersedes active installments, cancels open reminders, and closes calendar memos.
+    """
+    from reminders.models import PaymentReminder, ReminderStatus
+
+    active_rows = DirectSaleCollectionInstallment.objects.filter(
+        direct_sale_id=sale.id,
+        is_active=True,
+    )
+    active_rows.exclude(status=DirectSaleInstallmentStatus.PAID).update(
+        status=DirectSaleInstallmentStatus.SUPERSEDED,
+        is_active=False,
+        updated_at=timezone.now(),
+    )
+    active_rows.filter(status=DirectSaleInstallmentStatus.PAID).update(
+        is_active=False,
+        updated_at=timezone.now(),
+    )
+
+    PaymentReminder.objects.filter(
+        status__in=[ReminderStatus.DRAFT, ReminderStatus.PENDING],
+        target_direct_sale_id=sale.id,
+    ).update(
+        status=ReminderStatus.CANCELLED,
+        notes=f"Cancelled: direct sale cancelled ({reason})".strip()[:255],
+    )
+
+    sync_collection_memos_for_source(
+        source_type=OutstandingPenaltySource.DIRECT_SALE,
+        source_id=sale.id,
+        performed_by=performed_by,
+        target=sale,
+    )
+
+
 def build_penalty_summary_for_target(*, source_type: str, source_id: int, target=None, as_of_date: date | None = None) -> dict[str, Any]:
     if target is None:
         source_type, target = _resolve_target_record(source_type=source_type, source_id=source_id, lock=False)
@@ -166,13 +740,18 @@ def build_penalty_summary_for_target(*, source_type: str, source_id: int, target
         as_of_date=as_of_date,
     )
 
-    return {
+    payload = {
         "source_type": source_type,
         "source_id": target.id,
         "outstanding_due_date": target.outstanding_due_date.isoformat() if target.outstanding_due_date else None,
         "effective_due_date": due_date.isoformat() if due_date else None,
         "collection_schedule_notes": target.collection_schedule_notes or "",
         "principal_balance": f"{principal_balance:.2f}",
+        "collection_plan": (
+            _serialize_installments_for_sale(target)
+            if source_type == OutstandingPenaltySource.DIRECT_SALE
+            else None
+        ),
         "penalty_config": {
             "penalty_enabled": bool(target.penalty_enabled),
             "penalty_mode": target.penalty_mode,
@@ -208,6 +787,7 @@ def build_penalty_summary_for_target(*, source_type: str, source_id: int, target
             for p in penalties
         ],
     }
+    return payload
 
 
 @transaction.atomic
@@ -218,6 +798,10 @@ def update_outstanding_schedule_and_penalty_config(
     performed_by=None,
     outstanding_due_date=_UNSET,
     collection_schedule_notes=_UNSET,
+    collection_installments_count=_UNSET,
+    collection_interval_value=_UNSET,
+    collection_interval_unit=_UNSET,
+    custom_installments=_UNSET,
     penalty_enabled=_UNSET,
     penalty_mode=_UNSET,
     penalty_rate_or_amount=_UNSET,
@@ -271,26 +855,75 @@ def update_outstanding_schedule_and_penalty_config(
     if update_fields:
         update_fields.append("updated_at")
         target.save(update_fields=update_fields)
-        if outstanding_due_date is not _UNSET:
-            from reminders.models import PaymentReminder, ReminderStatus
 
-            new_due = target.outstanding_due_date or (
-                target.sale_date
-                if normalized_type == OutstandingPenaltySource.DIRECT_SALE
-                else target.entry_date
+    has_installment_plan_update = normalized_type == OutstandingPenaltySource.DIRECT_SALE and (
+        collection_installments_count is not _UNSET
+        or collection_interval_value is not _UNSET
+        or collection_interval_unit is not _UNSET
+        or custom_installments is not _UNSET
+        or (
+            outstanding_due_date is not _UNSET
+            and outstanding_due_date is not None
+            and (
+                DirectSaleCollectionInstallment.objects.filter(
+                    direct_sale_id=target.id,
+                    is_active=True,
+                ).exists()
+                or (target.collection_installments_count or 1) >= 1
             )
-            stale_filter = (
-                {"target_direct_sale_id": target.id}
-                if normalized_type == OutstandingPenaltySource.DIRECT_SALE
-                else {"target_opening_outstanding_id": target.id}
-            )
-            PaymentReminder.objects.filter(
-                status__in=[ReminderStatus.DRAFT, ReminderStatus.PENDING],
-                **stale_filter,
-            ).exclude(due_date=new_due).update(
-                status=ReminderStatus.CANCELLED,
-                notes="Superseded: collection schedule date updated.",
-            )
+        )
+    )
+    if has_installment_plan_update and _principal_balance_for_target(source_type=normalized_type, target=target) > MONEY_ZERO:
+        configure_direct_sale_collection_schedule(
+            direct_sale_id=target.id,
+            performed_by=performed_by,
+            installments_count=(
+                collection_installments_count
+                if collection_installments_count is not _UNSET
+                else None
+            ),
+            interval_value=(
+                collection_interval_value if collection_interval_value is not _UNSET else None
+            ),
+            interval_unit=(
+                collection_interval_unit if collection_interval_unit is not _UNSET else None
+            ),
+            first_due_date=(
+                outstanding_due_date if outstanding_due_date is not _UNSET else target.outstanding_due_date
+            ),
+            custom_installments=(
+                custom_installments if custom_installments is not _UNSET else None
+            ),
+            sale=target,
+        )
+    elif update_fields and outstanding_due_date is not _UNSET:
+        from reminders.models import PaymentReminder, ReminderStatus
+
+        new_due = target.outstanding_due_date or (
+            target.sale_date
+            if normalized_type == OutstandingPenaltySource.DIRECT_SALE
+            else target.entry_date
+        )
+        stale_filter = (
+            {"target_direct_sale_id": target.id}
+            if normalized_type == OutstandingPenaltySource.DIRECT_SALE
+            else {"target_opening_outstanding_id": target.id}
+        )
+        PaymentReminder.objects.filter(
+            status__in=[ReminderStatus.DRAFT, ReminderStatus.PENDING],
+            **stale_filter,
+        ).exclude(due_date=new_due).update(
+            status=ReminderStatus.CANCELLED,
+            notes="Superseded: collection schedule date updated.",
+        )
+
+    if update_fields:
+        sync_collection_memos_for_source(
+            source_type=normalized_type,
+            source_id=target.id,
+            performed_by=performed_by,
+            target=target,
+        )
         log_audit(
             action_type=AuditLog.ActionType.PAYMENT_FLAGGED,
             instance=target,
@@ -459,6 +1092,13 @@ def assess_manual_outstanding_penalty(
         assessed_journal_entry=assessed_journal,
     )
 
+    sync_collection_memos_for_source(
+        source_type=normalized_type,
+        source_id=target.id,
+        performed_by=performed_by,
+        target=target,
+    )
+
     log_audit(
         action_type=AuditLog.ActionType.PAYMENT_FLAGGED,
         instance=penalty,
@@ -573,6 +1213,13 @@ def collect_outstanding_penalty(
             opening_outstanding_id=penalty.opening_outstanding_id,
         )
 
+    sync_collection_memos_for_source(
+        source_type=penalty.source_type,
+        source_id=penalty.direct_sale_id or penalty.opening_outstanding_id,
+        performed_by=performed_by,
+        target=penalty.direct_sale or penalty.opening_outstanding,
+    )
+
     log_audit(
         action_type=AuditLog.ActionType.PAYMENT_FLAGGED,
         instance=penalty,
@@ -662,6 +1309,13 @@ def waive_outstanding_penalty(
             direct_sale_id=penalty.direct_sale_id,
             opening_outstanding_id=penalty.opening_outstanding_id,
         )
+
+    sync_collection_memos_for_source(
+        source_type=penalty.source_type,
+        source_id=penalty.direct_sale_id or penalty.opening_outstanding_id,
+        performed_by=performed_by,
+        target=penalty.direct_sale or penalty.opening_outstanding,
+    )
 
     log_audit(
         action_type=AuditLog.ActionType.PAYMENT_FLAGGED,

@@ -56,6 +56,8 @@ from api.v1.views.admin_inventory_catalog import (
     AdminRawMaterialDetailView,
     AdminServiceCatalogDetailView,
     AdminServiceCatalogListCreateView,
+    AdminServiceCatalogOptionsView,
+    AdminServiceCatalogSyncPimView,
     AdminServiceTypeChoicesView,
 )
 from api.v1.views.inventory import (
@@ -163,6 +165,8 @@ urlpatterns = [
     path("admin/inventory/accessories/", AdminAccessoriesListView.as_view()),
     path("admin/inventory/accessories/<int:pk>/", AdminAccessoryDetailView.as_view()),
     path("admin/inventory/service-catalog/", AdminServiceCatalogListCreateView.as_view()),
+    path("admin/inventory/service-catalog/options/", AdminServiceCatalogOptionsView.as_view()),
+    path("admin/inventory/service-catalog/sync-pim/", AdminServiceCatalogSyncPimView.as_view()),
     path("admin/inventory/service-catalog/<int:pk>/", AdminServiceCatalogDetailView.as_view()),
     path("admin/inventory/service-type-choices/", AdminServiceTypeChoicesView.as_view()),
     path("admin/inventory/reservations/", AdminStockReservationListView.as_view()),
@@ -263,6 +267,7 @@ urlpatterns = [
     path("dashboards/", include("api.v1.routes.dashboard_surfaces")),
     path("dashboard/calendar-events", DashboardCalendarEventsView.as_view()),
     path("dashboard/calendar-memos", DashboardMemoView.as_view()),
+    path("dashboard/calendar-memos/<int:pk>", DashboardMemoView.as_view()),
     path("partner/", include("api.v1.routes.contract_amendments_partner")),
     path("partner/", include("api.v1.routes.partner")),
     path("vendor/", include("api.v1.routes.vendor")),

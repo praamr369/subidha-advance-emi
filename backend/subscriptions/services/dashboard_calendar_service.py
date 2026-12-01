@@ -16,6 +16,7 @@ def _ev(
     is_completed: bool,
     color: str,
     customer_name: str | None = None,
+    description: str = "",
 ) -> Dict[str, Any]:
     return {
         "id": id,
@@ -26,6 +27,7 @@ def _ev(
         "is_completed": is_completed,
         "color": color,
         "customer_name": customer_name,
+        "description": description,
     }
 
 
@@ -40,12 +42,35 @@ def fetch_dashboard_calendar_events(start_date: date, end_date: date, user) -> L
     events: List[Dict[str, Any]] = []
     dr = [start_date, end_date]
 
-    # 1. Custom Memos
+    # 1. Custom Memos & Auto-Synced Collection Schedule Memos
     try:
-        for m in DashboardMemo.objects.filter(user=user, date__range=dr):
+        from django.db.models import Q
+
+        if getattr(user, "is_staff", False) or getattr(user, "is_superuser", False):
+            memo_qs = DashboardMemo.objects.filter(
+                Q(user=user) | Q(source_type__in=["DIRECT_SALE", "LEGACY_RECEIVABLE"]),
+                date__range=dr,
+            ).distinct()
+        else:
+            memo_qs = DashboardMemo.objects.filter(user=user, date__range=dr)
+
+        for m in memo_qs:
+            if (m.title or "").startswith("[Superseded] "):
+                continue
+            href = ""
+            if m.source_type == "DIRECT_SALE" and m.source_id:
+                href = f"/admin/billing/direct-sale/{m.source_id}"
+            elif m.source_type == "LEGACY_RECEIVABLE" and m.source_id:
+                href = "/admin/opening-balances/customers"
             events.append(_ev(
-                f"memo-{m.id}", m.date.isoformat(), m.title,
-                "MEMO", "", m.is_completed, m.color_code or "slate",
+                f"memo-{m.id}",
+                m.date.isoformat(),
+                m.title,
+                "MEMO",
+                href,
+                m.is_completed,
+                m.color_code or "slate",
+                description=m.description or "",
             ))
     except Exception as e:
         logger.warning("Calendar events error in Memos: %s", e)
@@ -329,13 +354,21 @@ def fetch_dashboard_calendar_events(start_date: date, end_date: date, user) -> L
     try:
         from django.db.models import Q
         from django.utils import timezone as _tz
-        from billing.models import DirectSale, DirectSaleStatus, OutstandingPenalty, OutstandingPenaltyStatus
+        from billing.models import (
+            DirectSale,
+            DirectSaleCollectionInstallment,
+            DirectSaleInstallmentStatus,
+            DirectSaleStatus,
+            OutstandingPenalty,
+            OutstandingPenaltyStatus,
+        )
         from accounting.models import CustomerOpeningOutstanding
 
         today_dt = _tz.localdate()
 
-        ds_due = (
+        ds_due = list(
             DirectSale.objects.select_related("customer")
+            .prefetch_related("collection_installments")
             .filter(status=DirectSaleStatus.INVOICED)
             .filter(
                 Q(balance_total__gt=0)
@@ -346,13 +379,9 @@ def fetch_dashboard_calendar_events(start_date: date, end_date: date, user) -> L
                     ]
                 )
             )
-            .filter(
-                Q(outstanding_due_date__range=dr)
-                | Q(outstanding_due_date__isnull=True, sale_date__range=dr)
-            )
             .distinct()
         )
-        ds_ids = list(ds_due.values_list("id", flat=True))
+        ds_ids = [s.id for s in ds_due]
         ds_penalties = {}
         if ds_ids:
             for pen in OutstandingPenalty.objects.filter(
@@ -362,24 +391,65 @@ def fetch_dashboard_calendar_events(start_date: date, end_date: date, user) -> L
                 ds_penalties[pen.direct_sale_id] = ds_penalties.get(pen.direct_sale_id, 0) + float(pen.balance_remaining)
 
         for sale in ds_due:
-            eff_due = sale.outstanding_due_date or sale.sale_date
             cust_name = (sale.customer.name if sale.customer else sale.customer_name_snapshot) or "Customer"
-            is_overdue = eff_due < today_dt
             pen_due = ds_penalties.get(sale.id, 0)
-            if float(sale.balance_total or 0) <= 0 and pen_due <= 0:
-                continue
-            pen_suffix = f" (+Penalty {_fmt_money(pen_due)})" if pen_due > 0 else ""
-            sched_tag = "Due" if sale.outstanding_due_date else "Sale Bal"
-            events.append(_ev(
-                f"ds-due-{sale.id}",
-                eff_due.isoformat(),
-                f"Direct Sale {sched_tag} · {sale.sale_no or f'DS-{sale.id}'} · {_fmt_money(sale.balance_total)}{pen_suffix}",
-                "DIRECT_SALE_DUE",
-                f"/admin/billing/direct-sale/{sale.id}",
-                False,
-                "red" if is_overdue else "orange",
-                cust_name,
-            ))
+            active_insts = [i for i in sale.collection_installments.all() if i.is_active]
+            if active_insts:
+                total_parts = len(active_insts)
+                unpaid_insts = [
+                    i
+                    for i in sorted(active_insts, key=lambda x: x.installment_no)
+                    if i.status in {DirectSaleInstallmentStatus.PENDING, DirectSaleInstallmentStatus.PARTIAL}
+                ]
+                if not unpaid_insts and pen_due > 0:
+                    eff_due = active_insts[-1].due_date
+                    if dr[0] <= eff_due <= dr[1]:
+                        is_overdue = eff_due < today_dt
+                        events.append(_ev(
+                            f"ds-pen-{sale.id}",
+                            eff_due.isoformat(),
+                            f"Direct Sale Penalty Due · {sale.sale_no or f'DS-{sale.id}'} · {_fmt_money(pen_due)}",
+                            "DIRECT_SALE_DUE",
+                            f"/admin/billing/direct-sale/{sale.id}",
+                            False,
+                            "red" if is_overdue else "orange",
+                            cust_name,
+                        ))
+                else:
+                    for idx, inst in enumerate(unpaid_insts):
+                        if not (dr[0] <= inst.due_date <= dr[1]):
+                            continue
+                        is_overdue = inst.due_date < today_dt
+                        pen_suffix = f" (+Penalty {_fmt_money(pen_due)})" if (idx == 0 and pen_due > 0) else ""
+                        events.append(_ev(
+                            f"ds-inst-{inst.id}",
+                            inst.due_date.isoformat(),
+                            f"Direct Sale Part {inst.installment_no}/{total_parts} · {sale.sale_no or f'DS-{sale.id}'} · {_fmt_money(inst.balance_remaining)}{pen_suffix}",
+                            "DIRECT_SALE_DUE",
+                            f"/admin/billing/direct-sale/{sale.id}",
+                            False,
+                            "red" if is_overdue else "orange",
+                            cust_name,
+                        ))
+            else:
+                eff_due = sale.outstanding_due_date or sale.sale_date
+                if not (dr[0] <= eff_due <= dr[1]):
+                    continue
+                if float(sale.balance_total or 0) <= 0 and pen_due <= 0:
+                    continue
+                is_overdue = eff_due < today_dt
+                pen_suffix = f" (+Penalty {_fmt_money(pen_due)})" if pen_due > 0 else ""
+                sched_tag = "Due" if sale.outstanding_due_date else "Sale Bal"
+                events.append(_ev(
+                    f"ds-due-{sale.id}",
+                    eff_due.isoformat(),
+                    f"Direct Sale {sched_tag} · {sale.sale_no or f'DS-{sale.id}'} · {_fmt_money(sale.balance_total)}{pen_suffix}",
+                    "DIRECT_SALE_DUE",
+                    f"/admin/billing/direct-sale/{sale.id}",
+                    False,
+                    "red" if is_overdue else "orange",
+                    cust_name,
+                ))
 
         legacy_due = (
             CustomerOpeningOutstanding.objects.select_related("customer")

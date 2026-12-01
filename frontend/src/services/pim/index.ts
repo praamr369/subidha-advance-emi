@@ -177,6 +177,21 @@ export interface PimProduct {
   child_count?: number;
   /** Live physical stock quantity */
   current_stock_qty?: number;
+  service_catalog_summary?: {
+    id: number;
+    code: string;
+    service_type: string;
+    fulfillment_mode: "IN_HOUSE_STAFF" | "THIRD_PARTY";
+    third_party_provider_name?: string;
+    third_party_provider_phone?: string;
+    estimated_labour_cost: string;
+    estimated_material_cost: string;
+    estimated_other_cost: string;
+    total_estimated_cost: string;
+    materials_count: number;
+    staff_count: number;
+    staff_names?: string[];
+  } | null;
   attributes?: PimProductAttribute[];
   variants?: PimVariant[];
   /** Base product's ProductAttribute values (only set when this is a variant PimProduct) */

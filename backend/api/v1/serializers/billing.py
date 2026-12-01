@@ -133,9 +133,22 @@ class DirectSaleDeliveredSerializer(serializers.Serializer):
     delivery_reference = serializers.CharField(required=False, allow_blank=True)
 
 
+class CustomInstallmentInputSerializer(serializers.Serializer):
+    due_date = serializers.DateField()
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
 class OutstandingSchedulePenaltySerializer(serializers.Serializer):
     outstanding_due_date = serializers.DateField(required=False, allow_null=True)
     collection_schedule_notes = serializers.CharField(required=False, allow_blank=True)
+    collection_installments_count = serializers.IntegerField(min_value=1, max_value=60, required=False)
+    collection_interval_value = serializers.IntegerField(min_value=1, max_value=365, required=False)
+    collection_interval_unit = serializers.ChoiceField(
+        choices=["DAYS", "MONTHS"],
+        required=False,
+    )
+    custom_installments = CustomInstallmentInputSerializer(many=True, required=False)
     penalty_enabled = serializers.BooleanField(required=False)
     penalty_mode = serializers.ChoiceField(
         choices=["MANUAL_ONLY", "FIXED", "PERCENT", "DAILY_FIXED"],
@@ -595,6 +608,7 @@ class DirectSaleSerializer(serializers.ModelSerializer):
     can_add_post_delivery_item = serializers.SerializerMethodField()
     effective_due_date = serializers.SerializerMethodField()
     penalty_summary = serializers.SerializerMethodField()
+    custom_installments = CustomInstallmentInputSerializer(many=True, required=False, write_only=True)
 
     class Meta:
         model = DirectSale
@@ -658,6 +672,10 @@ class DirectSaleSerializer(serializers.ModelSerializer):
             "transport_notes",
             "outstanding_due_date",
             "effective_due_date",
+            "collection_installments_count",
+            "collection_interval_value",
+            "collection_interval_unit",
+            "custom_installments",
             "collection_schedule_notes",
             "penalty_enabled",
             "penalty_mode",

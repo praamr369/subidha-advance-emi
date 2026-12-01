@@ -58,10 +58,17 @@ def build_solopreneur_today_payload() -> dict:
     )["total"] or MONEY_ZERO
 
     from django.db.models import Q
-    from billing.models import DirectSale, DirectSaleStatus, ReceiptDocument, BillingDocumentStatus
+    from billing.models import (
+        DirectSale,
+        DirectSaleCollectionInstallment,
+        DirectSaleInstallmentStatus,
+        DirectSaleStatus,
+        ReceiptDocument,
+        BillingDocumentStatus,
+    )
     from accounting.models import CustomerOpeningOutstanding
 
-    ds_outstanding_qs = DirectSale.objects.filter(
+    ds_outstanding_qs = DirectSale.objects.prefetch_related("collection_installments").filter(
         balance_total__gt=MONEY_ZERO,
         status=DirectSaleStatus.INVOICED,
     )
@@ -70,17 +77,33 @@ def build_solopreneur_today_payload() -> dict:
         total=models.Sum("balance_total")
     )["total"] or MONEY_ZERO
 
-    ds_due_today_qs = ds_outstanding_qs.filter(
-        Q(outstanding_due_date=today) | Q(outstanding_due_date__isnull=True, sale_date=today)
-    )
-    ds_due_today_count = ds_due_today_qs.count()
-    ds_due_today_total = ds_due_today_qs.aggregate(total=models.Sum("balance_total"))["total"] or MONEY_ZERO
-
-    ds_overdue_qs = ds_outstanding_qs.filter(
-        Q(outstanding_due_date__lt=today) | Q(outstanding_due_date__isnull=True, sale_date__lt=today)
-    )
-    ds_overdue_count = ds_overdue_qs.count()
-    ds_overdue_total = ds_overdue_qs.aggregate(total=models.Sum("balance_total"))["total"] or MONEY_ZERO
+    ds_due_today_count = 0
+    ds_due_today_total = MONEY_ZERO
+    ds_overdue_count = 0
+    ds_overdue_total = MONEY_ZERO
+    for ds in ds_outstanding_qs:
+        active_insts = [i for i in ds.collection_installments.all() if i.is_active]
+        if active_insts:
+            for inst in active_insts:
+                if inst.status not in {DirectSaleInstallmentStatus.PENDING, DirectSaleInstallmentStatus.PARTIAL}:
+                    continue
+                rem_inst = inst.balance_remaining
+                if rem_inst <= MONEY_ZERO:
+                    continue
+                if inst.due_date == today:
+                    ds_due_today_count += 1
+                    ds_due_today_total += rem_inst
+                elif inst.due_date < today:
+                    ds_overdue_count += 1
+                    ds_overdue_total += rem_inst
+        else:
+            ds_due = ds.outstanding_due_date or ds.sale_date
+            if ds_due == today:
+                ds_due_today_count += 1
+                ds_due_today_total += ds.balance_total
+            elif ds_due < today:
+                ds_overdue_count += 1
+                ds_overdue_total += ds.balance_total
 
     legacy_unsettled = list(
         CustomerOpeningOutstanding.objects.filter(is_settled=False)

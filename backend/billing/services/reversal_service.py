@@ -784,6 +784,11 @@ def finalize_direct_sale_reversal(*, direct_sale_id: int, reason: str, confirm: 
         sync_direct_sale_delivery_case(sale=sale, actor=performed_by)
     except Exception:
         pass
+    from billing.services.outstanding_schedule_penalty_service import (
+        cancel_direct_sale_collection_schedule,
+    )
+
+    cancel_direct_sale_collection_schedule(sale=sale, performed_by=performed_by, reason=reason)
     log_audit(
         action_type=AuditLog.ActionType.PAYMENT_FLAGGED,
         instance=sale,

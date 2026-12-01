@@ -444,6 +444,51 @@ export default function AdminDirectSaleDetailPage() {
             </ERPSectionShell>
           </div>
 
+          {sale.penalty_summary?.collection_plan?.installments &&
+          sale.penalty_summary.collection_plan.installments.length > 0 ? (
+            <ERPSectionShell
+              title={`Scheduled Outstanding Installments (${sale.penalty_summary.collection_plan.paid_installments_count}/${sale.penalty_summary.collection_plan.total_installments ?? sale.penalty_summary.collection_plan.installments.length} Paid)`}
+              description={`Interval: Every ${sale.penalty_summary.collection_plan.interval_value} ${sale.penalty_summary.collection_plan.interval_unit === "MONTHS" ? "Month(s)" : "Day(s)"}`}
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-border bg-muted/40 uppercase text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">Part</th>
+                      <th className="px-3 py-2 font-medium">Due Date</th>
+                      <th className="px-3 py-2 font-medium text-right">Scheduled</th>
+                      <th className="px-3 py-2 font-medium text-right">Paid</th>
+                      <th className="px-3 py-2 font-medium text-right">Remaining</th>
+                      <th className="px-3 py-2 font-medium">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {sale.penalty_summary.collection_plan.installments.map((inst) => (
+                      <tr key={inst.id} className="hover:bg-muted/20">
+                        <td className="px-3 py-2 font-semibold text-foreground">
+                          #{inst.installment_no}
+                        </td>
+                        <td className="px-3 py-2 text-foreground">{formatDate(inst.due_date)}</td>
+                        <td className="px-3 py-2 text-right font-medium text-foreground">
+                          {formatRupee(inst.amount)}
+                        </td>
+                        <td className="px-3 py-2 text-right text-emerald-700">
+                          {formatRupee(inst.paid_amount)}
+                        </td>
+                        <td className="px-3 py-2 text-right font-semibold text-foreground">
+                          {formatRupee(inst.balance_remaining)}
+                        </td>
+                        <td className="px-3 py-2">
+                          <StatusBadge status={inst.status} hideIcon />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </ERPSectionShell>
+          ) : null}
+
           {/* Sold Line Items Table */}
           <ERPSectionShell
             title="Purchased Products & Line Items"

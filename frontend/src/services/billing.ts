@@ -163,6 +163,9 @@ export type DirectSale = {
   transport_notes?: string;
   outstanding_due_date?: string | null;
   effective_due_date?: string | null;
+  collection_installments_count?: number;
+  collection_interval_value?: number;
+  collection_interval_unit?: "DAYS" | "MONTHS";
   collection_schedule_notes?: string;
   penalty_enabled?: boolean;
   penalty_mode?: "MANUAL_ONLY" | "FIXED" | "PERCENT" | "DAILY_FIXED";
@@ -254,6 +257,9 @@ export type DirectSalePayload = {
   transport_notes?: string;
   outstanding_due_date?: string | null;
   effective_due_date?: string | null;
+  collection_installments_count?: number;
+  collection_interval_value?: number;
+  collection_interval_unit?: "DAYS" | "MONTHS";
   collection_schedule_notes?: string;
   penalty_enabled?: boolean;
   penalty_mode?: "MANUAL_ONLY" | "FIXED" | "PERCENT" | "DAILY_FIXED";

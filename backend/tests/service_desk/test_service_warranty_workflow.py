@@ -10,10 +10,13 @@ from rest_framework.test import APITestCase
 from accounting.models import (
     ChartOfAccount,
     ChartOfAccountType,
+    EmployeeProfile,
+    EmploymentType,
     FinanceAccount,
     FinanceAccountKind,
     JournalEntryStatus,
 )
+from accounts.models import StaffIdentity, User, UserRole
 from inventory.models import (
     InventoryItem,
     InventoryItemType,
@@ -527,3 +530,537 @@ class ServiceWarrantyApiSecurityTests(APITestCase):
         self.assertEqual(req.customer_payment_status, ServicePaymentStatus.PAID)
         self.assertIsNotNone(req.labour_payout_journal_entry)
         self.assertEqual(req.labour_payout_journal_entry.status, JournalEntryStatus.POSTED)
+
+
+class ServiceCatalogPimVarianceAndPdfTests(APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.admin = create_admin_user(username="svc_pim_admin", phone="9420000001")
+        ensure_test_accounting_posting_prerequisites(
+            reference_date=date(2026, 4, 16), performed_by=self.admin
+        )
+        self.cust_user = create_customer_user(username="svc_pim_cust", phone="9420000002")
+        self.customer = create_customer_profile(
+            user=self.cust_user, name="Catalog Service Customer", phone="9420000002"
+        )
+        self.other_cust_user = create_customer_user(username="svc_pim_other", phone="9420000003")
+        create_customer_profile(
+            user=self.other_cust_user, name="Other Customer", phone="9420000003"
+        )
+        self.location = StockLocation.objects.create(code="SVC-PIM-WH", name="Main Workshop")
+        self.raw_prod = create_product(
+            name="PU Sealer 1L",
+            product_code="RM-PU-SEAL",
+            base_price=Decimal("450.00"),
+        )
+        self.raw_item = InventoryItem.objects.create(
+            product=self.raw_prod,
+            sku="RM-PU-SEAL",
+            stock_item_type=InventoryItemType.RAW_MATERIAL,
+            unit_of_measure="LTR",
+            default_stock_location=self.location,
+            standard_unit_cost=Decimal("400.00"),
+        )
+        from accounting.models import EmployeeProfile, Vendor
+
+        self.employee = EmployeeProfile.objects.create(
+            name="Arjun Staff Polish",
+            phone="9877700011",
+            designation="Master Polisher",
+            joining_date=date(2026, 1, 1),
+            piece_rate_amount=Decimal("600.00"),
+        )
+        self.vendor = Vendor.objects.create(
+            name="Apex 3rd Party Service Co",
+            phone="9877700022",
+            address="Asansol Industrial Area",
+        )
+
+    def test_service_catalog_materials_staff_third_party_and_pim_sync(self):
+        from products_core.models import Product
+        from products_pim.models import PimProduct
+
+        self.client.force_authenticate(user=self.admin)
+
+        # 1. Create In-House Staff service with attached raw materials & staff via API
+        res = self.client.post(
+            "/api/v1/admin/inventory/service-catalog/",
+            {
+                "code": "SVC-BED-PU",
+                "name": "Bed PU Melamine Polish",
+                "service_type": ServiceType.POLISH,
+                "category": "Polishing",
+                "standard_price": "2500.00",
+                "tax_rate_percent": "18.00",
+                "status": "ACTIVE",
+                "fulfillment_mode": "IN_HOUSE_STAFF",
+                "estimated_other_cost": "100.00",
+                "default_materials": [
+                    {
+                        "inventory_item_id": self.raw_item.id,
+                        "default_quantity": "2.000",
+                        "estimated_unit_cost": "400.00",
+                        "is_billable_to_customer": False,
+                    }
+                ],
+                "staff_assignments": [
+                    {
+                        "employee_id": self.employee.id,
+                        "labour_charge": "900.00",
+                        "is_primary": True,
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["estimated_material_cost"], "800.00")
+        self.assertEqual(res.data["estimated_labour_cost"], "900.00")
+        self.assertEqual(res.data["total_estimated_cost"], "1800.00")
+        self.assertEqual(res.data["estimated_margin"], "700.00")
+        self.assertEqual(len(res.data["default_materials"]), 1)
+        self.assertEqual(len(res.data["staff_assignments"]), 1)
+
+        # Verify bi-directional sync created Product(SERVICE) and PimProduct(SERVICE)
+        self.assertTrue(Product.objects.filter(product_code="SVC-BED-PU", item_type="SERVICE").exists())
+        pim = PimProduct.objects.filter(code="SVC-BED-PU", product_type="SERVICE").first()
+        self.assertIsNotNone(pim)
+        self.assertEqual(res.data["pim_product_id"], pim.id)
+
+        # 2. 3rd-party service requires name & phone (no internal staff needed)
+        bad_tp = self.client.post(
+            "/api/v1/admin/inventory/service-catalog/",
+            {
+                "code": "SVC-3P-BAD",
+                "name": "Outsourced Glass Work",
+                "service_type": ServiceType.REPAIR,
+                "standard_price": "1500.00",
+                "fulfillment_mode": "THIRD_PARTY",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_tp.status_code, status.HTTP_400_BAD_REQUEST)
+
+        good_tp = self.client.post(
+            "/api/v1/admin/inventory/service-catalog/",
+            {
+                "code": "SVC-3P-GLASS",
+                "name": "Outsourced Beveled Mirror Fitting",
+                "service_type": ServiceType.INSTALLATION,
+                "standard_price": "1800.00",
+                "fulfillment_mode": "THIRD_PARTY",
+                "third_party_provider_name": "Star Glass Agency",
+                "third_party_provider_phone": "9832100000",
+                "third_party_provider_details": "Includes toughened glass fitting",
+                "estimated_labour_cost": "1100.00",
+            },
+            format="json",
+        )
+        self.assertEqual(good_tp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(good_tp.data["fulfillment_mode"], "THIRD_PARTY")
+        self.assertEqual(good_tp.data["staff_assignments"], [])
+
+        # 3. Options endpoint exposes materials, HR employees, technicians, vendors
+        opts = self.client.get("/api/v1/admin/inventory/service-catalog/options/")
+        self.assertEqual(opts.status_code, status.HTTP_200_OK)
+        self.assertTrue(any(e["id"] == self.employee.id for e in opts.data["employees"]))
+        self.assertTrue(any(v["id"] == self.vendor.id for v in opts.data["vendors"]))
+
+    def test_apply_catalog_over_under_estimate_variance_and_service_pdfs(self):
+        self.client.force_authenticate(user=self.admin)
+
+        cat_res = self.client.post(
+            "/api/v1/admin/inventory/service-catalog/",
+            {
+                "code": "SVC-ALMIRAH-FIX",
+                "name": "Almirah Lock & Polish Service",
+                "service_type": ServiceType.REPAIR,
+                "standard_price": "2000.00",
+                "tax_rate_percent": "18.00",
+                "fulfillment_mode": "IN_HOUSE_STAFF",
+                "estimated_other_cost": "100.00",
+                "default_materials": [
+                    {
+                        "inventory_item_id": self.raw_item.id,
+                        "default_quantity": "1.000",
+                        "estimated_unit_cost": "400.00",
+                        "is_billable_to_customer": True,
+                        "customer_charge_amount": "500.00",
+                    }
+                ],
+                "staff_assignments": [
+                    {
+                        "employee_id": self.employee.id,
+                        "labour_charge": "800.00",
+                        "is_primary": True,
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(cat_res.status_code, status.HTTP_201_CREATED)
+        cat_id = cat_res.data["id"]
+
+        # Create request for registered customer & apply catalog defaults
+        req_res = self.client.post(
+            "/api/v1/admin/service-warranty-requests/",
+            {
+                "customer_id": self.customer.id,
+                "service_mode": ServiceWarrantyMode.OUT_OF_WARRANTY_PAID,
+                "service_category": "REPAIR",
+                "issue_title": "Almirah lock & polish",
+            },
+            format="json",
+        )
+        self.assertEqual(req_res.status_code, status.HTTP_201_CREATED)
+        req_id = req_res.data["id"]
+
+        applied = self.client.post(
+            f"/api/v1/admin/service-warranty-requests/{req_id}/apply-catalog/",
+            {"service_catalog_item_id": cat_id, "replace_existing": True},
+            format="json",
+        )
+        self.assertEqual(applied.status_code, status.HTTP_200_OK)
+        # 2000 service + 360 GST (18%) + 500 billable material = 2860.00
+        self.assertEqual(applied.data["total_service_charge"], "2860.00")
+        self.assertEqual(applied.data["estimated_total_cost"], "1300.00")  # 800 labour + 400 mat + 100 other
+        self.assertEqual(applied.data["estimate_variance_status"], "ON_ESTIMATE")
+
+        # Post-service cost overrun (Under-Estimated): actual labour rises from 800 -> 1200
+        under = self.client.post(
+            f"/api/v1/admin/service-warranty-requests/{req_id}/estimate-variance/",
+            {
+                "actual_labour_cost": "1200.00",
+                "estimate_variance_reason": "Extra 2 hours carpenter rework required.",
+            },
+            format="json",
+        )
+        self.assertEqual(under.status_code, status.HTTP_200_OK)
+        self.assertEqual(under.data["estimate_variance_status"], "UNDER_ESTIMATED")
+        self.assertEqual(under.data["estimate_variance_amount"], "400.00")
+
+        # Post-service cost savings (Over-Estimated): actual labour adjusted to 600, other to 50
+        over = self.client.post(
+            f"/api/v1/admin/service-warranty-requests/{req_id}/estimate-variance/",
+            {
+                "actual_labour_cost": "600.00",
+                "actual_other_cost": "50.00",
+                "estimate_variance_reason": "Completed faster than estimated.",
+            },
+            format="json",
+        )
+        self.assertEqual(over.status_code, status.HTTP_200_OK)
+        self.assertEqual(over.data["estimate_variance_status"], "OVER_ESTIMATED")
+        self.assertEqual(over.data["estimate_variance_amount"], "-250.00")
+
+        # Assign 3rd-party provider (no internal staff needed)
+        tp_assign = self.client.post(
+            f"/api/v1/admin/service-warranty-requests/{req_id}/assign-technician/",
+            {
+                "fulfillment_mode": "THIRD_PARTY",
+                "third_party_vendor_id": self.vendor.id,
+                "technician_labour_cost": "700.00",
+            },
+            format="json",
+        )
+        self.assertEqual(tp_assign.status_code, status.HTTP_200_OK)
+        self.assertEqual(tp_assign.data["fulfillment_mode"], "THIRD_PARTY")
+        self.assertEqual(tp_assign.data["third_party_provider_name"], "Apex 3rd Party Service Co")
+        self.assertEqual(tp_assign.data["third_party_provider_phone"], "9877700022")
+
+        # Admin PDF documents: PROFORMA, INVOICE, BUSINESS_SHEET
+        for doc_type in ("PROFORMA", "INVOICE", "BUSINESS_SHEET"):
+            pdf_res = self.client.get(
+                f"/api/v1/admin/service-warranty-requests/{req_id}/document/?doc_type={doc_type}"
+            )
+            self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
+            self.assertEqual(pdf_res["Content-Type"], "application/pdf")
+            self.assertTrue(pdf_res.content.startswith(b"%PDF"))
+
+        # Customer security: owner can download PROFORMA/INVOICE, blocked from BUSINESS_SHEET, other customer gets 404
+        self.client.force_authenticate(user=self.cust_user)
+        cust_proforma = self.client.get(
+            f"/api/v1/warranty/service-requests/{req_id}/document/?doc_type=PROFORMA"
+        )
+        self.assertEqual(cust_proforma.status_code, status.HTTP_200_OK)
+        self.assertTrue(cust_proforma.content.startswith(b"%PDF"))
+
+        cust_biz = self.client.get(
+            f"/api/v1/warranty/service-requests/{req_id}/document/?doc_type=BUSINESS_SHEET"
+        )
+        self.assertEqual(cust_biz.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.client.force_authenticate(user=self.other_cust_user)
+        other_dl = self.client.get(
+            f"/api/v1/warranty/service-requests/{req_id}/document/?doc_type=INVOICE"
+        )
+        self.assertEqual(other_dl.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class WorkerStaffInterconnectionApiTest(APITestCase):
+    def setUp(self):
+        from django.utils import timezone
+
+        self.admin = User.objects.create_user(
+            username="svc_worker_admin",
+            phone="9990001234",
+            password="pass",
+            role=UserRole.ADMIN,
+            is_staff=True,
+        )
+        today = timezone.localdate()
+
+        # Non-worker HR / Accounting office profiles — MUST be excluded from worker selectors & sync
+        self.hr_employee = EmployeeProfile.objects.create(
+            name="Priya HR Manager",
+            phone="9900110001",
+            designation="HR Manager",
+            department="HR",
+            joining_date=today,
+            employment_type=EmploymentType.PERMANENT_MONTHLY,
+            is_active=True,
+        )
+        self.accounts_employee = EmployeeProfile.objects.create(
+            name="Amit Accountant",
+            phone="9900110002",
+            designation="Senior Accountant",
+            department="ACCOUNTING",
+            joining_date=today,
+            employment_type=EmploymentType.PERMANENT_MONTHLY,
+            is_active=True,
+        )
+
+        # Worker profiles across monthly, hourly, daily, and piece/project pay models
+        self.monthly_worker = EmployeeProfile.objects.create(
+            name="Raju Monthly Carpenter",
+            phone="9900220001",
+            designation="Carpenter",
+            department="WORKSHOP",
+            joining_date=today,
+            employment_type=EmploymentType.PERMANENT_MONTHLY,
+            base_salary=Decimal("18000.00"),
+            is_active=True,
+        )
+        self.daily_worker = EmployeeProfile.objects.create(
+            name="Manoj Daily Polisher",
+            phone="9900220002",
+            designation="Polish Man",
+            department="FINISHING",
+            joining_date=today,
+            employment_type=EmploymentType.DAILY_WAGE,
+            daily_wage_rate=Decimal("700.00"),
+            is_active=True,
+        )
+        self.project_worker = EmployeeProfile.objects.create(
+            name="Karan Project Installer",
+            phone="9900220003",
+            designation="Installer",
+            department="SERVICE",
+            joining_date=today,
+            employment_type=EmploymentType.PIECE_RATE,
+            piece_rate_amount=Decimal("950.00"),
+            is_active=True,
+        )
+
+    def test_worker_filtering_sync_staff_login_creation_and_staff_portal_jobs(self):
+        self.client.force_authenticate(user=self.admin)
+
+        # 1. Options APIs exclude HR & Accounting staff and keep only worker/labour staff
+        w_opts = self.client.get("/api/v1/admin/service-warranty-options/")
+        self.assertEqual(w_opts.status_code, status.HTTP_200_OK)
+        emp_names = {e["name"] for e in w_opts.data["employees"]}
+        self.assertIn("Raju Monthly Carpenter", emp_names)
+        self.assertIn("Manoj Daily Polisher", emp_names)
+        self.assertIn("Karan Project Installer", emp_names)
+        self.assertNotIn("Priya HR Manager", emp_names)
+        self.assertNotIn("Amit Accountant", emp_names)
+
+        c_opts = self.client.get("/api/v1/admin/inventory/service-catalog/options/")
+        self.assertEqual(c_opts.status_code, status.HTTP_200_OK)
+        cat_emp_names = {e["name"] for e in c_opts.data["employees"]}
+        self.assertIn("Raju Monthly Carpenter", cat_emp_names)
+        self.assertNotIn("Priya HR Manager", cat_emp_names)
+        self.assertNotIn("Amit Accountant", cat_emp_names)
+
+        # 2. Sync Worker Staff Accounts populates ServiceTechnician strictly from worker EmployeeProfiles
+        sync_res = self.client.post("/api/v1/admin/service-technicians/sync-workers/", {}, format="json")
+        self.assertEqual(sync_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(sync_res.data["created"], 3)
+        self.assertEqual(sync_res.data["total_workers"], 3)
+        synced_names = {t["name"] for t in sync_res.data["results"]}
+        self.assertIn("Raju Monthly Carpenter", synced_names)
+        self.assertNotIn("Priya HR Manager", synced_names)
+
+        # 3. Create an hourly wage worker with interconnected EmployeeProfile + StaffIdentity login account
+        create_res = self.client.post(
+            "/api/v1/admin/service-technicians/",
+            {
+                "name": "Suresh Hourly Fitter",
+                "phone": "9900334455",
+                "role": "TECHNICIAN",
+                "engagement_type": "HOURLY_WAGE",
+                "hourly_rate": "250.00",
+                "default_labour_rate": "500.00",
+                "create_employee_profile": True,
+                "create_staff_login": True,
+                "username": "suresh_fitter",
+            },
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(create_res.data["has_staff_login"])
+        self.assertEqual(create_res.data["staff_username"], "suresh_fitter")
+        self.assertTrue(create_res.data.get("temporary_password"))
+        self.assertEqual(create_res.data["engagement_type"], "HOURLY_WAGE")
+        self.assertIsNotNone(create_res.data["employee_id"])
+
+        staff_user = User.objects.get(username="suresh_fitter")
+        self.assertEqual(staff_user.role, UserRole.STAFF)
+        self.assertTrue(StaffIdentity.objects.filter(user=staff_user, employee_id=create_res.data["employee_id"]).exists())
+
+        # 4. Create a service request and assign it to the worker technician
+        req_res = self.client.post(
+            "/api/v1/admin/service-warranty-requests/",
+            {
+                "customer_name": "Walk-In Customer",
+                "customer_phone": "9811100099",
+                "customer_address": "Salt Lake Sector V",
+                "service_mode": ServiceWarrantyMode.OUT_OF_WARRANTY_PAID,
+                "issue_title": "Cupboard hinge & channel fitting",
+            },
+            format="json",
+        )
+        self.assertEqual(req_res.status_code, status.HTTP_201_CREATED)
+        req_id = req_res.data["id"]
+
+        assign_res = self.client.post(
+            f"/api/v1/admin/service-warranty-requests/{req_id}/assign-technician/",
+            {
+                "fulfillment_mode": "IN_HOUSE_STAFF",
+                "technician_id": create_res.data["id"],
+                "technician_labour_cost": "500.00",
+            },
+            format="json",
+        )
+        self.assertEqual(assign_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(assign_res.data["assigned_employee_id"], create_res.data["employee_id"])
+
+        # 5. Logged-in Staff Portal worker fetches own jobs & marks IN_PROGRESS -> COMPLETED (no profit exposure)
+        self.client.force_authenticate(user=staff_user)
+        jobs_res = self.client.get("/api/v1/staff/service-jobs/")
+        self.assertEqual(jobs_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(jobs_res.data["count"], 1)
+        job = jobs_res.data["results"][0]
+        self.assertEqual(job["id"], req_id)
+        self.assertEqual(job["technician_labour_cost"], "500.00")
+        self.assertNotIn("net_service_profit", job)
+
+        prog_res = self.client.post(
+            f"/api/v1/staff/service-jobs/{req_id}/status/",
+            {"status": "IN_PROGRESS"},
+            format="json",
+        )
+        self.assertEqual(prog_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(prog_res.data["status"], "IN_PROGRESS")
+
+        done_res = self.client.post(
+            f"/api/v1/staff/service-jobs/{req_id}/status/",
+            {"status": "COMPLETED"},
+            format="json",
+        )
+        self.assertEqual(done_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(done_res.data["status"], "COMPLETED")
+
+        # 6. Disabled StaffIdentity cannot access /api/v1/staff/service-jobs/
+        StaffIdentity.objects.filter(user=staff_user).update(login_enabled=False)
+        blocked_jobs = self.client.get("/api/v1/staff/service-jobs/")
+        self.assertEqual(blocked_jobs.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 7. Admin edge cases: duplicate prevention, PATCH -> EmployeeProfile sync, unlink, vendor guard, PDF escaping
+        self.client.force_authenticate(user=self.admin)
+
+        # Creating with existing phone updates/reuses instead of duplicating
+        dedup_res = self.client.post(
+            "/api/v1/admin/service-technicians/",
+            {
+                "name": "Suresh Hourly Fitter",
+                "phone": "9900334455",
+                "engagement_type": "PROJECT_WORK",
+                "project_rate": "650.00",
+            },
+            format="json",
+        )
+        self.assertEqual(dedup_res.data["id"], create_res.data["id"])
+        self.assertEqual(
+            EmployeeProfile.objects.get(pk=create_res.data["employee_id"]).employment_type,
+            EmploymentType.PIECE_RATE,
+        )
+
+        # Reject 3rd-party vendor with create_staff_login=True
+        bad_vendor = self.client.post(
+            "/api/v1/admin/service-technicians/",
+            {
+                "name": "External Vendor Agency",
+                "phone": "9900887766",
+                "engagement_type": "VENDOR_PARTNER",
+                "create_staff_login": True,
+            },
+            format="json",
+        )
+        self.assertEqual(bad_vendor.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Explicit employee_id=None unlinks employee cleanly
+        unlink_res = self.client.patch(
+            f"/api/v1/admin/service-technicians/{create_res.data['id']}/",
+            {"employee_id": None},
+            format="json",
+        )
+        self.assertEqual(unlink_res.status_code, status.HTTP_200_OK)
+        self.assertIsNone(unlink_res.data["employee_id"])
+
+        # PDF special XML characters (& < >) in customer name, title & variance reason render safely
+        xml_req = self.client.post(
+            "/api/v1/admin/service-warranty-requests/",
+            {
+                "customer_name": "Roy & Sons <VIP>",
+                "customer_phone": "9811199988",
+                "customer_address": "Block A & B > 2nd Floor",
+                "service_mode": ServiceWarrantyMode.OUT_OF_WARRANTY_PAID,
+                "issue_title": "Hinge & Polish <Urgent>",
+                "issue_description": "Check wood & polish quality.",
+            },
+            format="json",
+        )
+        self.assertEqual(xml_req.status_code, status.HTTP_201_CREATED)
+        pdf_res = self.client.get(
+            f"/api/v1/admin/service-warranty-requests/{xml_req.data['id']}/document/?doc_type=BUSINESS_SHEET"
+        )
+        self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(pdf_res.content.startswith(b"%PDF"))
+
+        # Service catalog clearing materials & staff resets estimated costs cleanly
+        svc_create = self.client.post(
+            "/api/v1/admin/inventory/service-catalog/",
+            {
+                "code": "SRV-EDGE-01",
+                "name": "Edge Case Service",
+                "service_type": ServiceType.REPAIR,
+                "standard_price": "1500.00",
+                "fulfillment_mode": "IN_HOUSE_STAFF",
+                "default_materials": [{"material_name": "Glue & Nails", "default_quantity": "2", "estimated_unit_cost": "100.00"}],
+                "staff_assignments": [{"employee_id": self.monthly_worker.id, "labour_charge": "400.00"}],
+            },
+            format="json",
+        )
+        self.assertEqual(svc_create.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(svc_create.data["estimated_material_cost"], "200.00")
+        self.assertEqual(svc_create.data["estimated_labour_cost"], "400.00")
+
+        svc_clear = self.client.patch(
+            f"/api/v1/admin/inventory/service-catalog/{svc_create.data['id']}/",
+            {"default_materials": [], "staff_assignments": []},
+            format="json",
+        )
+        self.assertEqual(svc_clear.status_code, status.HTTP_200_OK)
+        self.assertEqual(svc_clear.data["estimated_material_cost"], "0.00")
+        self.assertEqual(svc_clear.data["estimated_labour_cost"], "0.00")

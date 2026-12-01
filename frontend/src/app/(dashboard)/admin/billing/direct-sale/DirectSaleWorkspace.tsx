@@ -613,8 +613,10 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     };
   }, [computedLines, form.received_total]);
 
-  // Showroom Installment & Credit Risk Plan State
-  const [tenureMonths, setTenureMonths] = useState<number>(3);
+  // Showroom Installment & Credit Risk Plan State (defaults to 30 days / 1 installment)
+  const [tenureMonths, setTenureMonths] = useState<number>(1);
+  const [collectionIntervalValue, setCollectionIntervalValue] = useState<number>(30);
+  const [collectionIntervalUnit, setCollectionIntervalUnit] = useState<"DAYS" | "MONTHS">("DAYS");
   const [guarantorName, setGuarantorName] = useState("");
   const [guarantorPhone, setGuarantorPhone] = useState("");
   const [collateralType, setCollateralType] = useState<
@@ -627,18 +629,66 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
   const isCreditSale = totals.balance > 0;
   const recommendedCogsDownPayment = Math.ceil(totals.grand * 0.6); // 60% wholesale threshold
   const safeHandoverDownPayment = Math.ceil(totals.grand * 0.7);    // 70% safe handover threshold
-  const monthlyEmi = isCreditSale && tenureMonths > 0 ? Math.round(totals.balance / tenureMonths) : 0;
+  const safeCount = Math.max(1, Math.min(60, Number(tenureMonths || 1)));
+  const monthlyEmi = isCreditSale && safeCount > 0 ? Math.round(totals.balance / safeCount) : 0;
+
+  function addWorkspaceIntervalDate(baseIso: string, steps: number, val: number, unit: "DAYS" | "MONTHS"): string {
+    const fallback = todayIso();
+    const src = baseIso && /^\d{4}-\d{2}-\d{2}$/.test(baseIso) ? baseIso : fallback;
+    const [y, m, d] = src.split("-").map(Number);
+    if (steps <= 0) return src;
+    if (unit === "MONTHS") {
+      const totalMonths = (m - 1) + steps * val;
+      const ty = y + Math.floor(totalMonths / 12);
+      const tm = (totalMonths % 12) + 1;
+      const maxD = new Date(ty, tm, 0).getDate();
+      return `${ty}-${String(tm).padStart(2, "0")}-${String(Math.min(d, maxD)).padStart(2, "0")}`;
+    }
+    const dt = new Date(Date.UTC(y, m - 1, d + steps * val));
+    return dt.toISOString().slice(0, 10);
+  }
+
+  const effectiveFirstDueDate = form.outstanding_due_date.trim()
+    ? form.outstanding_due_date.trim()
+    : addWorkspaceIntervalDate(form.sale_date, 1, collectionIntervalValue, collectionIntervalUnit);
+
+  const previewSchedule = useMemo(() => {
+    if (!isCreditSale) return [];
+    const bal = Math.max(totals.balance, 0);
+    const perPart = Math.floor((bal * 100) / safeCount) / 100;
+    const out: Array<{ part: number; due_date: string; amount: number }> = [];
+    let allocated = 0;
+    for (let idx = 0; idx < safeCount; idx++) {
+      const amt = idx === safeCount - 1 ? Number((bal - allocated).toFixed(2)) : perPart;
+      allocated += amt;
+      out.push({
+        part: idx + 1,
+        due_date: addWorkspaceIntervalDate(
+          effectiveFirstDueDate,
+          idx,
+          Math.max(1, collectionIntervalValue),
+          collectionIntervalUnit
+        ),
+        amount: amt,
+      });
+    }
+    return out;
+  }, [isCreditSale, totals.balance, safeCount, effectiveFirstDueDate, collectionIntervalValue, collectionIntervalUnit]);
 
   const generateInstallmentAgreement = () => {
     if (!isCreditSale) return "";
-    const today = new Date();
-    const scheduleLines: string[] = [];
-    for (let m = 1; m <= tenureMonths; m++) {
-      const dueDate = new Date(today);
-      dueDate.setDate(dueDate.getDate() + m * 30);
-      const dateStr = dueDate.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
-      scheduleLines.push(`• Month ${m} EMI: ₹${monthlyEmi.toLocaleString("en-IN")} (Due: ${dateStr})`);
-    }
+    const scheduleLines = previewSchedule.map((item) => {
+      const dateStr = new Date(`${item.due_date}T00:00:00`).toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
+      return `• Part ${item.part}/${safeCount}: ₹${item.amount.toLocaleString("en-IN")} (Due: ${dateStr})`;
+    });
+    const intervalDesc =
+      collectionIntervalUnit === "MONTHS"
+        ? `every ${collectionIntervalValue} month(s)`
+        : `every ${collectionIntervalValue} day(s)`;
 
     const refSuffix = collateralReference.trim() ? ` [Ref: ${collateralReference.trim()}]` : "";
     const collateralLabel =
@@ -658,11 +708,11 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
       `[SHOWROOM INSTALLMENT / CREDIT SALE AGREEMENT]`,
       `Total Invoice Amount: ₹${totals.grand.toLocaleString("en-IN")}`,
       `Upfront Down Payment Received: ₹${totals.received.toLocaleString("en-IN")} (${downPaymentPercent.toFixed(0)}%)`,
-      `Outstanding Balance: ₹${totals.balance.toLocaleString("en-IN")} payable in ${tenureMonths} monthly installments:`,
+      `Outstanding Balance: ₹${totals.balance.toLocaleString("en-IN")} payable in ${safeCount} installment(s) (${intervalDesc}):`,
       ...scheduleLines,
       guarantorStr,
       `Security/KYC: ${collateralLabel}`,
-      `LEGAL TITLE RETENTION: Ownership of the goods remains with Subidha Furniture until full payment is settled. In case of 30-day default on monthly installments, store reserves legal right of repossession.`,
+      `LEGAL TITLE RETENTION: Ownership of the goods remains with Subidha Furniture until full payment is settled. In case of default past scheduled due date, store reserves right to assess late-payment penalty and repossession.`,
     ].join("\n");
   };
 
@@ -724,12 +774,20 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
       render: (row) => {
         const balance = Number(row.balance_total || 0);
         const penDue = Number(row.penalty_summary?.penalty_totals?.outstanding_total || 0);
+        const plan = row.penalty_summary?.collection_plan;
         if (balance <= 0 && penDue <= 0) return <span className="text-xs text-muted-foreground">Settled</span>;
         return (
           <div className="space-y-0.5 text-xs">
             <div className="font-medium text-foreground">
               {row.outstanding_due_date ? accountingDate(row.outstanding_due_date) : "Unset"}
             </div>
+            {plan && (plan.total_installments || 0) > 1 ? (
+              <div className="text-[11px] font-semibold text-indigo-700">
+                Part {plan.next_installment_no || plan.paid_installments_count}/
+                {plan.total_installments} · {plan.interval_value}{" "}
+                {plan.interval_unit === "MONTHS" ? "Mo" : "d"}
+              </div>
+            ) : null}
             {penDue > 0 ? (
               <div className="font-semibold text-red-700">+Penalty {accountingMoney(String(penDue))}</div>
             ) : null}
@@ -1142,6 +1200,9 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
       new_customer_phone: "",
       new_customer_email: "",
     });
+    setTenureMonths(1);
+    setCollectionIntervalValue(30);
+    setCollectionIntervalUnit("DAYS");
     setLines([makeLine()]);
     setValidationErrors([]);
     setCustomerModeError(null);
@@ -1765,7 +1826,12 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
       transport_boy_phone: form.transport_boy_phone.trim(),
       van_fare: form.van_fare.trim() ? Number(form.van_fare).toFixed(2) : "0.00",
       transport_notes: form.transport_notes.trim(),
-      outstanding_due_date: form.outstanding_due_date.trim() || null,
+      outstanding_due_date: isCreditSale
+        ? effectiveFirstDueDate
+        : form.outstanding_due_date.trim() || null,
+      collection_installments_count: isCreditSale ? safeCount : 1,
+      collection_interval_value: isCreditSale ? Math.max(1, collectionIntervalValue) : 30,
+      collection_interval_unit: isCreditSale ? collectionIntervalUnit : "DAYS",
       penalty_enabled: form.penalty_enabled,
       penalty_mode: form.penalty_mode,
       penalty_rate_or_amount: form.penalty_rate_or_amount.trim()
@@ -3691,44 +3757,120 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                       <Calculator className="h-3.5 w-3.5 text-primary" />
-                      Showroom Installment Plan
+                      Collection Schedule ({safeCount}× · {collectionIntervalValue}{" "}
+                      {collectionIntervalUnit === "MONTHS" ? "Mo" : "Days"})
                     </span>
                     <span className="text-xs font-mono font-semibold text-primary">
-                      ₹{monthlyEmi.toLocaleString("en-IN")}/mo
+                      ~₹{monthlyEmi.toLocaleString("en-IN")}/part
                     </span>
                   </div>
 
                   <div className="grid grid-cols-4 gap-1">
-                    {[2, 3, 4, 6].map((months) => (
+                    {[
+                      { label: "1 Mo", count: 1 },
+                      { label: "3 Mo", count: 3 },
+                      { label: "6 Mo", count: 6 },
+                      { label: "12 Mo", count: 12 },
+                    ].map((preset) => (
                       <button
-                        key={months}
+                        key={preset.count}
                         type="button"
                         onClick={() => {
-                          setTenureMonths(months);
+                          setTenureMonths(preset.count);
                           setInstallmentTermsApplied(false);
                         }}
                         className={`rounded-md border py-1 text-center text-xs transition ${
-                          tenureMonths === months
+                          tenureMonths === preset.count
                             ? "border-primary bg-primary text-primary-foreground font-semibold"
                             : "border-border bg-background hover:bg-muted text-muted-foreground"
                         }`}
                       >
-                        {months} Mo
+                        {preset.label}
                       </button>
                     ))}
                   </div>
 
+                  <div className="grid grid-cols-3 gap-1.5 text-xs">
+                    <label className="grid gap-0.5">
+                      <span className="text-[10px] font-medium text-muted-foreground">Times (z)</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={60}
+                        value={tenureMonths}
+                        onChange={(e) => {
+                          setTenureMonths(Math.max(1, Math.min(60, Number(e.target.value || 1))));
+                          setInstallmentTermsApplied(false);
+                        }}
+                        className="h-7 rounded border border-border bg-background px-2 text-xs"
+                      />
+                    </label>
+                    <label className="grid gap-0.5">
+                      <span className="text-[10px] font-medium text-muted-foreground">Every</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={365}
+                        value={collectionIntervalValue}
+                        onChange={(e) => {
+                          setCollectionIntervalValue(Math.max(1, Number(e.target.value || 30)));
+                          setInstallmentTermsApplied(false);
+                        }}
+                        className="h-7 rounded border border-border bg-background px-2 text-xs"
+                      />
+                    </label>
+                    <label className="grid gap-0.5">
+                      <span className="text-[10px] font-medium text-muted-foreground">Unit</span>
+                      <select
+                        value={collectionIntervalUnit}
+                        onChange={(e) => {
+                          const unit = e.target.value as "DAYS" | "MONTHS";
+                          setCollectionIntervalUnit(unit);
+                          if (unit === "MONTHS" && collectionIntervalValue === 30) {
+                            setCollectionIntervalValue(1);
+                          } else if (unit === "DAYS" && collectionIntervalValue === 1) {
+                            setCollectionIntervalValue(30);
+                          }
+                          setInstallmentTermsApplied(false);
+                        }}
+                        className="h-7 rounded border border-border bg-background px-1.5 text-xs"
+                      >
+                        <option value="DAYS">Days (30d)</option>
+                        <option value="MONTHS">Months</option>
+                      </select>
+                    </label>
+                  </div>
+
                   <div className="space-y-1 text-xs">
                     <div className="flex justify-between text-muted-foreground">
-                      <span>Monthly Installment:</span>
-                      <strong className="text-foreground">₹{monthlyEmi.toLocaleString("en-IN")} × {tenureMonths} Mo</strong>
+                      <span>Paid / Remaining:</span>
+                      <strong className="text-foreground">
+                        ₹{totals.received.toLocaleString("en-IN")} paid · ₹
+                        {totals.balance.toLocaleString("en-IN")} ({safeCount}×)
+                      </strong>
                     </div>
                     <div className="flex justify-between text-muted-foreground">
                       <span>First Due Date:</span>
                       <strong className="text-foreground">
-                        {new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                        {new Date(`${effectiveFirstDueDate}T00:00:00`).toLocaleDateString("en-IN", {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                        })}
                       </strong>
                     </div>
+                    {previewSchedule.length > 0 ? (
+                      <div className="mt-1 max-h-24 overflow-y-auto rounded border border-border bg-background px-2 py-1 text-[11px] divide-y divide-border">
+                        {previewSchedule.map((item) => (
+                          <div key={item.part} className="flex justify-between py-0.5">
+                            <span>
+                              #{item.part} · {item.due_date}
+                            </span>
+                            <span className="font-semibold">₹{item.amount.toFixed(2)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
 
                   {/* Guarantor & Security Controls */}

@@ -615,6 +615,37 @@ export default function AdminDirectSaleCollectForm({
             </div>
           ) : (
           <>
+          {selectedSale.penalty_summary?.collection_plan?.next_due_amount &&
+          Number(selectedSale.penalty_summary.collection_plan.next_due_amount) > 0 ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-3 text-xs text-indigo-950">
+              <div>
+                <div className="font-semibold">
+                  Next Scheduled Installment: Part #{selectedSale.penalty_summary.collection_plan.next_installment_no ?? 1} ·{" "}
+                  {formatMoney(selectedSale.penalty_summary.collection_plan.next_due_amount)}
+                  {selectedSale.penalty_summary.collection_plan.next_due_date
+                    ? ` (Due ${selectedSale.penalty_summary.collection_plan.next_due_date})`
+                    : ""}
+                </div>
+                {Number(selectedSale.penalty_summary.penalty_totals?.outstanding_total || 0) > 0 ? (
+                  <div className="mt-0.5 text-rose-700 font-medium">
+                    Unpaid assessed penalty on this sale: {formatMoney(selectedSale.penalty_summary.penalty_totals.outstanding_total)} (manage in Penalty Drawer)
+                  </div>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  updateField(
+                    "amount",
+                    selectedSale.penalty_summary?.collection_plan?.next_due_amount || selectedSale.balance_total
+                  )
+                }
+                className="inline-flex h-8 items-center rounded-lg border border-indigo-300 bg-white px-3 text-xs font-semibold text-indigo-900 shadow-xs transition hover:bg-indigo-100"
+              >
+                Use Next Part ({formatMoney(selectedSale.penalty_summary.collection_plan.next_due_amount)})
+              </button>
+            </div>
+          ) : null}
           <form
             className="mt-6 grid gap-4 md:grid-cols-2"
             onSubmit={(event) => {

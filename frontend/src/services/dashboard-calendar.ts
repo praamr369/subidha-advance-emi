@@ -9,6 +9,7 @@ export type CalendarEventPayload = {
   is_completed: boolean;
   color: string;
   customer_name?: string | null;
+  description?: string;
 };
 
 export type DashboardCalendarEventsResponse = {
@@ -30,6 +31,16 @@ export type CreateMemoPayload = {
 export async function createDashboardMemo(payload: CreateMemoPayload): Promise<{ id: number }> {
   return apiFetch(`/api/v1/dashboard/calendar-memos`, {
     method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateDashboardMemo(
+  id: number,
+  payload: Partial<CreateMemoPayload & { is_completed: boolean }>
+): Promise<{ id: number; is_completed: boolean }> {
+  return apiFetch(`/api/v1/dashboard/calendar-memos/${id}`, {
+    method: "PATCH",
     body: JSON.stringify(payload),
   });
 }

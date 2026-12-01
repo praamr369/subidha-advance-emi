@@ -1,16 +1,21 @@
 import React, { useMemo, useState, useEffect } from "react";
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isToday, addMonths, subMonths, parseISO, isSameDay, isSameMonth } from "date-fns";
-import { ChevronLeft, ChevronRight, Plus, Calendar as CalendarIcon, Info } from "lucide-react";
-import { getDashboardCalendarEvents, CalendarEventPayload } from "@/services/dashboard-calendar";
+import { ChevronLeft, ChevronRight, Plus, Calendar as CalendarIcon, Info, Check } from "lucide-react";
+import {
+  getDashboardCalendarEvents,
+  updateDashboardMemo,
+  CalendarEventPayload,
+} from "@/services/dashboard-calendar";
 import ActionButton from "@/components/ui/ActionButton";
 import Link from "next/link";
 import { MemoSetupDialog } from "./MemoSetupDialog";
 import { cn } from "@/lib/utils";
 
-type CalendarFilterKey = "ALL" | "SALE" | "PURCHASE" | "PAYMENT" | "STAFF" | "STOCK" | "DUE";
+type CalendarFilterKey = "ALL" | "SALE" | "PURCHASE" | "PAYMENT" | "STAFF" | "STOCK" | "DUE" | "MEMO";
 
 const FILTER_TABS: Array<{ key: CalendarFilterKey; label: string }> = [
   { key: "ALL", label: "All" },
+  { key: "MEMO", label: "Memos" },
   { key: "SALE", label: "Sales" },
   { key: "PURCHASE", label: "Purchase" },
   { key: "PAYMENT", label: "Payments" },
@@ -23,6 +28,8 @@ function matchesFilter(ev: CalendarEventPayload, filter: CalendarFilterKey): boo
   if (filter === "ALL") return true;
   const st = (ev.source_type || "").toUpperCase();
   switch (filter) {
+    case "MEMO":
+      return st === "MEMO";
     case "SALE":
       return st === "SALE" || st === "DIRECT_SALE";
     case "PURCHASE":
@@ -270,14 +277,57 @@ export function OperationalCalendar() {
               </div>
             ) : (
               selectedDayEvents.map((ev) => {
+                const isMemo = (ev.source_type || "").toUpperCase() === "MEMO" && ev.id.startsWith("memo-");
+                const memoPk = isMemo ? Number(ev.id.replace("memo-", "")) : null;
+
+                const toggleMemoDone = async (e: React.MouseEvent) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!memoPk || Number.isNaN(memoPk)) return;
+                  try {
+                    await updateDashboardMemo(memoPk, { is_completed: !ev.is_completed });
+                    await fetchEvents(currentMonth);
+                  } catch (err) {
+                    console.error(err);
+                  }
+                };
+
                 const cardBody = (
                   <>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-xs leading-snug">{ev.title}</span>
+                    <div className="flex items-start justify-between gap-2">
+                      <span
+                        className={cn(
+                          "font-semibold text-xs leading-snug",
+                          isMemo && ev.is_completed && "line-through opacity-75"
+                        )}
+                      >
+                        {ev.title}
+                      </span>
+                      {isMemo && memoPk ? (
+                        <button
+                          type="button"
+                          onClick={toggleMemoDone}
+                          title={ev.is_completed ? "Mark pending" : "Mark memo completed"}
+                          className={cn(
+                            "shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold inline-flex items-center gap-0.5 transition",
+                            ev.is_completed
+                              ? "border-emerald-600/40 bg-emerald-500/20 text-emerald-800"
+                              : "border-current/30 bg-background/60 hover:bg-background"
+                          )}
+                        >
+                          <Check className="h-2.5 w-2.5" />
+                          {ev.is_completed ? "Done" : "Mark"}
+                        </button>
+                      ) : null}
                     </div>
+                    {ev.description ? (
+                      <div className="mt-0.5 text-[11px] leading-snug opacity-85">
+                        {ev.description}
+                      </div>
+                    ) : null}
                     <div className="flex items-center justify-between mt-1 gap-2">
                       <span className="text-[9px] uppercase font-bold tracking-widest opacity-80">
-                        {ev.source_type.replace(/_/g, " ")}
+                        {isMemo && ev.href ? "COLLECTION MEMO" : ev.source_type.replace(/_/g, " ")}
                       </span>
                       {ev.customer_name && (
                         <span className="text-[10px] opacity-90 truncate max-w-[140px] font-medium">
