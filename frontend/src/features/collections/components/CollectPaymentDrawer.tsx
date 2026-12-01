@@ -11,7 +11,12 @@ import {
   type PaymentCollectionResult,
   type PaymentMethod,
 } from "@/services/payments";
-import { PAYMENT_METHOD_LABELS } from "@/lib/payment-methods";
+import {
+  PAYMENT_METHOD_LABELS,
+  isOnlinePaymentMethod,
+  referenceFieldLabel,
+  referenceFieldPlaceholder,
+} from "@/lib/payment-methods";
 
 type CollectPaymentDrawerProps = {
   open: boolean;
@@ -180,9 +185,10 @@ function CollectPaymentDrawerContent({
       return;
     }
 
-    if (paymentMethod !== "CASH" && !referenceNo.trim()) {
+    const selectedAcc = availableFinanceAccounts.find((acc) => String(acc.id) === financeAccountId);
+    if (isOnlinePaymentMethod(paymentMethod, selectedAcc?.kind) && !referenceNo.trim()) {
       setLocalError(
-        "Reference number is required for UPI, bank, or card collections."
+        "UTR / Transaction Reference No. is required for online (UPI, bank, or card) collections."
       );
       return;
     }
@@ -339,18 +345,24 @@ function CollectPaymentDrawerContent({
 
             <div>
               <label className="mb-2 block text-sm font-medium text-foreground">
-                Reference No
+                {referenceFieldLabel(
+                  paymentMethod,
+                  availableFinanceAccounts.find((acc) => String(acc.id) === financeAccountId)?.kind
+                )}
               </label>
               <input
                 type="text"
                 value={referenceNo}
                 onChange={(e) => setReferenceNo(e.target.value)}
                 disabled={submitting}
-                placeholder="Optional transaction reference"
+                placeholder={referenceFieldPlaceholder(
+                  paymentMethod,
+                  availableFinanceAccounts.find((acc) => String(acc.id) === financeAccountId)?.kind
+                )}
                 className={FIELD_CLASS_NAME}
               />
               <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                Required for UPI, bank, and card collections. Cash can remain blank if no receipt reference exists.
+                Mandatory for online payments (UPI, bank transfer, deposit, card). Cash can remain blank if no receipt reference exists.
               </p>
             </div>
 

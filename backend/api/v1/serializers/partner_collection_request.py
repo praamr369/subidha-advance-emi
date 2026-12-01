@@ -89,6 +89,16 @@ class PartnerCollectionRequestCreateSerializer(serializers.Serializer):
                 {"payment_date": "Payment date is required."}
             )
 
+        from accounting.services.payment_reference_guard import require_online_utr_reference
+
+        try:
+            attrs["reference_no"] = require_online_utr_reference(
+                method=attrs.get("payment_mode"),
+                reference_no=attrs.get("reference_no"),
+            )
+        except ValueError as exc:
+            raise serializers.ValidationError({"reference_no": str(exc)}) from exc
+
         attrs["payment_date"] = payment_date
         attrs["payment_method"] = attrs.get("payment_mode")
         return attrs

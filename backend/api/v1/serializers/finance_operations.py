@@ -27,9 +27,25 @@ class CashierPaymentCollectionSerializer(serializers.Serializer):
 
     def validate_method(self, value):
         method = (value or "CASH").strip().upper()
-        if method not in {"CASH", "UPI", "BANK"}:
+        if method not in {"CASH", "UPI", "BANK", "TRANSFER", "DEPOSIT", "CARD"}:
             raise serializers.ValidationError("Unsupported payment method.")
         return method
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        from accounting.models import FinanceAccount
+        from accounting.services.payment_reference_guard import require_online_utr_reference
+
+        fa = FinanceAccount.objects.filter(pk=attrs.get("finance_account_id")).first()
+        try:
+            attrs["reference_no"] = require_online_utr_reference(
+                method=attrs.get("method"),
+                finance_account=fa,
+                reference_no=attrs.get("reference_no"),
+            )
+        except ValueError as exc:
+            raise serializers.ValidationError({"reference_no": str(exc)}) from exc
+        return attrs
 
 
 class CashierAdvanceCollectionSerializer(serializers.Serializer):
@@ -51,9 +67,25 @@ class CashierAdvanceCollectionSerializer(serializers.Serializer):
 
     def validate_method(self, value):
         method = (value or "CASH").strip().upper()
-        if method not in {"CASH", "UPI", "BANK"}:
+        if method not in {"CASH", "UPI", "BANK", "TRANSFER", "DEPOSIT", "CARD"}:
             raise serializers.ValidationError("Unsupported payment method.")
         return method
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        from accounting.models import FinanceAccount
+        from accounting.services.payment_reference_guard import require_online_utr_reference
+
+        fa = FinanceAccount.objects.filter(pk=attrs.get("finance_account_id")).first()
+        try:
+            attrs["reference_no"] = require_online_utr_reference(
+                method=attrs.get("method"),
+                finance_account=fa,
+                reference_no=attrs.get("reference_no"),
+            )
+        except ValueError as exc:
+            raise serializers.ValidationError({"reference_no": str(exc)}) from exc
+        return attrs
 
 
 class AdminAdvanceAllocationSerializer(serializers.Serializer):
@@ -104,5 +136,22 @@ class FinanceTransferCreateSerializer(serializers.Serializer):
                 raise serializers.ValidationError("Explicit confirm=true or confirm_text is required before posting a finance transfer.")
             if not (attrs.get("idempotency_key") or "").strip():
                 raise serializers.ValidationError({"idempotency_key": "idempotency_key is required after preview."})
+            from accounting.models import FinanceAccount
+            from accounting.services.payment_reference_guard import is_online_payment_channel
+
+            accounts = FinanceAccount.objects.filter(
+                pk__in=[attrs["from_finance_account_id"], attrs["to_finance_account_id"]]
+            )
+            if any(is_online_payment_channel(finance_account=acc) for acc in accounts) and not (
+                attrs.get("reference_no") or ""
+            ).strip():
+                raise serializers.ValidationError(
+                    {
+                        "reference_no": (
+                            "UTR / Transaction Reference No. is required when transferring "
+                            "to or from a Bank, UPI, or Payment Gateway account."
+                        )
+                    }
+                )
             attrs["confirmed"] = confirmed
         return attrs

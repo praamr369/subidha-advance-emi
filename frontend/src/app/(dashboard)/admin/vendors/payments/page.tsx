@@ -13,6 +13,7 @@ import ERPSectionShell from "@/components/erp/ERPSectionShell";
 import ProcurementConfirmDialog from "@/components/procurement/ProcurementConfirmDialog";
 import { buildAdminVendorPaymentVoucherPrintRoute } from "@/lib/route-builders";
 import { ROUTES } from "@/lib/routes";
+import { isOnlinePaymentMethod, referenceFieldLabel, referenceFieldPlaceholder } from "@/lib/payment-methods";
 import VendorPayablesToggle from "@/components/vendors/VendorPayablesToggle";
 import { listFinanceAccounts, listVendorSettlements, type FinanceAccount } from "@/services/accounting";
 import {
@@ -87,6 +88,10 @@ function CreatePaymentForm({ vendors, bills, financeAccounts, onSaved, onCancel 
     }
   }
 
+  const selectedFinanceAccount = financeAccounts.find(
+    (account) => String(account.id) === financeAccountId
+  );
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const errs: Record<string, string> = {};
@@ -94,6 +99,9 @@ function CreatePaymentForm({ vendors, bills, financeAccounts, onSaved, onCancel 
     if (!paymentDate) errs.payment_date = "Date is required.";
     if (!amount || parseFloat(amount) <= 0) errs.amount = "Amount must be > 0.";
     if (!financeAccountId) errs.finance_account = "Finance account is required.";
+    if (isOnlinePaymentMethod(undefined, selectedFinanceAccount?.kind) && !referenceNo.trim()) {
+      errs.reference_no = "UTR / Transaction Reference No. is required for Bank or UPI vendor payments.";
+    }
     if (Object.keys(errs).length) { setErrors(errs); return; }
     setErrors({});
     setBusy(true);
@@ -200,15 +208,17 @@ function CreatePaymentForm({ vendors, bills, financeAccounts, onSaved, onCancel 
         {/* Reference no */}
         <div>
           <label htmlFor="f-reference-no-optional" className="mb-1 block text-xs font-medium text-muted-foreground">
-            Reference No <span className="text-muted-foreground/60">(optional)</span>
+            {referenceFieldLabel(undefined, selectedFinanceAccount?.kind)}
           </label>
           <input id="f-reference-no-optional"
             type="text"
-            placeholder="Cheque / UTR / transfer ref"
+            placeholder={referenceFieldPlaceholder(undefined, selectedFinanceAccount?.kind)}
             value={referenceNo}
             onChange={(e) => setReferenceNo(e.target.value)}
+            required={isOnlinePaymentMethod(undefined, selectedFinanceAccount?.kind)}
             className={inputCls}
           />
+          {errors.reference_no && <p className="mt-1 text-xs text-red-600">{errors.reference_no}</p>}
         </div>
 
         {/* Notes */}

@@ -267,6 +267,15 @@ export default function DirectSaleInvoicePrintPage() {
                   <span>{sale.customer_phone_snapshot}</span>
                 </div>
               ) : null}
+              {sale.payment_reference_display ? (
+                <div className="flex justify-between">
+                  <span className="text-stone-600">UTR / Ref:</span>
+                  <span className="font-mono">
+                    {sale.payment_method_display ? `${sale.payment_method_display} · ` : ""}
+                    {sale.payment_reference_display}
+                  </span>
+                </div>
+              ) : null}
             </div>
 
             {/* Line Items */}
@@ -357,6 +366,14 @@ export default function DirectSaleInvoicePrintPage() {
               { label: "Invoice Status", value: safeDocumentText(sale.billing_invoice_status || sale.status) },
               { label: "Payment State", value: safeDocumentText(sale.payment_state || sale.receipt_status) },
               { label: "Finance Account", value: safeDocumentText(sale.finance_account_name) },
+              ...(sale.payment_reference_display
+                ? [
+                    {
+                      label: "Payment Ref / UTR",
+                      value: `${sale.payment_method_display || "TXN"} · ${sale.payment_reference_display}`,
+                    },
+                  ]
+                : []),
             ]}
           />
           <DocumentPartyPanel
@@ -619,6 +636,15 @@ export default function DirectSaleInvoicePrintPage() {
                     <span className="text-muted-foreground text-[10px]">Tax Mode:</span>
                     <span className="font-semibold">{sale.tax_mode === "GST" ? "GST Tax Invoice" : "Commercial Non-GST"}</span>
                   </div>
+                  {sale.payment_reference_display ? (
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-muted-foreground text-[10px]">UTR / Ref:</span>
+                      <span className="font-mono font-semibold text-[#2f2418]">
+                        {sale.payment_method_display ? `${sale.payment_method_display} · ` : ""}
+                        {sale.payment_reference_display}
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
               </div>
 

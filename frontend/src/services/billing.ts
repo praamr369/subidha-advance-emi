@@ -40,6 +40,7 @@ export type BillingInvoiceLine = {
   igst_amount: string;
   line_total: string;
   hsn_sac_code?: string;
+  tax_profile_snapshot?: Record<string, unknown> | null;
 };
 
 export type DirectSaleLine = {
@@ -179,6 +180,9 @@ export type DirectSale = {
   void_receipt_total?: string;
   receipt_status?: string;
   authorized_signature?: string | null;
+  payment_method_display?: string | null;
+  payment_reference_display?: string | null;
+  can_add_post_delivery_item?: boolean;
   authorized_signed_at?: string | null;
   customer_signature?: string | null;
   customer_signed_at?: string | null;
@@ -241,17 +245,43 @@ export type DirectSalePayload = {
   transport_notes?: string;
   notes?: string;
   terms?: string;
+  payment_method?: string;
+  payment_reference?: string;
   lines: DirectSaleLine[];
 };
 
 export type DirectSaleCollectionPayload = {
   amount: string;
   receipt_date?: string;
+  payment_method?: string;
   finance_account_id?: number;
   branch_id?: number;
   cash_counter_id?: number;
   reference_no?: string;
   notes?: string;
+};
+
+export type PostDeliveryItemPayload = {
+  product_id: number;
+  quantity: string | number;
+  unit_price?: string | null;
+  discount_amount?: string;
+  description?: string;
+  is_accessory?: boolean | null;
+  parent_line_id?: number | null;
+  deduct_stock?: boolean;
+  reason?: string;
+  add_date?: string;
+  idempotency_key?: string;
+};
+
+export type PostDeliveryItemResponse = {
+  updated: boolean;
+  direct_sale: DirectSale | null;
+  invoice: BillingInvoice | null;
+  debit_note: unknown;
+  stock_created_count: number;
+  message: string;
 };
 
 export type DirectSaleCollectionResponse = {
@@ -330,6 +360,9 @@ export type BillingInvoice = {
   authorized_signed_at?: string | null;
   customer_signature?: string | null;
   customer_signed_at?: string | null;
+  payment_method_display?: string | null;
+  payment_reference?: string | null;
+  can_add_post_delivery_item?: boolean;
   lines: BillingInvoiceLine[];
 };
 
@@ -701,6 +734,26 @@ export function postBillingInvoice(id: number) {
 export function cancelBillingInvoice(id: number, payload: OperationalCancellationPayload) {
   return apiFetch<OperationalCancellationResponse<{ invoice: BillingInvoice }>>(
     `/billing/invoices/${id}/cancel/`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function addPostDeliveryItemToDirectSale(id: number, payload: PostDeliveryItemPayload) {
+  return apiFetch<PostDeliveryItemResponse>(
+    `/billing/direct-sales/${id}/add-post-delivery-item/`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function addPostDeliveryItemToInvoice(id: number, payload: PostDeliveryItemPayload) {
+  return apiFetch<PostDeliveryItemResponse>(
+    `/billing/invoices/${id}/add-post-delivery-item/`,
     {
       method: "POST",
       body: JSON.stringify(payload),

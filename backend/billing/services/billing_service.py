@@ -723,6 +723,8 @@ def _assert_direct_sale_delivery_gate(invoice: BillingInvoice):
 def create_direct_sale(*, payload: dict, created_by):
     lines = payload.pop("lines", [])
     accessories_configured = bool(payload.pop("accessories_configured", False))
+    initial_payment_method = (payload.pop("payment_method", "") or "").strip().upper()
+    initial_payment_reference = (payload.pop("payment_reference", "") or "").strip()
     requested_tax_mode = payload.get("tax_mode")
     resolved_tax_mode = resolve_operational_tax_mode(requested_tax_mode=requested_tax_mode)
     payload["tax_mode"] = resolved_tax_mode
@@ -771,9 +773,14 @@ def create_direct_sale(*, payload: dict, created_by):
         if resolved_tax_mode == "NON_GST"
         else build_tax_profile_snapshot(on_date=sale_date),
     )
-    if accessories_configured or any(lp.get("is_accessory") for lp in line_payloads):
+    if accessories_configured or any(lp.get("is_accessory") for lp in line_payloads) or initial_payment_method or initial_payment_reference:
         snap = dict(payload.get("tax_profile_snapshot") or {})
-        snap["accessories_configured"] = True
+        if accessories_configured or any(lp.get("is_accessory") for lp in line_payloads):
+            snap["accessories_configured"] = True
+        if initial_payment_method:
+            snap["initial_payment_method"] = initial_payment_method
+        if initial_payment_reference:
+            snap["initial_payment_reference"] = initial_payment_reference
         payload["tax_profile_snapshot"] = snap
     payload.update(totals)
     received_total = _money(payload.get("received_total"))
@@ -839,6 +846,8 @@ def update_direct_sale(*, direct_sale_id: int, payload: dict, updated_by):
 
     lines = payload.pop("lines", None)
     accessories_configured = bool(payload.pop("accessories_configured", False))
+    initial_payment_method = (payload.pop("payment_method", "") or "").strip().upper()
+    initial_payment_reference = (payload.pop("payment_reference", "") or "").strip()
     requested_tax_mode = payload.get("tax_mode", sale.tax_mode)
     resolved_tax_mode = resolve_operational_tax_mode(requested_tax_mode=requested_tax_mode)
     payload["tax_mode"] = resolved_tax_mode
@@ -917,9 +926,14 @@ def update_direct_sale(*, direct_sale_id: int, payload: dict, updated_by):
             if resolved_tax_mode == "NON_GST"
             else build_tax_profile_snapshot(on_date=payload.get("sale_date", sale.sale_date))
         )
-    if accessories_configured or any(lp.get("is_accessory") for lp in line_payloads):
+    if accessories_configured or any(lp.get("is_accessory") for lp in line_payloads) or initial_payment_method or initial_payment_reference:
         snap = dict(payload.get("tax_profile_snapshot") or {})
-        snap["accessories_configured"] = True
+        if accessories_configured or any(lp.get("is_accessory") for lp in line_payloads):
+            snap["accessories_configured"] = True
+        if initial_payment_method:
+            snap["initial_payment_method"] = initial_payment_method
+        if initial_payment_reference:
+            snap["initial_payment_reference"] = initial_payment_reference
         payload["tax_profile_snapshot"] = snap
     received_total = _money(payload.get("received_total", sale.received_total))
     payload["received_total"] = received_total
@@ -1237,6 +1251,20 @@ def post_billing_invoice(*, invoice_id: int, posted_by):
         and invoice.finance_account_id
         and not invoice.receipts.exists()
     ):
+        from accounting.services.payment_reference_guard import build_reference_note_markers
+
+        ds_snap = (
+            getattr(invoice.direct_sale, "tax_profile_snapshot", None)
+            if invoice.direct_sale_id
+            else None
+        ) or invoice.tax_profile_snapshot or {}
+        init_method = (ds_snap.get("initial_payment_method") or "").strip().upper() if isinstance(ds_snap, dict) else ""
+        init_ref = (ds_snap.get("initial_payment_reference") or "").strip() if isinstance(ds_snap, dict) else ""
+        auto_notes = build_reference_note_markers(
+            notes=f"Auto-generated from posted invoice {invoice.document_no or invoice.id}",
+            payment_method=init_method,
+            reference_no=init_ref,
+        )
         create_manual_receipt(
             receipt_date=invoice.invoice_date,
             finance_account_id=invoice.finance_account_id,
@@ -1248,7 +1276,7 @@ def post_billing_invoice(*, invoice_id: int, posted_by):
             subscription_id=invoice.subscription_id,
             branch_id=invoice.branch_id,
             cash_counter_id=getattr(invoice.direct_sale, "cash_counter_id", None),
-            notes=f"Auto-generated from posted invoice {invoice.document_no or invoice.id}",
+            notes=auto_notes,
             source_type=invoice.source_type,
             source_reference=invoice.source_reference or invoice.document_no or str(invoice.id),
             created_by=posted_by,

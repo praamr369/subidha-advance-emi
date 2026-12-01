@@ -31,6 +31,7 @@ import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import ERPSectionShell from "@/components/erp/ERPSectionShell";
 import { ROUTES } from "@/lib/routes";
+import { isOnlinePaymentMethod } from "@/lib/payment-methods";
 import { formatRupee } from "@/lib/utils/currency";
 import { listFinanceAccounts, type FinanceAccount } from "@/services/accounting";
 import {
@@ -138,6 +139,15 @@ export default function FinanceTransfersPage() {
     }
   };
 
+  const transferRequiresUtr = useMemo(() => {
+    const fromAcc = accounts.find((acc) => acc.id === form.from_finance_account_id);
+    const toAcc = accounts.find((acc) => acc.id === form.to_finance_account_id);
+    return (
+      isOnlinePaymentMethod(undefined, fromAcc?.kind) ||
+      isOnlinePaymentMethod(undefined, toAcc?.kind)
+    );
+  }, [accounts, form.from_finance_account_id, form.to_finance_account_id]);
+
   const handlePreview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.from_finance_account_id || !form.to_finance_account_id) {
@@ -150,6 +160,10 @@ export default function FinanceTransfersPage() {
     }
     if (!form.amount || Number(form.amount) <= 0) {
       setPreviewError("Please enter a valid transfer amount greater than zero.");
+      return;
+    }
+    if (transferRequiresUtr && !(form.reference_no || "").trim()) {
+      setPreviewError("UTR / Transaction Reference No. is required when transferring via Bank, UPI, or Payment Gateway.");
       return;
     }
 
@@ -609,12 +623,13 @@ export default function FinanceTransfersPage() {
                 </label>
 
                 <label className="text-sm font-medium text-foreground">
-                  Reference No / Cheque No / UTR (Optional)
+                  {transferRequiresUtr ? "UTR / Transaction Reference No. *" : "Reference No / Cheque No (Optional)"}
                   <input
                     type="text"
-                    placeholder="e.g., TXN-940212 or UTR-..."
+                    placeholder={transferRequiresUtr ? "Enter mandatory UTR / IMPS / UPI Ref No." : "e.g., TXN-940212"}
                     value={form.reference_no}
                     onChange={(e) => setForm({ ...form, reference_no: e.target.value })}
+                    required={transferRequiresUtr}
                     className="mt-1 block w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                   />
                 </label>

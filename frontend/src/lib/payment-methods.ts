@@ -29,3 +29,54 @@ export const PAYMENT_METHOD_LABELS: Record<string, string> = {
 export function isCashMethod(method: string | null | undefined): boolean {
   return (method || "").toUpperCase() === "CASH";
 }
+
+const ONLINE_PAYMENT_METHODS = new Set([
+  "UPI",
+  "TRANSFER",
+  "BANK_TRANSFER",
+  "BANK",
+  "DEPOSIT",
+  "ONLINE",
+  "CARD",
+  "NETBANKING",
+  "IMPS",
+  "NEFT",
+  "RTGS",
+  "RAZORPAY",
+  "WALLET",
+]);
+
+const ONLINE_FINANCE_ACCOUNT_KINDS = new Set(["UPI", "BANK", "PAYMENT_GATEWAY"]);
+
+/** Return true when the method (or selected FinanceAccount kind) is an online/digital channel requiring a UTR / Transaction Reference No. */
+export function isOnlinePaymentMethod(
+  method: string | null | undefined,
+  accountKind?: string | null | undefined,
+): boolean {
+  const normalizedMethod = (method || "").trim().toUpperCase();
+  if (normalizedMethod) {
+    return ONLINE_PAYMENT_METHODS.has(normalizedMethod);
+  }
+  const normalizedKind = (accountKind || "").trim().toUpperCase();
+  return ONLINE_FINANCE_ACCOUNT_KINDS.has(normalizedKind);
+}
+
+/** Label text for transaction/UTR reference inputs across collection and payment screens. */
+export function referenceFieldLabel(
+  method: string | null | undefined,
+  accountKind?: string | null | undefined,
+): string {
+  return isOnlinePaymentMethod(method, accountKind)
+    ? "UTR / Transaction Reference No. *"
+    : "Reference No. (Optional)";
+}
+
+/** Input placeholder for transaction/UTR reference inputs. */
+export function referenceFieldPlaceholder(
+  method: string | null | undefined,
+  accountKind?: string | null | undefined,
+): string {
+  return isOnlinePaymentMethod(method, accountKind)
+    ? "Enter mandatory UTR / IMPS / UPI Txn Ref No."
+    : "Optional manual / receipt note";
+}

@@ -18,6 +18,7 @@ ROLE_CAPABILITY_FALLBACKS: dict[str, set[str]] = {
         "billing.view",
         "billing.collect",
         "billing.override_allocation",
+        "billing.post_delivery_addon",
         "accounting.view",
         "accounting.reverse_entry",
         "finance.transfer.create",

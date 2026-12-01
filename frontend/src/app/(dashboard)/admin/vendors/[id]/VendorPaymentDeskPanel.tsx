@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { accountingErrorMessage } from "@/components/accounting/shared";
 import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
 import { WorkspaceSection as SectionCard } from "@/components/ui/workspace";
+import { isOnlinePaymentMethod, referenceFieldLabel, referenceFieldPlaceholder } from "@/lib/payment-methods";
 import {
   applyVendorAdvance,
   getVendorPaymentDesk,
@@ -100,8 +101,15 @@ export function VendorPaymentDeskPanel({ vendorId, onChanged }: { vendorId: numb
   const advanceCents = cents(desk?.advance_balance ?? 0);
   const onAccountCents = cents(onAccount.amount);
 
+  const accountKindFor = useCallback(
+    (accountId: string) =>
+      (desk?.finance_accounts ?? []).find((fa) => String(fa.id) === accountId)?.kind,
+    [desk?.finance_accounts]
+  );
+
   // Client-side guards for bill payment
   const overBill = bills.find((bill) => cents(amounts[bill.id] ?? 0) > cents(bill.outstanding));
+  const payAccountKind = accountKindFor(pay.finance_account_id);
   const payProblem = overBill
     ? `${overBill.bill_no}: more than its ${rupee(overBill.outstanding)} outstanding.`
     : selectedCents === 0
@@ -110,7 +118,9 @@ export function VendorPaymentDeskPanel({ vendorId, onChanged }: { vendorId: numb
         ? `Total ${rupee(selectedCents / 100)} is more than the ${rupee(desk?.payable_now)} payable.`
         : !pay.finance_account_id
           ? "Pick the account you pay from."
-          : null;
+          : isOnlinePaymentMethod(undefined, payAccountKind) && !pay.reference_no.trim()
+            ? "UTR / Transaction Reference No. is required for Bank or UPI vendor payments."
+            : null;
 
   const applyProblem = overBill
     ? payProblem
@@ -121,6 +131,7 @@ export function VendorPaymentDeskPanel({ vendorId, onChanged }: { vendorId: numb
         : null;
 
   // Client-side guards for on-account payment
+  const onAccountKind = accountKindFor(onAccount.finance_account_id);
   const onAccountProblem =
     onAccountCents <= 0
       ? "Enter an amount to pay against outstanding."
@@ -128,6 +139,18 @@ export function VendorPaymentDeskPanel({ vendorId, onChanged }: { vendorId: numb
         ? `Amount ${rupee(onAccountCents / 100)} exceeds total payable balance ${rupee(desk?.payable_now)}.`
         : !onAccount.finance_account_id
           ? "Pick the account you pay from."
+          : isOnlinePaymentMethod(undefined, onAccountKind) && !onAccount.reference_no.trim()
+            ? "UTR / Transaction Reference No. is required for Bank or UPI vendor payments."
+            : null;
+
+  const advanceKind = accountKindFor(advance.finance_account_id);
+  const advanceProblem =
+    cents(advance.amount) <= 0
+      ? "Enter an advance amount."
+      : !advance.finance_account_id
+        ? "Pick the account you pay from."
+        : isOnlinePaymentMethod(undefined, advanceKind) && !advance.reference_no.trim()
+          ? "UTR / Transaction Reference No. is required for Bank or UPI vendor advance payments."
           : null;
 
   function fillFull(billId: number, outstanding: string) {
@@ -407,12 +430,13 @@ export function VendorPaymentDeskPanel({ vendorId, onChanged }: { vendorId: numb
                     />
                   </label>
                   <label className="grid gap-1 text-xs">
-                    <span className="font-medium">Reference (UTR / Cheque)</span>
+                    <span className="font-medium">{referenceFieldLabel(undefined, payAccountKind)}</span>
                     <input
                       className={input}
-                      placeholder="e.g. UTR123456"
+                      placeholder={referenceFieldPlaceholder(undefined, payAccountKind)}
                       value={pay.reference_no}
                       onChange={(e) => setPay((c) => ({ ...c, reference_no: e.target.value }))}
+                      required={isOnlinePaymentMethod(undefined, payAccountKind)}
                     />
                   </label>
                   <button
@@ -558,12 +582,13 @@ export function VendorPaymentDeskPanel({ vendorId, onChanged }: { vendorId: numb
               </label>
 
               <label className="grid gap-1 text-xs">
-                <span className="font-medium">Reference (UTR / Cheque)</span>
+                <span className="font-medium">{referenceFieldLabel(undefined, onAccountKind)}</span>
                 <input
                   className={input}
-                  placeholder="e.g. UTR987654"
+                  placeholder={referenceFieldPlaceholder(undefined, onAccountKind)}
                   value={onAccount.reference_no}
                   onChange={(e) => setOnAccount((c) => ({ ...c, reference_no: e.target.value }))}
+                  required={isOnlinePaymentMethod(undefined, onAccountKind)}
                 />
               </label>
 
@@ -672,12 +697,13 @@ export function VendorPaymentDeskPanel({ vendorId, onChanged }: { vendorId: numb
               />
             </label>
             <label className="grid gap-1 text-xs">
-              <span className="font-medium">Reference</span>
+              <span className="font-medium">{referenceFieldLabel(undefined, advanceKind)}</span>
               <input
                 className={input}
-                placeholder="UTR / Cheque"
+                placeholder={referenceFieldPlaceholder(undefined, advanceKind)}
                 value={advance.reference_no}
                 onChange={(e) => setAdvance((c) => ({ ...c, reference_no: e.target.value }))}
+                required={isOnlinePaymentMethod(undefined, advanceKind)}
               />
             </label>
             <label className="grid min-w-[200px] flex-1 gap-1 text-xs">
@@ -691,7 +717,8 @@ export function VendorPaymentDeskPanel({ vendorId, onChanged }: { vendorId: numb
             </label>
             <button
               type="button"
-              disabled={cents(advance.amount) <= 0 || !advance.finance_account_id || busy !== null}
+              disabled={Boolean(advanceProblem) || busy !== null}
+              title={advanceProblem ?? undefined}
               className="h-10 rounded-xl bg-emerald-700 px-4 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-50"
               onClick={() =>
                 void run(

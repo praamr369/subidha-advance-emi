@@ -309,6 +309,7 @@ class CashierCollectDirectSalePayment(APIView):
                 amount=validated["amount"],
                 collected_by=request.user,
                 receipt_date=validated.get("receipt_date"),
+                payment_method=validated.get("payment_method") or None,
                 finance_account_id=validated.get("finance_account_id"),
                 branch_id=validated.get("branch_id"),
                 cash_counter_id=validated.get("cash_counter_id"),

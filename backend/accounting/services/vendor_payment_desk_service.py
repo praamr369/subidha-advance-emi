@@ -219,6 +219,15 @@ def pay_vendor_bills(
 ) -> dict:
     vendor = Vendor.objects.select_for_update().get(pk=vendor_id)
     account = _finance_account(finance_account_id)
+    from accounting.services.payment_reference_guard import require_online_utr_reference
+
+    try:
+        reference_no = require_online_utr_reference(
+            finance_account=account,
+            reference_no=reference_no,
+        )
+    except ValueError as exc:
+        raise ValidationError({"reference_no": str(exc)}) from exc
     on_account_q = _money(on_account_amount) if on_account_amount not in (None, "") else MONEY_ZERO
     if on_account_q < MONEY_ZERO:
         raise ValidationError({"amount": "On-account payment amount cannot be negative."})
@@ -330,6 +339,15 @@ def pay_vendor_advance(
 ) -> dict:
     vendor = Vendor.objects.select_for_update().get(pk=vendor_id)
     account = _finance_account(finance_account_id)
+    from accounting.services.payment_reference_guard import require_online_utr_reference
+
+    try:
+        reference_no = require_online_utr_reference(
+            finance_account=account,
+            reference_no=reference_no,
+        )
+    except ValueError as exc:
+        raise ValidationError({"reference_no": str(exc)}) from exc
     amount_q = _money(amount)
     if amount_q <= MONEY_ZERO:
         raise ValidationError({"amount": "Advance amount must be greater than zero."})

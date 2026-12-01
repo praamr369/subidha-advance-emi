@@ -38,7 +38,9 @@ from billing.services.billing_service import (
     post_billing_invoice,
     void_receipt_document,
 )
+from accounts.capabilities import require_capability
 from billing.services.direct_sale_collection_service import collect_direct_sale_payment
+from billing.services.post_delivery_addon_service import add_post_delivery_item_to_sale
 from billing.services.invoice_delivery_service import (
     InvoiceDeliveryBlocked,
     confirm_delivery_for_invoice,
@@ -74,6 +76,7 @@ from api.v1.serializers.billing import (
     DirectSaleSerializer,
     EmiPaymentReceiptGenerateSerializer,
     EmptyBillingActionSerializer,
+    PostDeliveryItemAddSerializer,
     ReceiptDocumentSerializer,
     ReceiptVoidSerializer,
 )
@@ -235,6 +238,8 @@ class DirectSaleViewSet(AdminBillingModelViewSet):
             return EmptyBillingActionSerializer
         if self.action == "cancel_sale":
             return OperationalCancellationActionSerializer
+        if self.action == "add_post_delivery_item":
+            return PostDeliveryItemAddSerializer
         return super().get_serializer_class()
 
     @action(detail=True, methods=["post"], url_path="confirm")
@@ -277,6 +282,7 @@ class DirectSaleViewSet(AdminBillingModelViewSet):
                 amount=serializer.validated_data["amount"],
                 collected_by=request.user,
                 receipt_date=serializer.validated_data.get("receipt_date"),
+                payment_method=serializer.validated_data.get("payment_method") or None,
                 finance_account_id=serializer.validated_data.get("finance_account_id"),
                 branch_id=serializer.validated_data.get("branch_id"),
                 cash_counter_id=serializer.validated_data.get("cash_counter_id"),
@@ -451,6 +457,68 @@ class DirectSaleViewSet(AdminBillingModelViewSet):
             "message": f"Synchronized stock movements for {sale.sale_no}: {result.get('created_count', 0)} new, {result.get('existing_count', 0)} existing.",
         })
 
+    @action(detail=True, methods=["post"], url_path="add-post-delivery-item")
+    @require_capability("billing.post_delivery_addon")
+    def add_post_delivery_item(self, request, pk=None):
+        return _execute_post_delivery_item_add(self, request, direct_sale_id=int(pk))
+
+
+def _execute_post_delivery_item_add(view_self, request, *, direct_sale_id: int | None = None, billing_invoice_id: int | None = None):
+    view_self.get_object()
+    serializer = view_self.get_serializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    v = serializer.validated_data
+    try:
+        result = add_post_delivery_item_to_sale(
+            direct_sale_id=direct_sale_id,
+            billing_invoice_id=billing_invoice_id,
+            product_id=v["product_id"],
+            quantity=v["quantity"],
+            unit_price=v.get("unit_price"),
+            discount_amount=v.get("discount_amount", Decimal("0.00")),
+            description=v.get("description", ""),
+            is_accessory=v.get("is_accessory"),
+            parent_line_id=v.get("parent_line_id"),
+            deduct_stock=v.get("deduct_stock", True),
+            reason=v.get("reason", ""),
+            add_date=v.get("add_date"),
+            added_by=request.user,
+            idempotency_key=v.get("idempotency_key") or None,
+        )
+    except (DirectSale.DoesNotExist, BillingInvoice.DoesNotExist) as exc:
+        raise Http404 from exc
+    except (ValueError, DjangoValidationError) as exc:
+        msg = getattr(exc, "message_dict", None) or {"detail": str(exc)}
+        raise ValidationError(msg) from exc
+
+    ctx = view_self.get_serializer_context()
+    inv_line = result.get("invoice_line")
+    desc_label = inv_line.description if inv_line is not None else "Item"
+    qty_label = inv_line.quantity if inv_line is not None else v["quantity"]
+    already = bool(result.get("already_applied"))
+    return Response(
+        {
+            "updated": bool(result.get("updated", not already)),
+            "already_applied": already,
+            "direct_sale": DirectSaleSerializer(result["direct_sale"], context=ctx).data
+            if result["direct_sale"]
+            else None,
+            "invoice": BillingInvoiceSerializer(result["invoice"], context=ctx).data,
+            "debit_note": BillingDebitNoteSerializer(result["debit_note"], context=ctx).data
+            if result["debit_note"]
+            else None,
+            "stock_created_count": result["stock_created_count"],
+            "message": (
+                f"{desc_label} was already applied to invoice "
+                f"{result['invoice'].document_no or result['invoice'].id}."
+                if already
+                else f"Added {desc_label} ({qty_label}) to invoice "
+                f"{result['invoice'].document_no or result['invoice'].id}."
+            ),
+        },
+        status=status.HTTP_200_OK if already else status.HTTP_201_CREATED,
+    )
+
 
 class BillingInvoiceViewSet(AdminBillingModelViewSet):
     queryset = BillingInvoice.objects.select_related(
@@ -500,6 +568,8 @@ class BillingInvoiceViewSet(AdminBillingModelViewSet):
             return EmptyBillingActionSerializer
         if self.action == "cancel_invoice":
             return OperationalCancellationActionSerializer
+        if self.action == "add_post_delivery_item":
+            return PostDeliveryItemAddSerializer
         return super().get_serializer_class()
 
     @action(detail=True, methods=["post"], url_path="approve")
@@ -571,6 +641,11 @@ class BillingInvoiceViewSet(AdminBillingModelViewSet):
             "existing_count": result.get("existing_count", 0),
             "message": f"Synchronized stock movements for {invoice.document_no or invoice.id}: {result.get('created_count', 0)} new, {result.get('existing_count', 0)} existing.",
         })
+
+    @action(detail=True, methods=["post"], url_path="add-post-delivery-item")
+    @require_capability("billing.post_delivery_addon")
+    def add_post_delivery_item(self, request, pk=None):
+        return _execute_post_delivery_item_add(self, request, billing_invoice_id=int(pk))
 
     @action(detail=False, methods=["post"], url_path="resync-all-stock")
     def resync_all_stock(self, request):

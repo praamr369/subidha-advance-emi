@@ -10,6 +10,11 @@ import {
 } from "@/services/contracts";
 import { getAdminRentLeaseAccountMapping } from "@/services/phase4-finance";
 import { ApiError } from "@/lib/api";
+import {
+  isOnlinePaymentMethod,
+  referenceFieldLabel,
+  referenceFieldPlaceholder,
+} from "@/lib/payment-methods";
 
 const inputClass =
   "flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -99,6 +104,12 @@ export function SettleRentLeaseContractModal({
   const allowed = preview?.allowed_actions ?? [];
   const blockers = preview?.blockers ?? [];
 
+  const selectedAccount = useMemo(
+    () => accounts.find((acc) => String(acc.id) === form.finance_account_id) ?? null,
+    [accounts, form.finance_account_id]
+  );
+  const selectedAccountKind = typeof selectedAccount?.kind === "string" ? selectedAccount.kind : undefined;
+
   const problems = useMemo(() => {
     const list: string[] = [];
     if (!form.action) list.push("Choose close or cancel.");
@@ -106,9 +117,12 @@ export function SettleRentLeaseContractModal({
     if (deduction > refundable) list.push("Deduction is more than the refundable deposit.");
     if (deduction > 0 && !form.deduction_reason.trim()) list.push("Say why the deposit is deducted.");
     if (refundNow > 0 && !form.finance_account_id) list.push("Pick the account the refund is paid from.");
+    if (refundNow > 0 && isOnlinePaymentMethod(form.payment_method, selectedAccountKind) && !form.reference_no.trim()) {
+      list.push("UTR / Transaction Reference No. is required for online deposit refunds.");
+    }
     if (unpaid > 0 && !form.waive_unpaid_rent) list.push("Collect the unpaid rent first, or tick waive.");
     return list;
-  }, [form, deduction, refundable, refundNow, unpaid]);
+  }, [form, deduction, refundable, refundNow, unpaid, selectedAccountKind]);
 
   async function handleSubmit() {
     if (problems.length > 0) {
@@ -288,11 +302,13 @@ export function SettleRentLeaseContractModal({
                     />
                   </label>
                   <label className="grid gap-1 text-xs">
-                    <span>Reference (UTR / cheque no.)</span>
+                    <span>{referenceFieldLabel(form.payment_method, selectedAccountKind)}</span>
                     <input
                       className={inputClass}
+                      placeholder={referenceFieldPlaceholder(form.payment_method, selectedAccountKind)}
                       value={form.reference_no}
                       onChange={(e) => setForm((c) => ({ ...c, reference_no: e.target.value }))}
+                      required={isOnlinePaymentMethod(form.payment_method, selectedAccountKind)}
                     />
                   </label>
                 </div>

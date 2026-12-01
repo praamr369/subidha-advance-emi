@@ -115,6 +115,34 @@ class UnifiedReceivableCollectSerializer(serializers.Serializer):
         attrs["reference_no"] = (
             attrs.get("reference_no") or attrs.get("reference") or ""
         ).strip() or None
+        from accounting.models import FinanceAccount
+        from accounting.services.payment_reference_guard import require_online_utr_reference
+
+        if splits:
+            for idx, split in enumerate(splits, start=1):
+                split_fa = FinanceAccount.objects.filter(pk=split["finance_account_id"]).first()
+                try:
+                    split["reference_no"] = require_online_utr_reference(
+                        method=split.get("payment_method"),
+                        finance_account=split_fa,
+                        reference_no=split.get("reference_no"),
+                        label=f"Tender #{idx} UTR / Transaction Reference No.",
+                    )
+                except ValueError as exc:
+                    raise serializers.ValidationError({"splits": str(exc)}) from exc
+        else:
+            fa = FinanceAccount.objects.filter(pk=finance_account_id).first()
+            try:
+                attrs["reference_no"] = (
+                    require_online_utr_reference(
+                        method=attrs.get("payment_method"),
+                        finance_account=fa,
+                        reference_no=attrs.get("reference_no"),
+                    )
+                    or None
+                )
+            except ValueError as exc:
+                raise serializers.ValidationError({"reference_no": str(exc)}) from exc
         attrs["note"] = (attrs.get("note") or attrs.get("notes") or "").strip() or None
         attrs["payment_date"] = attrs.get("payment_date") or attrs.get("receipt_date") or None
         attrs["idempotency_key"] = (attrs.get("idempotency_key") or "").strip() or None

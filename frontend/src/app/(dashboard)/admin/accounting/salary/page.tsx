@@ -19,6 +19,7 @@ import ERPPageShell from "@/components/erp/ERPPageShell";
 import { WorkspaceSection } from "@/components/ui/workspace";
 import { buildAdminSalarySheetRoute } from "@/lib/route-builders";
 import { ROUTES } from "@/lib/routes";
+import { isOnlinePaymentMethod, referenceFieldLabel, referenceFieldPlaceholder } from "@/lib/payment-methods";
 import {
   approveSalarySheetSafe as approveSalarySheet,
   closePayrollPeriodSafe as closePayrollPeriod,
@@ -146,10 +147,19 @@ export default function AccountingSalaryPage() {
     }
   }
 
+  const selectedPaymentAccount = useMemo(
+    () => financeAccounts.find((account) => String(account.id) === paymentForm.finance_account) ?? null,
+    [financeAccounts, paymentForm.finance_account]
+  );
+
   async function handleCreateSalaryPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setActionError(null);
     setNotice(null);
+    if (isOnlinePaymentMethod(undefined, selectedPaymentAccount?.kind) && !paymentForm.reference_no.trim()) {
+      setActionError("UTR / Transaction Reference No. is required for Bank or UPI salary payments.");
+      return;
+    }
     try {
       await createSalaryPayment({
         salary_sheet: Number(paymentForm.salary_sheet),
@@ -550,9 +560,10 @@ export default function AccountingSalaryPage() {
                     </select>
                   </label>
                   <label className="text-sm text-muted-foreground">
-                    Reference no
+                    {referenceFieldLabel(undefined, selectedPaymentAccount?.kind)}
                     <input
                       className={accountingFieldClassName()}
+                      placeholder={referenceFieldPlaceholder(undefined, selectedPaymentAccount?.kind)}
                       value={paymentForm.reference_no}
                       onChange={(event) =>
                         setPaymentForm((current) => ({
@@ -560,6 +571,7 @@ export default function AccountingSalaryPage() {
                           reference_no: event.target.value,
                         }))
                       }
+                      required={isOnlinePaymentMethod(undefined, selectedPaymentAccount?.kind)}
                     />
                   </label>
                   <button

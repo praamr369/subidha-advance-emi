@@ -21,6 +21,8 @@ import ERPPageShell from "@/components/erp/ERPPageShell";
 import ERPSectionShell from "@/components/erp/ERPSectionShell";
 import StatusBadge from "@/components/ui/status-badge";
 import DirectSaleCollectDrawer from "@/features/direct-sale/components/DirectSaleCollectDrawer";
+import AddPostDeliveryItemModal from "@/features/direct-sale/components/AddPostDeliveryItemModal";
+import { PackagePlus } from "lucide-react";
 import { ROUTES } from "@/lib/routes";
 import { formatRupee } from "@/lib/utils/currency";
 import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
@@ -61,6 +63,7 @@ export default function AdminDirectSaleDetailPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [collectOpen, setCollectOpen] = useState(false);
+  const [postDeliveryOpen, setPostDeliveryOpen] = useState(false);
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
   const [upiQrModalOpen, setUpiQrModalOpen] = useState(false);
 
@@ -181,6 +184,15 @@ export default function AdminDirectSaleDetailPage() {
               : "warning",
         }}
         actions={[
+          ...(sale.can_add_post_delivery_item
+            ? [
+                {
+                  label: "+ Add Forgotten Item / Ply",
+                  onClick: () => setPostDeliveryOpen(true),
+                  variant: "secondary" as const,
+                },
+              ]
+            : []),
           ...(isCollectible
             ? [
                 {
@@ -287,6 +299,16 @@ export default function AdminDirectSaleDetailPage() {
                 <QrCode className="h-3.5 w-3.5 text-blue-600" />
                 Digital Signature QR
               </button>
+              {sale.can_add_post_delivery_item ? (
+                <button
+                  type="button"
+                  onClick={() => setPostDeliveryOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-500/20 transition dark:text-amber-300"
+                >
+                  <PackagePlus className="h-3.5 w-3.5" />
+                  Add Forgotten Item / Ply
+                </button>
+              ) : null}
               {isCollectible ? (
                 <button
                   type="button"
@@ -329,6 +351,14 @@ export default function AdminDirectSaleDetailPage() {
                     {sale.billing_invoice_status ? (
                       <StatusBadge status={sale.billing_invoice_status} />
                     ) : null}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-background p-3.5 space-y-1 sm:col-span-2">
+                  <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Payment Channel &amp; UTR / Reference</div>
+                  <div className="font-mono text-sm font-semibold text-foreground">
+                    {sale.payment_reference_display
+                      ? `${sale.payment_method_display || "TXN"} · ${sale.payment_reference_display}`
+                      : sale.payment_method_display || "—"}
                   </div>
                 </div>
               </div>
@@ -591,6 +621,18 @@ export default function AdminDirectSaleDetailPage() {
         onClose={() => setCollectOpen(false)}
         onCollected={() => {
           setCollectOpen(false);
+          void loadSale();
+        }}
+      />
+
+      <AddPostDeliveryItemModal
+        open={postDeliveryOpen}
+        onClose={() => setPostDeliveryOpen(false)}
+        directSaleId={sale.id}
+        documentLabel={sale.billing_invoice_no || sale.sale_no || `Sale #${sale.id}`}
+        taxMode={sale.tax_mode}
+        existingLines={sale.lines}
+        onAdded={() => {
           void loadSale();
         }}
       />

@@ -14,7 +14,14 @@ import {
   type UnifiedCollectionResponse,
 } from "@/services/collections";
 import { normalizeApiError } from "@/services/api/errors";
-import { PAYMENT_METHOD_OPTIONS, type PaymentMethodValue, isCashMethod } from "@/lib/payment-methods";
+import {
+  PAYMENT_METHOD_OPTIONS,
+  type PaymentMethodValue,
+  isCashMethod,
+  isOnlinePaymentMethod,
+  referenceFieldLabel,
+  referenceFieldPlaceholder,
+} from "@/lib/payment-methods";
 import ErrorState from "@/components/feedback/ErrorState";
 
 const FIELD_CLASS_NAME =
@@ -219,15 +226,31 @@ export default function AdminUniversalCollectForm({
         );
         return;
       }
+      for (let i = 0; i < activeRows.length; i += 1) {
+        const row = activeRows[i];
+        const rowAccount = financeAccounts.find((account) => String(account.id) === row.finance_account_id);
+        if (isOnlinePaymentMethod(row.payment_method, rowAccount?.kind) && !row.reference_no.trim()) {
+          setErrorMessage(
+            `UTR / Transaction Reference No. is required for online split tender line #${i + 1} (${row.payment_method}).`
+          );
+          return;
+        }
+      }
       splits = activeRows.map((row) => ({
         amount: Number(row.amount).toFixed(2),
         payment_method: row.payment_method,
         finance_account_id: Number(row.finance_account_id),
-        reference_no: row.reference_no || undefined,
+        reference_no: row.reference_no.trim() || undefined,
       }));
     } else if (!form.finance_account_id) {
       setErrorMessage("Select a finance account to receive the payment.");
       return;
+    } else {
+      const selectedAcc = availableFinanceAccounts.find((account) => String(account.id) === form.finance_account_id);
+      if (isOnlinePaymentMethod(form.payment_method, selectedAcc?.kind) && !form.reference_no.trim()) {
+        setErrorMessage("UTR / Transaction Reference No. is required for online (UPI / Bank / Transfer / Card) collections.");
+        return;
+      }
     }
 
     setIsSubmitting(true);
@@ -433,7 +456,11 @@ export default function AdminUniversalCollectForm({
                     value={row.reference_no}
                     onChange={(event) => updateSplitRow(index, { reference_no: event.target.value })}
                     className={FIELD_CLASS_NAME}
-                    placeholder="Txn ref (optional)"
+                    placeholder={
+                      isOnlinePaymentMethod(row.payment_method)
+                        ? "UTR / Txn Ref No. *"
+                        : "Txn ref (optional)"
+                    }
                     aria-label={`Split ${index + 1} reference`}
                   />
                   <button
@@ -500,7 +527,12 @@ export default function AdminUniversalCollectForm({
             </div>
             <div className="sm:col-span-2">
               <label htmlFor="reference_no" className="mb-1.5 block text-xs font-semibold text-foreground">
-                Payment Reference (UPI/Txn ID)
+                {splitMode
+                  ? "Batch / Combined Note Reference (Optional)"
+                  : referenceFieldLabel(
+                      form.payment_method,
+                      availableFinanceAccounts.find((acc) => String(acc.id) === form.finance_account_id)?.kind
+                    )}
               </label>
               <input
                 id="reference_no"
@@ -509,7 +541,14 @@ export default function AdminUniversalCollectForm({
                 value={form.reference_no}
                 onChange={onInputChange}
                 className={FIELD_CLASS_NAME}
-                placeholder="Optional external reference"
+                placeholder={
+                  splitMode
+                    ? "Optional batch reference (enter UTR on online split lines above)"
+                    : referenceFieldPlaceholder(
+                        form.payment_method,
+                        availableFinanceAccounts.find((acc) => String(acc.id) === form.finance_account_id)?.kind
+                      )
+                }
               />
             </div>
             <div className="sm:col-span-2">

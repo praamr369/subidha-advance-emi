@@ -1521,6 +1521,20 @@ class AdminPaymentCollectSerializer(serializers.Serializer):
                 {"emi": "Cannot collect payment for a waived EMI."}
             )
 
+        from accounting.services.payment_reference_guard import require_online_utr_reference
+
+        try:
+            attrs["reference_no"] = (
+                require_online_utr_reference(
+                    method=attrs.get("payment_method"),
+                    finance_account=attrs.get("finance_account"),
+                    reference_no=attrs.get("reference_no"),
+                )
+                or None
+            )
+        except ValueError as exc:
+            raise serializers.ValidationError({"reference_no": str(exc)}) from exc
+
         return attrs
 
 

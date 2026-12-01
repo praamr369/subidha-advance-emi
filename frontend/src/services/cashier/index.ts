@@ -259,6 +259,7 @@ export type CashierDirectSaleSearchResponse = {
 export type CashierCollectDirectSalePayload = {
   direct_sale_id: number;
   amount: number;
+  payment_method?: string;
   branch_id?: number;
   cash_counter_id?: number;
   finance_account_id?: number;

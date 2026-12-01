@@ -629,8 +629,8 @@ export default function CashierCollectPage() {
       return;
     }
 
-    if ((method === "UPI" || method === "BANK") && !advanceReferenceNo.trim()) {
-      setAdvanceError("Reference number is required for UPI or bank advance collection.");
+    if ((method as string) !== "CASH" && !advanceReferenceNo.trim()) {
+      setAdvanceError("UTR / Transaction Reference No. is required for online (UPI / bank / transfer / card) advance collection.");
       return;
     }
 
@@ -1535,7 +1535,9 @@ export default function CashierCollectPage() {
                       htmlFor="collect-advance-reference"
                       className="mb-2 block text-sm font-medium text-foreground"
                     >
-                      Reference number
+                      {method === "CASH"
+                        ? "Reference number (Optional)"
+                        : "UTR / Transaction Reference No. *"}
                     </label>
                     <input
                       id="collect-advance-reference"
@@ -1545,7 +1547,7 @@ export default function CashierCollectPage() {
                       placeholder={
                         method === "CASH"
                           ? "Optional for cash"
-                          : "Required for UPI / bank"
+                          : "Required UTR / IMPS / UPI Txn Ref No."
                       }
                       className={FIELD_CLASS_NAME}
                       disabled={advanceSubmitting}

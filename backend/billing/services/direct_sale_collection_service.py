@@ -9,6 +9,11 @@ from django.utils import timezone
 from accounting.services.finance_account_collection_guard import (
     assert_finance_account_allowed_for_payment_collection,
 )
+from accounting.services.payment_reference_guard import (
+    build_reference_note_markers,
+    normalize_payment_method,
+    require_online_utr_reference,
+)
 from accounting.services.finance_posting_service import FinancePostingService
 from billing.models import (
     BillingDocumentStatus,
@@ -47,10 +52,12 @@ def _reference_marker(reference_no: str | None) -> str:
     return f"[collection-ref:{normalized}]"
 
 
-def _build_receipt_notes(*, notes: str, reference_no: str | None) -> str:
-    marker = _reference_marker(reference_no)
-    lines = [line for line in [marker, _normalize_text(notes)] if line]
-    return "\n".join(lines).strip()
+def _build_receipt_notes(*, notes: str, reference_no: str | None, payment_method: str | None = None) -> str:
+    return build_reference_note_markers(
+        notes=_normalize_text(notes),
+        payment_method=payment_method,
+        reference_no=reference_no,
+    )
 
 
 def _posted_retail_receipt_total(*, sale: DirectSale) -> Decimal:
@@ -259,7 +266,7 @@ def collect_direct_sale_payment(
     }
     if (sale.status or "").strip().upper() in inactive_sale_statuses:
         raise ValueError("This direct sale is reversed/returned and is not collectible.")
-    if sale.status != "INVOICED":
+    if (sale.status or "").strip().upper() not in {"INVOICED", "DELIVERED"}:
         raise ValueError("Direct sale must be invoiced before collection.")
     if invoice.status != BillingDocumentStatus.POSTED:
         raise ValueError("Direct-sale collections are allowed only after the retail invoice is posted.")
@@ -324,6 +331,13 @@ def collect_direct_sale_payment(
             if fallback_fa:
                 finance_account = fallback_fa
 
+    effective_method = normalize_payment_method(payment_method) or (getattr(finance_account, "kind", "") or "CASH").upper()
+    normalized_reference = require_online_utr_reference(
+        method=effective_method,
+        finance_account=finance_account,
+        reference_no=normalized_reference,
+    )
+
     receipt = create_manual_receipt(
         receipt_date=receipt_date or timezone.localdate(),
         finance_account_id=finance_account.id,
@@ -334,7 +348,11 @@ def collect_direct_sale_payment(
         customer_id=sale.customer_id,
         branch_id=resolved_branch_id,
         cash_counter_id=getattr(cash_counter, "id", None),
-        notes=_build_receipt_notes(notes=_normalize_text(notes), reference_no=normalized_reference),
+        notes=_build_receipt_notes(
+            notes=_normalize_text(notes),
+            reference_no=normalized_reference,
+            payment_method=effective_method,
+        ),
         source_type=invoice.source_type,
         source_reference=sale.sale_no or invoice.document_no or f"SALE-{sale.id}",
         created_by=collected_by,

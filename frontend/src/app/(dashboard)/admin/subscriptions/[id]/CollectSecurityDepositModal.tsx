@@ -5,6 +5,7 @@ import Modal from "@/components/ui/modal";
 import { listFinanceAccounts, type FinanceAccount } from "@/services/accounting";
 import { processUnifiedCollection } from "@/services/collections";
 import { ApiError } from "@/lib/api";
+import { isOnlinePaymentMethod, referenceFieldLabel, referenceFieldPlaceholder } from "@/lib/payment-methods";
 import { AlertCircle, CheckCircle2, CreditCard, ShieldCheck } from "lucide-react";
 
 const inputClass =
@@ -95,10 +96,19 @@ export function CollectSecurityDepositModal({
   const isInvalidAmount =
     numAmount <= 0 || numAmount > remainingDeposit + 0.005 || isNaN(numAmount);
 
+  const selectedAccount = useMemo(
+    () => accounts.find((a) => String(a.id) === financeAccountId) ?? null,
+    [accounts, financeAccountId]
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isInvalidAmount) {
       setError("Please enter a valid amount within the outstanding deposit balance.");
+      return;
+    }
+    if (isOnlinePaymentMethod(paymentMethod, selectedAccount?.kind) && !referenceNo.trim()) {
+      setError("UTR / Transaction Reference No. is required for online (UPI / Bank / Transfer / Card) deposit collections.");
       return;
     }
     if (!financeAccountId) {
@@ -314,14 +324,15 @@ export function CollectSecurityDepositModal({
 
           <div>
             <label className="text-xs font-medium text-foreground">
-              Reference / UTR #
+              {referenceFieldLabel(paymentMethod, selectedAccount?.kind)}
             </label>
             <input
               type="text"
               value={referenceNo}
               onChange={(e) => setReferenceNo(e.target.value)}
               disabled={saving}
-              placeholder="e.g. UTR / Cheque / Receipt #"
+              placeholder={referenceFieldPlaceholder(paymentMethod, selectedAccount?.kind)}
+              required={isOnlinePaymentMethod(paymentMethod, selectedAccount?.kind)}
               className={`${inputClass} mt-1`}
             />
           </div>

@@ -1372,4 +1372,13 @@ class VendorPaymentSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"finance_account": "Select a real cash, bank, UPI, or gateway settlement account."}
                 )
+            from accounting.services.payment_reference_guard import require_online_utr_reference
+
+            try:
+                attrs["reference_no"] = require_online_utr_reference(
+                    finance_account=finance_account,
+                    reference_no=attrs.get("reference_no", getattr(instance, "reference_no", "")),
+                )
+            except ValueError as exc:
+                raise serializers.ValidationError({"reference_no": str(exc)}) from exc
         return attrs

@@ -29,7 +29,14 @@ import {
   type FinanceAccount,
 } from "@/services/accounting";
 import { invalidateAfterDirectSaleCollect } from "@/lib/operational-query-invalidation";
-import { PAYMENT_METHOD_OPTIONS, type PaymentMethodValue, isCashMethod } from "@/lib/payment-methods";
+import {
+  PAYMENT_METHOD_OPTIONS,
+  type PaymentMethodValue,
+  isCashMethod,
+  isOnlinePaymentMethod,
+  referenceFieldLabel,
+  referenceFieldPlaceholder,
+} from "@/lib/payment-methods";
 import { searchAdminReceivables, type UnifiedReceivableResult } from "@/services/receivables";
 
 const FIELD_CLASS_NAME =
@@ -344,8 +351,9 @@ export default function AdminDirectSaleCollectForm({
     if (selectedFinanceAccountBlocker) {
       return selectedFinanceAccountBlocker;
     }
-    if (form.payment_method !== "CASH" && !form.reference_no.trim()) {
-      return "Reference number is required for UPI, bank, or card direct-sale collections.";
+    const accountKind = selectedFinanceAccount?.kind;
+    if (isOnlinePaymentMethod(form.payment_method, accountKind) && !form.reference_no.trim()) {
+      return "UTR / Transaction Reference No. is required for online (UPI / Bank / Transfer / Card) collections.";
     }
     if (form.reference_no.trim().length > 100) {
       return "Reference number must be within 100 characters.";
@@ -370,6 +378,7 @@ export default function AdminDirectSaleCollectForm({
       const response = await collectDirectSalePayment(selectedSale.id, {
         amount: Number(form.amount).toFixed(2),
         receipt_date: form.receipt_date,
+        payment_method: form.payment_method,
         branch_id: form.branch_id ? Number(form.branch_id) : undefined,
         cash_counter_id: form.cash_counter_id ? Number(form.cash_counter_id) : undefined,
         finance_account_id: form.finance_account_id
@@ -720,13 +729,13 @@ export default function AdminDirectSaleCollectForm({
             </label>
 
             <label className="text-sm text-muted-foreground">
-              Reference no.{form.payment_method !== "CASH" ? " *" : ""}
+              {referenceFieldLabel(form.payment_method, selectedFinanceAccount?.kind)}
               <input
                 name="reference_no"
                 value={form.reference_no}
                 onChange={(event) => updateField("reference_no", event.target.value)}
                 className={FIELD_CLASS_NAME}
-                placeholder="Optional digital / manual reference"
+                placeholder={referenceFieldPlaceholder(form.payment_method, selectedFinanceAccount?.kind)}
               />
             </label>
 

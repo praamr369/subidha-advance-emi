@@ -1370,6 +1370,20 @@ class SalaryPaymentSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        from accounting.services.payment_reference_guard import require_online_utr_reference
+
+        fa = attrs.get("finance_account")
+        try:
+            attrs["reference_no"] = require_online_utr_reference(
+                finance_account=fa,
+                reference_no=attrs.get("reference_no"),
+            )
+        except ValueError as exc:
+            raise serializers.ValidationError({"reference_no": str(exc)}) from exc
+        return attrs
+
     def create(self, validated_data):
         request = self.context.get("request")
         try:

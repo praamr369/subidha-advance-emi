@@ -21,6 +21,11 @@ import ERPPageShell from "@/components/erp/ERPPageShell";
 import { WorkspaceNotice } from "@/components/ui/role-workspace";
 import { DetailItem, WorkspaceSection } from "@/components/ui/workspace";
 import {
+  isOnlinePaymentMethod,
+  referenceFieldLabel,
+  referenceFieldPlaceholder,
+} from "@/lib/payment-methods";
+import {
   collectPartnerPayment,
   listPartnerSubscriptions,
   type PartnerCollectedPayment,
@@ -276,6 +281,9 @@ export default function PartnerCollectionCreatePage({
 
     if (!form.paid_at.trim()) return "Collection date is required.";
     if (!form.payment_mode) return "Collection mode is required.";
+    if (isOnlinePaymentMethod(form.payment_mode) && !form.reference_no.trim()) {
+      return "UTR / Transaction Reference No. is required for UPI or Bank partner collections.";
+    }
 
     return null;
   }
@@ -553,13 +561,14 @@ export default function PartnerCollectionCreatePage({
 
                     <div className="space-y-2">
                       <label className="text-sm font-semibold text-foreground">
-                        Reference
+                        {referenceFieldLabel(form.payment_mode)}
                       </label>
                       <input
                         name="reference_no"
                         value={form.reference_no}
                         onChange={handleInputChange}
-                        placeholder="Optional trace reference"
+                        placeholder={referenceFieldPlaceholder(form.payment_mode)}
+                        required={isOnlinePaymentMethod(form.payment_mode)}
                         className="h-11 w-full rounded-xl border border-border bg-[var(--surface-card-elevated)] px-4 text-sm text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.74)] outline-none transition focus:border-[var(--surface-border-strong)] focus:ring-2 focus:ring-[var(--ring)]/35"
                       />
                     </div>

@@ -18,6 +18,7 @@ import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
 import ConfirmActionButton from "@/components/ui/ConfirmActionButton";
 import { WorkspaceSection } from "@/components/ui/workspace";
 import { ROUTES } from "@/lib/routes";
+import { isOnlinePaymentMethod, referenceFieldLabel, referenceFieldPlaceholder } from "@/lib/payment-methods";
 import {
   cancelVendorSettlement,
   createVendorSettlement,
@@ -98,8 +99,18 @@ export default function AccountingVendorSettlementsPage() {
     [form.vendor, purchaseBills]
   );
 
+  const selectedFinanceAccount = useMemo(
+    () => financeAccounts.find((account) => String(account.id) === form.finance_account) ?? null,
+    [financeAccounts, form.finance_account]
+  );
+
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isOnlinePaymentMethod(undefined, selectedFinanceAccount?.kind) && !form.reference_no.trim()) {
+      setNotice(null);
+      setError("UTR / Transaction Reference No. is required for Bank or UPI vendor settlements.");
+      return;
+    }
     const amount = Number(form.amount);
     if (!form.vendor || !form.finance_account || !form.settlement_date || !Number.isFinite(amount) || amount <= 0) {
       setNotice(null);
@@ -214,7 +225,16 @@ export default function AccountingVendorSettlementsPage() {
             <label className="text-sm text-muted-foreground">Settlement date<input type="date" className={accountingFieldClassName()} value={form.settlement_date} onChange={(event) => setForm((current) => ({ ...current, settlement_date: event.target.value }))} required /></label>
             <label className="text-sm text-muted-foreground">Amount<input type="number" min="0.01" step="0.01" className={accountingFieldClassName()} value={form.amount} onChange={(event) => setForm((current) => ({ ...current, amount: event.target.value }))} required /></label>
             <label className="text-sm text-muted-foreground">Purchase bill<select className={accountingFieldClassName()} value={form.purchase_bill} onChange={(event) => { const selected = purchaseBills.find((bill) => String(bill.id) === event.target.value); setForm((current) => ({ ...current, purchase_bill: event.target.value, vendor: selected ? String(selected.vendor) : current.vendor, amount: selected?.outstanding_amount ?? current.amount })); }}><option value="">Optional vendor-level settlement</option>{eligiblePurchaseBills.map((bill) => <option key={bill.id} value={bill.id}>{bill.bill_no} • {bill.vendor_name} • Outstanding {accountingMoney(bill.outstanding_amount ?? bill.grand_total)}</option>)}</select></label>
-            <label className="text-sm text-muted-foreground">Reference no<input className={accountingFieldClassName()} value={form.reference_no} onChange={(event) => setForm((current) => ({ ...current, reference_no: event.target.value }))} /></label>
+            <label className="text-sm text-muted-foreground">
+              {referenceFieldLabel(undefined, selectedFinanceAccount?.kind)}
+              <input
+                className={accountingFieldClassName()}
+                placeholder={referenceFieldPlaceholder(undefined, selectedFinanceAccount?.kind)}
+                value={form.reference_no}
+                onChange={(event) => setForm((current) => ({ ...current, reference_no: event.target.value }))}
+                required={isOnlinePaymentMethod(undefined, selectedFinanceAccount?.kind)}
+              />
+            </label>
             <label className="text-sm text-muted-foreground md:col-span-2">Notes<textarea rows={2} className={accountingFieldClassName()} value={form.notes} onChange={(event) => setForm((current) => ({ ...current, notes: event.target.value }))} /></label>
             <button type="submit" disabled={saving} className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50 md:col-span-2">{saving ? "Creating…" : "Create settlement draft"}</button>
           </form>

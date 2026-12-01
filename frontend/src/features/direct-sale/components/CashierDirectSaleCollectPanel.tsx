@@ -11,6 +11,12 @@ import { CustomerIntelligenceTrigger } from "@/components/customer-intelligence/
 import StatusBadge from "@/components/ui/status-badge";
 import { WorkspaceSection as SectionCard } from "@/components/ui/workspace";
 import {
+  PAYMENT_METHOD_OPTIONS,
+  isOnlinePaymentMethod,
+  referenceFieldLabel,
+  referenceFieldPlaceholder,
+} from "@/lib/payment-methods";
+import {
   collectDirectSalePayment,
   getPendingDirectSalesByPhone,
   searchCashierCollectibleDirectSales,
@@ -97,6 +103,7 @@ export default function CashierDirectSaleCollectPanel({
   const [searchResultsError, setSearchResultsError] = useState<string | null>(null);
   const [selectedDirectSaleId, setSelectedDirectSaleId] = useState<number | null>(null);
   const [amount, setAmount] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<string>("CASH");
   const [referenceNo, setReferenceNo] = useState("");
   const [note, setNote] = useState("");
   const [collecting, setCollecting] = useState(false);
@@ -322,6 +329,10 @@ export default function CashierDirectSaleCollectPanel({
       setCollectError("Collection amount cannot exceed the direct-sale outstanding balance.");
       return;
     }
+    if (isOnlinePaymentMethod(paymentMethod) && !referenceNo.trim()) {
+      setCollectError("UTR / Transaction Reference No. is required for online (UPI / Bank / Transfer / Card) collections.");
+      return;
+    }
 
     setCollecting(true);
     setCollectError(null);
@@ -331,6 +342,7 @@ export default function CashierDirectSaleCollectPanel({
       const response = await collectDirectSalePayment({
         direct_sale_id: selectedDirectSale.direct_sale_id,
         amount: parsedAmount,
+        payment_method: paymentMethod,
         reference_no: referenceNo.trim() || undefined,
         note: note.trim() || undefined,
       });
@@ -658,12 +670,28 @@ export default function CashierDirectSaleCollectPanel({
               </label>
 
               <label className="text-sm text-muted-foreground">
-                Reference no.
+                Payment method
+                <select
+                  value={paymentMethod}
+                  onChange={(event) => setPaymentMethod(event.target.value)}
+                  className={FIELD_CLASS_NAME}
+                >
+                  {PAYMENT_METHOD_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="text-sm text-muted-foreground md:col-span-2">
+                {referenceFieldLabel(paymentMethod)}
                 <input
                   value={referenceNo}
                   onChange={(event) => setReferenceNo(event.target.value)}
                   className={FIELD_CLASS_NAME}
-                  placeholder="Optional UPI / bank / manual reference"
+                  placeholder={referenceFieldPlaceholder(paymentMethod)}
+                  required={isOnlinePaymentMethod(paymentMethod)}
                 />
               </label>
 

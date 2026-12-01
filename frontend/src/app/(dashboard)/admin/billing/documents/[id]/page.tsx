@@ -24,6 +24,7 @@ import ActionButton from "@/components/ui/ActionButton";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import { WorkspaceSection } from "@/components/ui/workspace";
 import DirectSaleCollectDrawer from "@/features/direct-sale/components/DirectSaleCollectDrawer";
+import AddPostDeliveryItemModal from "@/features/direct-sale/components/AddPostDeliveryItemModal";
 import { accountingDate, accountingErrorMessage, accountingMoney } from "@/components/accounting/shared";
 import {
   getBillingInvoice,
@@ -68,6 +69,7 @@ export default function BillingDocumentDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [collectDrawerOpen, setCollectDrawerOpen] = useState(false);
+  const [postDeliveryOpen, setPostDeliveryOpen] = useState(false);
   const [signingSaleId, setSigningSaleId] = useState<number | null>(null);
   // The invoice customer's position across Advance EMI, rent/lease and direct
   // sales — the same breakdown as the customer pages.
@@ -249,6 +251,15 @@ export default function BillingDocumentDetailPage() {
               {
                 label: "✍️ Sign Invoice",
                 onClick: () => setSigningSaleId(invoice.direct_sale as number),
+                variant: "secondary" as const,
+              },
+            ]
+          : []),
+        ...(invoice?.can_add_post_delivery_item
+          ? [
+              {
+                label: "+ Add Forgotten Item / Ply",
+                onClick: () => setPostDeliveryOpen(true),
                 variant: "secondary" as const,
               },
             ]
@@ -521,13 +532,19 @@ export default function BillingDocumentDetailPage() {
               },
               {
                 label: "Payment Reference",
-                value: invoice.source_reference || invoice.direct_sale_no || "—",
+                value: invoice.payment_reference
+                  ? `${invoice.payment_method_display || "TXN"} · ${invoice.payment_reference}`
+                  : invoice.payment_method_display
+                    ? `${invoice.payment_method_display} (No external ref)`
+                    : "—",
               },
               { label: "Terms", value: invoice.terms || "—" },
               { label: "Notes", value: invoice.notes || "—" },
             ]}
             lineItems={invoice.lines.map((line) => ({
-              description: line.description,
+              description: (line.tax_profile_snapshot as Record<string, unknown> | undefined)?.post_delivery_addon
+                ? `${line.description} [Post-Delivery Add-on]`
+                : line.description,
               quantity: line.quantity,
               unitPrice: accountingMoney(line.unit_price),
               lineTotal: accountingMoney(line.line_total),
@@ -538,6 +555,18 @@ export default function BillingDocumentDetailPage() {
             saleId={invoice.direct_sale ?? null}
             onClose={() => setCollectDrawerOpen(false)}
             onCollected={() => setReloadKey((current) => current + 1)}
+          />
+          <AddPostDeliveryItemModal
+            open={postDeliveryOpen}
+            onClose={() => setPostDeliveryOpen(false)}
+            invoiceId={invoice.id}
+            directSaleId={invoice.direct_sale ?? null}
+            documentLabel={invoice.document_no || invoice.direct_sale_no || `Invoice #${invoice.id}`}
+            taxMode={invoice.tax_mode}
+            existingLines={invoice.lines}
+            onAdded={() => {
+              void refetch();
+            }}
           />
           {signingSaleId && (
             <DirectSaleSignatureModal

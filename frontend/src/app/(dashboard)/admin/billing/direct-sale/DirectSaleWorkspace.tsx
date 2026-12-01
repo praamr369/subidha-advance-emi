@@ -20,6 +20,13 @@ import { WorkspaceSection } from "@/components/ui/workspace";
 import OperationalNextStepsPanel from "@/components/workflows/OperationalNextStepsPanel";
 import { useWorkflowLauncher } from "@/components/workflows/WorkflowProvider";
 import DirectSaleCollectDrawer from "@/features/direct-sale/components/DirectSaleCollectDrawer";
+import AddPostDeliveryItemModal from "@/features/direct-sale/components/AddPostDeliveryItemModal";
+import {
+  PAYMENT_METHOD_OPTIONS,
+  isOnlinePaymentMethod,
+  referenceFieldLabel,
+  referenceFieldPlaceholder,
+} from "@/lib/payment-methods";
 import ProductPostureCard, { normalizeProductPosture } from "@/components/customers/ProductPostureCard";
 import QuickOpeningStockDrawer, { type QuickOpeningStockProduct, type StockPostedResult } from "@/components/inventory/QuickOpeningStockDrawer";
 import { apiFetch } from "@/lib/api";
@@ -118,6 +125,8 @@ type FormState = {
   tax_mode: "GST" | "NON_GST";
   tax_calculation_mode: "NON_GST" | "GST_INCLUSIVE" | "GST_EXCLUSIVE";
   finance_account: string;
+  payment_method: string;
+  payment_reference: string;
   delivery_required: boolean;
   delivery_snapshot_address_line1: string;
   delivery_snapshot_address_line2: string;
@@ -377,6 +386,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
   const [notice, setNotice] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [collectSaleId, setCollectSaleId] = useState<number | null>(null);
+  const [postDeliverySaleTarget, setPostDeliverySaleTarget] = useState<DirectSale | null>(null);
   const [signatureModalSaleId, setSignatureModalSaleId] = useState<number | null>(null);
   const [upiQrDirectSale, setUpiQrDirectSale] = useState<DirectSale | null>(null);
   const [cancelSaleTarget, setCancelSaleTarget] = useState<DirectSale | null>(null);
@@ -427,6 +437,8 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     tax_mode: "NON_GST",
     tax_calculation_mode: "NON_GST",
     finance_account: "",
+    payment_method: "CASH",
+    payment_reference: "",
     delivery_required: true,
     delivery_snapshot_address_line1: "",
     delivery_snapshot_address_line2: "",
@@ -545,7 +557,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     const sale = rows.find((row) => row.id === saleId);
     if (!sale) return;
     const isCollectible =
-      sale.status === "INVOICED" &&
+      (sale.status === "INVOICED" || sale.status === "DELIVERED") &&
       String(sale.billing_invoice_status || "").toUpperCase() === "POSTED" &&
       toNumber(sale.balance_total) > 0;
     if (isCollectible) setCollectSaleId(sale.id);
@@ -654,6 +666,11 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     }));
     setInstallmentTermsApplied(true);
   };
+  const selectedFinanceAccount = useMemo(
+    () => financeAccounts.find((account) => String(account.id) === form.finance_account) ?? null,
+    [financeAccounts, form.finance_account],
+  );
+  const isOnlineSelected = isOnlinePaymentMethod(form.payment_method, selectedFinanceAccount?.kind);
   const submitBlockedByFinance = totals.received > 0 && !form.finance_account;
   const submitBlockedByExistingCustomer =
     form.customer_mode === "EXISTING" && (!form.customer_id || Number(form.customer_id) <= 0 || !selectedCustomer?.id);
@@ -746,7 +763,17 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     {
       key: "received_total",
       header: "Received",
-      render: (row) => accountingMoney(row.received_total),
+      render: (row) => (
+        <div>
+          <div>{accountingMoney(row.received_total)}</div>
+          {row.payment_reference_display ? (
+            <div className="font-mono text-[11px] text-muted-foreground">
+              {row.payment_method_display ? `${row.payment_method_display} · ` : ""}
+              {row.payment_reference_display}
+            </div>
+          ) : null}
+        </div>
+      ),
     },
     {
       key: "balance_total",
@@ -787,7 +814,10 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
         const balance = toNumber(row.balance_total);
         const isDraft = row.status === "DRAFT" || !row.billing_invoice_id;
         const invoiceStatus = String(row.billing_invoice_status || "").toUpperCase();
-        const isCollectible = row.status === "INVOICED" && invoiceStatus === "POSTED" && balance > 0;
+        const isCollectible =
+          (row.status === "INVOICED" || row.status === "DELIVERED") &&
+          invoiceStatus === "POSTED" &&
+          balance > 0;
         const isDelivered =
           Boolean(row.delivered_at) ||
           row.status === "DELIVERED" ||
@@ -823,6 +853,17 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
             View Return Eligibility
           </button>
         );
+        const postDeliveryAddonButton = row.can_add_post_delivery_item ? (
+          <button
+            type="button"
+            onClick={() => setPostDeliverySaleTarget(row)}
+            title="Add forgotten item / Commercial ply after finalization or delivery"
+            className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-amber-500/40 bg-amber-50 px-3 text-xs font-semibold text-amber-900 transition hover:bg-amber-100 dark:bg-amber-950/30 dark:text-amber-300"
+          >
+            <PackagePlus className="h-3.5 w-3.5" />
+            <span>Add Item / Ply</span>
+          </button>
+        ) : null;
         if (isReturnedOrCancelled) {
           return (
             <div className="flex flex-wrap gap-2">
@@ -847,6 +888,15 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
         if (isDelivered) {
           return (
             <div className="flex flex-wrap gap-2">
+              {postDeliveryAddonButton}
+              {isCollectible ? (
+                <Link
+                  href={`${ROUTES.admin.financeCollect}?workflow=direct-sale&sale_id=${row.id}`}
+                  className="inline-flex h-9 items-center justify-center rounded-lg bg-amber-800 px-3 text-xs font-semibold text-white transition hover:bg-amber-900"
+                >
+                  Collect Balance
+                </Link>
+              ) : null}
               <Link
                 href={`${ROUTES.admin.billingReversals}?direct_sale=${row.id}`}
                 className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-background px-3 text-xs font-semibold text-foreground transition hover:bg-muted"
@@ -875,6 +925,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
         if (isCollect || isCollectible) {
           return (
             <div className="flex flex-wrap gap-2">
+              {postDeliveryAddonButton}
               <Link
                 href={`${ROUTES.admin.financeCollect}?workflow=direct-sale&sale_id=${row.id}`}
                 className="inline-flex h-9 items-center justify-center rounded-lg bg-amber-800 px-3 text-xs font-semibold text-white transition hover:bg-amber-900"
@@ -985,21 +1036,27 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
             ? `/admin/deliveries/direct-sale-cases/${deliveryCaseId}`
             : `${ROUTES.admin.deliveries}?source_type=DIRECT_SALE&focus_sale=${row.id}`;
           return (
-            <Link
-              href={href}
-              className="inline-flex h-9 items-center justify-center rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white transition hover:bg-emerald-800"
-            >
-              {label}
-            </Link>
+            <div className="flex flex-wrap gap-2">
+              {postDeliveryAddonButton}
+              <Link
+                href={href}
+                className="inline-flex h-9 items-center justify-center rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white transition hover:bg-emerald-800"
+              >
+                {label}
+              </Link>
+            </div>
           );
         }
         return (
-          <Link
-            href={`${ROUTES.admin.billingReceipts}?direct_sale=${row.id}`}
-            className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-background px-3 text-xs font-semibold text-foreground transition hover:bg-muted"
-          >
-            View receipts
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            {postDeliveryAddonButton}
+            <Link
+              href={`${ROUTES.admin.billingReceipts}?direct_sale=${row.id}`}
+              className="inline-flex h-9 items-center justify-center rounded-lg border border-border bg-background px-3 text-xs font-semibold text-foreground transition hover:bg-muted"
+            >
+              View receipts
+            </Link>
+          </div>
         );
       },
     },
@@ -1030,6 +1087,8 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
       tax_mode: "NON_GST",
       tax_calculation_mode: "NON_GST",
       finance_account: "",
+      payment_method: "CASH",
+      payment_reference: "",
       delivery_required: true,
       delivery_snapshot_address_line1: "",
       delivery_snapshot_address_line2: "",
@@ -1598,6 +1657,9 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     if (totals.received > 0 && !form.finance_account) {
       next.push("Finance account is required when received total is greater than zero.");
     }
+    if (totals.received > 0 && isOnlineSelected && !form.payment_reference.trim()) {
+      next.push("UTR / Transaction Reference No. is required for online (UPI / Bank / Transfer / Card) direct-sale payments.");
+    }
     if (!lines.length) {
       next.push("At least one product line is required.");
     }
@@ -1662,6 +1724,8 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
       grand_total: toDecimal(totals.grand),
       received_total: toDecimal(totals.received),
       balance_total: toDecimal(totals.balance),
+      payment_method: totals.received > 0 ? form.payment_method : undefined,
+      payment_reference: form.payment_reference.trim() || undefined,
       van_number: form.van_number.trim(),
       transport_boy_name: form.transport_boy_name.trim(),
       transport_boy_phone: form.transport_boy_phone.trim(),
@@ -1971,6 +2035,28 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
         onClose={() => setStockDrawer({ open: false, targetLineId: null, product: null })}
         initialProduct={stockDrawer.product}
         onStockPosted={handleStockPosted}
+      />
+
+      <AddPostDeliveryItemModal
+        open={postDeliverySaleTarget !== null}
+        onClose={() => setPostDeliverySaleTarget(null)}
+        directSaleId={postDeliverySaleTarget?.id}
+        documentLabel={
+          postDeliverySaleTarget?.billing_invoice_no ||
+          postDeliverySaleTarget?.sale_no ||
+          `Sale #${postDeliverySaleTarget?.id || ""}`
+        }
+        existingLines={postDeliverySaleTarget?.lines}
+        onAdded={async () => {
+          await Promise.all([salesQuery.refetch(), requirementsQuery.refetch()]);
+          setNotice(
+            `Added post-delivery item to ${
+              postDeliverySaleTarget?.billing_invoice_no ||
+              postDeliverySaleTarget?.sale_no ||
+              `Sale #${postDeliverySaleTarget?.id || ""}`
+            }.`
+          );
+        }}
       />
 
       {/* Dynamic UPI Payment QR Modal */}
@@ -2411,7 +2497,22 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                         <span className="font-medium text-foreground">Finance Account</span>
                         <select
                           value={form.finance_account}
-                          onChange={(event) => setForm((current) => ({ ...current, finance_account: event.target.value }))}
+                          onChange={(event) => {
+                            const nextId = event.target.value;
+                            const chosen = financeAccounts.find((account) => String(account.id) === nextId);
+                            setForm((current) => ({
+                              ...current,
+                              finance_account: nextId,
+                              payment_method:
+                                chosen?.kind === "UPI"
+                                  ? "UPI"
+                                  : chosen?.kind === "BANK"
+                                    ? "TRANSFER"
+                                    : chosen?.kind === "CASH"
+                                      ? "CASH"
+                                      : current.payment_method,
+                            }));
+                          }}
                           disabled={submitting || financeAccountsQuery.isPending}
                           className={FIELD_CLASS}
                           aria-busy={financeAccountsQuery.isPending}
@@ -2419,7 +2520,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                           <option value="">No immediate receipt</option>
                           {financeAccounts.map((account) => (
                             <option key={account.id} value={account.id}>
-                              {account.name}
+                              {account.name} ({account.kind})
                             </option>
                           ))}
                         </select>
@@ -2435,6 +2536,43 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                             </button>
                           </div>
                         ) : null}
+                      </label>
+                      <label className="grid gap-2 text-sm">
+                        <span className="font-medium text-foreground">Payment Method</span>
+                        <select
+                          value={form.payment_method}
+                          onChange={(event) =>
+                            setForm((current) => ({ ...current, payment_method: event.target.value }))
+                          }
+                          disabled={submitting}
+                          className={FIELD_CLASS}
+                        >
+                          {PAYMENT_METHOD_OPTIONS.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="grid gap-2 text-sm">
+                        <span className="font-medium text-foreground">
+                          {totals.received > 0
+                            ? referenceFieldLabel(form.payment_method, selectedFinanceAccount?.kind)
+                            : "UTR / Transaction Reference No."}
+                        </span>
+                        <input
+                          type="text"
+                          value={form.payment_reference}
+                          onChange={(event) =>
+                            setForm((current) => ({ ...current, payment_reference: event.target.value }))
+                          }
+                          disabled={submitting}
+                          placeholder={referenceFieldPlaceholder(
+                            form.payment_method,
+                            selectedFinanceAccount?.kind,
+                          )}
+                          className={FIELD_CLASS}
+                        />
                       </label>
                       <label className="flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-2 text-sm">
                         <input
@@ -3321,6 +3459,47 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                   className={FIELD_CLASS}
                 />
               </label>
+
+              {totals.received > 0 ? (
+                <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-2.5">
+                  <label className="grid gap-1 text-xs">
+                    <span className="font-medium text-foreground">Payment Channel</span>
+                    <select
+                      value={form.payment_method}
+                      onChange={(event) =>
+                        setForm((current) => ({ ...current, payment_method: event.target.value }))
+                      }
+                      disabled={submitting}
+                      className={FIELD_CLASS}
+                    >
+                      {PAYMENT_METHOD_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="grid gap-1 text-xs">
+                    <span className="font-medium text-foreground">
+                      {referenceFieldLabel(form.payment_method, selectedFinanceAccount?.kind)}
+                    </span>
+                    <input
+                      type="text"
+                      value={form.payment_reference}
+                      onChange={(event) =>
+                        setForm((current) => ({ ...current, payment_reference: event.target.value }))
+                      }
+                      disabled={submitting}
+                      placeholder={referenceFieldPlaceholder(
+                        form.payment_method,
+                        selectedFinanceAccount?.kind,
+                      )}
+                      required={isOnlineSelected}
+                      className={FIELD_CLASS}
+                    />
+                  </label>
+                </div>
+              ) : null}
 
               <div className="flex justify-between rounded-lg bg-muted px-3 py-2 text-sm">
                 <span>Outstanding Balance</span>

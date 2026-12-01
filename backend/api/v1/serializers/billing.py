@@ -5,7 +5,14 @@ from decimal import Decimal
 from django.db.models import Q, Sum
 from rest_framework import serializers
 
-from accounting.models import DocumentSequence
+from accounting.models import DocumentSequence, FinanceAccount
+from accounting.services.payment_reference_guard import (
+    extract_collection_method_from_notes,
+    extract_collection_reference_from_notes,
+    is_online_payment_channel,
+    normalize_payment_method,
+    require_online_utr_reference,
+)
 from accounting.services.non_gst_document_service import build_non_gst_snapshot
 from accounting.services.tax_guard_service import (
     TaxComplianceError,
@@ -71,6 +78,41 @@ def _receipt_status_label(*, active_total: Decimal, void_total: Decimal) -> str:
     return " / ".join(states) or "NONE"
 
 
+def _resolve_document_payment_info(obj, *, is_invoice: bool) -> tuple[str, str]:
+    receipts = list(
+        obj.receipts.filter(status=BillingDocumentStatus.POSTED)
+        .select_related("finance_account")
+        .order_by("id")
+    )
+    if receipts:
+        refs: list[str] = []
+        methods: list[str] = []
+        for receipt in receipts:
+            ref = extract_collection_reference_from_notes(receipt.notes)
+            method = extract_collection_method_from_notes(receipt.notes) or (
+                getattr(receipt.finance_account, "kind", "") or ""
+            ).upper()
+            if ref and ref not in refs:
+                refs.append(ref)
+            if method and method not in methods:
+                methods.append(method)
+        if refs or methods:
+            return (" + ".join(methods), ", ".join(refs))
+    snap = None
+    if is_invoice and getattr(obj, "direct_sale_id", None):
+        ds_snap = getattr(obj.direct_sale, "tax_profile_snapshot", None)
+        if isinstance(ds_snap, dict):
+            snap = ds_snap
+    if not snap and isinstance(getattr(obj, "tax_profile_snapshot", None), dict):
+        snap = obj.tax_profile_snapshot
+    snap = snap or {}
+    fallback_kind = getattr(obj.finance_account, "kind", "") if getattr(obj, "finance_account", None) else ""
+    return (
+        (snap.get("initial_payment_method") or fallback_kind or "").upper(),
+        (snap.get("initial_payment_reference") or "").strip(),
+    )
+
+
 class EmptyBillingActionSerializer(serializers.Serializer):
     pass
 
@@ -94,6 +136,7 @@ class DirectSaleDeliveredSerializer(serializers.Serializer):
 class DirectSaleCollectionSerializer(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=12, decimal_places=2)
     receipt_date = serializers.DateField(required=False)
+    payment_method = serializers.CharField(required=False, allow_blank=True, max_length=24)
     finance_account_id = serializers.IntegerField(required=False, min_value=1)
     branch_id = serializers.IntegerField(required=False, min_value=1)
     cash_counter_id = serializers.IntegerField(required=False, min_value=1)
@@ -105,11 +148,63 @@ class DirectSaleCollectionSerializer(serializers.Serializer):
             raise serializers.ValidationError("Collection amount must be greater than zero.")
         return _money(value)
 
+    def validate_payment_method(self, value):
+        return normalize_payment_method(value)
+
     def validate_reference_no(self, value):
         return (value or "").strip()
 
     def validate_notes(self, value):
         return (value or "").strip()
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        fa = None
+        fa_id = attrs.get("finance_account_id")
+        if fa_id:
+            fa = FinanceAccount.objects.filter(pk=fa_id).first()
+        try:
+            attrs["reference_no"] = require_online_utr_reference(
+                method=attrs.get("payment_method"),
+                finance_account=fa,
+                reference_no=attrs.get("reference_no"),
+            )
+        except ValueError as exc:
+            raise serializers.ValidationError({"reference_no": str(exc)}) from exc
+        return attrs
+
+
+class PostDeliveryItemAddSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField(min_value=1)
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=3, default=Decimal("1.000"))
+    unit_price = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, allow_null=True
+    )
+    discount_amount = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, default=Decimal("0.00")
+    )
+    description = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    is_accessory = serializers.BooleanField(required=False, allow_null=True, default=None)
+    parent_line_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    deduct_stock = serializers.BooleanField(required=False, default=True)
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    add_date = serializers.DateField(required=False, allow_null=True)
+    idempotency_key = serializers.CharField(required=False, allow_blank=True, max_length=120)
+
+    def validate_quantity(self, value):
+        if Decimal(str(value or "0")) <= Decimal("0.000"):
+            raise serializers.ValidationError("Quantity must be greater than zero.")
+        return value
+
+    def validate_unit_price(self, value):
+        if value is not None and _money(value) < Decimal("0.00"):
+            raise serializers.ValidationError("Unit price cannot be negative.")
+        return _money(value) if value is not None else None
+
+    def validate_discount_amount(self, value):
+        if _money(value) < Decimal("0.00"):
+            raise serializers.ValidationError("Discount cannot be negative.")
+        return _money(value)
 
 
 def _resolve_line_bundled_items(obj):
@@ -320,6 +415,7 @@ class BillingInvoiceLineSerializer(serializers.ModelSerializer):
             "igst_amount",
             "line_total",
             "hsn_sac_code",
+            "tax_profile_snapshot",
             "bundled_items",
             "created_at",
             "updated_at",
@@ -436,6 +532,11 @@ class DirectSaleSerializer(serializers.ModelSerializer):
     )
     terms = serializers.CharField(required=False, allow_blank=True)
     accessories_configured = serializers.BooleanField(required=False, write_only=True, default=False)
+    payment_method = serializers.CharField(required=False, allow_blank=True, write_only=True, max_length=24)
+    payment_reference = serializers.CharField(required=False, allow_blank=True, write_only=True, max_length=100)
+    payment_method_display = serializers.SerializerMethodField()
+    payment_reference_display = serializers.SerializerMethodField()
+    can_add_post_delivery_item = serializers.SerializerMethodField()
 
     class Meta:
         model = DirectSale
@@ -540,6 +641,11 @@ class DirectSaleSerializer(serializers.ModelSerializer):
             "new_customer_type",
             "terms",
             "accessories_configured",
+            "payment_method",
+            "payment_reference",
+            "payment_method_display",
+            "payment_reference_display",
+            "can_add_post_delivery_item",
             "authorized_signature",
             "authorized_signed_at",
             "customer_signature",
@@ -595,6 +701,19 @@ class DirectSaleSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"customer_snapshot_place_of_supply": "Place of supply is required for GST invoices."}
             )
+        received_amt = _money(attrs.get("received_total", getattr(instance, "received_total", Decimal("0.00"))))
+        if received_amt > Decimal("0.00"):
+            fa = attrs.get("finance_account", getattr(instance, "finance_account", None))
+            pay_method = attrs.get("payment_method", "")
+            pay_ref = attrs.get("payment_reference", "")
+            try:
+                attrs["payment_reference"] = require_online_utr_reference(
+                    method=pay_method,
+                    finance_account=fa,
+                    reference_no=pay_ref,
+                )
+            except ValueError as exc:
+                raise serializers.ValidationError({"payment_reference": str(exc)}) from exc
         return attrs
 
     def create(self, validated_data):
@@ -742,6 +861,27 @@ class DirectSaleSerializer(serializers.ModelSerializer):
         obj._operational_state_cache = payload
         return payload
 
+    def _resolved_invoice_payment_info(self, obj) -> tuple[str, str]:
+        return _resolve_document_payment_info(obj, is_invoice=False)
+
+    def get_payment_method_display(self, obj) -> str:
+        return self._resolved_invoice_payment_info(obj)[0]
+
+    def get_payment_reference_display(self, obj) -> str:
+        return self._resolved_invoice_payment_info(obj)[1]
+
+    def get_can_add_post_delivery_item(self, obj) -> bool:
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not self.get_is_operationally_active(obj):
+            return False
+        from accounts.capabilities import user_has_capability
+
+        if not user_has_capability(user, "billing.post_delivery_addon"):
+            return False
+        inv_status = self._latest_invoice_status(obj)
+        return (obj.status or "").upper() in {"INVOICED", "DELIVERED"} or inv_status in {"POSTED", "APPROVED"}
+
     def get_operational_state(self, obj):
         return self._operational_state(obj)["operational_state"]
 
@@ -841,6 +981,31 @@ class DirectSaleSerializer(serializers.ModelSerializer):
             return "View Documents"
         return "Open Details"
 
+    def _resolved_payment_info(self, obj) -> tuple[str, str]:
+        receipt = (
+            obj.receipts.filter(status=BillingDocumentStatus.POSTED)
+            .order_by("-id")
+            .first()
+        )
+        if receipt is not None:
+            ref = extract_collection_reference_from_notes(receipt.notes)
+            m = extract_collection_method_from_notes(receipt.notes) or (
+                getattr(receipt.finance_account, "kind", "") or ""
+            ).upper()
+            if ref or m:
+                return m, ref
+        snap = obj.tax_profile_snapshot if isinstance(obj.tax_profile_snapshot, dict) else {}
+        return (
+            (snap.get("initial_payment_method") or (getattr(obj.finance_account, "kind", "") if obj.finance_account else "") or "").upper(),
+            (snap.get("initial_payment_reference") or "").strip(),
+        )
+
+    def get_payment_method_display(self, obj) -> str:
+        return self._resolved_payment_info(obj)[0]
+
+    def get_payment_reference_display(self, obj) -> str:
+        return self._resolved_payment_info(obj)[1]
+
     def to_representation(self, instance):
         ret = super().to_representation(instance)
         if not ret.get("terms"):
@@ -873,6 +1038,9 @@ class BillingInvoiceSerializer(serializers.ModelSerializer):
     active_receipt_total = serializers.SerializerMethodField()
     void_receipt_total = serializers.SerializerMethodField()
     delivery_summary = serializers.SerializerMethodField()
+    payment_method_display = serializers.SerializerMethodField()
+    payment_reference = serializers.SerializerMethodField()
+    can_add_post_delivery_item = serializers.SerializerMethodField()
 
     class Meta:
         model = BillingInvoice
@@ -925,6 +1093,9 @@ class BillingInvoiceSerializer(serializers.ModelSerializer):
             "active_receipt_total",
             "void_receipt_total",
             "delivery_summary",
+            "payment_method_display",
+            "payment_reference",
+            "can_add_post_delivery_item",
             "lines",
             "authorized_signature",
             "authorized_signed_at",
@@ -1027,6 +1198,26 @@ class BillingInvoiceSerializer(serializers.ModelSerializer):
         if sale is None:
             return None
         return get_direct_sale_operational_state(sale)
+
+    def _resolved_invoice_payment_info(self, obj) -> tuple[str, str]:
+        return _resolve_document_payment_info(obj, is_invoice=True)
+
+    def get_payment_method_display(self, obj) -> str:
+        return self._resolved_invoice_payment_info(obj)[0]
+
+    def get_payment_reference(self, obj) -> str:
+        return self._resolved_invoice_payment_info(obj)[1]
+
+    def get_can_add_post_delivery_item(self, obj) -> bool:
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or (obj.status or "").upper() in {"VOID", "CANCELLED"}:
+            return False
+        from accounts.capabilities import user_has_capability
+
+        if not user_has_capability(user, "billing.post_delivery_addon"):
+            return False
+        return (obj.status or "").upper() in {"POSTED", "APPROVED"}
 
     def get_operational_state(self, obj):
         state = self._direct_sale_state(obj)
