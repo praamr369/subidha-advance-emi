@@ -9,10 +9,13 @@ const lintTargets = [
   "next.config.ts",
 ];
 
+const extraArgs = process.argv.slice(2);
+
 const child = spawn(
   process.execPath,
   [
     "./node_modules/eslint/bin/eslint.js",
+    ...extraArgs,
     ...lintTargets,
   ],
   {

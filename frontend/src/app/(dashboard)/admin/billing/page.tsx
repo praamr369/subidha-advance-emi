@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileBadge2, FileText, Receipt, RotateCcw } from "lucide-react";
 
@@ -57,10 +57,6 @@ export default function BillingOverviewPage() {
       };
     },
   });
-
-  const loadPage = useCallback(async () => {
-    await refetch();
-  }, [refetch]);
 
   useEffect(() => {
     if (queryData) {

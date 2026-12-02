@@ -91,23 +91,6 @@ function FunnelStep({
   );
 }
 
-function ProgressBar({ percentage, label }: { percentage: number; label: string }) {
-  return (
-    <div className="space-y-1">
-      <div className="flex justify-between text-xs">
-        <span className="text-muted-foreground">{label}</span>
-        <span className="font-semibold">{percentage.toFixed(1)}%</span>
-      </div>
-      <div className="w-full bg-muted rounded-full h-2 overflow-hidden">
-        <div
-          className="bg-primary h-full transition-all"
-          style={{ width: `${Math.min(percentage, 100)}%` }}
-        />
-      </div>
-    </div>
-  );
-}
-
 export default function CRMAnalyticsPage() {
   const [analytics, setAnalytics] = useState<Analytics>({
     metrics: null,

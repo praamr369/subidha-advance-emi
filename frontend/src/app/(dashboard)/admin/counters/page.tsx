@@ -80,7 +80,7 @@ export default function AdminCountersPage() {
   const refreshing = query.isFetching && !query.isLoading;
   const error = query.error ? toErrorMessage(query.error) : null;
 
-  const loadPage = useCallback(async (mode?: "initial" | "refresh") => {
+  const loadPage = useCallback(async () => {
     await query.refetch();
   }, [query]);
 

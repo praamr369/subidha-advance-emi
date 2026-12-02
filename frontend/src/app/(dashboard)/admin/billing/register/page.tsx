@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 
@@ -184,10 +184,6 @@ export default function BillingDocumentRegisterPage() {
       });
     },
   });
-
-  const loadPage = useCallback(async () => {
-    await refetch();
-  }, [refetch]);
 
   useEffect(() => {
     if (queryData) {
