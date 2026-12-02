@@ -181,7 +181,7 @@ class ProductVariantSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductVariant
         fields = [
-            "id", "sku", "variant_name", "product_name", "barcode", "price", "cost_price", "image", "video",
+            "id", "sku", "variant_name", "product_name", "barcode", "price", "cost_price", "wholesale_price", "image", "video",
             "quantity_on_hand", "reorder_level", "is_active",
             "attribute_values", "is_low_stock", "variant_label",
             "is_published", "child_pim_id", "operational_product_id",
@@ -473,7 +473,7 @@ class PimProductListSerializer(serializers.ModelSerializer):
         model = PimProduct
         fields = [
             "id", "code", "brand", "name", "full_name", "category", "category_name", "category_product_type",
-            "subcategory", "subcategory_name", "base_price",
+            "subcategory", "subcategory_name", "base_price", "cost_price", "wholesale_price",
             "is_active", "is_published", "product_type", "variant_count",
             "parent_id", "parent_code", "parent_name", "parent_is_published", "child_count",
             "attributes", "current_stock_qty", "image", "service_catalog_summary",
@@ -598,7 +598,7 @@ class PimProductDetailSerializer(serializers.ModelSerializer):
         model = PimProduct
         fields = [
             "id", "code", "brand", "name", "description", "category", "category_name", "category_product_type",
-            "subcategory", "subcategory_name", "base_price", "cost_price",
+            "subcategory", "subcategory_name", "base_price", "cost_price", "wholesale_price",
             "is_active", "is_published", "product_type", "locked_attributes",
             "ar_width_cm", "ar_depth_cm", "ar_height_cm",
             "warranty_enabled", "warranty_months_manufacturing", "warranty_months_structural",
@@ -710,7 +710,7 @@ class PimProductCreateUpdateSerializer(serializers.ModelSerializer):
         model = PimProduct
         fields = [
             "id", "code", "brand", "name", "description", "category",
-            "subcategory", "base_price", "cost_price", "rent_monthly_yield_percent", "lease_monthly_yield_percent",
+            "subcategory", "base_price", "cost_price", "wholesale_price", "rent_monthly_yield_percent", "lease_monthly_yield_percent",
             "is_emi_enabled", "is_rent_enabled", "is_lease_enabled", "is_direct_sale_enabled",
             "is_active", "is_published", "product_type", "locked_attributes", "attributes", "remove_attributes",
             "ar_width_cm", "ar_depth_cm", "ar_height_cm", "parent",
@@ -839,7 +839,7 @@ class ProductVariantCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProductVariant
         fields = [
-            "id", "sku", "variant_name", "barcode", "price", "cost_price", "image", "video",
+            "id", "sku", "variant_name", "barcode", "price", "cost_price", "wholesale_price", "image", "video",
             "quantity_on_hand", "reorder_level", "attribute_values",
             "brand", "description",
             "warranty_enabled", "warranty_months_manufacturing", "warranty_months_structural",

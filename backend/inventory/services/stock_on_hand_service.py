@@ -23,7 +23,7 @@ QUANTITY_ZERO = Decimal("0.000")
 _SOFT_HOLDS = list(SOFT_HOLD_MOVEMENT_TYPES)
 
 
-def _annotate_stock_qty(qs, location_id: int | None = None):
+def _annotate_stock_qty(qs, location_id: int | None = None, branch_id: int | None = None):
     """Annotate queryset with physical_qty = opening + sum(in) - sum(out), excluding soft-holds."""
     ledger_filter = ~Q(stock_ledger__movement_type__in=_SOFT_HOLDS)
     if location_id is not None:
@@ -31,6 +31,16 @@ def _annotate_stock_qty(qs, location_id: int | None = None):
         opening_expr = Case(
             When(
                 default_stock_location_id=location_id,
+                then=Coalesce(F("opening_stock_qty"), Value(QUANTITY_ZERO), output_field=DecimalField()),
+            ),
+            default=Value(QUANTITY_ZERO),
+            output_field=DecimalField(),
+        )
+    elif branch_id is not None:
+        ledger_filter &= Q(stock_ledger__stock_location__branch_id=branch_id)
+        opening_expr = Case(
+            When(
+                default_stock_location__branch_id=branch_id,
                 then=Coalesce(F("opening_stock_qty"), Value(QUANTITY_ZERO), output_field=DecimalField()),
             ),
             default=Value(QUANTITY_ZERO),
@@ -57,13 +67,13 @@ def _annotate_stock_qty(qs, location_id: int | None = None):
         )
     )
 
-def _critical_qs():
+def _critical_qs(branch_id: int | None = None):
     """
     InventoryItems whose total physical quantity ≤ reorder_level_qty.
     Returns an annotated queryset ordered worst-first.
     """
     qs = InventoryItem.objects.filter(is_active=True)
-    qs = _annotate_stock_qty(qs)
+    qs = _annotate_stock_qty(qs, branch_id=branch_id)
     return (
         qs.filter(physical_qty__lte=F("reorder_level_qty"))
         .select_related("product")
@@ -71,22 +81,25 @@ def _critical_qs():
     )
 
 
-def build_stock_on_hand_summary():
+def build_stock_on_hand_summary(branch_id: int | None = None):
     """
     KPI summary + full critical-shortage list for the warehouse command room.
     """
     # Total physical stock across all active items
     qs = InventoryItem.objects.filter(is_active=True)
-    qs = _annotate_stock_qty(qs)
+    qs = _annotate_stock_qty(qs, branch_id=branch_id)
 
     value_qs = qs.values("id", "standard_unit_cost", "physical_qty")
 
     # Live soft reservations via SALE_RESERVE minus SALE_RELEASE per item
+    res_filter = StockLedger.objects.filter(
+        inventory_item__is_active=True,
+        movement_type__in=[StockMovementType.SALE_RESERVE, StockMovementType.SALE_RELEASE],
+    )
+    if branch_id is not None:
+        res_filter = res_filter.filter(stock_location__branch_id=branch_id)
     res_items = (
-        StockLedger.objects.filter(
-            inventory_item__is_active=True,
-            movement_type__in=[StockMovementType.SALE_RESERVE, StockMovementType.SALE_RELEASE],
-        )
+        res_filter
         .values("inventory_item_id")
         .annotate(
             r_in=Sum("quantity_in"),
@@ -120,7 +133,7 @@ def build_stock_on_hand_summary():
             total_value += cost * qty
 
     # Critical shortages list with attached ATP quantities
-    critical_items = list(_critical_qs())
+    critical_items = list(_critical_qs(branch_id=branch_id))
     attach_bulk_stock_quantities(critical_items)
     critical_shortages = []
     for item in critical_items:
@@ -151,11 +164,11 @@ def build_stock_on_hand_summary():
     }
 
 
-def get_critical_shortages(page: int = 1, page_size: int = 50):
+def get_critical_shortages(page: int = 1, page_size: int = 50, branch_id: int | None = None):
     """
     Paginated critical shortages for the workbench table.
     """
-    qs = _critical_qs()
+    qs = _critical_qs(branch_id=branch_id)
     total_count = qs.count()
     num_pages = max(1, (total_count + page_size - 1) // page_size) if total_count else 0
     page = max(1, min(page, num_pages)) if num_pages else 1
@@ -301,19 +314,23 @@ def extract_inventory_item_attributes(item: InventoryItem) -> dict[str, str]:
     return attrs
 
 
-def _build_location_breakdown_map(item_ids: list[int]) -> dict[int, list[dict]]:
+def _build_location_breakdown_map(item_ids: list[int], branch_id: int | None = None) -> dict[int, list[dict]]:
     """Precompute non-zero / active stock balances per StockLocation in a single query."""
     if not item_ids:
         return {}
+    agg_qs = StockLedger.objects.filter(inventory_item_id__in=item_ids).exclude(movement_type__in=_SOFT_HOLDS)
+    if branch_id is not None:
+        agg_qs = agg_qs.filter(stock_location__branch_id=branch_id)
     agg_rows = (
-        StockLedger.objects.filter(inventory_item_id__in=item_ids)
-        .exclude(movement_type__in=_SOFT_HOLDS)
+        agg_qs
         .values(
             "inventory_item_id",
             "stock_location_id",
             "stock_location__code",
             "stock_location__name",
             "stock_location__location_type",
+            "stock_location__branch_id",
+            "stock_location__branch__name",
         )
         .annotate(
             qty_in=Coalesce(Sum("quantity_in"), Value(QUANTITY_ZERO), output_field=DecimalField()),
@@ -331,12 +348,18 @@ def _build_location_breakdown_map(item_ids: list[int]) -> dict[int, list[dict]]:
             "location_code": row["stock_location__code"] or "UNLOC",
             "location_name": row["stock_location__name"] or "Unassigned Location",
             "location_type": row["stock_location__location_type"] or "",
+            "branch_id": row["stock_location__branch_id"],
+            "branch_name": row["stock_location__branch__name"] or "",
             "on_hand_qty": f"{qty:.3f}",
         })
     return loc_map
 
 
-def _build_reserved_map(item_ids: list[int] | None = None, location_id: int | None = None) -> dict[int, Decimal]:
+def _build_reserved_map(
+    item_ids: list[int] | None = None,
+    location_id: int | None = None,
+    branch_id: int | None = None,
+) -> dict[int, Decimal]:
     qs = StockLedger.objects.filter(
         movement_type__in=[StockMovementType.SALE_RESERVE, StockMovementType.SALE_RELEASE],
     )
@@ -348,6 +371,8 @@ def _build_reserved_map(item_ids: list[int] | None = None, location_id: int | No
         qs = qs.filter(inventory_item__is_active=True)
     if location_id is not None:
         qs = qs.filter(stock_location_id=location_id)
+    elif branch_id is not None:
+        qs = qs.filter(stock_location__branch_id=branch_id)
     rows = qs.values("inventory_item_id").annotate(
         r_in=Coalesce(Sum("quantity_in"), Value(QUANTITY_ZERO), output_field=DecimalField()),
         r_out=Coalesce(Sum("quantity_out"), Value(QUANTITY_ZERO), output_field=DecimalField()),
@@ -428,8 +453,9 @@ def _base_inventory_queryset(
     subcategory: str = "",
     stock_status: str = "all",
     location_id: int | None = None,
+    branch_id: int | None = None,
 ):
-    qs = _annotate_stock_qty(InventoryItem.objects.all(), location_id=location_id).select_related(
+    qs = _annotate_stock_qty(InventoryItem.objects.all(), location_id=location_id, branch_id=branch_id).select_related(
         "product",
         "product__category_master",
         "product__subcategory_master",
@@ -550,6 +576,16 @@ def _serialize_stock_on_hand_row(
     item_type_val = item.stock_item_type or getattr(prod, "item_type", "FINISHED_GOOD")
     item_type_label = dict(item._meta.get_field("stock_item_type").choices).get(item_type_val, item_type_val)
     brand = (getattr(pim_var, "brand", "") or "").strip() or (getattr(prod, "brand", "") or "").strip() or (getattr(pim_prod, "brand", "") or "").strip()
+    loc_rows = location_breakdown_map.get(item.id, [])
+    maintenance_qty = sum(
+        (
+            Decimal(str(lr.get("on_hand_qty") or 0))
+            for lr in loc_rows
+            if lr.get("location_type") in ("WORKSHOP_MAINTENANCE", "VENDOR_WAREHOUSE")
+        ),
+        QUANTITY_ZERO,
+    ).quantize(Decimal("0.001"))
+    sellable_qty = max(QUANTITY_ZERO, available - maintenance_qty)
 
     return {
         "inventory_item_id": item.id,
@@ -572,6 +608,8 @@ def _serialize_stock_on_hand_row(
         "physical_qty": str(physical),
         "reserved_qty": str(reserved),
         "available_qty": str(available),
+        "maintenance_qty": str(maintenance_qty),
+        "sellable_qty": str(sellable_qty),
         "reorder_point": str(reorder),
         "shortage_qty": str(shortage),
         "standard_cost": str(cost),
@@ -649,12 +687,13 @@ def get_stock_on_hand_items(
     attribute_value: str = "",
     stock_status: str = "all",
     location_id: int | None = None,
+    branch_id: int | None = None,
     attribute_filters: list[tuple[str, str]] | dict[str, str] | str | None = None,
     sort_by: str = "code",
 ):
     """
     Return inventory profiles with ledger-backed physical and available balances,
-    filtered by item type, category, subcategory, location, and multi-variant attributes.
+    filtered by item type, category, subcategory, location, branch, and multi-variant attributes.
     """
     qs = _base_inventory_queryset(
         search=search,
@@ -663,6 +702,7 @@ def get_stock_on_hand_items(
         subcategory=subcategory,
         stock_status=stock_status,
         location_id=location_id,
+        branch_id=branch_id,
     ).order_by("product__product_code", "sku", "id")
 
     attr_pairs = _parse_attribute_filters(attribute_key, attribute_value, attribute_filters)
@@ -673,7 +713,7 @@ def get_stock_on_hand_items(
         filtered_items = all_candidates
 
     item_ids = [it.id for it in filtered_items]
-    reserved_map = _build_reserved_map(item_ids=item_ids, location_id=location_id)
+    reserved_map = _build_reserved_map(item_ids=item_ids, location_id=location_id, branch_id=branch_id)
 
     if sort_by and sort_by != "code":
         filtered_items = _apply_sort(filtered_items, sort_by, reserved_map)
@@ -712,10 +752,10 @@ def get_stock_on_hand_items(
     page = max(1, min(page, num_pages)) if num_pages else 1
     page_rows = filtered_items[(page - 1) * page_size : page * page_size]
 
-    if location_id is None:
+    if location_id is None and branch_id is None:
         attach_bulk_stock_quantities(page_rows)
 
-    loc_breakdown_map = _build_location_breakdown_map([it.id for it in page_rows])
+    loc_breakdown_map = _build_location_breakdown_map([it.id for it in page_rows], branch_id=branch_id)
 
     results = [
         _serialize_stock_on_hand_row(
@@ -755,6 +795,7 @@ def export_stock_on_hand_csv(
     attribute_value: str = "",
     stock_status: str = "all",
     location_id: int | None = None,
+    branch_id: int | None = None,
     attribute_filters: list[tuple[str, str]] | dict[str, str] | str | None = None,
     sort_by: str = "category",
 ) -> list[dict]:
@@ -770,6 +811,7 @@ def export_stock_on_hand_csv(
         attribute_value=attribute_value,
         stock_status=stock_status,
         location_id=location_id,
+        branch_id=branch_id,
         attribute_filters=attribute_filters,
         sort_by=sort_by,
     )
@@ -809,13 +851,14 @@ def get_stock_on_hand_facets(
     category: str = "",
     subcategory: str = "",
     location_id: int | None = None,
+    branch_id: int | None = None,
 ) -> dict:
     """
     Returns aggregation facets for item types, category -> subcategory tree with stock totals,
     scoped dynamic variant/product attribute counts, and active stock locations.
     """
     all_items = list(
-        _annotate_stock_qty(InventoryItem.objects.filter(is_active=True), location_id=location_id)
+        _annotate_stock_qty(InventoryItem.objects.filter(is_active=True), location_id=location_id, branch_id=branch_id)
         .select_related(
             "product",
             "product__category_master",
@@ -833,7 +876,7 @@ def get_stock_on_hand_facets(
             "product__pim__attributes__attribute",
         )
     )
-    reserved_map = _build_reserved_map(item_ids=[it.id for it in all_items], location_id=location_id)
+    reserved_map = _build_reserved_map(item_ids=[it.id for it in all_items], location_id=location_id, branch_id=branch_id)
 
     # 1. Item Types summary across all active items
     type_buckets: dict[str, dict] = {
@@ -1021,14 +1064,19 @@ def get_stock_on_hand_facets(
             ],
         })
 
+    locations_qs = StockLocation.objects.select_related("branch").filter(is_active=True).order_by("name", "id")
+    if branch_id is not None:
+        locations_qs = locations_qs.filter(branch_id=branch_id)
     locations = [
         {
             "id": loc.id,
             "code": loc.code,
             "name": loc.name,
             "location_type": loc.location_type,
+            "branch_id": loc.branch_id,
+            "branch_name": getattr(loc.branch, "name", None),
         }
-        for loc in StockLocation.objects.filter(is_active=True).order_by("name", "id")
+        for loc in locations_qs
     ]
 
     return {

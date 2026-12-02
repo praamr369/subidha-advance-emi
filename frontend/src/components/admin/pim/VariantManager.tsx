@@ -54,7 +54,7 @@ interface WorkbenchAttribute {
   option_count: number; options: WorkbenchAttributeOption[];
 }
 interface NewVariantForm {
-  sku: string; barcode: string; price: string; cost_price: string;
+  sku: string; barcode: string; price: string; cost_price: string; wholesale_price: string;
   quantity_on_hand: string; reorder_level: string; brand: string; attrValues: Record<number, string>;
 }
 interface VariantEditState {
@@ -62,6 +62,7 @@ interface VariantEditState {
   variant_name: string;
   price: string;
   cost_price: string;
+  wholesale_price: string;
   barcode: string;
   reorder_level: string;
   brand: string;
@@ -82,7 +83,7 @@ type SortDir = "asc" | "desc";
 type ActivePanel = null | "add" | "generate" | "bulk-price";
 const PAGE_SIZE = 20;
 const emptyForm = (defaultBrand = ""): NewVariantForm => ({
-  sku: "", barcode: "", price: "", cost_price: "", quantity_on_hand: "0", reorder_level: "0", brand: defaultBrand, attrValues: {},
+  sku: "", barcode: "", price: "", cost_price: "", wholesale_price: "", quantity_on_hand: "0", reorder_level: "0", brand: defaultBrand, attrValues: {},
 });
 
 /** Auto-generate the next SKU: productCode + "-A", "-B", … "-Z", "-AA", "-AB", … */
@@ -557,6 +558,7 @@ function VariantEditModal({
       variant_name: v.variant_name || v.product_name || "",
       price: v.price,
       cost_price: v.cost_price ?? "",
+      wholesale_price: v.wholesale_price ?? "",
       barcode: v.barcode ?? "",
       reorder_level: String(v.reorder_level),
       brand: v.brand ?? "",
@@ -1339,6 +1341,21 @@ function VariantEditModal({
           </div>
         </div>
         <div>
+          <label className="text-xs font-medium text-indigo-700 dark:text-indigo-300">Wholesale Price (B2B)</label>
+          <div className="relative mt-1">
+            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">₹</span>
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              className="w-full rounded-lg border border-indigo-200 dark:border-indigo-800 bg-background pl-6 pr-3 py-1.5 text-sm"
+              value={state.wholesale_price}
+              onChange={(e) => set("wholesale_price", e.target.value)}
+              placeholder="0.00"
+            />
+          </div>
+        </div>
+        <div>
           <label htmlFor={`f-barcode-${variant.id}`} className="text-xs font-medium">Barcode</label>
           <input
             id={`f-barcode-${variant.id}`}
@@ -1888,6 +1905,7 @@ export default function VariantManager({
       await pimService.createVariant(productId, {
         sku: form.sku, barcode: form.barcode || undefined, price: form.price,
         cost_price: form.cost_price || undefined,
+        wholesale_price: form.wholesale_price.trim() ? form.wholesale_price.trim() : null,
         brand: form.brand ? form.brand.trim() : undefined,
         quantity_on_hand: Number(form.quantity_on_hand), reorder_level: Number(form.reorder_level),
         attribute_values: Object.entries(form.attrValues)
@@ -1977,6 +1995,7 @@ export default function VariantManager({
       variant_name: state.variant_name ? state.variant_name.trim().slice(0, 255) : undefined,
       price: state.price,
       cost_price: state.cost_price || undefined,
+      wholesale_price: state.wholesale_price.trim() ? state.wholesale_price.trim() : null,
       barcode: state.barcode ? state.barcode.trim().slice(0, 100) : undefined,
       reorder_level: state.reorder_level ? Number(state.reorder_level) : undefined,
       brand: state.brand ? state.brand.trim().slice(0, 150) : "",
@@ -2401,6 +2420,9 @@ export default function VariantManager({
             <div><label htmlFor="f-cost-price" className="text-xs font-medium">Cost Price</label>
               <input id="f-cost-price" type="number" className="mt-1 w-full rounded-lg border px-3 py-1.5 text-sm bg-background"
                 value={form.cost_price} onChange={(e) => setForm({ ...form, cost_price: e.target.value })} placeholder="0.00" /></div>
+            <div><label htmlFor="f-wholesale-price" className="text-xs font-medium text-indigo-700 dark:text-indigo-300">Wholesale Price (B2B)</label>
+              <input id="f-wholesale-price" type="number" min="0" step="0.01" className="mt-1 w-full rounded-lg border border-indigo-200 dark:border-indigo-800 px-3 py-1.5 text-sm bg-background"
+                value={form.wholesale_price} onChange={(e) => setForm({ ...form, wholesale_price: e.target.value })} placeholder="0.00" /></div>
             <div><label htmlFor="f-opening-stock" className="text-xs font-medium">Opening Stock</label>
               <input id="f-opening-stock" type="number" className="mt-1 w-full rounded-lg border px-3 py-1.5 text-sm bg-background"
                 value={form.quantity_on_hand} onChange={(e) => setForm({ ...form, quantity_on_hand: e.target.value })} /></div>

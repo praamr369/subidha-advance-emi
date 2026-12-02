@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from api.v1.permissions import IsAdmin
+from branch_control.services.branch_service import resolve_request_branch_id
 from api.v1.serializers.service_desk import (
     ServiceDeskCaseDeliveryActionSerializer,
     ServiceDeskCaseReplacementSerializer,
@@ -58,7 +59,7 @@ def _apply_case_filters(queryset, request):
     subscription = (request.query_params.get("subscription") or "").strip()
     delivery = (request.query_params.get("delivery") or "").strip()
     billing_invoice = (request.query_params.get("billing_invoice") or "").strip()
-    branch_id = (request.query_params.get("branch") or "").strip()
+    branch_id_int = resolve_request_branch_id(request)
     finance_status = (request.query_params.get("finance_status") or "").strip().upper()
     stock_status = (request.query_params.get("stock_status") or "").strip().upper()
     assigned_to = (request.query_params.get("assigned_to") or "").strip()
@@ -83,15 +84,16 @@ def _apply_case_filters(queryset, request):
         queryset = queryset.filter(delivery_id=int(delivery))
     if billing_invoice.isdigit():
         queryset = queryset.filter(billing_invoice_id=int(billing_invoice))
-    if branch_id.isdigit():
+    if branch_id_int:
         queryset = queryset.filter(
-            Q(direct_sale__branch_id=int(branch_id))
-            | Q(subscription__branch_id=int(branch_id))
-            | Q(delivery__subscription__branch_id=int(branch_id))
-            | Q(billing_invoice__branch_id=int(branch_id))
-            | Q(support_request__subscription__branch_id=int(branch_id))
-            | Q(support_request__payment__branch_id=int(branch_id))
-            | Q(replacement_direct_sale__branch_id=int(branch_id))
+            Q(branch_id=branch_id_int)
+            | Q(direct_sale__branch_id=branch_id_int)
+            | Q(subscription__branch_id=branch_id_int)
+            | Q(delivery__subscription__branch_id=branch_id_int)
+            | Q(billing_invoice__branch_id=branch_id_int)
+            | Q(support_request__subscription__branch_id=branch_id_int)
+            | Q(support_request__payment__branch_id=branch_id_int)
+            | Q(replacement_direct_sale__branch_id=branch_id_int)
         ).distinct()
     if assigned_to:
         if assigned_to == "unassigned":
@@ -141,21 +143,22 @@ def _apply_complaint_filters(queryset, request):
     q = (request.query_params.get("q") or "").strip()
     status_filter = (request.query_params.get("status") or "").strip().upper()
     category_filter = (request.query_params.get("category") or "").strip().upper()
-    branch_id = (request.query_params.get("branch") or "").strip()
+    branch_id_int = resolve_request_branch_id(request)
     linked_only = (request.query_params.get("linked_only") or "").strip().lower()
 
     if status_filter and status_filter in SupportRequestStatus.values:
         queryset = queryset.filter(status=status_filter)
     if category_filter:
         queryset = queryset.filter(category=category_filter)
-    if branch_id.isdigit():
+    if branch_id_int:
         queryset = queryset.filter(
-            Q(subscription__branch_id=int(branch_id))
-            | Q(payment__branch_id=int(branch_id))
-            | Q(service_desk_cases__subscription__branch_id=int(branch_id))
-            | Q(service_desk_cases__direct_sale__branch_id=int(branch_id))
-            | Q(service_desk_cases__delivery__subscription__branch_id=int(branch_id))
-            | Q(service_desk_cases__billing_invoice__branch_id=int(branch_id))
+            Q(subscription__branch_id=branch_id_int)
+            | Q(payment__branch_id=branch_id_int)
+            | Q(service_desk_cases__branch_id=branch_id_int)
+            | Q(service_desk_cases__subscription__branch_id=branch_id_int)
+            | Q(service_desk_cases__direct_sale__branch_id=branch_id_int)
+            | Q(service_desk_cases__delivery__subscription__branch_id=branch_id_int)
+            | Q(service_desk_cases__billing_invoice__branch_id=branch_id_int)
         ).distinct()
     if linked_only == "true":
         queryset = queryset.filter(service_desk_cases__isnull=False).distinct()

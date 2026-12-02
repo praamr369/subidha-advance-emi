@@ -126,6 +126,8 @@ def _serialize_product_row(product: Product, *, include_extended: bool) -> dict:
         "subcategory": product.subcategory,
         "base_price": str(product.base_price),
         "sale_price": str(product.base_price),
+        "wholesale_price": str(product.wholesale_price) if getattr(product, "wholesale_price", None) is not None else None,
+        "gst_rate": str(product.gst_rate) if getattr(product, "gst_rate", None) is not None else None,
         "image": product.image.url if getattr(product, "image", None) else None,
         "is_active": product.is_active,
         "is_direct_sale_enabled": bool(getattr(product, "is_direct_sale_enabled", False)),

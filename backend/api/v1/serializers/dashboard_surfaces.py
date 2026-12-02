@@ -22,6 +22,8 @@ class DashboardWindowQuerySerializer(serializers.Serializer):
     as_of = serializers.DateField(required=False)
     start_date = serializers.DateField(required=False)
     end_date = serializers.DateField(required=False)
+    branch_id = serializers.IntegerField(required=False, min_value=1, allow_null=True)
+    branch = serializers.IntegerField(required=False, min_value=1, allow_null=True)
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -30,6 +32,9 @@ class DashboardWindowQuerySerializer(serializers.Serializer):
         if start_date and end_date and start_date > end_date:
             attrs["start_date"] = end_date
             attrs["end_date"] = start_date
+        if not attrs.get("branch_id") and attrs.get("branch"):
+            attrs["branch_id"] = attrs.get("branch")
+        attrs.pop("branch", None)
         return attrs
 
 

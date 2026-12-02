@@ -104,6 +104,7 @@ class PIMSyncService:
         # Update core_product fields
         core_product.name = PIMSyncService.get_variant_display_name(variant)[:255]
         core_product.base_price = variant.price
+        core_product.wholesale_price = variant.wholesale_price
         
         old_product_code = core_product.product_code
         core_product.sku = (variant.sku or "")[:60]
@@ -145,6 +146,7 @@ class PIMSyncService:
             if child_pim.source_product_id != core_product.id:
                 child_pim.source_product = core_product
             child_pim.name = core_product.name
+            child_pim.wholesale_price = variant.wholesale_price
             child_pim.brand = effective_brand
             if variant.description and variant.description.strip():
                 child_pim.description = variant.description.strip()
@@ -272,6 +274,7 @@ class PIMSyncService:
         core_product.name = (pim_product.name or core_product.name or pim_product.code)[:255]
         if pim_product.base_price is not None:
             core_product.base_price = pim_product.base_price
+        core_product.wholesale_price = pim_product.wholesale_price
         core_product.product_code = (pim_product.code or "")[:50]
         core_product.sku = (pim_product.code or "")[:60]
         core_product.is_active = pim_product.is_active

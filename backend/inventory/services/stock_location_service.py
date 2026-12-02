@@ -11,33 +11,13 @@ def build_stock_locations(
     *,
     is_active: bool | None = None,
     location_type: str | None = None,
+    branch_id: int | None = None,
     search: str | None = None,
     page: int = 1,
     page_size: int = 50,
 ):
-    """Build paginated stock locations with KPI counts at database level.
-
-    Args:
-        is_active: Filter by active status (optional)
-        location_type: Filter by STORE, WAREHOUSE, or SHOWROOM (optional)
-        search: Search by code or name (optional)
-        page: Current page (default 1)
-        page_size: Items per page (default 50, max 500)
-
-    Returns:
-        {
-            "count": total_locations,
-            "page": current_page,
-            "page_size": items_per_page,
-            "num_pages": total_pages,
-            "active_count": total_active_locations,
-            "warehouse_count": total_warehouse_locations,
-            "showroom_count": total_showroom_locations,
-            "store_count": total_store_locations,
-            "results": [paginated_locations]
-        }
-    """
-    queryset = StockLocation.objects.all()
+    """Build paginated stock locations with KPI counts at database level."""
+    queryset = StockLocation.objects.select_related("branch").all()
 
     # Apply filters
     if is_active is not None:
@@ -47,17 +27,22 @@ def build_stock_locations(
         location_type = location_type.strip().upper()
         queryset = queryset.filter(location_type=location_type)
 
+    if branch_id:
+        queryset = queryset.filter(branch_id=branch_id)
+
     if search:
         search = search.strip()
         queryset = queryset.filter(
-            Q(code__icontains=search) | Q(name__icontains=search)
+            Q(code__icontains=search) | Q(name__icontains=search) | Q(branch__name__icontains=search)
         )
 
     # Order by name
     queryset = queryset.order_by("name", "id")
 
-    # Calculate KPI counts at database level (entire dataset, not just current page)
+    # Calculate KPI counts at database level (scoped to selected branch if provided)
     all_locations = StockLocation.objects.all()
+    if branch_id:
+        all_locations = all_locations.filter(branch_id=branch_id)
     active_count = all_locations.filter(is_active=True).count()
     warehouse_count = all_locations.filter(location_type="WAREHOUSE").count()
     showroom_count = all_locations.filter(location_type="SHOWROOM").count()

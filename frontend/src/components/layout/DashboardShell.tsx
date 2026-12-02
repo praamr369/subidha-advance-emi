@@ -90,6 +90,9 @@ import {
   type NavigationRole,
 } from "@/config/navigation";
 import { useAuth } from "@/providers/AuthProvider";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { listBranches } from "@/services/branch-control";
+import { setActiveBranchId, useActiveBranchId } from "@/lib/branch-store";
 import { pushRecent, readFavorites, readRecents, toggleFavorite } from "@/lib/workspace-prefs";
 import { cn } from "@/lib/utils";
 import { subscribeRealtime } from "@/lib/realtime";
@@ -1442,6 +1445,46 @@ function AdminChromePinButton() {
   );
 }
 
+function GlobalBranchSelector() {
+  const activeBranchId = useActiveBranchId();
+  const queryClient = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ["global-active-branches"],
+    queryFn: () => listBranches({ status: "ACTIVE" }),
+    staleTime: 60_000,
+    retry: 1,
+  });
+  const branches = data?.results ?? [];
+
+  if (branches.length === 0) return null;
+
+  return (
+    <label
+      className="hidden h-8 items-center gap-1.5 rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] px-2 text-xs text-foreground shadow-xs md:inline-flex"
+      title="Filter ERP workspace by branch"
+    >
+      <Building2 className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+      <select
+        aria-label="Global Active Branch"
+        data-testid="global-branch-selector"
+        value={activeBranchId}
+        onChange={(event) => {
+          setActiveBranchId(event.target.value);
+          void queryClient.invalidateQueries();
+        }}
+        className="max-w-[140px] cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none"
+      >
+        <option value="">All Branches</option>
+        {branches.map((b) => (
+          <option key={b.id} value={String(b.id)}>
+            {b.code} · {b.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function Topbar({
   title,
   pathname,
@@ -1603,6 +1646,7 @@ function Topbar({
             </button>
 
             <AdminDockTopbarButton />
+            <GlobalBranchSelector />
             <AdminChromePinButton />
             <AdminOfflineControlCenter />
             <ThemeToggle variant="dashboard" />

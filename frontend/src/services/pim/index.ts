@@ -112,6 +112,7 @@ export interface PimVariant {
   barcode: string | null;
   price: string;
   cost_price: string | null;
+  wholesale_price?: string | null;
   quantity_on_hand: number;
   reorder_level: number;
   is_active: boolean;
@@ -157,6 +158,7 @@ export interface PimProduct {
   image_url?: string | null;
   base_price: string;
   cost_price: string | null;
+  wholesale_price?: string | null;
   rent_monthly_yield_percent?: string | null;
   lease_monthly_yield_percent?: string | null;
   is_active: boolean;
@@ -216,6 +218,7 @@ export interface PimProductCreatePayload {
   parent?: number | null;
   base_price: string;
   cost_price?: string;
+  wholesale_price?: string | null;
   rent_monthly_yield_percent?: string | null;
   lease_monthly_yield_percent?: string | null;
   is_active?: boolean;
@@ -594,6 +597,7 @@ export const pimService = {
       barcode?: string;
       price: string;
       cost_price?: string;
+      wholesale_price?: string | null;
       brand?: string;
       quantity_on_hand?: number;
       reorder_level?: number;
@@ -620,10 +624,14 @@ export const pimService = {
       }),
     }),
 
-  updateVariantPricing: (variantId: number, price: string, costPrice?: string): Promise<PimVariant> =>
+  updateVariantPricing: (variantId: number, price: string, costPrice?: string, wholesalePrice?: string | null): Promise<PimVariant> =>
     request<PimVariant>(`${BASE}/variants/${variantId}/update_pricing/`, {
       method: "PATCH",
-      body: JSON.stringify({ price, ...(costPrice ? { cost_price: costPrice } : {}) }),
+      body: JSON.stringify({
+        price,
+        ...(costPrice ? { cost_price: costPrice } : {}),
+        ...(wholesalePrice !== undefined ? { wholesale_price: wholesalePrice || null } : {}),
+      }),
     }),
 
   updateVariantImage: (variantId: number, imageFile: File): Promise<PimVariant> => {
@@ -653,6 +661,7 @@ export const pimService = {
       sku?: string;
       price?: string;
       cost_price?: string;
+      wholesale_price?: string | null;
       barcode?: string;
       reorder_level?: number;
       brand?: string;

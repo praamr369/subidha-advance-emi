@@ -62,23 +62,34 @@ def _write_audit(*, actor, action_type: str, model_name: str, object_id: int, me
     )
 
 
-def get_hr_summary() -> dict:
+def get_hr_summary(*, branch_id: int | None = None) -> dict:
     today = timezone.localdate()
     active_staff = EmployeeProfile.objects.filter(is_active=True)
+    if branch_id:
+        active_staff = active_staff.filter(Q(branch_id=branch_id) | Q(allowed_branches__id=branch_id)).distinct()
     permanent_staff = active_staff.filter(employment_type=EmploymentType.PERMANENT_MONTHLY)
     attendance_today = EmployeeAttendance.objects.filter(attendance_date=today, employee__employment_type=EmploymentType.PERMANENT_MONTHLY)
+    pending_leave_qs = LeaveRequest.objects.filter(status=LeaveRequestStatus.DRAFT)
+    pending_expense_qs = EmployeeExpenseClaim.objects.filter(status=ExpenseClaimStatus.DRAFT)
+    payroll_pending_qs = SalarySheet.objects.filter(status__in=[SalarySheetStatus.DRAFT, SalarySheetStatus.APPROVED])
+    salary_payment_qs = SalaryPayment.objects.all()
+    if branch_id:
+        staff_filter = Q(employee__branch_id=branch_id) | Q(employee__allowed_branches__id=branch_id)
+        attendance_today = attendance_today.filter(staff_filter).distinct()
+        pending_leave_qs = pending_leave_qs.filter(staff_filter).distinct()
+        pending_expense_qs = pending_expense_qs.filter(staff_filter).distinct()
+        payroll_pending_qs = payroll_pending_qs.filter(staff_filter).distinct()
+        salary_payment_qs = salary_payment_qs.filter(branch_id=branch_id)
 
     today_present = attendance_today.filter(status=AttendanceStatus.PRESENT).count()
     today_absent = attendance_today.filter(status=AttendanceStatus.ABSENT).count()
 
-    pending_leave = LeaveRequest.objects.filter(status=LeaveRequestStatus.DRAFT).count()
-    pending_expenses = EmployeeExpenseClaim.objects.filter(status=ExpenseClaimStatus.DRAFT).count()
+    pending_leave = pending_leave_qs.count()
+    pending_expenses = pending_expense_qs.count()
 
-    payroll_pending = SalarySheet.objects.filter(
-        status__in=[SalarySheetStatus.DRAFT, SalarySheetStatus.APPROVED]
-    ).count()
+    payroll_pending = payroll_pending_qs.count()
     # SalaryPayment does not expose a separate status field; use count for operational visibility.
-    salary_payment_pending = SalaryPayment.objects.count()
+    salary_payment_pending = salary_payment_qs.count()
 
     branch_summary = (
         active_staff.values("branch_id")

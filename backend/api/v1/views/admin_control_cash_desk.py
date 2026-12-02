@@ -79,7 +79,8 @@ class AdminCashSessionListView(APIView):
         if counter_id:
             qs = qs.filter(cash_counter_id=counter_id)
 
-        branch_id = request.query_params.get("branch_id")
+        from branch_control.services.branch_service import resolve_request_branch_id
+        branch_id = resolve_request_branch_id(request)
         if branch_id:
             qs = qs.filter(branch_id=branch_id)
 
@@ -194,7 +195,8 @@ class AdminDailyCloseReadinessView(APIView):
         run_date = _parse_date(request.query_params.get("run_date"), fallback=timezone.localdate())
 
         branch = None
-        branch_id = request.query_params.get("branch_id")
+        from branch_control.services.branch_service import resolve_request_branch_id
+        branch_id = resolve_request_branch_id(request)
         if branch_id:
             from branch_control.models import Branch
             branch = Branch.objects.filter(pk=branch_id).first()

@@ -1,4 +1,5 @@
 import { API_BASE_URL, API_TIMEOUT_MS } from "@/lib/constants";
+import { getActiveBranchId } from "@/lib/branch-store";
 import { clearSession, getStoredSession } from "@/lib/auth/session";
 import {
   getAccessToken,
@@ -524,12 +525,14 @@ export async function apiFetch<T = unknown>(
 
   const accessToken =
     token ?? getAccessToken() ?? getStoredSession()?.accessToken ?? null;
+  const activeBranchId = getActiveBranchId();
   const headers = Object.entries(normalizeHeaders(options.headers))
     .map(([key, value]) => [key.toLowerCase(), value] as const)
     .sort(([left], [right]) => left.localeCompare(right));
   const requestKey = JSON.stringify([
     path,
     accessToken,
+    activeBranchId,
     options.credentials ?? null,
     options.cache ?? null,
     options.timeoutMs === undefined ? API_TIMEOUT_MS : options.timeoutMs,
@@ -989,6 +992,22 @@ async function apiFetchInternal<T>(
     headers.Authorization = `Bearer ${accessToken}`;
   }
 
+  const activeBranchId = getActiveBranchId();
+  const normBranchPath = path.toLowerCase();
+  const shouldAttachBranchHeader =
+    Boolean(activeBranchId) &&
+    !hasHeader(headers, "X-Branch-Id") &&
+    !normBranchPath.startsWith("/auth/") &&
+    !normBranchPath.startsWith("/api/v1/auth/") &&
+    !normBranchPath.startsWith("/public/") &&
+    !normBranchPath.startsWith("/api/v1/public/") &&
+    !normBranchPath.startsWith("/customer/") &&
+    !normBranchPath.startsWith("/api/v1/customer/");
+  if (shouldAttachBranchHeader) {
+    headers["X-Branch-Id"] = activeBranchId;
+  }
+  const cacheKey = activeBranchId && shouldAttachBranchHeader ? `branch:${activeBranchId}:${path}` : path;
+
   const method = (options.method || "GET").toUpperCase();
   const {
     timeoutMs: configuredTimeoutMs,
@@ -1003,7 +1022,7 @@ async function apiFetchInternal<T>(
   // Fast offline bypass if browser is explicitly offline
   if (typeof window !== "undefined" && !navigator.onLine) {
     if (method === "GET") {
-      const cached = await getCachedData<T>(path);
+      const cached = await getCachedData<T>(cacheKey);
       if (cached !== null && cached !== undefined) {
         return cached;
       }
@@ -1030,7 +1049,7 @@ async function apiFetchInternal<T>(
   } catch (networkErr: unknown) {
     if (typeof window !== "undefined") {
       if (method === "GET") {
-        const cached = await getCachedData<T>(path);
+        const cached = await getCachedData<T>(cacheKey);
         if (cached !== null && cached !== undefined) {
           return cached;
         }
@@ -1051,7 +1070,7 @@ async function apiFetchInternal<T>(
 
   if (response.ok && method === "GET" && typeof window !== "undefined") {
     // Cache successful GET API response asynchronously in IndexedDB
-    setCachedData(path, body).catch(() => {});
+    setCachedData(cacheKey, body).catch(() => {});
   }
 
   if (!response.ok) {

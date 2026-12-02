@@ -2409,7 +2409,9 @@ class PaymentAdminViewSet(AdminOnlyModelViewSet):
         batch_id = (self.request.query_params.get("batch") or "").strip()
         partner_id = (self.request.query_params.get("partner") or "").strip()
         emi_id = (self.request.query_params.get("emi") or "").strip()
-        branch_id = (self.request.query_params.get("branch") or "").strip()
+        from branch_control.services.branch_service import resolve_request_branch_id
+        resolved_branch = resolve_request_branch_id(self.request)
+        branch_id = str(resolved_branch) if resolved_branch else ""
         cash_counter_id = (self.request.query_params.get("cash_counter") or "").strip()
         method = (self.request.query_params.get("method") or "").strip()
         date_from = (self.request.query_params.get("date_from") or "").strip()
@@ -4048,11 +4050,9 @@ class SubscriptionAdminViewSet(AdminOnlyModelViewSet):
             or self.request.query_params.get("partner")
             or ""
         ).strip()
-        branch_param = (
-            self.request.query_params.get("branch_id")
-            or self.request.query_params.get("branch")
-            or ""
-        ).strip()
+        from branch_control.services.branch_service import resolve_request_branch_id
+        resolved_branch = resolve_request_branch_id(self.request)
+        branch_param = str(resolved_branch) if resolved_branch else ""
 
         status_filter = (self.request.query_params.get("status") or "").strip()
         plan_type_filter = (self.request.query_params.get("plan_type") or "").strip()

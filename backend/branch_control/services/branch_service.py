@@ -28,24 +28,110 @@ def active_counter_queryset():
     return CashCounter.objects.select_related("branch", "finance_account").filter(is_active=True)
 
 
+def _employee_branch_ids_for_user(user) -> list[int]:
+    try:
+        identity = getattr(user, "staff_identity", None)
+    except Exception:
+        identity = None
+    if identity is None or not getattr(identity, "login_enabled", True):
+        return []
+    employee = getattr(identity, "employee", None)
+    if employee is None or not getattr(employee, "is_active", True):
+        return []
+    ids: list[int] = []
+    if employee.branch_id:
+        ids.append(int(employee.branch_id))
+    try:
+        for extra_id in employee.allowed_branches.filter(status=BranchStatus.ACTIVE).values_list("id", flat=True):
+            if int(extra_id) not in ids:
+                ids.append(int(extra_id))
+    except Exception:
+        pass
+    return ids
+
+
 def assigned_branch_ids_for_user(user) -> list[int]:
     if not user or not getattr(user, "is_authenticated", False):
         return []
     if getattr(user, "role", "") == "ADMIN":
         return []
-    ids = list(
+    ids: list[int] = []
+    for branch_id in (
         active_counter_queryset()
         .filter(assigned_user=user)
         .values_list("branch_id", flat=True)
         .distinct()
-    )
+    ):
+        if branch_id and int(branch_id) not in ids:
+            ids.append(int(branch_id))
+    for emp_branch_id in _employee_branch_ids_for_user(user):
+        if emp_branch_id not in ids:
+            ids.append(emp_branch_id)
     if ids:
         return ids
     primary_branch_id = get_primary_branch_id()
     active_branch_count = Branch.objects.filter(status=BranchStatus.ACTIVE).count()
-    if getattr(user, "role", "") == "CASHIER" and active_branch_count > 1:
+    if getattr(user, "role", "") in {"CASHIER", "STAFF"} and active_branch_count > 1:
         return []
     return [primary_branch_id] if primary_branch_id else []
+
+
+def resolve_request_branch_id(
+    request,
+    *,
+    param_names: tuple[str, ...] = ("branch_id", "branch"),
+    header_name: str = "X-Branch-Id",
+) -> int | None:
+    """Resolve an optional branch ID from query params (`branch_id` or `branch`)
+    or HTTP header (`X-Branch-Id`). Explicitly returns None when unset or `ALL`."""
+    if request is None:
+        return None
+    raw = None
+    query_params = getattr(request, "query_params", None)
+    if query_params is not None:
+        for name in param_names:
+            candidate = query_params.get(name)
+            if candidate is not None and str(candidate).strip() != "":
+                raw = str(candidate).strip()
+                break
+    if not raw:
+        headers = getattr(request, "headers", None)
+        if headers is not None:
+            header_val = headers.get(header_name)
+            if header_val is not None and str(header_val).strip() != "":
+                raw = str(header_val).strip()
+        if not raw:
+            meta = getattr(request, "META", None) or {}
+            meta_key = f"HTTP_{header_name.upper().replace('-', '_')}"
+            meta_val = meta.get(meta_key)
+            if meta_val is not None and str(meta_val).strip() != "":
+                raw = str(meta_val).strip()
+    if not raw or raw.upper() in {"ALL", "NONE", "NULL", "UNDEFINED"}:
+        return None
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    return None
+
+
+def resolve_scoped_branch_ids(request) -> list[int] | None:
+    """Return allowed branch IDs for the current request:
+    - ADMIN: `[requested_branch_id]` if filtered, or `None` (all branches).
+    - Non-ADMIN (`CASHIER`/`STAFF`): enforced subset matching `assigned_branch_ids_for_user(user)`.
+    """
+    requested = resolve_request_branch_id(request)
+    user = getattr(request, "user", None)
+    if not user or not getattr(user, "is_authenticated", False):
+        return []
+    if getattr(user, "role", "") == "ADMIN":
+        return [requested] if requested else None
+    assigned = assigned_branch_ids_for_user(user)
+    if not assigned:
+        return []
+    if requested is not None:
+        if requested in assigned:
+            return [requested]
+        return []
+    return assigned
 
 
 def assigned_counter_for_user(user) -> CashCounter | None:

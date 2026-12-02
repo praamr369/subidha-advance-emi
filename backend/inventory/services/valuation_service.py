@@ -51,7 +51,11 @@ def _latest_weighted_cost(item: InventoryItem) -> Decimal:
     return weighted_average_unit_cost(item)
 
 
-def _calculate_on_hand_qty_bulk(item: InventoryItem, stock_location_id: int | None = None) -> Decimal:
+def _calculate_on_hand_qty_bulk(
+    item: InventoryItem,
+    stock_location_id: int | None = None,
+    branch_id: int | None = None,
+) -> Decimal:
     """On-hand quantity for a single item, matching the canonical stock formula.
 
     Canonical (see inventory.services.stock_service): on-hand =
@@ -65,6 +69,8 @@ def _calculate_on_hand_qty_bulk(item: InventoryItem, stock_location_id: int | No
     ledger_filter = DjangoQ(inventory_item_id=item.id)
     if stock_location_id:
         ledger_filter &= DjangoQ(stock_location_id=stock_location_id)
+    elif branch_id:
+        ledger_filter &= DjangoQ(stock_location__branch_id=branch_id)
 
     result = (
         StockLedger.objects.filter(ledger_filter)
@@ -77,7 +83,13 @@ def _calculate_on_hand_qty_bulk(item: InventoryItem, stock_location_id: int | No
 
     total_in = result['total_in'] or Decimal("0.000")
     total_out = result['total_out'] or Decimal("0.000")
-    opening = Decimal(str(item.opening_stock_qty or "0.000"))
+    if stock_location_id:
+        opening = Decimal(str(item.opening_stock_qty or "0.000")) if item.default_stock_location_id == stock_location_id else Decimal("0.000")
+    elif branch_id:
+        default_loc_branch = getattr(item.default_stock_location, "branch_id", None) if item.default_stock_location_id else None
+        opening = Decimal(str(item.opening_stock_qty or "0.000")) if default_loc_branch == branch_id else Decimal("0.000")
+    else:
+        opening = Decimal(str(item.opening_stock_qty or "0.000"))
     return total_in - total_out + opening
 
 
@@ -88,6 +100,7 @@ def build_inventory_valuation(
     category: str | None = None,
     exclude_zero: bool = False,
     stock_location_id: int | None = None,
+    branch_id: int | None = None,
     page: int = 1,
     page_size: int = 25,
 ):
@@ -101,7 +114,7 @@ def build_inventory_valuation(
     total_count = 0
 
     queryset = (
-        InventoryItem.objects.select_related("product")
+        InventoryItem.objects.select_related("product", "default_stock_location")
         .filter(is_active=True)
     )
 
@@ -119,7 +132,7 @@ def build_inventory_valuation(
     temp_rows = []
 
     for item in all_items:
-        on_hand = _calculate_on_hand_qty_bulk(item, stock_location_id)
+        on_hand = _calculate_on_hand_qty_bulk(item, stock_location_id, branch_id=branch_id)
         if exclude_zero and on_hand <= Decimal("0.000"):
             continue
         unit_cost = _latest_weighted_cost(item)
@@ -165,6 +178,7 @@ def build_inventory_valuation_csv(
     category: str | None = None,
     exclude_zero: bool = False,
     stock_location_id: int | None = None,
+    branch_id: int | None = None,
 ) -> str:
     """Generate CSV export of the complete filtered inventory valuation."""
     if isinstance(as_of_date, str):
@@ -176,7 +190,7 @@ def build_inventory_valuation_csv(
     total_value = Decimal("0.00")
 
     queryset = (
-        InventoryItem.objects.select_related("product")
+        InventoryItem.objects.select_related("product", "default_stock_location")
         .filter(is_active=True)
     )
 
@@ -205,7 +219,7 @@ def build_inventory_valuation_csv(
 
     # Write data rows
     for item in queryset:
-        on_hand = _calculate_on_hand_qty_bulk(item, stock_location_id)
+        on_hand = _calculate_on_hand_qty_bulk(item, stock_location_id, branch_id=branch_id)
         if exclude_zero and on_hand <= Decimal("0.000"):
             continue
         unit_cost = _latest_weighted_cost(item)

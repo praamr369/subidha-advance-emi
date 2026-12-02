@@ -105,6 +105,22 @@ export const apiPaths = {
     adminServiceWarrantyLedger: "/api/v1/admin/service-warranty-ledger/",
   },
 
+  // ── Stock, Rental Asset & Sold Goods Maintenance ─────────────────────────
+  maintenance: {
+    options: "/api/v1/admin/maintenance/options/",
+    orders: "/api/v1/admin/maintenance/orders/",
+    orderDetail: (id: string | number) => `/api/v1/admin/maintenance/orders/${id}/`,
+    dispatch: (id: string | number) => `/api/v1/admin/maintenance/orders/${id}/dispatch/`,
+    start: (id: string | number) => `/api/v1/admin/maintenance/orders/${id}/start/`,
+    costs: (id: string | number) => `/api/v1/admin/maintenance/orders/${id}/costs/`,
+    complete: (id: string | number) => `/api/v1/admin/maintenance/orders/${id}/complete/`,
+    cancel: (id: string | number) => `/api/v1/admin/maintenance/orders/${id}/cancel/`,
+    settleLedger: (id: string | number) => `/api/v1/admin/maintenance/orders/${id}/settle-ledger/`,
+    document: (id: string | number, docType: "CHALLAN" | "ESTIMATE" | "INVOICE" | "COST_SHEET" = "CHALLAN") =>
+      `/api/v1/admin/maintenance/orders/${id}/document/?doc_type=${docType}`,
+    vendorStockReport: "/api/v1/admin/maintenance/vendor-stock-report/",
+  },
+
   // ── Refunds & damage assessment ──────────────────────────────────────────
   refunds: {
     adminList: "/api/v1/refunds/admin-list/",
@@ -127,6 +143,7 @@ export const apiPaths = {
   admin: {
     solopreneurDashboard: "/api/v1/admin/solopreneur-dashboard/",
     inventoryValuation: "/api/v1/admin/inventory/valuation/",
+    stockTransfers: "/api/v1/admin/inventory/stock-transfers/",
     openingBalanceCustomers: "/api/v1/admin/opening-balances/customers/",
     openingBalanceCustomer: (id: string | number) =>
       `/api/v1/admin/opening-balances/customers/${id}/`,

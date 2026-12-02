@@ -22,6 +22,7 @@ from subscriptions.models import (
     PublicLeadStatus,
 )
 from subscriptions.services.dashboard_canonical_financial_summary_service import (
+    DashboardWindowParams,
     get_dashboard_summary,
 )
 from subscriptions.services.dashboard_scopes import AdminScope
@@ -328,17 +329,22 @@ def _build_attendance_snapshot(today: date) -> dict:
     }
 
 
-def build_admin_dashboard(*, actor_user=None):
+def build_admin_dashboard(*, actor_user=None, branch_id: int | None = None):
 
     # ------------------------------
     # 1️⃣ Try cache first
     # ------------------------------
-    cached = cache.get(CACHE_KEY)
+    cache_key = f"{CACHE_KEY}:{branch_id or 'all'}"
+    cached = cache.get(cache_key)
     if cached:
         return cached
 
     today = timezone.localdate()
-    canonical_dashboard = get_dashboard_summary(AdminScope(), actor_user)
+    canonical_dashboard = get_dashboard_summary(
+        AdminScope(),
+        actor_user,
+        window_params=DashboardWindowParams(branch_id=branch_id) if branch_id else None,
+    )
     canonical_summary = canonical_dashboard.summary
     canonical_metrics = canonical_dashboard.metrics
 

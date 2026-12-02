@@ -1585,6 +1585,7 @@ class ProductAdminSerializer(serializers.ModelSerializer):
             "full_name",
             "seo_name",
             "base_price",
+            "wholesale_price",
             "category_master",
             "category_master_name",
             "subcategory_master",

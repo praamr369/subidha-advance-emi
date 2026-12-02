@@ -850,6 +850,7 @@ export default function ServiceWarrantyWorkbench() {
         { label: "Warranty & Add-On Services" },
       ]}
       actions={[
+        { href: "/admin/maintenance", label: "Stock & Asset Maintenance", variant: "secondary" },
         { href: "/admin/warranty/service-schedule", label: "Service Schedule", variant: "secondary" },
         { href: "/admin/inventory/service-catalog", label: "Service Catalog", variant: "secondary" },
       ]}

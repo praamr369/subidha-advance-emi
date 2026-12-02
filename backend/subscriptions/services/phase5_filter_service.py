@@ -90,13 +90,21 @@ class _FilterSerializer(serializers.Serializer):
         return attrs
 
 
-def parse_admin_report_filters(query_params, *, applicable_filters: set[str]) -> AdminReportFilter:
-    incoming_keys = {key for key in query_params.keys() if key in SUPPORTED_FILTERS}
-    unknown = {key for key in query_params.keys() if key not in SUPPORTED_FILTERS and not key.startswith("page")}
+def parse_admin_report_filters(query_params, *, applicable_filters: set[str], header_branch_id: int | None = None) -> AdminReportFilter:
+    normalized_params = dict(query_params.items()) if hasattr(query_params, "items") else dict(query_params)
+    if "branch" in normalized_params and "branch_id" not in normalized_params:
+        normalized_params["branch_id"] = normalized_params.pop("branch")
+    elif "branch" in normalized_params:
+        normalized_params.pop("branch")
+    if header_branch_id and "branch_id" not in normalized_params and "branch_id" in applicable_filters:
+        normalized_params["branch_id"] = str(header_branch_id)
+
+    incoming_keys = {key for key in normalized_params.keys() if key in SUPPORTED_FILTERS}
+    unknown = {key for key in normalized_params.keys() if key not in SUPPORTED_FILTERS and not key.startswith("page")}
     if unknown:
         raise serializers.ValidationError({key: "Unsupported filter." for key in sorted(unknown)})
 
-    serializer = _FilterSerializer(data={key: query_params.get(key) for key in SUPPORTED_FILTERS if key in query_params})
+    serializer = _FilterSerializer(data={key: normalized_params.get(key) for key in SUPPORTED_FILTERS if key in normalized_params})
     serializer.is_valid(raise_exception=True)
     data = serializer.validated_data
 

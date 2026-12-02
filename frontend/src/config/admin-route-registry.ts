@@ -305,6 +305,7 @@ export const ADMIN_ROUTE_TREE: AdminRouteRegistryItem[] = [
   item("Inventory & Stock", "Adjustments", ROUTES.admin.inventoryAdjustments, "Stock adjustment workflow.", { badgeSource: "inspection_stock_count" }),
   item("Inventory & Stock", "Opening Stock", ROUTES.admin.inventoryOpeningStock, "Opening stock setup."),
   item("Inventory & Stock", "Locations", ROUTES.admin.inventoryLocations, "Stock locations."),
+  item("Inventory & Stock", "Maintenance & Vendor Stock", ROUTES.admin.maintenance, "Send finished goods, rental assets, and sold goods to own workshop or vendor warehouse maintenance; track transport cost, vendor stock, van fare, estimates, and ledger posting."),
   item("Inventory & Stock", "Valuation", ROUTES.admin.inventoryValuation, "Inventory valuation visibility."),
   item("Inventory & Stock", "Demand Planning", ROUTES.admin.inventoryDemandPlanning, "Inventory demand planning."),
   item("Inventory & Stock", "Purchase Needs", ROUTES.admin.inventoryPurchaseNeeds, "Purchase need planning."),

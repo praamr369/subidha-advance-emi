@@ -22,6 +22,7 @@ from accounting.models import EmployeeProfile, FinanceAccount, Vendor
 from accounts.models import StaffIdentity
 from api.v1.permissions import IsAdmin, IsStaff
 from billing.models import BillingInvoice, DirectSale
+from branch_control.services.branch_service import resolve_request_branch_id
 from contracts.models import Subscription
 from core.upload_security import UploadValidationError
 from customers.models import Customer
@@ -142,6 +143,9 @@ def _serialize_customer_request(req: ServiceWarrantyRequest, *, include_lines: b
     payload: dict[str, Any] = {
         "id": req.id,
         "request_no": req.request_no,
+        "branch_id": req.branch_id,
+        "branch_code": req.branch.code if req.branch_id else None,
+        "branch_name": req.branch.name if req.branch_id else None,
         "service_mode": req.service_mode,
         "service_mode_label": req.get_service_mode_display(),
         "status": req.status,
@@ -211,6 +215,9 @@ def _serialize_admin_request(req: ServiceWarrantyRequest, *, include_details: bo
     payload: dict[str, Any] = {
         "id": req.id,
         "request_no": req.request_no,
+        "branch_id": req.branch_id,
+        "branch_code": req.branch.code if req.branch_id else None,
+        "branch_name": req.branch.name if req.branch_id else None,
         "service_mode": req.service_mode,
         "service_mode_label": req.get_service_mode_display(),
         "status": req.status,
@@ -827,6 +834,7 @@ def admin_service_warranty_requests_view(request):
         mode_filter = (request.query_params.get("service_mode") or "").strip().upper()
         verification_filter = (request.query_params.get("warranty_verification_status") or "").strip().upper()
         ledger_filter = request.query_params.get("ledger_posted")
+        branch_id = resolve_request_branch_id(request)
 
         if status_filter and status_filter != "ALL":
             statuses = [s.strip() for s in status_filter.split(",") if s.strip()]
@@ -837,6 +845,13 @@ def admin_service_warranty_requests_view(request):
             qs = qs.filter(warranty_verification_status=verification_filter)
         if ledger_filter is not None and ledger_filter.lower() in {"true", "false"}:
             qs = qs.filter(ledger_posted=(ledger_filter.lower() == "true"))
+        if branch_id:
+            qs = qs.filter(
+                Q(branch_id=branch_id)
+                | Q(subscription__branch_id=branch_id)
+                | Q(direct_sale__branch_id=branch_id)
+                | Q(billing_invoice__branch_id=branch_id)
+            ).distinct()
         if q:
             qs = qs.filter(
                 Q(request_no__icontains=q)
@@ -942,6 +957,7 @@ def admin_service_warranty_requests_view(request):
             material_lines=material_lines or None,
             technician_labour_cost=data.get("technician_labour_cost"),
             other_expense_cost=data.get("other_expense_cost"),
+            branch_id=int(data["branch_id"]) if data.get("branch_id") else resolve_request_branch_id(request),
         )
     except (ValueError, UploadValidationError) as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -1250,6 +1266,9 @@ def _serialize_staff_job(req: ServiceWarrantyRequest) -> dict[str, Any]:
     return {
         "id": req.id,
         "request_no": req.request_no,
+        "branch_id": req.branch_id,
+        "branch_code": req.branch.code if req.branch_id else None,
+        "branch_name": req.branch.name if req.branch_id else None,
         "service_mode": req.service_mode,
         "service_mode_label": req.get_service_mode_display(),
         "category": req.service_category,

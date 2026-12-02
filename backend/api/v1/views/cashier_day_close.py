@@ -23,6 +23,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
 
 from api.v1.permissions import IsCashier
+from branch_control.services.branch_service import resolve_request_branch_id
 from api.v1.serializers.settlements import (
     CashierDayCloseSerializer,
     CashierDayCloseCreateSerializer,
@@ -64,7 +65,7 @@ class CashierDayClosePreviewView(generics.GenericAPIView):
             except (TypeError, ValueError):
                 raise DRFValidationError({"detail": "Invalid query parameter; expected integer."})
 
-        branch_id = _parse_optional_int(request.query_params.get("branch_id"))
+        branch_id = _parse_optional_int(request.query_params.get("branch_id")) or resolve_request_branch_id(request)
         cash_counter_id = _parse_optional_int(request.query_params.get("cash_counter_id"))
         finance_account_id = _parse_optional_int(request.query_params.get("finance_account_id"))
 

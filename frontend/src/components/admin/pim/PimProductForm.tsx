@@ -593,6 +593,7 @@ export default function PimProductForm({
   const [subcategoryId, setSubcategoryId] = useState<number | "">("");
   const [basePrice, setBasePrice] = useState("");
   const [costPrice, setCostPrice] = useState("");
+  const [wholesalePrice, setWholesalePrice] = useState("");
   const [rentYieldPercent, setRentYieldPercent] = useState("");
   const [leaseYieldPercent, setLeaseYieldPercent] = useState("");
   const [isPublished, setIsPublished] = useState(false);
@@ -913,6 +914,7 @@ export default function PimProductForm({
         setSubcategoryId(p.subcategory ?? "");
         setBasePrice(p.base_price);
         setCostPrice(p.cost_price ?? "");
+        setWholesalePrice(p.wholesale_price ?? "");
         setRentYieldPercent(p.rent_monthly_yield_percent ?? "");
         setLeaseYieldPercent(p.lease_monthly_yield_percent ?? "");
         setArWidth(p.ar_width_cm ?? "");
@@ -1194,6 +1196,7 @@ export default function PimProductForm({
           subcategoryId,
           basePrice,
           costPrice,
+          wholesalePrice,
           rentYieldPercent,
           leaseYieldPercent,
           arWidth,
@@ -1218,7 +1221,7 @@ export default function PimProductForm({
     };
   }, [
     draftKey, loading, code, brand, name, description, categoryId, subcategoryId,
-    basePrice, costPrice, rentYieldPercent, leaseYieldPercent, arWidth, arDepth,
+    basePrice, costPrice, wholesalePrice, rentYieldPercent, leaseYieldPercent, arWidth, arDepth,
     arHeight, warrantyEnabled, warrantyMonthsManufacturing, warrantyMonthsStructural,
     warrantyMonthsExtendedMax, extendedWarrantyCostPercentage, attrValues,
   ]);
@@ -1238,6 +1241,7 @@ export default function PimProductForm({
         if (draft.description !== undefined && draft.description !== description) { setDescription(draft.description); restoredAny = true; }
         if (draft.basePrice !== undefined && draft.basePrice !== basePrice) { setBasePrice(draft.basePrice); restoredAny = true; }
         if (draft.costPrice !== undefined && draft.costPrice !== costPrice) { setCostPrice(draft.costPrice); restoredAny = true; }
+        if (draft.wholesalePrice !== undefined && draft.wholesalePrice !== wholesalePrice) { setWholesalePrice(draft.wholesalePrice); restoredAny = true; }
         if (draft.attrValues && Object.keys(draft.attrValues).length > 0) {
           setAttrValues((prev) => ({ ...prev, ...draft.attrValues }));
           restoredAny = true;
@@ -1385,6 +1389,7 @@ export default function PimProductForm({
         extended_warranty_cost_percentage: extendedWarrantyCostPercentage,
         base_price: basePrice || "0",
         cost_price: costPrice || undefined,
+        wholesale_price: wholesalePrice.trim() ? wholesalePrice.trim() : null,
         rent_monthly_yield_percent: rentYieldPercent || null,
         lease_monthly_yield_percent: leaseYieldPercent || null,
         ar_width_cm: arWidth || null,
@@ -2465,11 +2470,11 @@ export default function PimProductForm({
             Base product is a blueprint — leave price at ₹0 if pricing is defined per variant SKU. Costing &amp; net margin automatically include attached accessories.
           </p>
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div>
             <label htmlFor="f-base-price-optional-set-per-variant-setb" className="block text-sm font-medium mb-1">
-              Base Price
-              <span className="ml-1.5 text-xs font-normal text-muted-foreground">optional — set per variant</span>
+              Base / Retail Price
+              <span className="ml-1.5 text-xs font-normal text-muted-foreground">sale &amp; contracts</span>
             </label>
             <div className="relative">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">₹</span>
@@ -2481,6 +2486,25 @@ export default function PimProductForm({
                 value={basePrice}
                 onChange={(e) => setBasePrice(e.target.value)}
                 placeholder="0.00 — set via variant pricing"
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="f-wholesale-price-b2b" className="block text-sm font-medium mb-1">
+              Wholesale Price (B2B)
+              <span className="ml-1.5 text-xs font-normal text-indigo-600 dark:text-indigo-400">vendor B2B rate</span>
+            </label>
+            <div className="relative">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">₹</span>
+              <input
+                id="f-wholesale-price-b2b"
+                type="number"
+                min="0"
+                step="0.01"
+                className="w-full pl-7 rounded-md border border-indigo-200 dark:border-indigo-800 px-3 py-2 text-sm bg-background"
+                value={wholesalePrice}
+                onChange={(e) => setWholesalePrice(e.target.value)}
+                placeholder="0.00 (independent of retail/contract)"
               />
             </div>
           </div>
@@ -2797,6 +2821,7 @@ export default function PimProductForm({
                       setSubcategoryId(p.subcategory ?? "");
                       setBasePrice(p.base_price);
                       setCostPrice(p.cost_price ?? "");
+                      setWholesalePrice(p.wholesale_price ?? "");
                       setArWidth(p.ar_width_cm ?? "");
                       setArDepth(p.ar_depth_cm ?? "");
                       setArHeight(p.ar_height_cm ?? "");

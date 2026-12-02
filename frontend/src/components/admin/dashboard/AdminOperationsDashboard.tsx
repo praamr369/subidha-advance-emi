@@ -33,6 +33,7 @@ import {
 
 import DashboardTimeWindowSelector from "@/components/dashboard/DashboardTimeWindowSelector";
 import DashboardWidgetBoard from "@/components/dashboard/DashboardWidgetBoard";
+import { setActiveBranchId, useActiveBranchId } from "@/lib/branch-store";
 import { ControlLaneGrid } from "@/components/admin/control-center/ControlLanes";
 import { WorkspaceDirectory } from "@/components/admin/control-center/WorkspaceDirectory";
 import EmptyState from "@/components/feedback/EmptyState";
@@ -291,7 +292,7 @@ export default function AdminOperationsDashboard() {
     useState<DashboardWindowPreset>("THIS_MONTH");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [selectedBranchId, setSelectedBranchId] = useState("");
+  const selectedBranchId = useActiveBranchId();
 
   const branchWindow = useMemo(
     () => resolveWindowDateRange(windowPreset, startDate, endDate),
@@ -305,9 +306,13 @@ export default function AdminOperationsDashboard() {
             window: windowPreset,
             start_date: startDate || undefined,
             end_date: endDate || undefined,
+            branch_id: selectedBranchId || undefined,
           }
-        : { window: windowPreset },
-    [endDate, startDate, windowPreset]
+        : {
+            window: windowPreset,
+            branch_id: selectedBranchId || undefined,
+          },
+    [endDate, selectedBranchId, startDate, windowPreset]
   );
 
   const branchReportingQuery = useMemo(
@@ -1039,7 +1044,7 @@ export default function AdminOperationsDashboard() {
             <span className="enterprise-eyebrow mb-2 block">Branch scope</span>
             <select
               value={selectedBranchId}
-              onChange={(event) => setSelectedBranchId(event.target.value)}
+              onChange={(event) => setActiveBranchId(event.target.value)}
               disabled={refreshingCore}
               className="h-11 w-full rounded-xl border border-border bg-[var(--surface-card-elevated)] px-3 text-sm font-semibold text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.74)] outline-none transition focus:border-border focus:ring-2 focus:ring-[var(--ring)]/35 disabled:cursor-not-allowed disabled:opacity-60"
             >

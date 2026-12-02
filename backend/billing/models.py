@@ -1707,3 +1707,315 @@ class DirectSaleCollectionInstallment(BillingTimeStampedModel):
 
     def __str__(self):
         return f"DS #{self.direct_sale_id} Part {self.installment_no} due {self.due_date}: {self.amount}"
+
+
+class B2BVendorSaleStatus(models.TextChoices):
+    DRAFT = "DRAFT", "Draft"
+    CONFIRMED = "CONFIRMED", "Confirmed"
+    POSTED = "POSTED", "Posted / Billed"
+    CANCELLED = "CANCELLED", "Cancelled"
+
+
+class B2BTransactionKind(models.TextChoices):
+    WHOLESALE_SALE = "WHOLESALE_SALE", "B2B Wholesale Sale"
+    VENDOR_TRANSFER = "VENDOR_TRANSFER", "Vendor Stock Transfer / Issue"
+
+
+class B2BVendorSalePaymentKind(models.TextChoices):
+    RECEIPT = "RECEIPT", "Payment Received"
+    PAYABLE_OFFSET = "PAYABLE_OFFSET", "Offset Against Vendor Payable"
+
+
+class B2BVendorSalePaymentStatus(models.TextChoices):
+    POSTED = "POSTED", "Posted"
+    VOID = "VOID", "Void"
+
+
+class B2BVendorSale(BillingTimeStampedModel):
+    """B2B wholesale sale or stock transfer bill issued to a Supplier / Vendor.
+
+    Completely separate from retail DirectSale and Contract/SFEMI Subscriptions.
+    Supports GST and Non-GST billing, wholesale pricing from PIM, stock out,
+    accounting journal posting, vendor ledger integration, and collections/offsets.
+    """
+
+    bill_no = models.CharField(max_length=40, unique=True, null=True, blank=True, db_index=True)
+    sale_date = models.DateField(db_index=True)
+    due_date = models.DateField(null=True, blank=True, db_index=True)
+    financial_year = models.CharField(max_length=9, db_index=True)
+    doc_series = models.ForeignKey(
+        DocumentSequence,
+        on_delete=models.PROTECT,
+        related_name="b2b_vendor_sales",
+    )
+    vendor = models.ForeignKey(
+        "accounting.Vendor",
+        on_delete=models.PROTECT,
+        related_name="b2b_sales",
+    )
+    branch = models.ForeignKey(
+        "branch_control.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="b2b_vendor_sales",
+    )
+    stock_location = models.ForeignKey(
+        "inventory.StockLocation",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="b2b_vendor_sales",
+    )
+    transaction_kind = models.CharField(
+        max_length=24,
+        choices=B2BTransactionKind.choices,
+        default=B2BTransactionKind.WHOLESALE_SALE,
+        db_index=True,
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=B2BVendorSaleStatus.choices,
+        default=B2BVendorSaleStatus.DRAFT,
+        db_index=True,
+    )
+    tax_mode = models.CharField(
+        max_length=10,
+        choices=BillingTaxMode.choices,
+        default=BillingTaxMode.NON_GST,
+        db_index=True,
+    )
+    tax_calculation_mode = models.CharField(
+        max_length=20,
+        choices=DirectSale.TaxCalculationMode.choices,
+        default=DirectSale.TaxCalculationMode.NON_GST,
+        db_index=True,
+    )
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    discount_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    taxable_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    cgst_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    sgst_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    igst_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    tax_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    grand_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    received_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    balance_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+
+    vendor_name_snapshot = models.CharField(max_length=160, blank=True, default="")
+    vendor_code_snapshot = models.CharField(max_length=40, blank=True, default="")
+    vendor_phone_snapshot = models.CharField(max_length=20, blank=True, default="")
+    vendor_gstin_snapshot = models.CharField(max_length=20, blank=True, default="")
+    vendor_address_snapshot = models.TextField(blank=True, default="")
+    vendor_state_code_snapshot = models.CharField(max_length=5, blank=True, default="")
+    place_of_supply_state_code = models.CharField(max_length=5, blank=True, default="")
+    tax_profile_snapshot = models.JSONField(null=True, blank=True)
+
+    reference_no = models.CharField(max_length=80, blank=True, default="")
+    notes = models.TextField(blank=True, default="")
+    terms = models.TextField(blank=True, default="")
+    posted_journal_entry = models.OneToOneField(
+        JournalEntry,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="b2b_vendor_sale",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="created_b2b_vendor_sales",
+    )
+    posted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="posted_b2b_vendor_sales",
+    )
+    posted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    cancelled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="cancelled_b2b_vendor_sales",
+    )
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.TextField(blank=True, default="")
+
+    class Meta:
+        db_table = "billing_b2b_vendor_sales"
+        ordering = ["-sale_date", "-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["vendor", "status", "sale_date"]),
+            models.Index(fields=["transaction_kind", "status"]),
+            models.Index(fields=["tax_mode", "sale_date"]),
+            models.Index(fields=["branch", "sale_date"]),
+        ]
+
+    def clean(self):
+        errors = {}
+        if self.tax_mode == BillingTaxMode.NON_GST and Decimal(str(self.tax_total or MONEY_ZERO)) != MONEY_ZERO:
+            errors["tax_total"] = "Non-GST B2B bills cannot carry tax."
+        expected_balance = max(
+            Decimal(str(self.grand_total or MONEY_ZERO)) - Decimal(str(self.received_total or MONEY_ZERO)),
+            MONEY_ZERO,
+        ).quantize(Decimal("0.01"))
+        if Decimal(str(self.balance_total or MONEY_ZERO)).quantize(Decimal("0.01")) != expected_balance:
+            errors["balance_total"] = "Balance total must equal grand total minus received total."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        _immutable_status_guard(
+            self,
+            immutable_statuses={B2BVendorSaleStatus.POSTED, B2BVendorSaleStatus.CANCELLED},
+            allowed={(B2BVendorSaleStatus.POSTED, B2BVendorSaleStatus.CANCELLED)},
+        )
+        self.balance_total = max(
+            Decimal(str(self.grand_total or MONEY_ZERO)) - Decimal(str(self.received_total or MONEY_ZERO)),
+            MONEY_ZERO,
+        ).quantize(Decimal("0.01"))
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.bill_no or f'B2B-{self.pk}'} ({self.vendor_name_snapshot or self.vendor_id})"
+
+
+class B2BVendorSaleLine(BillingTimeStampedModel):
+    b2b_sale = models.ForeignKey(
+        B2BVendorSale,
+        on_delete=models.CASCADE,
+        related_name="lines",
+    )
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.PROTECT,
+        related_name="b2b_sale_lines",
+    )
+    inventory_item = models.ForeignKey(
+        InventoryItem,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="b2b_sale_lines",
+    )
+    item_type_snapshot = models.CharField(max_length=20, blank=True, default="")
+    product_code_snapshot = models.CharField(max_length=50, blank=True, default="")
+    sku_snapshot = models.CharField(max_length=60, blank=True, default="")
+    unit_of_measure_snapshot = models.CharField(max_length=30, blank=True, default="PCS")
+    hsn_sac_code = models.CharField(max_length=20, blank=True, default="")
+    description = models.CharField(max_length=255)
+    quantity = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    retail_price_snapshot = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    wholesale_price_snapshot = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    unit_price = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    discount_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    taxable_value = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    gst_rate = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    cgst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    sgst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    igst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    line_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+
+    class Meta:
+        db_table = "billing_b2b_vendor_sale_lines"
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.b2b_sale_id}: {self.description} ({self.quantity})"
+
+
+class B2BVendorSalePayment(BillingTimeStampedModel):
+    receipt_no = models.CharField(max_length=40, unique=True, db_index=True)
+    b2b_sale = models.ForeignKey(
+        B2BVendorSale,
+        on_delete=models.PROTECT,
+        related_name="payments",
+    )
+    vendor = models.ForeignKey(
+        "accounting.Vendor",
+        on_delete=models.PROTECT,
+        related_name="b2b_sale_payments",
+    )
+    payment_date = models.DateField(db_index=True)
+    payment_kind = models.CharField(
+        max_length=20,
+        choices=B2BVendorSalePaymentKind.choices,
+        default=B2BVendorSalePaymentKind.RECEIPT,
+        db_index=True,
+    )
+    finance_account = models.ForeignKey(
+        FinanceAccount,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="b2b_sale_payments",
+    )
+    payment_method = models.CharField(max_length=30, blank=True, default="CASH")
+    reference_no = models.CharField(max_length=80, blank=True, default="")
+    amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    status = models.CharField(
+        max_length=12,
+        choices=B2BVendorSalePaymentStatus.choices,
+        default=B2BVendorSalePaymentStatus.POSTED,
+        db_index=True,
+    )
+    notes = models.TextField(blank=True, default="")
+    posted_journal_entry = models.OneToOneField(
+        JournalEntry,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="b2b_vendor_sale_payment",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="created_b2b_vendor_sale_payments",
+    )
+
+    class Meta:
+        db_table = "billing_b2b_vendor_sale_payments"
+        ordering = ["-payment_date", "-id"]
+        indexes = [
+            models.Index(fields=["b2b_sale", "status"]),
+            models.Index(fields=["vendor", "status", "payment_date"]),
+        ]
+
+    def clean(self):
+        errors = {}
+        if self.payment_kind == B2BVendorSalePaymentKind.RECEIPT and not self.finance_account_id:
+            errors["finance_account"] = "Finance account is required for B2B payment receipts."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.receipt_no} ({self.amount})"

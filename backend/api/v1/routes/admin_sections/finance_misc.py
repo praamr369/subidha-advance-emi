@@ -115,6 +115,19 @@ from api.v1.views.service_warranty_views import (
     admin_service_warranty_upload_bill_view,
     admin_service_warranty_verify_view,
 )
+from api.v1.views.maintenance_views import (
+    admin_maintenance_options_view,
+    admin_maintenance_order_cancel_view,
+    admin_maintenance_order_complete_view,
+    admin_maintenance_order_costs_view,
+    admin_maintenance_order_detail_view,
+    admin_maintenance_order_dispatch_view,
+    admin_maintenance_order_document_pdf_view,
+    admin_maintenance_order_settle_ledger_view,
+    admin_maintenance_order_start_view,
+    admin_maintenance_orders_view,
+    admin_maintenance_vendor_stock_report_view,
+)
 urlpatterns = [
 
     # ── GSTR Report + 2B Reconciliation ─────────────────────────────────────
@@ -223,6 +236,18 @@ urlpatterns = [
     path("service-warranty-requests/<int:request_id>/settle-ledger/", admin_service_warranty_settle_ledger_view),
     path("service-warranty-requests/<int:request_id>/status/", admin_service_warranty_status_view),
     path("service-warranty-ledger/", admin_service_warranty_ledger_view),
+    # Finished Goods, Rental Assets & Sold Goods Maintenance Control
+    path("maintenance/options/", admin_maintenance_options_view),
+    path("maintenance/orders/", admin_maintenance_orders_view),
+    path("maintenance/orders/<int:order_id>/", admin_maintenance_order_detail_view),
+    path("maintenance/orders/<int:order_id>/dispatch/", admin_maintenance_order_dispatch_view),
+    path("maintenance/orders/<int:order_id>/start/", admin_maintenance_order_start_view),
+    path("maintenance/orders/<int:order_id>/costs/", admin_maintenance_order_costs_view),
+    path("maintenance/orders/<int:order_id>/complete/", admin_maintenance_order_complete_view),
+    path("maintenance/orders/<int:order_id>/cancel/", admin_maintenance_order_cancel_view),
+    path("maintenance/orders/<int:order_id>/settle-ledger/", admin_maintenance_order_settle_ledger_view),
+    path("maintenance/orders/<int:order_id>/document/", admin_maintenance_order_document_pdf_view),
+    path("maintenance/vendor-stock-report/", admin_maintenance_vendor_stock_report_view),
 
     # ── Partial Payment Split ─────────────────────────────────────────────────
     path("subscriptions/<int:subscription_id>/partial-payment/preview/", partial_payment_preview_view),

@@ -20,6 +20,7 @@ import {
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
 import ActionButton from "@/components/ui/ActionButton";
+import { useActiveBranchId } from "@/lib/branch-store";
 import { ROUTES } from "@/lib/routes";
 import { listBranches, type BranchRecord } from "@/services/branch-control";
 import { listAdminStaffIdentities, type AdminStaffIdentity } from "@/services/staff";
@@ -56,7 +57,7 @@ type KycStatusValue = "PENDING" | "VERIFIED" | "REJECTED";
 
 type StaffFormState = {
   name: string; phone: string; email: string; designation: string;
-  branch: string; department: string; joining_date: string;
+  branch: string; allowed_branches: number[]; department: string; joining_date: string;
   employment_type: EmploymentTypeValue; employment_status: EmploymentStatusValue;
   reporting_manager: string; work_location: string; probation_end_date: string;
   attendance_policy: string; shift_name: string; weekly_off: string;
@@ -100,7 +101,7 @@ const fallbackOptions: HrStaffOptions = {
 };
 
 const emptyForm: StaffFormState = {
-  name: "", phone: "", email: "", designation: "", branch: "", department: "",
+  name: "", phone: "", email: "", designation: "", branch: "", allowed_branches: [], department: "",
   joining_date: "", employment_type: "PERMANENT_MONTHLY", employment_status: "DRAFT",
   reporting_manager: "", work_location: "", probation_end_date: "",
   attendance_policy: "", shift_name: "", weekly_off: "", payroll_eligible: false,
@@ -134,7 +135,9 @@ function formFromStaff(s: HrStaff): StaffFormState {
   return {
     ...emptyForm,
     name: s.name || "", phone: s.phone || "", designation: s.designation || "",
-    branch: s.branch ? String(s.branch) : "", department: s.department || "",
+    branch: s.branch ? String(s.branch) : "",
+    allowed_branches: Array.isArray(s.allowed_branches) ? s.allowed_branches : [],
+    department: s.department || "",
     joining_date: s.joining_date || "", employment_type: (s.employment_type as EmploymentTypeValue) || "PERMANENT_MONTHLY",
     employment_status: s.employment_status === "ACTIVE" ? "ACTIVE" : "DRAFT",
     reporting_manager: s.reporting_manager || "", work_location: s.work_location || "",
@@ -157,7 +160,9 @@ function compactPayload(form: StaffFormState, targetStatus: EmploymentStatusValu
   return {
     full_name: form.name.trim(), name: form.name.trim(), phone: form.phone.trim(),
     email: form.email.trim(), designation: form.designation.trim(), title: form.designation.trim(),
-    branch: form.branch ? Number(form.branch) : null, department: form.department.trim(),
+    branch: form.branch ? Number(form.branch) : null,
+    allowed_branches: form.allowed_branches.filter((bid) => String(bid) !== form.branch),
+    department: form.department.trim(),
     joining_date: form.joining_date || null, employment_type: form.employment_type,
     staff_type: form.employment_type, employment_status: targetStatus,
     is_active: targetStatus === "ACTIVE", reporting_manager: form.reporting_manager.trim(),
@@ -358,6 +363,41 @@ function Wizard({ form, options, branches, editing, saving, fieldErrors, onChang
           <Field label="Emergency contact"><TI value={form.emergency_contact_name} onChange={(v) => up("emergency_contact_name", v)} /></Field>
           <Field label="Emergency relation"><SI value={form.emergency_contact_relation} onChange={(v) => up("emergency_contact_relation", v)}>{optItems(options.emergency_relations, "Select relation")}</SI></Field>
           <Field label="Emergency phone"><TI value={form.emergency_contact_phone} onChange={(v) => up("emergency_contact_phone", v)} /></Field>
+          {branches.length > 1 && (
+            <div className="md:col-span-3 flex flex-col gap-1">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Additional Allowed Branches (Multi-Branch Staff)
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {branches
+                  .filter((b) => String(b.id) !== form.branch)
+                  .map((b) => {
+                    const checked = form.allowed_branches.includes(b.id);
+                    return (
+                      <label
+                        key={b.id}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                          checked ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-foreground"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            const next = checked
+                              ? form.allowed_branches.filter((id) => id !== b.id)
+                              : [...form.allowed_branches, b.id];
+                            up("allowed_branches", next);
+                          }}
+                          className="h-3.5 w-3.5"
+                        />
+                        {b.name} ({b.code})
+                      </label>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
           <Field label="Address">
             <textarea value={form.address} onChange={(e) => up("address", e.target.value)}
               className="min-h-20 rounded-xl border border-border bg-background px-3 py-2 text-sm font-medium text-foreground outline-none focus:border-primary" />
@@ -605,6 +645,7 @@ export default function AdminHrStaffPage() {
   const [deactivationReason, setDeactivationReason] = useState("");
 
   // Filters
+  const globalBranchId = useActiveBranchId();
   const [filters, setFilters] = useState({ q: "", branch: "", department: "", employment_type: "", status: "", payroll_ready: "", kyc_verified: "" });
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -634,14 +675,14 @@ export default function AdminHrStaffPage() {
       setError(null);
       const [staffRes, branchRes, idRes, optRes, sumRes, leaveRes, leaveTypeRes, advRes] = await Promise.all([
         listHrStaff({
-          q: overrideFilters.q, branch: overrideFilters.branch, department: overrideFilters.department,
+          q: overrideFilters.q, branch: overrideFilters.branch || globalBranchId, department: overrideFilters.department,
           employment_type: overrideFilters.employment_type, employment_status: overrideFilters.status,
           payroll_ready: overrideFilters.payroll_ready, kyc_verified: overrideFilters.kyc_verified,
         }),
         listBranches(),
         listAdminStaffIdentities(),
         getHrStaffOptions().catch(() => fallbackOptions),
-        getHrSummary().catch(() => null),
+        getHrSummary(overrideFilters.branch || globalBranchId).catch(() => null),
         listHrLeaveRequests({ status: "PENDING" }).catch(() => ({ count: 0, results: [] as HrLeaveRequest[] })),
         listHrLeaveTypes().catch(() => ({ count: 0, results: [] as HrLeaveType[] })),
         listHrStaffAdvances().catch(() => ({ count: 0, results: [] as HrStaffAdvance[] })),
@@ -660,7 +701,7 @@ export default function AdminHrStaffPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [filters]);
+  }, [filters, globalBranchId]);
 
   useEffect(() => { void load(filters, true); }, [load]);
 
@@ -1045,7 +1086,14 @@ export default function AdminHrStaffPage() {
                             </td>
                             <td className="px-4 py-3 text-muted-foreground">{row.phone || "—"}</td>
                             <td className="px-4 py-3">{row.designation || "—"}</td>
-                            <td className="px-4 py-3 text-muted-foreground">{row.branch_name || "—"}</td>
+                            <td className="px-4 py-3 text-muted-foreground">
+                              <div>{row.branch_name || "—"}</div>
+                              {row.allowed_branch_details && row.allowed_branch_details.length > 0 && (
+                                <div className="mt-0.5 text-[11px] text-primary">
+                                  +{row.allowed_branch_details.map((b) => b.code || b.name).join(", ")}
+                                </div>
+                              )}
+                            </td>
                             <td className="px-4 py-3 text-muted-foreground">{row.department || "—"}</td>
                             <td className="px-4 py-3 text-xs text-muted-foreground">
                               {options.employment_types.find((t) => t.value === row.employment_type)?.label ?? row.employment_type ?? "—"}

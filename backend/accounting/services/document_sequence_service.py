@@ -28,6 +28,8 @@ class DocumentType:
     CREDIT_NOTE = "CREDIT_NOTE"
     DEBIT_NOTE = "DEBIT_NOTE"
     DELIVERY_DOCUMENT = "DELIVERY_DOCUMENT"
+    B2B_VENDOR_SALE = "B2B_VENDOR_SALE"
+    B2B_VENDOR_RECEIPT = "B2B_VENDOR_RECEIPT"
 
 
 class ResetPolicy:
@@ -61,6 +63,8 @@ DOCUMENT_TYPE_PROFILES: tuple[DocumentTypeProfile, ...] = (
     DocumentTypeProfile(DocumentType.JOURNAL_ENTRY, "JOURNAL_ENTRY", "Journal Entry", "JOURNAL", "JV", "JV/FY{FY}/{number}", "journal", "accounting", True, "Accounting journal voucher numbers."),
     DocumentTypeProfile(DocumentType.CREDIT_NOTE, "CREDIT_NOTE", "Credit Note", "BILL_CN", "CN", "CN/FY{FY}/{number}", "note", "billing", True, "Billing and tax credit note numbers."),
     DocumentTypeProfile(DocumentType.DEBIT_NOTE, "DEBIT_NOTE", "Debit Note", "BILL_DN", "DN", "DN/FY{FY}/{number}", "note", "billing", True, "Billing and tax debit note numbers."),
+    DocumentTypeProfile(DocumentType.B2B_VENDOR_SALE, "B2B_VENDOR_SALE", "B2B Vendor Sale / Transfer", "B2B_SALE", "B2B", "B2B/FY{FY}/{number}", "sale", "b2b", False, "Wholesale B2B sales and stock transfer bills to vendors."),
+    DocumentTypeProfile(DocumentType.B2B_VENDOR_RECEIPT, "B2B_VENDOR_RECEIPT", "B2B Vendor Receipt", "B2B_RCT", "B2BR", "B2BR/FY{FY}/{number}", "receipt", "b2b", False, "Receipts collected from vendors for B2B wholesale bills."),
 )
 
 DOCUMENT_PROFILES_BY_TYPE = {profile.document_type: profile for profile in DOCUMENT_TYPE_PROFILES}
@@ -77,6 +81,8 @@ DOCUMENT_TYPE_BY_SERIES_CODE = {
     "BILL_DN": DocumentType.DEBIT_NOTE,
     "GST_DN": DocumentType.DEBIT_NOTE,
     "JOURNAL": DocumentType.JOURNAL_ENTRY,
+    "B2B_SALE": DocumentType.B2B_VENDOR_SALE,
+    "B2B_RCT": DocumentType.B2B_VENDOR_RECEIPT,
 }
 
 NUMBER_TOKEN_PATTERN = re.compile(r"\{number(?::(?P<padding>\d{1,2}))?\}", re.IGNORECASE)

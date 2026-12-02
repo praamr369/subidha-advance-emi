@@ -7,6 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from branch_control.services.branch_service import resolve_request_branch_id
 from api.v1.serializers.dashboard_surfaces import (
     DashboardSurfaceQuerySerializer,
     DashboardWindowQuerySerializer,
@@ -50,7 +51,12 @@ class DashboardSummaryV2View(BaseScopedDashboardView):
         serializer = DashboardWindowQuerySerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)
         scope = self._resolve_scope(request)
-        window_params = resolve_dashboard_window(**serializer.validated_data)
+        validated = dict(serializer.validated_data)
+        if not validated.get("branch_id"):
+            header_branch = resolve_request_branch_id(request)
+            if header_branch:
+                validated["branch_id"] = header_branch
+        window_params = resolve_dashboard_window(**validated)
         dashboard = get_dashboard_summary(
             scope,
             request.user,
@@ -78,11 +84,15 @@ class DashboardSurfaceBaseView(BaseScopedDashboardView):
         return serializer.validated_data
 
     def _window_params(self, validated_data):
+        branch_id = validated_data.get("branch_id")
+        if not branch_id and hasattr(self, "request"):
+            branch_id = resolve_request_branch_id(self.request)
         return resolve_dashboard_window(
             window=validated_data.get("window"),
             as_of=validated_data.get("as_of"),
             start_date=validated_data.get("start_date"),
             end_date=validated_data.get("end_date"),
+            branch_id=branch_id,
         )
 
     def _resolved_ordering(self, validated_data):

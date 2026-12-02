@@ -56,10 +56,14 @@ def build_stock_ledger_list(
     date_from: str = "",
     date_to: str = "",
     inventory_item_id: str = "",
+    branch_id: int | None = None,
     page: int = 1,
     page_size: int = 50,
 ):
     qs = _base_qs()
+
+    if branch_id:
+        qs = qs.filter(stock_location__branch_id=branch_id)
 
     if inventory_item_id:
         qs = qs.filter(inventory_item_id=inventory_item_id)
@@ -227,8 +231,12 @@ def export_ledger_csv(
     date_from: str = "",
     date_to: str = "",
     inventory_item_id: str = "",
+    branch_id: int | None = None,
 ):
     qs = _base_qs()
+
+    if branch_id:
+        qs = qs.filter(stock_location__branch_id=branch_id)
 
     if inventory_item_id:
         qs = qs.filter(inventory_item_id=inventory_item_id)

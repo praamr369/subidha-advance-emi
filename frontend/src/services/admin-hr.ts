@@ -83,6 +83,8 @@ export type HrStaff = {
   branch?: number | null;
   branch_code?: string | null;
   branch_name?: string | null;
+  allowed_branches?: number[];
+  allowed_branch_details?: Array<{ id: number; code: string; name: string }>;
   designation?: string;
   department?: string;
   employment_status?: string;
@@ -253,8 +255,8 @@ export type AdminAuditEntry = {
   created_at: string;
 };
 
-export async function getHrSummary() {
-  return apiFetch<HrSummary>("/admin/hr/summary/");
+export async function getHrSummary(branchId?: string | number) {
+  return apiFetch<HrSummary>(`/admin/hr/summary/${queryString({ branch: branchId })}`);
 }
 
 export async function getAdminAuditTimeline(modelName: string, objectId: number | string) {
@@ -309,6 +311,7 @@ export type HrStaffCreatePayload = {
   username?: string;
   temporary_password?: string;
   branch?: number | null;
+  allowed_branches?: number[];
   cash_counter?: number | null;
   joining_date?: string | null;
   is_active?: boolean;

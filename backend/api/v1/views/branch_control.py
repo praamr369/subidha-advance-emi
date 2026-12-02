@@ -18,7 +18,10 @@ from branch_control.services.import_service import (
     preview_branch_import,
     preview_counter_import,
 )
-from branch_control.services.branch_service import build_branch_reporting_overview
+from branch_control.services.branch_service import (
+    build_branch_reporting_overview,
+    resolve_request_branch_id,
+)
 
 
 class AdminBranchControlViewSet(viewsets.ModelViewSet):
@@ -53,7 +56,7 @@ class CashCounterViewSet(AdminBranchControlViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         is_active = self.request.query_params.get("is_active")
         assigned_user_id = self.request.query_params.get("assigned_user")
         if branch_id:
@@ -124,7 +127,12 @@ class BranchReportingOverviewView(APIView):
     def get(self, request):
         serializer = BranchReportingQuerySerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)
-        return Response(build_branch_reporting_overview(**serializer.validated_data))
+        validated = dict(serializer.validated_data)
+        if not validated.get("branch_id"):
+            header_branch = resolve_request_branch_id(request)
+            if header_branch:
+                validated["branch_id"] = header_branch
+        return Response(build_branch_reporting_overview(**validated))
 
 
 class _BranchImportView(APIView):

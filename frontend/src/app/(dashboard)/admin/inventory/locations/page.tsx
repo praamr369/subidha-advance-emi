@@ -338,6 +338,8 @@ export default function InventoryLocationsPage() {
                 <option value="SHOWROOM">Showroom</option>
                 <option value="QUARANTINE">Quarantine (Damaged/Defective)</option>
                 <option value="TRANSIT">Transit (In-Branch Transfer)</option>
+                <option value="WORKSHOP_MAINTENANCE">Own Maintenance Workshop</option>
+                <option value="VENDOR_WAREHOUSE">Vendor Maintenance Warehouse</option>
               </select>
             </label>
             <label className="grid gap-2 text-sm text-foreground">
@@ -487,6 +489,8 @@ export default function InventoryLocationsPage() {
               <option value="SHOWROOM">Showroom</option>
               <option value="QUARANTINE">Quarantine</option>
               <option value="TRANSIT">Transit</option>
+              <option value="WORKSHOP_MAINTENANCE">Own Maintenance Workshop</option>
+              <option value="VENDOR_WAREHOUSE">Vendor Maintenance Warehouse</option>
             </select>
 
             {/* Active Filter */}

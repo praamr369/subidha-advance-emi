@@ -16,6 +16,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import StaffIdentity, UserRole
+from branch_control.services.branch_service import resolve_request_branch_id
 from accounting.models import (
     AttendanceStatus,
     EmployeeStatus,
@@ -97,7 +98,8 @@ class _AdminBase(APIView):
 
 class AdminHrSummaryView(_AdminBase):
     def get(self, request):
-        return Response(get_hr_summary())
+        branch_id = resolve_request_branch_id(request)
+        return Response(get_hr_summary(branch_id=branch_id))
 
 
 class AdminHrStaffOptionsView(_AdminBase):
@@ -143,6 +145,11 @@ class HrStaffCreateSerializer(serializers.Serializer):
     username = serializers.CharField(required=False, allow_blank=True, max_length=150)
     temporary_password = serializers.CharField(required=False, allow_blank=True, min_length=8, write_only=True)
     branch = serializers.IntegerField(required=False, allow_null=True)
+    allowed_branches = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        default=list,
+    )
     cash_counter = serializers.IntegerField(required=False, allow_null=True)
     joining_date = serializers.DateField(required=False, allow_null=True)
     is_active = serializers.BooleanField(required=False, default=False)
@@ -286,10 +293,10 @@ class HrStaffCreateSerializer(serializers.Serializer):
 
 class AdminHrStaffListCreateView(_AdminBase):
     def get(self, request):
-        qs = EmployeeProfile.objects.select_related("branch", "staff_identity").all().order_by("name", "id")
+        qs = EmployeeProfile.objects.select_related("branch", "staff_identity").prefetch_related("allowed_branches").all().order_by("name", "id")
         is_active = request.query_params.get("is_active")
         status_value = (request.query_params.get("status") or request.query_params.get("employment_status") or "").strip().upper()
-        branch_id = request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(request)
         department = (request.query_params.get("department") or "").strip()
         employment_type = (request.query_params.get("employment_type") or "").strip().upper()
         payroll_ready = request.query_params.get("payroll_ready")
@@ -303,7 +310,7 @@ class AdminHrStaffListCreateView(_AdminBase):
         if status_value == ONBOARDING_STATUS:
             qs = qs.filter(employment_status=EmployeeStatus.DRAFT).exclude(designation="").exclude(branch_id__isnull=True).exclude(department="")
         if branch_id:
-            qs = qs.filter(branch_id=branch_id)
+            qs = qs.filter(Q(branch_id=branch_id) | Q(allowed_branches__id=branch_id)).distinct()
         if department:
             qs = qs.filter(department__iexact=department)
         if employment_type:
@@ -365,6 +372,7 @@ class AdminHrStaffListCreateView(_AdminBase):
                     "name": cleaned_name,
                     "phone": cleaned_phone,
                     "branch": vd.get("branch"),
+                    "allowed_branches": [int(b) for b in (vd.get("allowed_branches") or []) if b],
                     "joining_date": vd.get("joining_date") or timezone.localdate().isoformat(),
                     "is_active": is_active,
                     "employment_status": stored_status,

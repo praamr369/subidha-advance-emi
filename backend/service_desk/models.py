@@ -205,6 +205,13 @@ class ServiceDeskCase(ServiceDeskTimeStampedModel):
         blank=True,
         related_name="service_desk_cases",
     )
+    branch = models.ForeignKey(
+        "branch_control.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="service_desk_cases",
+    )
     inventory_item = models.ForeignKey(
         InventoryItem,
         on_delete=models.PROTECT,
@@ -1249,6 +1256,13 @@ class ServiceWarrantyRequest(ServiceDeskTimeStampedModel):
         blank=True,
         related_name="service_warranty_requests",
     )
+    branch = models.ForeignKey(
+        "branch_control.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="service_warranty_requests",
+    )
     product_name_snapshot = models.CharField(max_length=200, blank=True, default="")
     subscription = models.ForeignKey(
         Subscription,
@@ -1836,5 +1850,604 @@ class ServiceWarrantyStatusEvent(models.Model):
         ordering = ["created_at", "id"]
         indexes = [
             models.Index(fields=["service_request", "created_at"]),
+        ]
+
+
+# ---------------------------------------------------------------------------
+# Maintenance Management (Finished Goods, Rental Assets, Sold Goods & Vendor Warehouse)
+# ---------------------------------------------------------------------------
+
+def generate_maintenance_order_no() -> str:
+    from django.utils.crypto import get_random_string
+
+    return f"MNT-{timezone.now().strftime('%Y%m%d%H%M%S')}-{get_random_string(4).upper()}"
+
+
+class MaintenanceSourceType(models.TextChoices):
+    FINISHED_GOOD = "FINISHED_GOOD", "Finished Good Stock"
+    RENTAL_ASSET = "RENTAL_ASSET", "Rental / Lease Asset"
+    SOLD_GOOD = "SOLD_GOOD", "Sold / Customer Good"
+
+
+class MaintenanceLocationMode(models.TextChoices):
+    OWN_WAREHOUSE = "OWN_WAREHOUSE", "Own Warehouse / Workshop"
+    VENDOR_WAREHOUSE = "VENDOR_WAREHOUSE", "Vendor Warehouse / 3rd-Party"
+
+
+class MaintenanceOrderStatus(models.TextChoices):
+    DRAFT = "DRAFT", "Draft / Estimate Created"
+    DISPATCHED = "DISPATCHED", "Dispatched to Maintenance"
+    IN_MAINTENANCE = "IN_MAINTENANCE", "Under Maintenance / Repair"
+    COMPLETED_RETURNED = "COMPLETED_RETURNED", "Completed & Returned"
+    SCRAPPED = "SCRAPPED", "Scrapped / Written Off"
+    CANCELLED = "CANCELLED", "Cancelled"
+
+
+class MaintenanceOrder(ServiceDeskTimeStampedModel):
+    """Unified maintenance tracking for Finished Goods stock, Rental Assets, and Sold Goods.
+
+    Tracks:
+    - Stock movements into Own Maintenance Warehouse or Vendor Maintenance Warehouse
+    - RentalAsset status transitions (UNDER_REPAIR -> AVAILABLE / RETIRED)
+    - Sold goods customer repair estimates, customer van fare, and customer billing
+    - Going + return transport cost, workshop labour, vendor repair charge, raw materials, & over/under-estimate variance
+    - Balanced double-entry accounting ledger bridge
+    """
+
+    order_no = models.CharField(
+        max_length=40,
+        unique=True,
+        db_index=True,
+        default=generate_maintenance_order_no,
+    )
+    source_type = models.CharField(
+        max_length=24,
+        choices=MaintenanceSourceType.choices,
+        default=MaintenanceSourceType.FINISHED_GOOD,
+        db_index=True,
+    )
+    location_mode = models.CharField(
+        max_length=24,
+        choices=MaintenanceLocationMode.choices,
+        default=MaintenanceLocationMode.OWN_WAREHOUSE,
+        db_index=True,
+    )
+    status = models.CharField(
+        max_length=24,
+        choices=MaintenanceOrderStatus.choices,
+        default=MaintenanceOrderStatus.DRAFT,
+        db_index=True,
+    )
+
+    # Stock / Product / Rental / Sold-Goods Links
+    inventory_item = models.ForeignKey(
+        "inventory.InventoryItem",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+    product = models.ForeignKey(
+        "products_core.Product",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+    branch = models.ForeignKey(
+        "branch_control.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+    product_name_snapshot = models.CharField(max_length=200, blank=True, default="")
+    sku_snapshot = models.CharField(max_length=80, blank=True, default="")
+    quantity = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal("1.000"),
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    rental_asset = models.ForeignKey(
+        "products_core.RentalAsset",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+    subscription = models.ForeignKey(
+        "contracts.Subscription",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+    direct_sale = models.ForeignKey(
+        "billing.DirectSale",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+    billing_invoice = models.ForeignKey(
+        "billing.BillingInvoice",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+    customer = models.ForeignKey(
+        "customers.Customer",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+    customer_name = models.CharField(max_length=160, blank=True, default="")
+    customer_phone = models.CharField(max_length=30, blank=True, default="", db_index=True)
+    customer_address = models.TextField(blank=True, default="")
+    service_request = models.ForeignKey(
+        ServiceWarrantyRequest,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+    service_catalog_item = models.ForeignKey(
+        "inventory.ServiceCatalogItem",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+
+    # Locations & Fulfillment (Own Warehouse / Vendor Warehouse / Staff)
+    source_location = models.ForeignKey(
+        "inventory.StockLocation",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders_outgoing",
+    )
+    maintenance_location = models.ForeignKey(
+        "inventory.StockLocation",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders_held",
+    )
+    return_location = models.ForeignKey(
+        "inventory.StockLocation",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders_incoming",
+    )
+    vendor = models.ForeignKey(
+        "accounting.Vendor",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+    vendor_name = models.CharField(max_length=160, blank=True, default="")
+    vendor_phone = models.CharField(max_length=30, blank=True, default="")
+    assigned_technician = models.ForeignKey(
+        ServiceTechnician,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+    assigned_employee = models.ForeignKey(
+        "accounting.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+
+    # Stock Ledger Movement References (Idempotency)
+    stock_dispatched = models.BooleanField(default=False, db_index=True)
+    stock_returned = models.BooleanField(default=False, db_index=True)
+    dispatch_ledger_out = models.ForeignKey(
+        "inventory.StockLedger",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_dispatch_outs",
+    )
+    dispatch_ledger_in = models.ForeignKey(
+        "inventory.StockLedger",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_dispatch_ins",
+    )
+    return_ledger_out = models.ForeignKey(
+        "inventory.StockLedger",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_return_outs",
+    )
+    return_ledger_in = models.ForeignKey(
+        "inventory.StockLedger",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_return_ins",
+    )
+
+    # Scope & Timeline
+    issue_title = models.CharField(max_length=200)
+    issue_details = models.TextField(blank=True, default="")
+    work_notes = models.TextField(blank=True, default="")
+    transport_vehicle_details = models.CharField(max_length=160, blank=True, default="")
+    dispatched_at = models.DateTimeField(null=True, blank=True)
+    expected_return_date = models.DateField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    # Cost Estimate & Over/Under Variance
+    estimated_repair_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    estimated_material_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    estimated_transport_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    estimated_total_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    estimated_van_fare_charge = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    estimated_customer_charge = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    estimate_locked = models.BooleanField(default=False)
+    estimate_variance_status = models.CharField(
+        max_length=24,
+        choices=EstimateVarianceStatus.choices,
+        default=EstimateVarianceStatus.NOT_ESTIMATED,
+        db_index=True,
+    )
+    estimate_variance_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO
+    )
+    estimate_variance_reason = models.TextField(blank=True, default="")
+
+    # Actual Internal Costs (Business Cost Sheet)
+    outbound_transport_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    return_transport_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    total_transport_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    workshop_labour_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    vendor_repair_charge = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    raw_material_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    other_expense_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    total_maintenance_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+
+    # Customer Billing & Van Fare (Sold Goods / Chargeable Repairs)
+    is_customer_billable = models.BooleanField(default=False, db_index=True)
+    customer_repair_charge = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    customer_van_fare = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    customer_material_charge = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    customer_tax_rate_percent = models.DecimalField(
+        max_digits=6, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    customer_tax_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    total_customer_charge = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    net_margin_or_cost = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO
+    )
+
+    # Settlement & Accounting Ledger
+    customer_payment_status = models.CharField(
+        max_length=20,
+        choices=ServicePaymentStatus.choices,
+        default=ServicePaymentStatus.NOT_APPLICABLE,
+        db_index=True,
+    )
+    customer_paid_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    customer_payment_method = models.CharField(max_length=24, blank=True, default="")
+    customer_finance_account = models.ForeignKey(
+        "accounting.FinanceAccount",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_customer_collections",
+    )
+    vendor_payment_status = models.CharField(
+        max_length=20,
+        choices=LabourPayoutStatus.choices,
+        default=LabourPayoutStatus.NOT_APPLICABLE,
+        db_index=True,
+    )
+    vendor_paid_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO, validators=[MinValueValidator(MONEY_ZERO)]
+    )
+    cost_finance_account = models.ForeignKey(
+        "accounting.FinanceAccount",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_cost_payouts",
+    )
+
+    ledger_posted = models.BooleanField(default=False, db_index=True)
+    journal_entry = models.ForeignKey(
+        "accounting.JournalEntry",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_orders",
+    )
+    settlement_journal_entry = models.ForeignKey(
+        "accounting.JournalEntry",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_settlement_orders",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="created_maintenance_orders",
+    )
+
+    class Meta:
+        db_table = "maintenance_orders"
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["source_type", "status"]),
+            models.Index(fields=["location_mode", "status"]),
+            models.Index(fields=["vendor", "status"]),
+            models.Index(fields=["maintenance_location", "status"]),
+        ]
+
+    def recalculate_financials(self, *, save: bool = True) -> None:
+        mat_cost_total = sum(
+            (Decimal(str(m.total_cost or MONEY_ZERO)) for m in self.material_lines.all()),
+            MONEY_ZERO,
+        ).quantize(Decimal("0.01"))
+        mat_bill_total = sum(
+            (
+                Decimal(str(m.customer_charge_amount or MONEY_ZERO))
+                for m in self.material_lines.all()
+                if m.is_billable_to_customer
+            ),
+            MONEY_ZERO,
+        ).quantize(Decimal("0.01"))
+
+        out_tr = Decimal(str(self.outbound_transport_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
+        ret_tr = Decimal(str(self.return_transport_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
+        self.total_transport_cost = (out_tr + ret_tr).quantize(Decimal("0.01"))
+
+        w_lab = Decimal(str(self.workshop_labour_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
+        v_rep = Decimal(str(self.vendor_repair_charge or MONEY_ZERO)).quantize(Decimal("0.01"))
+        oth = Decimal(str(self.other_expense_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
+
+        self.raw_material_cost = mat_cost_total
+        self.total_maintenance_cost = (
+            self.total_transport_cost + w_lab + v_rep + self.raw_material_cost + oth
+        ).quantize(Decimal("0.01"))
+
+        # Estimates & Variance
+        est_rep = Decimal(str(self.estimated_repair_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
+        est_mat = Decimal(str(self.estimated_material_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
+        est_tr = Decimal(str(self.estimated_transport_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
+        self.estimated_total_cost = (est_rep + est_mat + est_tr).quantize(Decimal("0.01"))
+
+        if (
+            self.estimated_total_cost <= MONEY_ZERO
+            and Decimal(str(self.estimated_customer_charge or MONEY_ZERO)) <= MONEY_ZERO
+        ):
+            self.estimate_variance_status = EstimateVarianceStatus.NOT_ESTIMATED
+            self.estimate_variance_amount = MONEY_ZERO
+        else:
+            variance = (self.total_maintenance_cost - self.estimated_total_cost).quantize(Decimal("0.01"))
+            self.estimate_variance_amount = variance
+            if variance > MONEY_ZERO:
+                self.estimate_variance_status = EstimateVarianceStatus.UNDER_ESTIMATED
+            elif variance < MONEY_ZERO:
+                self.estimate_variance_status = EstimateVarianceStatus.OVER_ESTIMATED
+            else:
+                self.estimate_variance_status = EstimateVarianceStatus.ON_ESTIMATE
+
+        # Customer Billing & Van Fare
+        if self.is_customer_billable:
+            self.customer_material_charge = mat_bill_total
+            c_rep = Decimal(str(self.customer_repair_charge or MONEY_ZERO)).quantize(Decimal("0.01"))
+            c_van = Decimal(str(self.customer_van_fare or MONEY_ZERO)).quantize(Decimal("0.01"))
+            taxable = (c_rep + c_van + self.customer_material_charge).quantize(Decimal("0.01"))
+            t_rate = Decimal(str(self.customer_tax_rate_percent or MONEY_ZERO)).quantize(Decimal("0.01"))
+            self.customer_tax_amount = ((taxable * t_rate) / Decimal("100.00")).quantize(Decimal("0.01"))
+            self.total_customer_charge = (taxable + self.customer_tax_amount).quantize(Decimal("0.01"))
+            if self.total_customer_charge <= MONEY_ZERO:
+                self.customer_payment_status = ServicePaymentStatus.NOT_APPLICABLE
+            elif self.customer_paid_amount >= self.total_customer_charge:
+                self.customer_payment_status = ServicePaymentStatus.PAID
+            elif self.customer_paid_amount > MONEY_ZERO:
+                self.customer_payment_status = ServicePaymentStatus.PARTIAL
+            else:
+                self.customer_payment_status = ServicePaymentStatus.UNPAID
+        else:
+            self.customer_material_charge = MONEY_ZERO
+            self.customer_tax_amount = MONEY_ZERO
+            self.total_customer_charge = MONEY_ZERO
+            self.customer_payment_status = ServicePaymentStatus.NOT_APPLICABLE
+
+        if self.total_maintenance_cost <= MONEY_ZERO:
+            self.vendor_payment_status = LabourPayoutStatus.NOT_APPLICABLE
+        elif self.vendor_paid_amount >= self.total_maintenance_cost:
+            self.vendor_payment_status = LabourPayoutStatus.PAID
+        else:
+            self.vendor_payment_status = LabourPayoutStatus.UNPAID
+
+        self.net_margin_or_cost = (self.total_customer_charge - self.total_maintenance_cost).quantize(Decimal("0.01"))
+
+        if save and self.pk:
+            self.save(
+                update_fields=[
+                    "total_transport_cost",
+                    "raw_material_cost",
+                    "total_maintenance_cost",
+                    "estimated_total_cost",
+                    "estimate_variance_status",
+                    "estimate_variance_amount",
+                    "customer_material_charge",
+                    "customer_tax_amount",
+                    "total_customer_charge",
+                    "customer_payment_status",
+                    "vendor_payment_status",
+                    "net_margin_or_cost",
+                    "updated_at",
+                ]
+            )
+
+    def save(self, *args, **kwargs):
+        self.order_no = (self.order_no or generate_maintenance_order_no()).strip().upper()
+        self.product_name_snapshot = (self.product_name_snapshot or "").strip()
+        self.sku_snapshot = (self.sku_snapshot or "").strip()
+        self.customer_name = (self.customer_name or "").strip()
+        self.customer_phone = (self.customer_phone or "").strip()
+        self.vendor_name = (self.vendor_name or "").strip()
+        self.vendor_phone = (self.vendor_phone or "").strip()
+        self.issue_title = (self.issue_title or "").strip()
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.order_no} ({self.get_source_type_display()} · {self.get_status_display()})"
+
+
+class MaintenanceOrderMaterial(ServiceDeskTimeStampedModel):
+    """Raw materials or spare parts consumed during a MaintenanceOrder."""
+
+    maintenance_order = models.ForeignKey(
+        MaintenanceOrder,
+        on_delete=models.CASCADE,
+        related_name="material_lines",
+    )
+    inventory_item = models.ForeignKey(
+        "inventory.InventoryItem",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_material_lines",
+    )
+    material_name = models.CharField(max_length=200)
+    unit_of_measure = models.CharField(max_length=30, default="PCS")
+    quantity = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal("1.000"),
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    unit_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    total_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    is_billable_to_customer = models.BooleanField(default=False)
+    customer_charge_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    stock_location = models.ForeignKey(
+        "inventory.StockLocation",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_material_lines",
+    )
+    stock_deducted = models.BooleanField(default=False)
+    stock_ledger_id = models.PositiveBigIntegerField(null=True, blank=True)
+    notes = models.TextField(blank=True, default="")
+
+    class Meta:
+        db_table = "maintenance_order_materials"
+        ordering = ["id"]
+
+    def save(self, *args, **kwargs):
+        self.material_name = (self.material_name or "").strip()
+        self.unit_of_measure = (self.unit_of_measure or "PCS").strip()
+        self.notes = (self.notes or "").strip()
+        qty = Decimal(str(self.quantity or Decimal("1.000")))
+        cost = Decimal(str(self.unit_cost or MONEY_ZERO))
+        self.total_cost = (qty * cost).quantize(Decimal("0.01"))
+        if not self.is_billable_to_customer:
+            self.customer_charge_amount = MONEY_ZERO
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+
+class MaintenanceOrderEvent(models.Model):
+    """Immutable audit log for MaintenanceOrder transitions, stock movements, and cost postings."""
+
+    maintenance_order = models.ForeignKey(
+        MaintenanceOrder,
+        on_delete=models.CASCADE,
+        related_name="events",
+    )
+    event_type = models.CharField(max_length=48, db_index=True)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_order_events",
+    )
+    note = models.TextField(blank=True, default="")
+    payload = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        db_table = "maintenance_order_events"
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["maintenance_order", "created_at"]),
         ]
 

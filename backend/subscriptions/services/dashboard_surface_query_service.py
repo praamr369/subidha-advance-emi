@@ -253,6 +253,9 @@ def _build_due_direct_sale_rows(
         qs = scope_queryset_to_user_branches(qs, user=actor_user, field_name="branch_id")
     elif isinstance(scope, PartnerScope):
         return []
+
+    if window_params.branch_id:
+        qs = qs.filter(branch_id=window_params.branch_id)
     
     for sale in qs:
         if only_state != "OVERDUE":
@@ -363,7 +366,10 @@ def list_upcoming_items(
     ordering: str | None = None,
 ) -> list[dict[str, Any]]:
     effective_window = window_params or resolve_dashboard_window()
-    subscriptions = list(scope.get_subscription_queryset(actor_user).order_by("-created_at", "-id"))
+    sub_qs = scope.get_subscription_queryset(actor_user).order_by("-created_at", "-id")
+    if effective_window.branch_id:
+        sub_qs = sub_qs.filter(branch_id=effective_window.branch_id)
+    subscriptions = list(sub_qs)
     build_customer_dashboard_summary(subscriptions)
     emi_rows = _build_due_subscription_rows(
         subscriptions,
@@ -389,7 +395,10 @@ def list_overdue_items(
     ordering: str | None = None,
 ) -> list[dict[str, Any]]:
     effective_window = window_params or resolve_dashboard_window()
-    subscriptions = list(scope.get_subscription_queryset(actor_user).order_by("-created_at", "-id"))
+    sub_qs = scope.get_subscription_queryset(actor_user).order_by("-created_at", "-id")
+    if effective_window.branch_id:
+        sub_qs = sub_qs.filter(branch_id=effective_window.branch_id)
+    subscriptions = list(sub_qs)
     build_customer_dashboard_summary(subscriptions)
     
     emi_rows = _build_due_subscription_rows(
@@ -419,6 +428,8 @@ def list_recent_payments(
 ) -> list[dict[str, Any]]:
     effective_window = window_params or resolve_dashboard_window()
     queryset = _scoped_payment_queryset(scope, actor_user)
+    if effective_window.branch_id:
+        queryset = queryset.filter(branch_id=effective_window.branch_id)
     if isinstance(scope, CashierScope):
         queryset = _apply_date_window_to_queryset(
             queryset,
@@ -481,6 +492,8 @@ def list_winners(
 ) -> list[dict[str, Any]]:
     effective_window = window_params or resolve_dashboard_window()
     queryset = scope.get_subscription_queryset(actor_user).filter(winner_history_q()).distinct()
+    if effective_window.branch_id:
+        queryset = queryset.filter(branch_id=effective_window.branch_id)
     subscriptions = list(queryset.order_by("-created_at", "-id"))
     build_customer_dashboard_summary(subscriptions)
 
@@ -538,8 +551,11 @@ def list_reconciliation_exceptions(
     ordering: str | None = None,
 ) -> list[dict[str, Any]]:
     effective_window = window_params or resolve_dashboard_window()
+    sub_qs = scope.get_subscription_queryset(actor_user)
+    if effective_window.branch_id:
+        sub_qs = sub_qs.filter(branch_id=effective_window.branch_id)
     queryset = _apply_activity_window(
-        scope.get_subscription_queryset(actor_user),
+        sub_qs,
         effective_window,
     )
     rows = _build_reconciliation_surface(queryset)["results"]

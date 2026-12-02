@@ -11,7 +11,10 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from branch_control.services.branch_service import resolve_request_branch_id
 from billing.models import (
+    B2BVendorSale,
+    B2BVendorSaleStatus,
     BillingCreditNote,
     BillingDebitNote,
     BillingDocumentStatus,
@@ -64,6 +67,10 @@ from api.v1.permissions import IsAdmin
 from api.v1.serializers.accounting_phase3 import AccountingBookQuerySerializer
 from api.v1.serializers.billing import (
     AssessOutstandingPenaltySerializer,
+    B2BVendorSaleCancelSerializer,
+    B2BVendorSalePaymentCreateSerializer,
+    B2BVendorSalePaymentSerializer,
+    B2BVendorSaleSerializer,
     BillingInstallmentMirrorSerializer,
     BillingCreditNoteSerializer,
     BillingDebitNoteSerializer,
@@ -207,7 +214,7 @@ class DirectSaleViewSet(AdminBillingModelViewSet):
     def get_queryset(self):
         queryset = super().get_queryset()
         customer_id = self.request.query_params.get("customer")
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         cash_counter_id = self.request.query_params.get("cash_counter")
         status_value = self.request.query_params.get("status")
         delivery_required = self.request.query_params.get("delivery_required")
@@ -631,7 +638,7 @@ class BillingInvoiceViewSet(AdminBillingModelViewSet):
         subscription_id = self.request.query_params.get("subscription")
         customer_id = self.request.query_params.get("customer")
         direct_sale_id = self.request.query_params.get("direct_sale")
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         billing_channel = self.request.query_params.get("billing_channel")
         status_value = self.request.query_params.get("status")
         source_type = self.request.query_params.get("source_type")
@@ -966,7 +973,7 @@ class ReceiptDocumentViewSet(AdminBillingModelViewSet):
         billing_invoice_id = self.request.query_params.get("billing_invoice")
         direct_sale_id = self.request.query_params.get("direct_sale")
         subscription_id = self.request.query_params.get("subscription")
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         cash_counter_id = self.request.query_params.get("cash_counter")
         receipt_type = self.request.query_params.get("receipt_type")
         source_type = self.request.query_params.get("source_type")
@@ -1036,7 +1043,7 @@ class BillingProfileViewSet(AdminBillingReadOnlyViewSet):
         subscription_id = self.request.query_params.get("subscription")
         customer_id = self.request.query_params.get("customer")
         product_id = self.request.query_params.get("product")
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         activation_state = self.request.query_params.get("activation_state")
         invoice_eligible = self.request.query_params.get("invoice_eligible")
 
@@ -1371,5 +1378,191 @@ class InvoiceApplicableCreditNotesView(APIView):
                 "invoice_id": pk,
                 "outstanding": str(outstanding),
                 "credit_notes": results,
+            }
+        )
+
+
+class B2BVendorSaleViewSet(AdminBillingModelViewSet):
+    queryset = (
+        B2BVendorSale.objects.select_related(
+            "vendor",
+            "branch",
+            "stock_location",
+            "posted_journal_entry",
+            "doc_series",
+        )
+        .prefetch_related("lines", "lines__product", "lines__inventory_item", "payments", "payments__finance_account", "payments__posted_journal_entry")
+        .all()
+    )
+    serializer_class = B2BVendorSaleSerializer
+    search_fields = [
+        "bill_no",
+        "vendor_name_snapshot",
+        "vendor_code_snapshot",
+        "vendor_gstin_snapshot",
+        "reference_no",
+    ]
+    ordering_fields = ["sale_date", "created_at", "bill_no", "grand_total"]
+    ordering = ["-sale_date", "-created_at", "-id"]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        branch_id = resolve_request_branch_id(self.request)
+        if branch_id:
+            qs = qs.filter(branch_id=branch_id)
+        vendor_id = self.request.query_params.get("vendor")
+        if vendor_id:
+            qs = qs.filter(vendor_id=vendor_id)
+        status_param = (self.request.query_params.get("status") or "").strip().upper()
+        if status_param:
+            qs = qs.filter(status=status_param)
+        tax_mode = (self.request.query_params.get("tax_mode") or "").strip().upper()
+        if tax_mode:
+            qs = qs.filter(tax_mode=tax_mode)
+        tx_kind = (self.request.query_params.get("transaction_kind") or "").strip().upper()
+        if tx_kind:
+            qs = qs.filter(transaction_kind=tx_kind)
+        date_from = self.request.query_params.get("date_from")
+        if date_from:
+            qs = qs.filter(sale_date__gte=date_from)
+        date_to = self.request.query_params.get("date_to")
+        if date_to:
+            qs = qs.filter(sale_date__lte=date_to)
+        return qs
+
+    def get_serializer_class(self):
+        if self.action == "record_payment":
+            return B2BVendorSalePaymentCreateSerializer
+        if self.action == "cancel_sale":
+            return B2BVendorSaleCancelSerializer
+        if self.action == "post_sale":
+            return EmptyBillingActionSerializer
+        return super().get_serializer_class()
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            sale = serializer.save()
+        except (ValueError, DjangoValidationError, FinanceAccountPostingReadinessError) as exc:
+            msg = getattr(exc, "message", None) or str(exc)
+            if hasattr(exc, "message_dict"):
+                msg = "; ".join(f"{k}: {', '.join(v)}" for k, v in exc.message_dict.items())
+            raise ValidationError({"detail": msg}) from exc
+        refreshed = self.get_queryset().get(pk=sale.pk)
+        return Response(B2BVendorSaleSerializer(refreshed, context=self.get_serializer_context()).data, status=status.HTTP_201_CREATED)
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        try:
+            sale = serializer.save()
+        except (ValueError, DjangoValidationError) as exc:
+            msg = getattr(exc, "message", None) or str(exc)
+            if hasattr(exc, "message_dict"):
+                msg = "; ".join(f"{k}: {', '.join(v)}" for k, v in exc.message_dict.items())
+            raise ValidationError({"detail": msg}) from exc
+        refreshed = self.get_queryset().get(pk=sale.pk)
+        return Response(B2BVendorSaleSerializer(refreshed, context=self.get_serializer_context()).data)
+
+    @action(detail=True, methods=["post"], url_path="post")
+    def post_sale(self, request, pk=None):
+        from billing.services.b2b_vendor_sale_service import post_b2b_vendor_sale
+
+        allow_neg = bool(request.data.get("allow_negative_stock", False)) if isinstance(request.data, dict) else False
+        try:
+            sale, updated = post_b2b_vendor_sale(
+                b2b_sale_id=int(pk),
+                posted_by=request.user,
+                allow_negative_stock=allow_neg,
+            )
+        except (ValueError, DjangoValidationError, FinanceAccountPostingReadinessError) as exc:
+            msg = getattr(exc, "message", None) or str(exc)
+            if hasattr(exc, "message_dict"):
+                msg = "; ".join(f"{k}: {', '.join(v)}" for k, v in exc.message_dict.items())
+            raise ValidationError({"detail": msg}) from exc
+        refreshed = self.get_queryset().get(pk=sale.pk)
+        return Response(
+            {"updated": updated, "b2b_sale": B2BVendorSaleSerializer(refreshed, context=self.get_serializer_context()).data},
+            status=status.HTTP_200_OK,
+        )
+
+    @action(detail=True, methods=["post"], url_path="record-payment")
+    def record_payment(self, request, pk=None):
+        from billing.services.b2b_vendor_sale_service import record_b2b_vendor_payment
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            payment = record_b2b_vendor_payment(
+                b2b_sale_id=int(pk),
+                created_by=request.user,
+                **serializer.validated_data,
+            )
+        except (ValueError, DjangoValidationError, FinanceAccountPostingReadinessError) as exc:
+            msg = getattr(exc, "message", None) or str(exc)
+            if hasattr(exc, "message_dict"):
+                msg = "; ".join(f"{k}: {', '.join(v)}" for k, v in exc.message_dict.items())
+            raise ValidationError({"detail": msg}) from exc
+        refreshed = self.get_queryset().get(pk=int(pk))
+        return Response(
+            {
+                "payment": B2BVendorSalePaymentSerializer(payment, context=self.get_serializer_context()).data,
+                "b2b_sale": B2BVendorSaleSerializer(refreshed, context=self.get_serializer_context()).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=True, methods=["post"], url_path="cancel")
+    def cancel_sale(self, request, pk=None):
+        from billing.services.b2b_vendor_sale_service import cancel_b2b_vendor_sale
+
+        serializer = self.get_serializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        try:
+            sale, updated = cancel_b2b_vendor_sale(
+                b2b_sale_id=int(pk),
+                performed_by=request.user,
+                reason=serializer.validated_data.get("reason") or "",
+            )
+        except (ValueError, DjangoValidationError) as exc:
+            msg = getattr(exc, "message", None) or str(exc)
+            raise ValidationError({"detail": msg}) from exc
+        refreshed = self.get_queryset().get(pk=sale.pk)
+        return Response(
+            {"updated": updated, "b2b_sale": B2BVendorSaleSerializer(refreshed, context=self.get_serializer_context()).data},
+            status=status.HTTP_200_OK,
+        )
+
+    @action(detail=False, methods=["get"], url_path="summary")
+    def summary(self, request):
+        from django.db.models import Count, Sum
+
+        qs = self.get_queryset()
+        posted = qs.filter(status=B2BVendorSaleStatus.POSTED)
+        agg = posted.aggregate(
+            total_billed=Sum("grand_total"),
+            total_taxable=Sum("taxable_total"),
+            total_tax=Sum("tax_total"),
+            total_received=Sum("received_total"),
+            total_balance=Sum("balance_total"),
+            posted_count=Count("id"),
+        )
+        return Response(
+            {
+                "total_count": qs.count(),
+                "draft_count": qs.filter(status=B2BVendorSaleStatus.DRAFT).count(),
+                "posted_count": agg.get("posted_count") or 0,
+                "gst_count": posted.filter(tax_mode="GST").count(),
+                "non_gst_count": posted.filter(tax_mode="NON_GST").count(),
+                "wholesale_sale_count": posted.filter(transaction_kind="WHOLESALE_SALE").count(),
+                "vendor_transfer_count": posted.filter(transaction_kind="VENDOR_TRANSFER").count(),
+                "total_billed": f"{Decimal(str(agg.get('total_billed') or '0.00')):.2f}",
+                "total_taxable": f"{Decimal(str(agg.get('total_taxable') or '0.00')):.2f}",
+                "total_tax": f"{Decimal(str(agg.get('total_tax') or '0.00')):.2f}",
+                "total_received": f"{Decimal(str(agg.get('total_received') or '0.00')):.2f}",
+                "total_balance": f"{Decimal(str(agg.get('total_balance') or '0.00')):.2f}",
             }
         )

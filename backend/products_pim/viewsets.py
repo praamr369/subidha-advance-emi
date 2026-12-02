@@ -149,6 +149,7 @@ class PimProductViewSet(viewsets.ModelViewSet):
             "brand": product.brand or "",
             "base_price": str(product.base_price) if product.base_price is not None else "0.00",
             "cost_price": str(product.cost_price) if product.cost_price is not None else None,
+            "wholesale_price": str(product.wholesale_price) if product.wholesale_price is not None else None,
             "description": product.description or "",
             "is_published": product.is_published,
             "category_id": product.category_id,
@@ -173,7 +174,7 @@ class PimProductViewSet(viewsets.ModelViewSet):
             changes = {}
             if old_snapshot:
                 for field in [
-                    "code", "name", "brand", "base_price", "cost_price", "description",
+                    "code", "name", "brand", "base_price", "cost_price", "wholesale_price", "description",
                     "is_published", "category_id", "subcategory_id", "product_type",
                     "warranty_enabled", "warranty_months_manufacturing", "warranty_months_structural"
                 ]:
@@ -641,6 +642,18 @@ class PimProductViewSet(viewsets.ModelViewSet):
                     base_update_fields.append("base_price")
                 except (InvalidOperation, ValueError):
                     pass
+            if "wholesale_price" in data:
+                from decimal import Decimal, InvalidOperation
+                raw_wp = data.get("wholesale_price")
+                if raw_wp is None or str(raw_wp).strip() == "":
+                    pim.wholesale_price = None
+                    base_update_fields.append("wholesale_price")
+                else:
+                    try:
+                        pim.wholesale_price = Decimal(str(raw_wp))
+                        base_update_fields.append("wholesale_price")
+                    except (InvalidOperation, ValueError):
+                        pass
             if base_update_fields:
                 pim.save(update_fields=base_update_fields)
                 # Sync business line flags to the linked operational product
@@ -1427,6 +1440,7 @@ class ProductVariantViewSet(viewsets.ModelViewSet):
             "variant_name": variant.variant_name or "",
             "price": str(variant.price) if variant.price is not None else "0.00",
             "cost_price": str(variant.cost_price) if variant.cost_price is not None else None,
+            "wholesale_price": str(variant.wholesale_price) if variant.wholesale_price is not None else None,
             "barcode": variant.barcode or "",
             "quantity_on_hand": variant.quantity_on_hand,
             "reorder_level": variant.reorder_level,
@@ -1446,7 +1460,7 @@ class ProductVariantViewSet(viewsets.ModelViewSet):
             changes = {}
             if old_snapshot:
                 for field in [
-                    "sku", "variant_name", "price", "cost_price", "barcode",
+                    "sku", "variant_name", "price", "cost_price", "wholesale_price", "barcode",
                     "quantity_on_hand", "reorder_level", "is_active", "brand", "image", "video"
                 ]:
                     old_val = old_snapshot.get(field)
@@ -1609,15 +1623,31 @@ class ProductVariantViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["patch"])
     def update_pricing(self, request, pk=None):
+        from decimal import Decimal, InvalidOperation
+
         variant = self.get_object()
         old_snapshot = self._build_variant_snapshot(variant)
         price = request.data.get("price")
         cost_price = request.data.get("cost_price")
+        update_fields = []
         if price is not None:
             variant.price = price
+            update_fields.append("price")
         if cost_price is not None:
             variant.cost_price = cost_price
-        variant.save(update_fields=["price", "cost_price"])
+            update_fields.append("cost_price")
+        if "wholesale_price" in request.data:
+            raw_wp = request.data.get("wholesale_price")
+            if raw_wp is None or str(raw_wp).strip() == "":
+                variant.wholesale_price = None
+            else:
+                try:
+                    variant.wholesale_price = Decimal(str(raw_wp).strip())
+                except (InvalidOperation, TypeError, ValueError):
+                    pass
+            update_fields.append("wholesale_price")
+        if update_fields:
+            variant.save(update_fields=update_fields)
         PIMSyncService.sync_variant_to_operational_product(variant)
 
         from audit.models import AuditLog
@@ -1663,6 +1693,17 @@ class ProductVariantViewSet(viewsets.ModelViewSet):
                 else:
                     variant.cost_price = None
                 dirty_fields.append("cost_price")
+
+            if "wholesale_price" in request.data:
+                raw_wp = request.data.get("wholesale_price")
+                if raw_wp is not None and str(raw_wp).strip() != "":
+                    try:
+                        variant.wholesale_price = Decimal(str(raw_wp).strip())
+                    except (InvalidOperation, TypeError, ValueError):
+                        variant.wholesale_price = None
+                else:
+                    variant.wholesale_price = None
+                dirty_fields.append("wholesale_price")
 
             if "barcode" in request.data:
                 raw_bc = request.data.get("barcode")

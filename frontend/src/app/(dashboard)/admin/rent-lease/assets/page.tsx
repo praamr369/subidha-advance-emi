@@ -378,16 +378,26 @@ export default function RentalAssetsPage() {
                     </td>
                     <td className="px-4 py-2 text-muted-foreground">{asset.current_location_code ?? "—"}</td>
                     <td className="px-4 py-2 text-right">
-                      {RELEASABLE.has(asset.status) ? (
-                        <button
-                          type="button"
-                          disabled={busyId !== null}
-                          onClick={() => void release(asset.id, asset.asset_code)}
-                          className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-95 disabled:opacity-50"
-                        >
-                          {busyId === asset.id ? "Releasing..." : "Release to available"}
-                        </button>
-                      ) : null}
+                      <div className="inline-flex items-center gap-1.5 justify-end">
+                        {asset.status !== "HANDED_OVER" && asset.status !== "RESERVED" && asset.status !== "RETIRED" ? (
+                          <Link
+                            href={`${ROUTES.admin.maintenance}?source=RENTAL_ASSET&asset=${asset.id}`}
+                            className="inline-flex h-8 items-center rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+                          >
+                            Maintenance
+                          </Link>
+                        ) : null}
+                        {RELEASABLE.has(asset.status) ? (
+                          <button
+                            type="button"
+                            disabled={busyId !== null}
+                            onClick={() => void release(asset.id, asset.asset_code)}
+                            className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-95 disabled:opacity-50"
+                          >
+                            {busyId === asset.id ? "Releasing..." : "Release to available"}
+                          </button>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ))}

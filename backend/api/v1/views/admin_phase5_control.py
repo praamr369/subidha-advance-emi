@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 
 from accounts.capabilities import require_capability
 from api.v1.permissions import IsAdmin
+from branch_control.services.branch_service import resolve_request_branch_id
 from subscriptions.services.phase5_export_service import build_csv_export_response
 from subscriptions.services.phase5_filter_service import parse_admin_report_filters
 from payments.services.phase5_reconciliation_service import (
@@ -61,6 +62,7 @@ class _AdminBase(APIView):
         return parse_admin_report_filters(
             request.query_params,
             applicable_filters=self.applicable_filters,
+            header_branch_id=resolve_request_branch_id(request),
         )
 
 

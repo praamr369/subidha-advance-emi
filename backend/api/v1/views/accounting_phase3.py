@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 
 from subscriptions.models import AuditLog
 from subscriptions.services.audit_service import log_audit
+from branch_control.services.branch_service import resolve_request_branch_id
 
 from accounting.models import (
     AccountingBridgePosting,
@@ -446,7 +447,7 @@ class AccountingPurchaseBillViewSet(AdminAccountingPhase3ViewSet):
         queryset = super().get_queryset()
         status_value = (self.request.query_params.get("status") or "").strip().upper()
         vendor_id = self.request.query_params.get("vendor")
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         if status_value:
             queryset = queryset.filter(status=status_value)
         if vendor_id:
@@ -516,7 +517,7 @@ class VendorSettlementViewSet(AdminAccountingPhase3ViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         vendor_id = self.request.query_params.get("vendor")
         purchase_bill_id = self.request.query_params.get("purchase_bill")
         status_value = (self.request.query_params.get("status") or "").strip().upper()

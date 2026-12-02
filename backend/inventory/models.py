@@ -73,6 +73,8 @@ class StockLocationType(models.TextChoices):
     SHOWROOM = "SHOWROOM", "Showroom"
     QUARANTINE = "QUARANTINE", "Quarantine"
     TRANSIT = "TRANSIT", "Transit"
+    WORKSHOP_MAINTENANCE = "WORKSHOP_MAINTENANCE", "Own Maintenance Warehouse / Workshop"
+    VENDOR_WAREHOUSE = "VENDOR_WAREHOUSE", "Vendor Maintenance Warehouse"
 
 
 class StockMovementType(models.TextChoices):
@@ -202,10 +204,18 @@ class StockLocation(InventoryTimeStampedModel):
         related_name="stock_locations",
     )
     location_type = models.CharField(
-        max_length=20,
+        max_length=32,
         choices=StockLocationType.choices,
         default=StockLocationType.STORE,
         db_index=True,
+    )
+    vendor = models.ForeignKey(
+        "accounting.Vendor",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="stock_locations",
+        help_text="Linked vendor when this location tracks stock/assets held at a vendor warehouse.",
     )
     is_active = models.BooleanField(default=True, db_index=True)
     notes = models.TextField(blank=True, default="")
@@ -2323,3 +2333,85 @@ class InventoryReadinessDismissal(models.Model):
 
     def __str__(self):
         return f"{self.warning_key} (dismissed by {self.dismissed_by})"
+
+
+def generate_stock_transfer_no() -> str:
+    return _generate_inventory_reference("TRF")
+
+
+class StockTransfer(InventoryTimeStampedModel):
+    """Audited physical stock movement between two StockLocations / Branches."""
+
+    transfer_no = models.CharField(
+        max_length=40,
+        unique=True,
+        db_index=True,
+        default=generate_stock_transfer_no,
+    )
+    inventory_item = models.ForeignKey(
+        InventoryItem,
+        on_delete=models.PROTECT,
+        related_name="stock_transfers",
+    )
+    from_location = models.ForeignKey(
+        StockLocation,
+        on_delete=models.PROTECT,
+        related_name="outgoing_stock_transfers",
+    )
+    to_location = models.ForeignKey(
+        StockLocation,
+        on_delete=models.PROTECT,
+        related_name="incoming_stock_transfers",
+    )
+    from_branch = models.ForeignKey(
+        "branch_control.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="outgoing_stock_transfers",
+    )
+    to_branch = models.ForeignKey(
+        "branch_control.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="incoming_stock_transfers",
+    )
+    quantity = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    transfer_date = models.DateField(default=timezone.localdate, db_index=True)
+    status = models.CharField(
+        max_length=20,
+        choices=[("POSTED", "Posted")],
+        default="POSTED",
+        db_index=True,
+    )
+    notes = models.TextField(blank=True, default="")
+    transferred_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="stock_transfers",
+    )
+
+    class Meta:
+        db_table = "inventory_stock_transfers"
+        ordering = ["-transfer_date", "-id"]
+        indexes = [
+            models.Index(fields=["from_branch", "transfer_date"]),
+            models.Index(fields=["to_branch", "transfer_date"]),
+            models.Index(fields=["inventory_item", "transfer_date"]),
+        ]
+
+    def clean(self):
+        if self.from_location_id and self.to_location_id and self.from_location_id == self.to_location_id:
+            raise ValidationError({"to_location": "Destination location must differ from source location."})
+        if self.quantity is not None and Decimal(self.quantity) <= QUANTITY_ZERO:
+            raise ValidationError({"quantity": "Transfer quantity must be positive."})
+
+    def __str__(self):
+        return f"{self.transfer_no} ({self.quantity} x {self.inventory_item_id})"

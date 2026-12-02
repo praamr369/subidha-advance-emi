@@ -21,6 +21,7 @@ from api.v1.views.inventory import (
     StockAdjustmentViewSet,
     StockLedgerViewSet,
     StockSummaryView,
+    StockTransferListCreateView,
     VendorBillViewSet,
     VendorContactViewSet,
     VendorAgreementViewSet,
@@ -57,6 +58,7 @@ router.register(r"stock-ledger", StockLedgerViewSet, basename="inventory-stock-l
 urlpatterns = [
     path("dashboard/", InventoryDashboardView.as_view()),
     path("stock-summary/", StockSummaryView.as_view()),
+    path("stock-transfers/", StockTransferListCreateView.as_view()),
     path("reservations/", AdminStockReservationListView.as_view()),
     path("valuation/", InventoryValuationView.as_view()),
     path("purchase-pipeline-summary/", PurchasePipelineSummaryView.as_view()),

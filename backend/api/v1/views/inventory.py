@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 
 from accounting.models import Vendor
 from accounts.capabilities import require_capability
+from branch_control.services.branch_service import resolve_request_branch_id
 from inventory.services.dashboard_service import (
     build_inventory_dashboard,
     build_critical_shortages,
@@ -28,11 +29,13 @@ from inventory.models import (
     StockAdjustment,
     StockLedger,
     StockLocation,
+    StockTransfer,
     VendorBill,
     VendorContact,
     VendorAgreement,
     VendorPayment,
 )
+from inventory.services.stock_movement_service import transfer_stock_between_locations
 from inventory.services.audit_service import log_inventory_event
 from inventory.services.procurement_service import (
     approve_purchase_request,
@@ -204,18 +207,33 @@ class InventoryItemViewSet(AdminInventoryModelViewSet):
     def metrics(self, request):
         from decimal import Decimal
         from inventory.models import SOFT_HOLD_MOVEMENT_TYPES, FinishedGoodAccessoryLink
-        from django.db.models import Sum, Value, F, DecimalField
+        from django.db.models import Case, When, Sum, Value, F, DecimalField
         from django.db.models.functions import Coalesce
 
         qs = self.get_queryset()
         total_items = qs.count()
+        branch_id = resolve_request_branch_id(request)
 
         soft_holds = list(SOFT_HOLD_MOVEMENT_TYPES)
+        ledger_filter = ~Q(stock_ledger__movement_type__in=soft_holds)
+        if branch_id:
+            ledger_filter &= Q(stock_ledger__stock_location__branch_id=branch_id)
+            opening_expr = Case(
+                When(
+                    default_stock_location__branch_id=branch_id,
+                    then=Coalesce(F("opening_stock_qty"), Value(Decimal("0.000")), output_field=DecimalField()),
+                ),
+                default=Value(Decimal("0.000")),
+                output_field=DecimalField(),
+            )
+        else:
+            opening_expr = Coalesce(F("opening_stock_qty"), Value(Decimal("0.000")), output_field=DecimalField())
+
         annotated = qs.annotate(
-            _in=Coalesce(Sum("stock_ledger__quantity_in", filter=~Q(stock_ledger__movement_type__in=soft_holds)), Value(Decimal("0.000")), output_field=DecimalField()),
-            _out=Coalesce(Sum("stock_ledger__quantity_out", filter=~Q(stock_ledger__movement_type__in=soft_holds)), Value(Decimal("0.000")), output_field=DecimalField()),
+            _in=Coalesce(Sum("stock_ledger__quantity_in", filter=ledger_filter), Value(Decimal("0.000")), output_field=DecimalField()),
+            _out=Coalesce(Sum("stock_ledger__quantity_out", filter=ledger_filter), Value(Decimal("0.000")), output_field=DecimalField()),
         ).annotate(
-            calc_stock=Coalesce(F("opening_stock_qty"), Value(Decimal("0.000")), output_field=DecimalField()) + F("_in") - F("_out")
+            calc_stock=opening_expr + F("_in") - F("_out")
         )
 
         in_stock_count = 0
@@ -417,7 +435,7 @@ class StockAdjustmentViewSet(AdminInventoryModelViewSet):
     def get_queryset(self):
         queryset = super().get_queryset()
         status_filter = (self.request.query_params.get("status") or "").strip().upper()
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         if status_filter:
             queryset = queryset.filter(status=status_filter)
         if branch_id:
@@ -554,7 +572,7 @@ class PurchaseBillViewSet(AdminInventoryModelViewSet):
         queryset = super().get_queryset()
         status_value = (self.request.query_params.get("status") or "").strip().upper()
         vendor_id = self.request.query_params.get("vendor")
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         if status_value:
             queryset = queryset.filter(status=status_value)
         if vendor_id:
@@ -613,13 +631,20 @@ class VendorViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class PurchaseOrderViewSet(AdminInventoryModelViewSet):
-    queryset = PurchaseOrder.objects.select_related("vendor", "stock_location").prefetch_related(
+    queryset = PurchaseOrder.objects.select_related("vendor", "stock_location", "branch").prefetch_related(
         "lines", "lines__inventory_item", "lines__inventory_item__product"
     )
     serializer_class = PurchaseOrderSerializer
     search_fields = ["po_no", "vendor__name"]
     ordering_fields = ["po_date", "created_at", "po_no"]
     ordering = ["-po_date", "-created_at", "-id"]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        branch_id = resolve_request_branch_id(self.request)
+        if branch_id:
+            queryset = queryset.filter(Q(branch_id=branch_id) | Q(stock_location__branch_id=branch_id))
+        return queryset
 
     def perform_create(self, serializer):
         po = serializer.save()
@@ -655,13 +680,20 @@ class PurchaseOrderViewSet(AdminInventoryModelViewSet):
 
 
 class PurchaseRequestViewSet(AdminInventoryModelViewSet):
-    queryset = PurchaseRequest.objects.select_related("vendor", "stock_location", "requested_by").prefetch_related(
+    queryset = PurchaseRequest.objects.select_related("vendor", "stock_location", "branch", "requested_by").prefetch_related(
         "lines", "lines__inventory_item", "lines__inventory_item__product"
     )
     serializer_class = PurchaseRequestSerializer
     search_fields = ["request_no", "vendor__name"]
     ordering_fields = ["request_date", "created_at", "request_no"]
     ordering = ["-request_date", "-created_at", "-id"]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        branch_id = resolve_request_branch_id(self.request)
+        if branch_id:
+            queryset = queryset.filter(Q(branch_id=branch_id) | Q(stock_location__branch_id=branch_id))
+        return queryset
 
     @action(detail=True, methods=["post"], url_path="approve")
     def approve(self, request, pk=None):
@@ -692,13 +724,20 @@ class PurchaseRequestViewSet(AdminInventoryModelViewSet):
 
 
 class GoodsReceiptViewSet(AdminInventoryModelViewSet):
-    queryset = GoodsReceipt.objects.select_related("purchase_order", "purchase_order__vendor", "stock_location").prefetch_related(
+    queryset = GoodsReceipt.objects.select_related("purchase_order", "purchase_order__vendor", "stock_location", "branch").prefetch_related(
         "lines", "lines__inventory_item", "lines__inventory_item__product"
     )
     serializer_class = GoodsReceiptSerializer
     search_fields = ["receipt_no", "purchase_order__po_no", "purchase_order__vendor__name"]
     ordering_fields = ["receipt_date", "created_at", "receipt_no"]
     ordering = ["-receipt_date", "-created_at", "-id"]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        branch_id = resolve_request_branch_id(self.request)
+        if branch_id:
+            queryset = queryset.filter(Q(branch_id=branch_id) | Q(stock_location__branch_id=branch_id))
+        return queryset
 
     def perform_create(self, serializer):
         receipt = serializer.save()
@@ -789,7 +828,7 @@ class StockLocationViewSet(AdminInventoryModelViewSet):
         queryset = super().get_queryset()
         is_active = _parse_bool_query(self.request.query_params.get("is_active"))
         location_type = (self.request.query_params.get("location_type") or "").strip().upper()
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         if is_active is not None:
             queryset = queryset.filter(is_active=is_active)
         if location_type:
@@ -812,11 +851,13 @@ class StockLocationViewSet(AdminInventoryModelViewSet):
         # Parse filters
         is_active = _parse_bool_query(request.query_params.get("is_active"))
         location_type = request.query_params.get("location_type")
+        branch_id = resolve_request_branch_id(request)
         search = request.query_params.get("search") or request.query_params.get("q")
 
         payload = build_stock_locations(
             is_active=is_active,
             location_type=location_type,
+            branch_id=branch_id,
             search=search,
             page=page,
             page_size=page_size,
@@ -876,7 +917,7 @@ class StockLedgerViewSet(viewsets.ReadOnlyModelViewSet):
             end_date=request.query_params.get("end_date"),
             movement_type=request.query_params.get("movement_type"),
             reference_model=request.query_params.get("reference_model"),
-            branch_id=request.query_params.get("branch"),
+            branch_id=resolve_request_branch_id(request),
             direct_sale_id=request.query_params.get("direct_sale"),
             direct_sale_return_id=request.query_params.get("direct_sale_return"),
             exchange_return_id=request.query_params.get("exchange"),
@@ -897,7 +938,7 @@ class StockSummaryView(APIView):
         payload = build_stock_summary(
             item_id=request.query_params.get("item_id"),
             stock_item_type=request.query_params.get("stock_item_type"),
-            branch_id=request.query_params.get("branch"),
+            branch_id=resolve_request_branch_id(request),
         )
         return Response(payload)
 
@@ -923,6 +964,7 @@ class InventoryValuationView(APIView):
             stock_location_id = int(request.query_params.get("stock_location_id")) if request.query_params.get("stock_location_id") else None
         except (ValueError, TypeError):
             stock_location_id = None
+        branch_id = resolve_request_branch_id(request)
 
         if export_format == "csv":
             from inventory.services.valuation_service import build_inventory_valuation_csv
@@ -932,6 +974,7 @@ class InventoryValuationView(APIView):
                 category=request.query_params.get("category"),
                 exclude_zero=request.query_params.get("exclude_zero") == "true" or request.query_params.get("exclude_zero") == "1",
                 stock_location_id=stock_location_id,
+                branch_id=branch_id,
             )
             response = Response(csv_data, content_type="text/csv")
             response["Content-Disposition"] = "attachment; filename=inventory_valuation.csv"
@@ -943,6 +986,7 @@ class InventoryValuationView(APIView):
             category=request.query_params.get("category"),
             exclude_zero=request.query_params.get("exclude_zero") == "true" or request.query_params.get("exclude_zero") == "1",
             stock_location_id=stock_location_id,
+            branch_id=branch_id,
             page=page,
             page_size=page_size,
         )
@@ -957,15 +1001,16 @@ class InventoryDashboardView(APIView):
             location_id = int(request.query_params.get("location_id")) if request.query_params.get("location_id") else None
         except (ValueError, TypeError):
             location_id = None
+        branch_id = resolve_request_branch_id(request)
 
         # Get main dashboard KPIs
-        kpis = build_inventory_dashboard(location_id=location_id)
+        kpis = build_inventory_dashboard(location_id=location_id, branch_id=branch_id)
 
         # Get critical shortages (top 5 out-of-stock items with pending orders)
-        shortages = build_critical_shortages(location_id=location_id, limit=5)
+        shortages = build_critical_shortages(location_id=location_id, branch_id=branch_id, limit=5)
 
         # Get movement velocity (fast movers and dead stock)
-        velocity = build_movement_velocity(location_id=location_id)
+        velocity = build_movement_velocity(location_id=location_id, branch_id=branch_id)
 
         return Response({
             "kpis": kpis,
@@ -980,9 +1025,9 @@ class PurchasePipelineSummaryView(APIView):
     def get(self, request):
         from inventory.services.procurement_service import build_purchase_pipeline_summary
 
-        branch_id = request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(request)
         payload = build_purchase_pipeline_summary(
-            branch_id=int(branch_id) if branch_id and str(branch_id).isdigit() else None,
+            branch_id=branch_id,
         )
         return Response(payload)
 
@@ -1559,6 +1604,7 @@ class AdminStockOnHandView(APIView):
 
         loc_raw = (request.query_params.get("location_id") or "").strip()
         location_id = int(loc_raw) if loc_raw.isdigit() else None
+        branch_id = resolve_request_branch_id(request)
         attr_filters = (request.query_params.get("attribute_filters") or "").strip()
         sort_by = (request.query_params.get("sort_by") or "code").strip()
 
@@ -1576,6 +1622,7 @@ class AdminStockOnHandView(APIView):
                 attribute_value=(request.query_params.get("attribute_value") or "").strip(),
                 stock_status=(request.query_params.get("stock_status") or "all").strip(),
                 location_id=location_id,
+                branch_id=branch_id,
                 attribute_filters=attr_filters or None,
                 sort_by=sort_by or "category",
             )
@@ -1617,8 +1664,8 @@ class AdminStockOnHandView(APIView):
 
         if filter_type == "critical":
             # Return only critical shortages (paginated)
-            payload = get_critical_shortages(page=page, page_size=page_size)
-        elif filter_type == "all" or has_filter_param:
+            payload = get_critical_shortages(page=page, page_size=page_size, branch_id=branch_id)
+        elif filter_type == "all" or has_filter_param or branch_id is not None:
             payload = get_stock_on_hand_items(
                 page=page,
                 page_size=page_size,
@@ -1630,12 +1677,13 @@ class AdminStockOnHandView(APIView):
                 attribute_value=(request.query_params.get("attribute_value") or "").strip(),
                 stock_status=(request.query_params.get("stock_status") or "all").strip(),
                 location_id=location_id,
+                branch_id=branch_id,
                 attribute_filters=attr_filters or None,
                 sort_by=sort_by,
             )
         else:
             # Return full summary with critical shortages list
-            payload = build_stock_on_hand_summary()
+            payload = build_stock_on_hand_summary(branch_id=branch_id)
 
         return Response(payload)
 
@@ -1647,12 +1695,14 @@ class AdminStockOnHandFacetsView(APIView):
         """Get categories, subcategories, item types, location list, and scoped variant attribute facets"""
         loc_raw = (request.query_params.get("location_id") or "").strip()
         location_id = int(loc_raw) if loc_raw.isdigit() else None
+        branch_id = resolve_request_branch_id(request)
         return Response(
             get_stock_on_hand_facets(
                 item_type=(request.query_params.get("item_type") or "").strip(),
                 category=(request.query_params.get("category") or "").strip(),
                 subcategory=(request.query_params.get("subcategory") or "").strip(),
                 location_id=location_id,
+                branch_id=branch_id,
             )
         )
 
@@ -1683,6 +1733,7 @@ class AdminStockLedgerListView(APIView):
         date_from = (request.query_params.get("start_date") or request.query_params.get("date_from") or "").strip()
         date_to = (request.query_params.get("end_date") or request.query_params.get("date_to") or "").strip()
         inventory_item_id = (request.query_params.get("inventory_item_id") or "").strip()
+        branch_id = resolve_request_branch_id(request)
 
         if export_format == "csv":
             import csv
@@ -1696,6 +1747,7 @@ class AdminStockLedgerListView(APIView):
                 date_from=date_from,
                 date_to=date_to,
                 inventory_item_id=inventory_item_id,
+                branch_id=branch_id,
             )
             output = io.StringIO()
             if rows:
@@ -1724,8 +1776,125 @@ class AdminStockLedgerListView(APIView):
             date_from=date_from,
             date_to=date_to,
             inventory_item_id=inventory_item_id,
+            branch_id=branch_id,
             page=page,
             page_size=page_size,
         )
 
         return Response(payload)
+
+
+def _serialize_stock_transfer(row: StockTransfer) -> dict:
+    item = row.inventory_item
+    prod = getattr(item, "product", None) if item else None
+    return {
+        "id": row.id,
+        "transfer_no": row.transfer_no,
+        "inventory_item_id": row.inventory_item_id,
+        "sku": item.sku if item else "",
+        "product_code": prod.product_code if prod else "",
+        "product_name": prod.name if prod else (item.inventory_code if item else ""),
+        "from_location_id": row.from_location_id,
+        "from_location_name": row.from_location.name if row.from_location else "",
+        "from_branch_id": row.from_branch_id,
+        "from_branch_name": row.from_branch.name if row.from_branch else "",
+        "to_location_id": row.to_location_id,
+        "to_location_name": row.to_location.name if row.to_location else "",
+        "to_branch_id": row.to_branch_id,
+        "to_branch_name": row.to_branch.name if row.to_branch else "",
+        "quantity": str(row.quantity),
+        "transfer_date": row.transfer_date.isoformat() if row.transfer_date else None,
+        "status": row.status,
+        "notes": row.notes,
+        "transferred_by_id": row.transferred_by_id,
+        "transferred_by_username": row.transferred_by.username if row.transferred_by else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+class StockTransferListCreateView(APIView):
+    """List inter-branch/inter-location StockTransfers or execute an atomic transfer."""
+
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def get(self, request):
+        branch_id = resolve_request_branch_id(request)
+        inventory_item_id = (request.query_params.get("inventory_item_id") or "").strip()
+        search = (request.query_params.get("q") or request.query_params.get("search") or "").strip()
+
+        qs = StockTransfer.objects.select_related(
+            "inventory_item",
+            "inventory_item__product",
+            "from_location",
+            "to_location",
+            "from_branch",
+            "to_branch",
+            "transferred_by",
+        ).order_by("-transfer_date", "-id")
+
+        if branch_id:
+            qs = qs.filter(Q(from_branch_id=branch_id) | Q(to_branch_id=branch_id))
+        if inventory_item_id.isdigit():
+            qs = qs.filter(inventory_item_id=int(inventory_item_id))
+        if search:
+            qs = qs.filter(
+                Q(transfer_no__icontains=search)
+                | Q(inventory_item__product__name__icontains=search)
+                | Q(inventory_item__sku__icontains=search)
+                | Q(from_location__name__icontains=search)
+                | Q(to_location__name__icontains=search)
+                | Q(from_branch__name__icontains=search)
+                | Q(to_branch__name__icontains=search)
+            )
+
+        rows = [_serialize_stock_transfer(row) for row in qs[:200]]
+        return Response({"count": qs.count(), "results": rows})
+
+    def post(self, request):
+        data = request.data or {}
+        try:
+            inventory_item_id = int(data.get("inventory_item_id") or data.get("inventory_item"))
+            from_location_id = int(data.get("from_location_id") or data.get("from_location"))
+            to_location_id = int(data.get("to_location_id") or data.get("to_location"))
+        except (TypeError, ValueError):
+            raise ValidationError({"detail": "inventory_item_id, from_location_id, and to_location_id are required."})
+
+        qty_raw = data.get("quantity")
+        if qty_raw in (None, ""):
+            raise ValidationError({"quantity": "Transfer quantity is required."})
+
+        transfer_date_raw = data.get("transfer_date") or None
+        notes = str(data.get("notes") or "")
+
+        try:
+            transfer = transfer_stock_between_locations(
+                inventory_item_id=inventory_item_id,
+                from_location_id=from_location_id,
+                to_location_id=to_location_id,
+                quantity=qty_raw,
+                transfer_date=transfer_date_raw,
+                notes=notes,
+                transferred_by=request.user,
+            )
+        except (InventoryItem.DoesNotExist, StockLocation.DoesNotExist) as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+
+        log_inventory_event(
+            action_type=AuditLog.ActionType.STOCK_LOCATION_UPDATED,
+            instance=transfer,
+            performed_by=request.user,
+            event="STOCK_TRANSFER_POSTED",
+            metadata={
+                "stock_transfer_id": transfer.id,
+                "transfer_no": transfer.transfer_no,
+                "inventory_item_id": transfer.inventory_item_id,
+                "from_location_id": transfer.from_location_id,
+                "to_location_id": transfer.to_location_id,
+                "from_branch_id": transfer.from_branch_id,
+                "to_branch_id": transfer.to_branch_id,
+                "quantity": str(transfer.quantity),
+            },
+        )
+        return Response(_serialize_stock_transfer(transfer), status=status.HTTP_201_CREATED)

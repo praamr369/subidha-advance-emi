@@ -371,6 +371,7 @@ def create_service_warranty_request(
     material_lines: list[dict[str, Any]] | None = None,
     technician_labour_cost: Decimal | str | None = None,
     other_expense_cost: Decimal | str | None = None,
+    branch_id: int | None = None,
 ) -> ServiceWarrantyRequest:
     if service_mode not in ServiceWarrantyMode.values:
         raise ValueError(f"Unsupported service_mode '{service_mode}'.")
@@ -439,10 +440,23 @@ def create_service_warranty_request(
         req_status = ServiceWarrantyRequestStatus.SUBMITTED
         is_free = False
 
+    from branch_control.models import Branch
+    from branch_control.services.branch_service import get_primary_branch
+
+    resolved_branch = (
+        Branch.objects.filter(pk=branch_id).first() if branch_id else None
+    ) or (
+        (subscription.branch if subscription and subscription.branch_id else None)
+        or (direct_sale.branch if direct_sale and direct_sale.branch_id else None)
+        or (billing_invoice.branch if billing_invoice and billing_invoice.branch_id else None)
+        or get_primary_branch()
+    )
+
     req = ServiceWarrantyRequest(
         service_mode=service_mode,
         status=req_status,
         service_category=service_category,
+        branch=resolved_branch,
         customer=customer,
         is_registered_customer=is_registered,
         customer_name=customer_name,
@@ -478,6 +492,7 @@ def create_service_warranty_request(
     case = create_service_desk_case(
         payload={
             "case_type": ServiceDeskCaseType.SERVICE,
+            "branch": resolved_branch,
             "subscription": subscription,
             "direct_sale": direct_sale,
             "billing_invoice": billing_invoice,

@@ -427,3 +427,108 @@ def check_stock_for_delivery(
                 }
 
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Inter-branch / inter-location physical stock transfer
+# ---------------------------------------------------------------------------
+
+@transaction.atomic
+def transfer_stock_between_locations(
+    *,
+    inventory_item_id: int,
+    from_location_id: int,
+    to_location_id: int,
+    quantity: Decimal,
+    transfer_date=None,
+    notes: str = "",
+    transferred_by=None,
+):
+    """Atomically transfer physical stock between two StockLocations (and Branches).
+
+    Validates available physical balance at ``from_location``, creates an audited
+    ``StockTransfer`` record, and posts paired ``TRANSFER_OUT`` and ``TRANSFER_IN``
+    ``StockLedger`` movements.
+    """
+    from django.db.models import Sum
+    from django.db.models.functions import Coalesce
+    from inventory.models import StockLocation, StockTransfer
+
+    qty = _quantity(quantity)
+    if qty <= QUANTITY_ZERO:
+        raise ValueError("Transfer quantity must be positive.")
+
+    item = InventoryItem.objects.select_for_update().select_related("product", "default_stock_location").get(
+        pk=inventory_item_id
+    )
+    from_location = StockLocation.objects.select_related("branch").get(pk=from_location_id)
+    to_location = StockLocation.objects.select_related("branch").get(pk=to_location_id)
+
+    if from_location.id == to_location.id:
+        raise ValueError("Destination location must differ from source location.")
+    if not from_location.is_active or not to_location.is_active:
+        raise ValueError("Both source and destination stock locations must be active.")
+
+    soft_holds = list(SOFT_HOLD_MOVEMENT_TYPES)
+    agg = (
+        StockLedger.objects.filter(
+            inventory_item=item,
+            stock_location=from_location,
+        )
+        .exclude(movement_type__in=soft_holds)
+        .aggregate(
+            total_in=Coalesce(Sum("quantity_in"), QUANTITY_ZERO),
+            total_out=Coalesce(Sum("quantity_out"), QUANTITY_ZERO),
+        )
+    )
+    opening = (
+        _quantity(item.opening_stock_qty)
+        if item.default_stock_location_id == from_location.id
+        else QUANTITY_ZERO
+    )
+    source_on_hand = opening + _quantity(agg["total_in"]) - _quantity(agg["total_out"])
+    if source_on_hand < qty:
+        raise ValueError(
+            f"Insufficient stock at {from_location.name} ({source_on_hand} available, {qty} requested)."
+        )
+
+    effective_date = transfer_date or timezone.localdate()
+    transfer = StockTransfer.objects.create(
+        inventory_item=item,
+        from_location=from_location,
+        to_location=to_location,
+        from_branch=from_location.branch,
+        to_branch=to_location.branch,
+        quantity=qty,
+        transfer_date=effective_date,
+        status="POSTED",
+        notes=(notes or "").strip(),
+        transferred_by=transferred_by,
+    )
+
+    out_note = f"Transfer {transfer.transfer_no} -> {to_location.name}" + (f": {notes.strip()}" if notes else "")
+    in_note = f"Transfer {transfer.transfer_no} <- {from_location.name}" + (f": {notes.strip()}" if notes else "")
+
+    post_movement(
+        inventory_item=item,
+        movement_type=StockMovementType.TRANSFER_OUT,
+        quantity=qty,
+        movement_date=effective_date,
+        stock_location=from_location,
+        reference_model="StockTransfer",
+        reference_id=transfer.id,
+        posted_by=transferred_by,
+        notes=out_note,
+    )
+    post_movement(
+        inventory_item=item,
+        movement_type=StockMovementType.TRANSFER_IN,
+        quantity=qty,
+        movement_date=effective_date,
+        stock_location=to_location,
+        reference_model="StockTransfer",
+        reference_id=transfer.id,
+        posted_by=transferred_by,
+        notes=in_note,
+    )
+    return transfer

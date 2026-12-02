@@ -366,6 +366,7 @@ export const ROUTES = {
     serviceDeskTickets: "/admin/service-desk/tickets",
     warrantyClaims: "/admin/warranty/claims",
     warrantyServiceSchedule: "/admin/warranty/service-schedule",
+    maintenance: "/admin/maintenance",
 
     accounting: "/admin/accounting",
     accountingControlCenter: "/admin/accounting",

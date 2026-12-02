@@ -127,6 +127,14 @@ class Product(TimeStampedModel):
         default=Decimal("0"),
         validators=[MinValueValidator(Decimal("0"))],
     )
+    wholesale_price = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Dedicated B2B wholesale price synced from PIM for vendor sales and transfers.",
+    )
     # Product-level rent/lease pricing controls. Null means use the configured
     # business default yield; existing products remain backward compatible.
     rent_monthly_yield_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)

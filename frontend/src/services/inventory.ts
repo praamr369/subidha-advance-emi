@@ -607,6 +607,7 @@ export async function listInventoryMovements(params?: {
   reference_model?: string;
   item_id?: number;
   location_id?: number;
+  branch?: number | string;
   start_date?: string;
   end_date?: string;
   search?: string;
@@ -618,6 +619,7 @@ export async function listInventoryMovements(params?: {
   if (params?.reference_model) query.append("reference_model", params.reference_model);
   if (params?.item_id) query.append("item_id", String(params.item_id));
   if (params?.location_id) query.append("location_id", String(params.location_id));
+  if (params?.branch) query.append("branch", String(params.branch));
   if (params?.start_date) query.append("start_date", params.start_date);
   if (params?.end_date) query.append("end_date", params.end_date);
   if (params?.search) query.append("search", params.search);
@@ -1346,6 +1348,8 @@ export async function listStockLocations(params?: {
   page?: number;
   page_size?: number;
   location_type?: string;
+  branch?: number | string;
+  all_branches?: boolean;
   is_active?: boolean | number | 1;
   search?: string;
 }): Promise<StockLocationsPayload> {
@@ -1353,11 +1357,69 @@ export async function listStockLocations(params?: {
   if (params?.page) query.append("page", String(params.page));
   if (params?.page_size) query.append("page_size", String(params.page_size));
   if (params?.location_type) query.append("location_type", params.location_type);
+  if (params?.branch) query.append("branch", String(params.branch));
   if (params?.is_active !== undefined) query.append("is_active", String(params.is_active));
   if (params?.search) query.append("search", params.search);
   const qs = query.toString();
   const url = qs ? `/admin/inventory/locations/?${qs}` : "/admin/inventory/locations/";
-  return apiFetch<StockLocationsPayload>(url, { method: "GET" });
+  return apiFetch<StockLocationsPayload>(url, {
+    method: "GET",
+    headers: params?.all_branches ? { "X-Branch-Id": "ALL" } : undefined,
+  });
+}
+
+export type StockTransferRow = {
+  id: number;
+  transfer_no: string;
+  inventory_item_id: number;
+  sku: string;
+  product_code: string;
+  product_name: string;
+  from_location_id: number;
+  from_location_name: string;
+  from_branch_id: number | null;
+  from_branch_name: string;
+  to_location_id: number;
+  to_location_name: string;
+  to_branch_id: number | null;
+  to_branch_name: string;
+  quantity: string;
+  transfer_date: string | null;
+  status: string;
+  notes: string;
+  transferred_by_id: number | null;
+  transferred_by_username: string | null;
+  created_at: string | null;
+};
+
+export async function listStockTransfers(params?: {
+  branch?: number | string;
+  inventory_item_id?: number;
+  search?: string;
+}): Promise<{ count: number; results: StockTransferRow[] }> {
+  const query = new URLSearchParams();
+  if (params?.branch) query.append("branch", String(params.branch));
+  if (params?.inventory_item_id) query.append("inventory_item_id", String(params.inventory_item_id));
+  if (params?.search) query.append("q", params.search);
+  const qs = query.toString();
+  return apiFetch<{ count: number; results: StockTransferRow[] }>(
+    `/admin/inventory/stock-transfers/${qs ? `?${qs}` : ""}`,
+    { method: "GET" }
+  );
+}
+
+export async function createStockTransfer(payload: {
+  inventory_item_id: number;
+  from_location_id: number;
+  to_location_id: number;
+  quantity: string | number;
+  transfer_date?: string;
+  notes?: string;
+}): Promise<StockTransferRow> {
+  return apiFetch<StockTransferRow>("/admin/inventory/stock-transfers/", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function createStockLocation(payload: {

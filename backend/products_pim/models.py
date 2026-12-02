@@ -160,6 +160,14 @@ class PimProduct(models.Model):
     )
     base_price = models.DecimalField(max_digits=14, decimal_places=2, default=0, validators=[MinValueValidator(0)])
     cost_price = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    wholesale_price = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+        help_text="Dedicated B2B wholesale price for vendor sales/transfers (independent of retail/contract price).",
+    )
     rent_monthly_yield_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     lease_monthly_yield_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     image = models.ImageField(upload_to="pim/products/", null=True, blank=True)
@@ -285,6 +293,14 @@ class ProductVariant(models.Model):
     barcode = models.CharField(max_length=100, unique=True, null=True, blank=True)
     price = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(0)])
     cost_price = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    wholesale_price = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+        help_text="Dedicated B2B wholesale price for this variant SKU.",
+    )
     image = models.URLField(max_length=500, null=True, blank=True, help_text="CDN URL to image")
     video = models.URLField(max_length=500, null=True, blank=True, help_text="CDN URL to video")
     quantity_on_hand = models.IntegerField(default=0)

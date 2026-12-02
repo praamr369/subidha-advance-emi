@@ -65,6 +65,7 @@ class DashboardWindowParams:
     as_of: date | None = None
     start_date: date | None = None
     end_date: date | None = None
+    branch_id: int | None = None
 
     @property
     def reference_date(self) -> date:
@@ -76,6 +77,7 @@ class DashboardWindowParams:
             self.as_of is not None
             or self.start_date is not None
             or self.end_date is not None
+            or self.branch_id is not None
             or self.window != WINDOW_DEFAULT
         )
 
@@ -85,6 +87,7 @@ class DashboardWindowParams:
             "as_of": _date(self.as_of),
             "start_date": _date(self.start_date),
             "end_date": _date(self.end_date),
+            "branch_id": self.branch_id,
         }
 
 
@@ -94,6 +97,7 @@ def resolve_dashboard_window(
     as_of: date | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
+    branch_id: int | None = None,
 ) -> DashboardWindowParams:
     normalized_window = (window or WINDOW_DEFAULT).strip().upper()
     if normalized_window not in WINDOW_CHOICES:
@@ -119,6 +123,7 @@ def resolve_dashboard_window(
         as_of=resolved_as_of,
         start_date=resolved_start,
         end_date=resolved_end,
+        branch_id=branch_id,
     )
 
 
@@ -534,6 +539,8 @@ def get_dashboard_summary(
 ) -> DashboardSummaryDTO:
     effective_window = window_params or resolve_dashboard_window()
     queryset = scope.get_subscription_queryset(actor_user).order_by("-created_at", "-id")
+    if effective_window.branch_id:
+        queryset = queryset.filter(branch_id=effective_window.branch_id)
     subscriptions = list(queryset)
     target_customer = getattr(actor_user, "customer_profile", None) if isinstance(scope, CustomerScope) else None
     summary = build_customer_dashboard_summary(subscriptions, customer=target_customer)
@@ -556,6 +563,8 @@ def get_dashboard_summary(
     if isinstance(scope, AdminScope):
         today = timezone.localdate()
         today_payment_queryset = _payment_queryset().filter(payment_date=today)
+        if effective_window.branch_id:
+            today_payment_queryset = today_payment_queryset.filter(branch_id=effective_window.branch_id)
         today_payment_totals = get_payment_collection_totals(today_payment_queryset)
         batch_surface = _build_admin_batch_surface(today)
         risk_stats = evaluate_all_active_subscriptions()
@@ -605,9 +614,12 @@ def get_dashboard_summary(
             },
             "financial_health": system_financial_health(),
         }
+        recent_payment_base = _payment_queryset().order_by("-created_at", "-id")
+        if effective_window.branch_id:
+            recent_payment_base = recent_payment_base.filter(branch_id=effective_window.branch_id)
         payment_rows = list(
             _apply_date_window_to_queryset(
-                _payment_queryset().order_by("-created_at", "-id"),
+                recent_payment_base,
                 field_name="payment_date",
                 window_params=effective_window,
             )[:10]

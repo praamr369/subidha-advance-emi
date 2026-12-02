@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 
 logger = logging.getLogger(__name__)
 
+from branch_control.services.branch_service import resolve_request_branch_id
 from accounting.models import (
     ChartOfAccount,
     EmployeeAttendance,
@@ -252,13 +253,7 @@ class FinanceAccountViewSet(AdminAccountingModelViewSet):
         queryset = super().get_queryset()
         is_active = self.request.query_params.get("is_active")
         kind = self.request.query_params.get("kind")
-        branch_qp = self.request.query_params.get("branch")
-        branch_id_for_counter: int | None = None
-        if branch_qp not in (None, ""):
-            try:
-                branch_id_for_counter = int(branch_qp)
-            except (TypeError, ValueError):
-                branch_id_for_counter = None
+        branch_id_for_counter: int | None = resolve_request_branch_id(self.request)
 
         if is_active is not None:
             queryset = queryset.filter(is_active=is_active in {"1", "true", "TRUE", "yes", "YES"})
@@ -454,7 +449,7 @@ class RecurringExpenseSetupViewSet(AdminAccountingModelViewSet):
         if is_active is not None and is_active != "":
             active_bool = str(is_active).strip().lower() in ("true", "1", "yes")
             queryset = queryset.filter(is_active=active_bool)
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         frequency = self.request.query_params.get("frequency")
@@ -524,7 +519,7 @@ class ExpenseVoucherViewSet(AdminAccountingModelViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset()
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         expense_type = self.request.query_params.get("expense_type")
@@ -594,7 +589,7 @@ class EmployeeProfileViewSet(AdminAccountingModelViewSet):
         queryset = super().get_queryset()
         is_active = self.request.query_params.get("is_active")
         department = (self.request.query_params.get("department") or "").strip()
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         if is_active is not None:
             queryset = queryset.filter(is_active=is_active in {"1", "true", "TRUE", "yes", "YES"})
         if department:
@@ -837,7 +832,7 @@ class SalaryPaymentViewSet(viewsets.ModelViewSet):
         queryset = super().get_queryset()
         salary_sheet_id = self.request.query_params.get("salary_sheet")
         finance_account_id = self.request.query_params.get("finance_account")
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         if salary_sheet_id:
             queryset = queryset.filter(salary_sheet_id=salary_sheet_id)
         employee_id = self.request.query_params.get("employee")
@@ -922,7 +917,7 @@ class EmployeeExpenseClaimViewSet(AdminAccountingModelViewSet):
         queryset = super().get_queryset()
         employee_id = self.request.query_params.get("employee")
         status_value = (self.request.query_params.get("status") or "").strip().upper()
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         if employee_id:
             queryset = queryset.filter(employee_id=employee_id)
         if status_value:
@@ -999,7 +994,7 @@ class EmployeeExpenseClaimPaymentViewSet(viewsets.ModelViewSet):
         queryset = super().get_queryset()
         expense_claim_id = self.request.query_params.get("expense_claim")
         employee_id = self.request.query_params.get("employee")
-        branch_id = self.request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(self.request)
         if expense_claim_id:
             queryset = queryset.filter(expense_claim_id=expense_claim_id)
         if employee_id:
@@ -1032,7 +1027,7 @@ class StaffLedgerView(APIView):
 
     def get(self, request):
         employee_id = request.query_params.get("employee")
-        branch_id = request.query_params.get("branch")
+        branch_id = resolve_request_branch_id(request)
         return Response(
             build_staff_ledger(
                 employee_id=int(employee_id) if employee_id else None,

@@ -21,6 +21,12 @@ from accounting.services.tax_guard_service import (
 )
 from accounting.services.tax_profile_service import build_product_tax_snapshot, build_tax_profile_snapshot
 from billing.models import (
+    B2BTransactionKind,
+    B2BVendorSale,
+    B2BVendorSaleLine,
+    B2BVendorSalePayment,
+    B2BVendorSalePaymentKind,
+    B2BVendorSaleStatus,
     BillingCreditNote,
     BillingCreditNoteLine,
     BillingDebitNote,
@@ -2104,3 +2110,237 @@ class CustomerDirectSaleSummarySerializer(serializers.Serializer):
     total_paid_direct_sale_amount = serializers.DecimalField(max_digits=12, decimal_places=2)
     overdue_direct_sale_count = serializers.IntegerField()
     latest_direct_sale_invoice = serializers.DictField(allow_null=True)
+
+
+class B2BVendorSaleLineSerializer(serializers.ModelSerializer):
+    product_id = serializers.IntegerField(write_only=True, required=False)
+    product = serializers.PrimaryKeyRelatedField(read_only=True)
+    inventory_item = serializers.PrimaryKeyRelatedField(read_only=True)
+
+    class Meta:
+        model = B2BVendorSaleLine
+        fields = [
+            "id",
+            "product",
+            "product_id",
+            "inventory_item",
+            "item_type_snapshot",
+            "product_code_snapshot",
+            "sku_snapshot",
+            "unit_of_measure_snapshot",
+            "hsn_sac_code",
+            "description",
+            "quantity",
+            "retail_price_snapshot",
+            "wholesale_price_snapshot",
+            "unit_price",
+            "discount_amount",
+            "taxable_value",
+            "gst_rate",
+            "cgst_amount",
+            "sgst_amount",
+            "igst_amount",
+            "line_total",
+        ]
+        read_only_fields = [
+            "id",
+            "product",
+            "inventory_item",
+            "item_type_snapshot",
+            "product_code_snapshot",
+            "sku_snapshot",
+            "unit_of_measure_snapshot",
+            "retail_price_snapshot",
+            "wholesale_price_snapshot",
+            "taxable_value",
+            "cgst_amount",
+            "sgst_amount",
+            "igst_amount",
+            "line_total",
+        ]
+        extra_kwargs = {
+            "description": {"required": False, "allow_blank": True},
+            "unit_price": {"required": False},
+        }
+
+
+class B2BVendorSalePaymentSerializer(serializers.ModelSerializer):
+    finance_account_name = serializers.CharField(source="finance_account.name", read_only=True, default=None)
+    journal_entry_no = serializers.CharField(source="posted_journal_entry.entry_no", read_only=True, default=None)
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = B2BVendorSalePayment
+        fields = [
+            "id",
+            "receipt_no",
+            "b2b_sale",
+            "vendor",
+            "payment_date",
+            "payment_kind",
+            "finance_account",
+            "finance_account_name",
+            "payment_method",
+            "reference_no",
+            "amount",
+            "status",
+            "notes",
+            "posted_journal_entry",
+            "journal_entry_no",
+            "created_by",
+            "created_by_name",
+            "created_at",
+        ]
+
+    def get_created_by_name(self, obj):
+        user = getattr(obj, "created_by", None)
+        if not user:
+            return None
+        return getattr(user, "name", None) or getattr(user, "username", None) or getattr(user, "email", None)
+
+
+class B2BVendorSaleSerializer(serializers.ModelSerializer):
+    lines = B2BVendorSaleLineSerializer(many=True)
+    payments = B2BVendorSalePaymentSerializer(many=True, read_only=True)
+    vendor_id = serializers.IntegerField(write_only=True, required=False)
+    auto_post = serializers.BooleanField(write_only=True, required=False, default=False)
+    allow_negative_stock = serializers.BooleanField(write_only=True, required=False, default=False)
+    initial_payment = serializers.DictField(write_only=True, required=False, allow_null=True)
+    stock_location_name = serializers.CharField(source="stock_location.name", read_only=True, default=None)
+    journal_entry_no = serializers.CharField(source="posted_journal_entry.entry_no", read_only=True, default=None)
+    branch_name = serializers.CharField(source="branch.name", read_only=True, default=None)
+
+    class Meta:
+        model = B2BVendorSale
+        fields = [
+            "id",
+            "bill_no",
+            "sale_date",
+            "due_date",
+            "financial_year",
+            "vendor",
+            "vendor_id",
+            "branch",
+            "branch_name",
+            "stock_location",
+            "stock_location_name",
+            "transaction_kind",
+            "status",
+            "tax_mode",
+            "tax_calculation_mode",
+            "subtotal",
+            "discount_total",
+            "taxable_total",
+            "cgst_total",
+            "sgst_total",
+            "igst_total",
+            "tax_total",
+            "grand_total",
+            "received_total",
+            "balance_total",
+            "vendor_name_snapshot",
+            "vendor_code_snapshot",
+            "vendor_phone_snapshot",
+            "vendor_gstin_snapshot",
+            "vendor_address_snapshot",
+            "vendor_state_code_snapshot",
+            "place_of_supply_state_code",
+            "tax_profile_snapshot",
+            "reference_no",
+            "notes",
+            "terms",
+            "posted_journal_entry",
+            "journal_entry_no",
+            "posted_at",
+            "cancelled_at",
+            "cancel_reason",
+            "created_at",
+            "updated_at",
+            "lines",
+            "payments",
+            "auto_post",
+            "allow_negative_stock",
+            "initial_payment",
+        ]
+        read_only_fields = [
+            "id",
+            "bill_no",
+            "financial_year",
+            "status",
+            "subtotal",
+            "discount_total",
+            "taxable_total",
+            "cgst_total",
+            "sgst_total",
+            "igst_total",
+            "tax_total",
+            "grand_total",
+            "received_total",
+            "balance_total",
+            "vendor_name_snapshot",
+            "vendor_code_snapshot",
+            "vendor_phone_snapshot",
+            "vendor_gstin_snapshot",
+            "vendor_address_snapshot",
+            "vendor_state_code_snapshot",
+            "tax_profile_snapshot",
+            "posted_journal_entry",
+            "posted_at",
+            "cancelled_at",
+            "cancel_reason",
+            "created_at",
+            "updated_at",
+        ]
+        extra_kwargs = {
+            "vendor": {"required": False},
+        }
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if not self.instance:
+            if not attrs.get("vendor") and not attrs.get("vendor_id"):
+                raise serializers.ValidationError({"vendor": "Vendor is required."})
+            if not attrs.get("lines"):
+                raise serializers.ValidationError({"lines": "At least one product line is required."})
+        return attrs
+
+    def create(self, validated_data):
+        from billing.services.b2b_vendor_sale_service import create_b2b_vendor_sale
+
+        request = self.context.get("request")
+        auto_post = bool(validated_data.pop("auto_post", False))
+        return create_b2b_vendor_sale(
+            payload=validated_data,
+            created_by=getattr(request, "user", None),
+            auto_post=auto_post,
+        )
+
+    def update(self, instance, validated_data):
+        from billing.services.b2b_vendor_sale_service import update_b2b_vendor_sale
+
+        request = self.context.get("request")
+        validated_data.pop("auto_post", None)
+        validated_data.pop("allow_negative_stock", None)
+        validated_data.pop("initial_payment", None)
+        return update_b2b_vendor_sale(
+            b2b_sale_id=instance.id,
+            payload=validated_data,
+            updated_by=getattr(request, "user", None),
+        )
+
+
+class B2BVendorSalePaymentCreateSerializer(serializers.Serializer):
+    payment_date = serializers.DateField(required=False)
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    payment_kind = serializers.ChoiceField(
+        choices=B2BVendorSalePaymentKind.choices,
+        default=B2BVendorSalePaymentKind.RECEIPT,
+    )
+    finance_account_id = serializers.IntegerField(required=False, allow_null=True)
+    payment_method = serializers.CharField(max_length=30, required=False, default="CASH")
+    reference_no = serializers.CharField(max_length=80, required=False, allow_blank=True, default="")
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class B2BVendorSaleCancelSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, default="")

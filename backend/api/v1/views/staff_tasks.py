@@ -45,13 +45,21 @@ class StaffTaskAdminViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
 
     def get_queryset(self):
+        from django.db.models import Q
+        from branch_control.services.branch_service import resolve_request_branch_id
+
         queryset = super().get_queryset()
         employee = (self.request.query_params.get("assigned_to") or "").strip()
         status_param = (self.request.query_params.get("status") or "").strip()
+        branch_id = resolve_request_branch_id(self.request)
         if employee.isdigit():
             queryset = queryset.filter(assigned_to_id=int(employee))
         if status_param:
             queryset = queryset.filter(status=status_param)
+        if branch_id:
+            queryset = queryset.filter(
+                Q(assigned_to__branch_id=branch_id) | Q(assigned_to__allowed_branches__id=branch_id)
+            ).distinct()
         return queryset
 
     def perform_create(self, serializer):

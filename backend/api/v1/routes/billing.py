@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from api.v1.views.billing import (
+    B2BVendorSaleViewSet,
     BillingCreditNoteViewSet,
     BillingCashBookView,
     BillingDailyBookView,
@@ -21,6 +22,7 @@ from api.v1.views.billing import (
 
 router = DefaultRouter()
 router.register(r"direct-sales", DirectSaleViewSet, basename="billing-direct-sales")
+router.register(r"b2b-sales", B2BVendorSaleViewSet, basename="billing-b2b-sales")
 router.register(r"invoices", BillingInvoiceViewSet, basename="billing-invoices")
 router.register(r"credit-notes", BillingCreditNoteViewSet, basename="billing-credit-notes")
 router.register(r"debit-notes", BillingDebitNoteViewSet, basename="billing-debit-notes")

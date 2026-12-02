@@ -214,6 +214,7 @@ class AdminMoneyInHandView(APIView):
 
     def get(self, request, *args, **kwargs):
         from accounting.services.reporting_service import build_money_in_hand
+        from branch_control.services.branch_service import resolve_request_branch_id
 
-        branch_id = request.query_params.get("branch_id")
-        return Response(build_money_in_hand(branch_id=int(branch_id) if branch_id else None))
+        branch_id = resolve_request_branch_id(request)
+        return Response(build_money_in_hand(branch_id=branch_id))

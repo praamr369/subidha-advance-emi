@@ -267,6 +267,7 @@ function PimProductRow({
   onShareCatalog,
   onQuickEdit,
   onOpenPublishControl,
+  onWholesalePriceSave,
 }: {
   p: PimProduct;
   isChild?: boolean;
@@ -281,8 +282,34 @@ function PimProductRow({
   onShareCatalog?: (p: PimProduct) => void;
   onQuickEdit?: (p: PimProduct) => void;
   onOpenPublishControl?: (p: PimProduct) => void;
+  onWholesalePriceSave?: (p: PimProduct, nextPrice: string | null) => Promise<void>;
 }) {
   const hasChildren = !isChild && (childCount ?? 0) > 0;
+  const [editingWholesale, setEditingWholesale] = useState(false);
+  const [wholesaleDraft, setWholesaleDraft] = useState(p.wholesale_price ?? "");
+  const [savingWholesale, setSavingWholesale] = useState(false);
+
+  useEffect(() => {
+    if (!editingWholesale) {
+      setWholesaleDraft(p.wholesale_price ?? "");
+    }
+  }, [p.wholesale_price, editingWholesale]);
+
+  async function commitWholesale() {
+    if (!onWholesalePriceSave) {
+      setEditingWholesale(false);
+      return;
+    }
+    const trimmed = wholesaleDraft.trim();
+    const nextVal = trimmed === "" ? null : trimmed;
+    setSavingWholesale(true);
+    try {
+      await onWholesalePriceSave(p, nextVal);
+      setEditingWholesale(false);
+    } finally {
+      setSavingWholesale(false);
+    }
+  }
 
   return (
     <tr className={`hover:bg-muted/30 transition-colors ${isChild ? "bg-muted/20" : ""}`}>
@@ -409,6 +436,58 @@ function PimProductRow({
       {/* Price */}
       <td className="px-4 py-2.5 text-right tabular-nums text-sm">
         {formatRupee(Number(p.base_price))}
+      </td>
+
+      {/* Wholesale (B2B) Price */}
+      <td className="px-4 py-2.5 text-right tabular-nums text-sm">
+        {editingWholesale ? (
+          <div className="inline-flex items-center gap-1 justify-end">
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={wholesaleDraft}
+              onChange={(e) => setWholesaleDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void commitWholesale();
+                } else if (e.key === "Escape") {
+                  setEditingWholesale(false);
+                  setWholesaleDraft(p.wholesale_price ?? "");
+                }
+              }}
+              placeholder="0.00"
+              autoFocus
+              disabled={savingWholesale}
+              className="w-24 rounded border border-indigo-300 bg-background px-2 py-1 text-right text-xs font-medium"
+            />
+            <button
+              type="button"
+              disabled={savingWholesale}
+              onClick={() => void commitWholesale()}
+              className="rounded bg-indigo-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {savingWholesale ? "…" : "Save"}
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setWholesaleDraft(p.wholesale_price ?? "");
+              setEditingWholesale(true);
+            }}
+            title="Click to set/edit B2B Wholesale Price (independent of Retail & Contract price)"
+            className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition"
+          >
+            {p.wholesale_price != null && p.wholesale_price !== "" ? (
+              <span className="text-indigo-700 dark:text-indigo-300">{formatRupee(Number(p.wholesale_price))}</span>
+            ) : (
+              <span className="text-muted-foreground/70 underline decoration-dashed underline-offset-2">Set B2B rate</span>
+            )}
+          </button>
+        )}
       </td>
 
       {/* Physical Stock */}
@@ -1209,7 +1288,8 @@ function PimPanel({
                 </th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground">Name / Type</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground">Category</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-muted-foreground">Price</th>
+                <th className="px-4 py-3 text-right text-xs font-medium text-muted-foreground">Retail / Base</th>
+                <th className="px-4 py-3 text-right text-xs font-medium text-indigo-700 dark:text-indigo-300">Wholesale (B2B)</th>
                 <th className="px-4 py-3 text-center text-xs font-medium text-muted-foreground">Physical Stock</th>
                 <th className="px-4 py-3 text-center text-xs font-medium text-muted-foreground">SKUs</th>
                 <th className="px-4 py-3 text-center text-xs font-medium text-muted-foreground">Status</th>

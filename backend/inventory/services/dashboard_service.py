@@ -16,59 +16,14 @@ def _decimal(value) -> Decimal:
 def build_inventory_dashboard(
     *,
     location_id: int | None = None,
+    branch_id: int | None = None,
 ) -> dict:
-    """Build inventory dashboard KPIs with database aggregation.
-
-    Returns: {
-        "total_value": "1234567.89",
-        "by_category": {
-            "finished_goods": {"count": 123, "value": "...", "in_stock": 100, "low_stock": 15, "out_of_stock": 8},
-            "raw_materials": {...},
-            "accessories": {...}
-        },
-        "status_summary": {
-            "total_skus": 456,
-            "in_stock": 400,
-            "low_stock": 45,
-            "out_of_stock": 11,
-        }
-    }
-    """
+    """Build inventory dashboard KPIs with database aggregation."""
 
     # Base queryset
     queryset = InventoryItem.objects.filter(is_active=True)
 
-    # If location specified, only count stock at that location
-    ledger_filter = Q()
-    if location_id:
-        ledger_filter = Q(stock_location_id=location_id)
-
-    # Annotate each item with its on-hand quantity at this location
-    from django.db.models import Subquery, OuterRef
-
-    stock_query = StockLedger.objects.filter(
-        inventory_item_id=OuterRef('id'),
-        **({'stock_location_id': location_id} if location_id else {})
-    ).values('inventory_item_id').annotate(
-        qty_in=Sum('quantity_in', output_field=DecimalField()),
-        qty_out=Sum('quantity_out', output_field=DecimalField())
-    ).values('qty_in', 'qty_out')
-
     # Calculate on_hand = sum(quantity_in) - sum(quantity_out)
-    queryset = queryset.annotate(
-        calculated_on_hand=Case(
-            When(
-                id__in=StockLedger.objects.filter(
-                    **({'stock_location_id': location_id} if location_id else {})
-                ).values_list('inventory_item_id', flat=True),
-                then=F('id')  # Placeholder
-            ),
-            default=F('id'),  # Placeholder
-        )
-    )
-
-    # Simpler approach: iterate and calculate with Django ORM queries
-    # This is the pragmatic solution for the current scale
     items = list(queryset.select_related('product'))
 
     total_value = Decimal('0.00')
@@ -84,10 +39,12 @@ def build_inventory_dashboard(
     }
 
     for item in items:
-        # Calculate on-hand quantity for this location
+        # Calculate on-hand quantity for this location / branch
         ledger_rows = StockLedger.objects.filter(inventory_item_id=item.id)
         if location_id:
             ledger_rows = ledger_rows.filter(stock_location_id=location_id)
+        elif branch_id:
+            ledger_rows = ledger_rows.filter(stock_location__branch_id=branch_id)
 
         totals = ledger_rows.aggregate(
             total_in=Sum('quantity_in', output_field=DecimalField()),
@@ -204,24 +161,13 @@ def build_inventory_dashboard(
 def build_critical_shortages(
     *,
     location_id: int | None = None,
+    branch_id: int | None = None,
     limit: int = 5,
 ) -> list[dict]:
-    """Build list of top out-of-stock items that have pending customer orders.
-
-    Returns list of dicts with: {
-        "inventory_item_id": 123,
-        "product_code": "PROD-001",
-        "product_name": "Product Name",
-        "on_hand": "0",
-        "required_for_orders": "45.000",
-    }
-    """
+    """Build list of top out-of-stock items that have pending customer orders."""
     from inventory.models import InventoryItem
 
     queryset = InventoryItem.objects.filter(is_active=True)
-    if location_id:
-        # For location-specific: sum across all locations where item exists
-        pass
 
     items = list(queryset.select_related('product'))
     shortages = []
@@ -230,6 +176,8 @@ def build_critical_shortages(
         ledger_rows = StockLedger.objects.filter(inventory_item_id=item.id)
         if location_id:
             ledger_rows = ledger_rows.filter(stock_location_id=location_id)
+        elif branch_id:
+            ledger_rows = ledger_rows.filter(stock_location__branch_id=branch_id)
 
         totals = ledger_rows.aggregate(
             total_in=Sum('quantity_in', output_field=DecimalField()),
@@ -264,14 +212,9 @@ def build_critical_shortages(
 def build_movement_velocity(
     *,
     location_id: int | None = None,
+    branch_id: int | None = None,
 ) -> dict:
-    """Build fast movers (last 30 days) and dead stock (no movement in 90 days).
-
-    Returns: {
-        "fast_movers": [...],
-        "dead_stock": [...]
-    }
-    """
+    """Build fast movers (last 30 days) and dead stock (no movement in 90 days)."""
     from inventory.models import InventoryItem
 
     now = timezone.now().date()
@@ -288,6 +231,8 @@ def build_movement_velocity(
         ledger_rows = StockLedger.objects.filter(inventory_item_id=item.id)
         if location_id:
             ledger_rows = ledger_rows.filter(stock_location_id=location_id)
+        elif branch_id:
+            ledger_rows = ledger_rows.filter(stock_location__branch_id=branch_id)
 
         # Fast movers: high outflow in last 30 days
         recent_out = ledger_rows.filter(

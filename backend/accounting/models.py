@@ -1721,6 +1721,10 @@ class VendorLedgerEntry(AccountingTimeStampedModel):
             ("DEBIT_NOTE", "Debit Note"),
             ("CREDIT_ADJUSTMENT", "Credit Adjustment"),
             ("MANUAL_ADJUSTMENT", "Manual Adjustment"),
+            ("B2B_SALE", "B2B Sale / Transfer Bill"),
+            ("B2B_SALE_RECEIPT", "B2B Payment Received"),
+            ("B2B_SALE_REVERSAL", "B2B Sale Reversal"),
+            ("B2B_PAYABLE_OFFSET", "B2B Offset Against Payable"),
         ],
         db_index=True,
     )
@@ -2402,6 +2406,12 @@ class EmployeeProfile(AccountingTimeStampedModel):
         null=True,
         blank=True,
         related_name="employee_profiles",
+    )
+    allowed_branches = models.ManyToManyField(
+        "branch_control.Branch",
+        blank=True,
+        related_name="assigned_employees",
+        help_text="Additional branches this staff member can operate across besides their primary branch.",
     )
     joining_date = models.DateField(db_index=True)
     base_salary = models.DecimalField(

@@ -133,7 +133,37 @@ def get_vendor_outstanding(vendor: Vendor) -> dict:
         debit_total=Sum("debit"), credit_total=Sum("credit")
     )
     adjustment_net = (adjustments.get("debit_total") or Decimal("0.00")) - (adjustments.get("credit_total") or Decimal("0.00"))
-    outstanding = opening + purchase_bills - vendor_payments - purchase_returns - debit_notes + adjustment_net
+
+    from billing.models import B2BVendorSale, B2BVendorSalePayment, B2BVendorSalePaymentKind, B2BVendorSalePaymentStatus, B2BVendorSaleStatus
+
+    b2b_sales_total = _entry_reduction("B2B_SALE") - _entry_net("B2B_SALE_REVERSAL") + _unledgered_source_total(
+        B2BVendorSale.objects.filter(vendor=vendor, status=B2BVendorSaleStatus.POSTED),
+        source_types=["B2B_VENDOR_SALE"],
+        amount_field="grand_total",
+    )
+    b2b_payments_received = _entry_net("B2B_SALE_RECEIPT") + _unledgered_source_total(
+        B2BVendorSalePayment.objects.filter(
+            vendor=vendor,
+            status=B2BVendorSalePaymentStatus.POSTED,
+            payment_kind=B2BVendorSalePaymentKind.RECEIPT,
+        ),
+        source_types=["B2B_VENDOR_SALE_PAYMENT"],
+        amount_field="amount",
+    )
+    b2b_payable_offsets = (
+        B2BVendorSalePayment.objects.filter(
+            vendor=vendor,
+            status=B2BVendorSalePaymentStatus.POSTED,
+            payment_kind=B2BVendorSalePaymentKind.PAYABLE_OFFSET,
+        ).aggregate(total=Sum("amount"))["total"]
+        or Decimal("0.00")
+    )
+    b2b_receivable_outstanding = max(
+        b2b_sales_total - b2b_payments_received - b2b_payable_offsets,
+        Decimal("0.00"),
+    )
+    outstanding = opening + purchase_bills - vendor_payments - purchase_returns - debit_notes + adjustment_net - b2b_payable_offsets
+    net_position = outstanding - b2b_receivable_outstanding
     return {
         "vendor_id": vendor.id,
         "opening_balance": str(opening),
@@ -143,6 +173,11 @@ def get_vendor_outstanding(vendor: Vendor) -> dict:
         "debit_notes": str(debit_notes),
         "adjustments": str(adjustment_net),
         "outstanding": str(outstanding),
+        "b2b_sales": str(_money(b2b_sales_total)),
+        "b2b_payments_received": str(_money(b2b_payments_received)),
+        "b2b_payable_offsets": str(_money(b2b_payable_offsets)),
+        "b2b_receivable": str(_money(b2b_receivable_outstanding)),
+        "net_position": str(_money(net_position)),
         "semantic_note": "This project treats vendor payable increases as debit and reductions as credit in vendor ledger snapshots.",
     }
 

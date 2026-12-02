@@ -37,7 +37,7 @@ def _money(v) -> Decimal:
 
 def _build_gstr_data(date_from: date | None, date_to: date | None) -> dict:
     """Build B2B, B2CS and HSN summary from BillingInvoice + DirectSale lines."""
-    from billing.models import BillingInvoiceLine, DirectSaleLine
+    from billing.models import B2BVendorSaleLine, BillingInvoiceLine, DirectSaleLine
 
     today = timezone.localdate()
     df = date_from or date(today.year, 1, 1)
@@ -133,7 +133,49 @@ def _build_gstr_data(date_from: date | None, date_to: date | None) -> dict:
             "line_total": _money(r["line_total"]),
         }
 
-    all_lines: list[dict] = [_norm_inv(r) for r in inv_lines] + [_norm_ds(r) for r in ds_lines]
+    b2b_lines = (
+        B2BVendorSaleLine.objects.filter(
+            b2b_sale__status="POSTED",
+            b2b_sale__sale_date__gte=df,
+            b2b_sale__sale_date__lte=dt,
+            b2b_sale__tax_mode="GST",
+        )
+        .select_related("b2b_sale")
+        .values(
+            "b2b_sale__bill_no",
+            "b2b_sale__sale_date",
+            "b2b_sale__vendor_name_snapshot",
+            "b2b_sale__vendor_gstin_snapshot",
+            "b2b_sale__place_of_supply_state_code",
+            "description",
+            "hsn_sac_code",
+            "gst_rate",
+            "taxable_value",
+            "cgst_amount",
+            "sgst_amount",
+            "igst_amount",
+            "line_total",
+        )
+    )
+
+    def _norm_b2b(r: dict) -> dict:
+        return {
+            "doc_no": r["b2b_sale__bill_no"] or "",
+            "doc_date": str(r["b2b_sale__sale_date"]),
+            "customer_name": r["b2b_sale__vendor_name_snapshot"] or "",
+            "customer_gstin": (r["b2b_sale__vendor_gstin_snapshot"] or "").upper(),
+            "pos": r["b2b_sale__place_of_supply_state_code"] or "",
+            "description": r["description"] or "",
+            "hsn": (r["hsn_sac_code"] or "").upper(),
+            "gst_rate": _money(r["gst_rate"]),
+            "taxable_value": _money(r["taxable_value"]),
+            "cgst": _money(r["cgst_amount"]),
+            "sgst": _money(r["sgst_amount"]),
+            "igst": _money(r["igst_amount"]),
+            "line_total": _money(r["line_total"]),
+        }
+
+    all_lines: list[dict] = [_norm_inv(r) for r in inv_lines] + [_norm_ds(r) for r in ds_lines] + [_norm_b2b(r) for r in b2b_lines]
 
     # ── B2B (customers with GSTIN) ──────────────────────────────────────────
     b2b: dict[str, dict] = {}

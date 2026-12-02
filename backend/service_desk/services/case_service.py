@@ -213,6 +213,23 @@ def _coerce_case_payload(payload: dict) -> dict:
             payload["subscription"] = billing_invoice.subscription
             subscription = billing_invoice.subscription
 
+    if not payload.get("branch"):
+        from branch_control.services.branch_service import get_primary_branch
+
+        resolved_branch = (
+            (direct_sale.branch if direct_sale and getattr(direct_sale, "branch_id", None) else None)
+            or (subscription.branch if subscription and getattr(subscription, "branch_id", None) else None)
+            or (billing_invoice.branch if billing_invoice and getattr(billing_invoice, "branch_id", None) else None)
+            or (
+                delivery.subscription.branch
+                if delivery and getattr(delivery, "subscription_id", None) and getattr(delivery.subscription, "branch_id", None)
+                else None
+            )
+            or get_primary_branch()
+        )
+        if resolved_branch is not None:
+            payload["branch"] = resolved_branch
+
     if direct_sale is None and billing_invoice is not None and billing_invoice.direct_sale_id:
         payload["direct_sale"] = billing_invoice.direct_sale
     if product is None and inventory_item is not None:

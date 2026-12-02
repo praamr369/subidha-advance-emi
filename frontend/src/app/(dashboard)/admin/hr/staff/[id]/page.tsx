@@ -86,7 +86,7 @@ type StaffAuditEntry = AdminAuditEntry & { source_label: string };
 
 type EditForm = {
   name: string; phone: string; designation: string; department: string;
-  branch: string; joining_date: string; employment_type: string; weekly_off: string;
+  branch: string; allowed_branches: number[]; joining_date: string; employment_type: string; weekly_off: string;
   base_salary: string; daily_wage_rate: string; hourly_wage_rate: string;
   piece_rate_amount: string; piece_rate_unit_label: string;
   salary_effective_from: string; salary_pay_day: string;
@@ -134,6 +134,7 @@ function formFromStaff(staff: HrStaff): EditForm {
   return {
     name: staff.name || "", phone: staff.phone || "", designation: staff.designation || "",
     department: staff.department || "", branch: staff.branch ? String(staff.branch) : "",
+    allowed_branches: Array.isArray(staff.allowed_branches) ? staff.allowed_branches : [],
     joining_date: staff.joining_date || "", employment_type: staff.employment_type || "PERMANENT_MONTHLY",
     weekly_off: staff.weekly_off || "", base_salary: staff.base_salary || "",
     daily_wage_rate: staff.daily_wage_rate || "", hourly_wage_rate: staff.hourly_wage_rate || "",
@@ -263,6 +264,7 @@ function EditPanel({ staff, branches, onCancel, onSaved }: {
       await patchHrStaff(staff.id, {
         name: form.name.trim(), phone: form.phone.trim(), designation: form.designation.trim(),
         department: form.department.trim(), branch: form.branch ? Number(form.branch) : null,
+        allowed_branches: form.allowed_branches.filter((bid) => String(bid) !== form.branch),
         joining_date: form.joining_date || null, employment_status: form.employment_status,
         employment_type: form.employment_type, weekly_off: form.weekly_off.trim(),
         reporting_manager: form.reporting_manager.trim(), work_location: form.work_location.trim(),
@@ -331,6 +333,41 @@ function EditPanel({ staff, branches, onCancel, onSaved }: {
           {inp("Department", "department")}
           {inp("Joining date", "joining_date", "date")}
           {inp("Address", "address")}
+          {branches.length > 1 && (
+            <div className="md:col-span-3 flex flex-col gap-1.5">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Additional Allowed Branches (Multi-Branch Staff)
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {branches
+                  .filter((b) => String(b.id) !== form.branch)
+                  .map((b) => {
+                    const checked = form.allowed_branches.includes(b.id);
+                    return (
+                      <label
+                        key={b.id}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                          checked ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-foreground"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            const next = checked
+                              ? form.allowed_branches.filter((id) => id !== b.id)
+                              : [...form.allowed_branches, b.id];
+                            up("allowed_branches", next);
+                          }}
+                          className="h-3.5 w-3.5"
+                        />
+                        {b.name} ({b.code})
+                      </label>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -940,6 +977,14 @@ export default function AdminHrStaffProfilePage() {
             <Detail label="Role / title"   value={staff.designation} />
             <Detail label="Department"     value={staff.department} />
             <Detail label="Branch"         value={staff.branch_name} />
+            <Detail
+              label="Additional branches"
+              value={
+                staff.allowed_branch_details && staff.allowed_branch_details.length > 0
+                  ? staff.allowed_branch_details.map((b) => `${b.name} (${b.code})`).join(", ")
+                  : "Primary only"
+              }
+            />
             <Detail label="Joining date"   value={fmt(staff.joining_date)} />
             <Detail label="Weekly off"     value={staff.weekly_off} />
             <Detail label="KYC status"     value={<ERPStatusBadge status={staff.kyc_verified ? "ACTIVE" : "PENDING"} label={staff.kyc_verified ? "Verified" : "Pending"} />} />

@@ -3,7 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useDebounce } from "@/hooks/useDebounce";
+import { useActiveBranchId } from "@/lib/branch-store";
 
 import type { EnterpriseColumnDef } from "@/components/enterprise/columns";
 import EnterpriseDataTable from "@/components/enterprise/EnterpriseDataTable";
@@ -18,8 +20,20 @@ import {
   accountingErrorMessage,
   AccountingPeriodFilters,
 } from "@/components/accounting/shared";
-import type { StockLedgerRow, StockLedgerMovementsResponse, StockLocation } from "@/services/inventory";
-import { listInventoryMovements, listStockLocations } from "@/services/inventory";
+import type {
+  CriticalShortage,
+  StockLedgerRow,
+  StockLedgerMovementsResponse,
+  StockLocationsRow,
+  StockTransferRow,
+} from "@/services/inventory";
+import {
+  createStockTransfer,
+  getStockOnHandItems,
+  listInventoryMovements,
+  listStockLocations,
+  listStockTransfers,
+} from "@/services/inventory";
 
 const MOVEMENT_TYPES = [
   "OPENING_BALANCE_IN",
@@ -39,6 +53,8 @@ const MOVEMENT_TYPES = [
   "PURCHASE_RETURN_OUT",
   "ADJUSTMENT_IN",
   "ADJUSTMENT_OUT",
+  "TRANSFER_IN",
+  "TRANSFER_OUT",
 ];
 
 function buildBillingMovementHref(row: StockLedgerRow): string | null {
@@ -85,22 +101,43 @@ export default function InventoryMovementsPage() {
   const [selectedMovementTypes, setSelectedMovementTypes] = useState<string[]>([]);
   const [locationId, setLocationId] = useState<number | null>(null);
   const [pageIndex, setPageIndex] = useState(1);
-  const [locations, setLocations] = useState<StockLocation[]>([]);
+  const [locations, setLocations] = useState<StockLocationsRow[]>([]);
+  const [allLocations, setAllLocations] = useState<StockLocationsRow[]>([]);
   const [locationsLoading, setLocationsLoading] = useState(false);
+
+  const activeBranchId = useActiveBranchId();
+  const queryClient = useQueryClient();
+
+  // Inter-branch / inter-location stock transfer state
+  const [transferItemId, setTransferItemId] = useState("");
+  const [transferFromLocId, setTransferFromLocId] = useState("");
+  const [transferToLocId, setTransferToLocId] = useState("");
+  const [transferQty, setTransferQty] = useState("1");
+  const [transferNotes, setTransferNotes] = useState("");
+  const [transferSubmitting, setTransferSubmitting] = useState(false);
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const [transferNotice, setTransferNotice] = useState<string | null>(null);
+  const [stockItems, setStockItems] = useState<CriticalShortage[]>([]);
 
   const debouncedSearch = useDebounce(searchQuery, 350);
   const debouncedReferenceSearch = useDebounce(referenceSearch, 350);
 
-  // Load locations on mount
+  // Load locations & active stock items on mount / branch change
   useEffect(() => {
     let cancelled = false;
 
     async function loadLocations() {
       setLocationsLoading(true);
       try {
-        const result = await listStockLocations({ is_active: true });
+        const [scopedRes, allRes, itemsRes] = await Promise.all([
+          listStockLocations({ is_active: true, page_size: 200 }),
+          listStockLocations({ is_active: true, all_branches: true, page_size: 300 }),
+          getStockOnHandItems({ page: 1, pageSize: 100, stock_status: "in_stock" }),
+        ]);
         if (cancelled) return;
-        setLocations(result.results || []);
+        setLocations(scopedRes.results || []);
+        setAllLocations(allRes.results || []);
+        setStockItems(itemsRes.results || []);
       } catch (err) {
         if (!cancelled) console.error("Failed to load stock locations:", err);
       } finally {
@@ -112,10 +149,15 @@ export default function InventoryMovementsPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [activeBranchId]);
+
+  const transfersQuery = useQuery({
+    queryKey: ["inventory_stock_transfers", activeBranchId],
+    queryFn: () => listStockTransfers({ branch: activeBranchId || undefined }),
+  });
 
   const query = useQuery({
-    queryKey: ["inventory_movements", startDate, endDate, debouncedSearch, debouncedReferenceSearch, selectedMovementTypes, locationId, pageIndex],
+    queryKey: ["inventory_movements", activeBranchId, startDate, endDate, debouncedSearch, debouncedReferenceSearch, selectedMovementTypes, locationId, pageIndex],
     queryFn: async () => {
       const payload = await listInventoryMovements({
         start_date: startDate || undefined,
@@ -124,12 +166,45 @@ export default function InventoryMovementsPage() {
         reference_model: debouncedReferenceSearch || undefined,
         movement_type: selectedMovementTypes.length > 0 ? selectedMovementTypes.join(",") : undefined,
         location_id: locationId || undefined,
+        branch: activeBranchId || undefined,
         page: pageIndex,
         page_size: 50,
       });
       return payload;
     }
   });
+
+  async function handleExecuteTransfer(e: React.FormEvent) {
+    e.preventDefault();
+    if (transferSubmitting) return;
+    setTransferError(null);
+    setTransferNotice(null);
+    if (!transferItemId || !transferFromLocId || !transferToLocId || !transferQty) {
+      setTransferError("Select item, source location, destination location, and quantity.");
+      return;
+    }
+    setTransferSubmitting(true);
+    try {
+      const created = await createStockTransfer({
+        inventory_item_id: Number(transferItemId),
+        from_location_id: Number(transferFromLocId),
+        to_location_id: Number(transferToLocId),
+        quantity: transferQty,
+        notes: transferNotes,
+      });
+      setTransferNotice(`Transfer ${created.transfer_no} posted (${created.from_location_name} -> ${created.to_location_name}).`);
+      setTransferNotes("");
+      setTransferQty("1");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["inventory_stock_transfers"] }),
+        queryClient.invalidateQueries({ queryKey: ["inventory_movements"] }),
+      ]);
+    } catch (err) {
+      setTransferError(accountingErrorMessage(err, "Failed to post stock transfer."));
+    } finally {
+      setTransferSubmitting(false);
+    }
+  }
 
   const loading = query.isLoading;
 
@@ -329,6 +404,135 @@ export default function InventoryMovementsPage() {
               </div>
             </div>
           )}
+        </div>
+      </ERPSectionShell>
+
+      <ERPSectionShell
+        title="Inter-Branch & Inter-Location Stock Transfer"
+        description="Atomically move physical inventory between warehouses, stores, or branches using paired TRANSFER_OUT and TRANSFER_IN ledger movements."
+      >
+        <form onSubmit={handleExecuteTransfer} className="grid gap-3 md:grid-cols-6 items-end rounded-xl border border-border bg-card p-4">
+          <label className="md:col-span-2 flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+            Inventory Item
+            <select
+              value={transferItemId}
+              onChange={(e) => setTransferItemId(e.target.value)}
+              className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+            >
+              <option value="">Select stocked item...</option>
+              {stockItems.map((it) => (
+                <option key={it.inventory_item_id || it.sku} value={it.inventory_item_id ?? ""}>
+                  {it.product_name} ({it.sku}) — Qty: {it.physical_qty}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+            From Location
+            <select
+              value={transferFromLocId}
+              onChange={(e) => setTransferFromLocId(e.target.value)}
+              className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+            >
+              <option value="">Source...</option>
+              {allLocations.map((loc) => (
+                <option key={loc.id} value={loc.id}>
+                  {loc.name} {loc.branch_name ? `(${loc.branch_name})` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+            To Location / Branch
+            <select
+              value={transferToLocId}
+              onChange={(e) => setTransferToLocId(e.target.value)}
+              className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+            >
+              <option value="">Destination...</option>
+              {allLocations
+                .filter((loc) => String(loc.id) !== transferFromLocId)
+                .map((loc) => (
+                  <option key={loc.id} value={loc.id}>
+                    {loc.name} {loc.branch_name ? `(${loc.branch_name})` : ""}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+            Qty
+            <input
+              type="number"
+              min="0.001"
+              step="0.001"
+              value={transferQty}
+              onChange={(e) => setTransferQty(e.target.value)}
+              className="h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={transferSubmitting}
+            className="h-10 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+          >
+            {transferSubmitting ? "Posting..." : "Transfer Stock"}
+          </button>
+          <label className="md:col-span-6 flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+            Transfer Notes / Vehicle / Challan Ref (Optional)
+            <input
+              type="text"
+              value={transferNotes}
+              onChange={(e) => setTransferNotes(e.target.value)}
+              placeholder="e.g. Branch stock rebalance via Van WB-02..."
+              className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+            />
+          </label>
+          {transferError && (
+            <div className="md:col-span-6 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {transferError}
+            </div>
+          )}
+          {transferNotice && (
+            <div className="md:col-span-6 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+              {transferNotice}
+            </div>
+          )}
+        </form>
+
+        <div className="mt-4 overflow-x-auto rounded-xl border border-border bg-card">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-border bg-muted/40 text-muted-foreground">
+              <tr>
+                <th className="px-3 py-2 font-semibold">Transfer #</th>
+                <th className="px-3 py-2 font-semibold">Date</th>
+                <th className="px-3 py-2 font-semibold">Item</th>
+                <th className="px-3 py-2 font-semibold">From</th>
+                <th className="px-3 py-2 font-semibold">To</th>
+                <th className="px-3 py-2 font-semibold text-right">Qty</th>
+                <th className="px-3 py-2 font-semibold">Notes</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {(transfersQuery.data?.results ?? []).map((tr: StockTransferRow) => (
+                <tr key={tr.id} className="hover:bg-muted/20">
+                  <td className="px-3 py-2 font-mono font-semibold">{tr.transfer_no}</td>
+                  <td className="px-3 py-2">{accountingDate(tr.transfer_date)}</td>
+                  <td className="px-3 py-2">{tr.product_name} ({tr.sku || tr.product_code})</td>
+                  <td className="px-3 py-2">{tr.from_location_name}{tr.from_branch_name ? ` (${tr.from_branch_name})` : ""}</td>
+                  <td className="px-3 py-2">{tr.to_location_name}{tr.to_branch_name ? ` (${tr.to_branch_name})` : ""}</td>
+                  <td className="px-3 py-2 text-right font-semibold">{tr.quantity}</td>
+                  <td className="px-3 py-2 text-muted-foreground">{tr.notes || "—"}</td>
+                </tr>
+              ))}
+              {!transfersQuery.isLoading && (transfersQuery.data?.results ?? []).length === 0 && (
+                <tr>
+                  <td colSpan={7} className="px-3 py-4 text-center text-muted-foreground">
+                    No inter-branch stock transfers posted yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </ERPSectionShell>
     </ERPPageShell>

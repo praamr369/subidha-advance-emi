@@ -194,6 +194,11 @@ class AdminInventoryStockNeedListCreateView(_AdminBase):
         src = (request.query_params.get("source_module") or "").strip().upper()
         if src:
             qs = qs.filter(source_module=src)
+        from branch_control.services.branch_service import resolve_request_branch_id
+
+        branch_id = resolve_request_branch_id(request)
+        if branch_id:
+            qs = qs.filter(Q(branch_id=branch_id) | Q(warehouse__branch_id=branch_id))
         try:
             limit = min(max(int(request.query_params.get("limit", "50")), 1), 200)
         except ValueError:

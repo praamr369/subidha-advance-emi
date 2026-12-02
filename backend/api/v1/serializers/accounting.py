@@ -781,6 +781,7 @@ class EmployeeProfileSerializer(serializers.ModelSerializer):
     compensation_components = EmployeeCompensationComponentSerializer(many=True, required=False)
     branch_code = serializers.CharField(source="branch.code", read_only=True)
     branch_name = serializers.CharField(source="branch.name", read_only=True)
+    allowed_branch_details = serializers.SerializerMethodField()
     salary_type = serializers.CharField(required=False, allow_blank=True, write_only=True)
     profile_ready = serializers.SerializerMethodField()
     employment_ready = serializers.SerializerMethodField()
@@ -832,6 +833,12 @@ class EmployeeProfileSerializer(serializers.ModelSerializer):
 
     def get_login_created(self, employee):
         return bool(getattr(employee, "staff_identity", None))
+
+    def get_allowed_branch_details(self, employee):
+        return [
+            {"id": b.id, "code": b.code, "name": b.name}
+            for b in employee.allowed_branches.all().order_by("name", "id")
+        ]
 
     def get_pay_basis(self, employee):
         if employee.employment_type == EmploymentType.PERMANENT_MONTHLY and employee.base_salary is not None:
@@ -945,6 +952,8 @@ class EmployeeProfileSerializer(serializers.ModelSerializer):
             "branch",
             "branch_code",
             "branch_name",
+            "allowed_branches",
+            "allowed_branch_details",
             "designation",
             "department",
             "joining_date",
