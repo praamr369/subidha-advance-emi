@@ -1,0 +1,1498 @@
+"use client";
+
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeftRight,
+  Building2,
+  CheckCircle2,
+  FileText,
+  Package,
+  Plus,
+  Printer,
+  RefreshCw,
+  Search,
+  Trash2,
+  Wallet,
+} from "lucide-react";
+
+import ERPEmptyState from "@/components/erp/ERPEmptyState";
+import ERPErrorState from "@/components/erp/ERPErrorState";
+import ERPLoadingState from "@/components/erp/ERPLoadingState";
+import ERPPageShell from "@/components/erp/ERPPageShell";
+import ERPSectionShell from "@/components/erp/ERPSectionShell";
+import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
+import DrawerShell from "@/components/ui/DrawerShell";
+import { ROUTES } from "@/lib/routes";
+import { buildAdminB2bSalePrintRoute, buildAdminB2bSaleRoute } from "@/lib/route-builders";
+import { formatRupee } from "@/lib/utils/currency";
+import { listFinanceAccounts, type FinanceAccount } from "@/services/accounting";
+import {
+  createB2bVendorSale,
+  getB2bVendorSalesSummary,
+  listB2bVendorSales,
+  postB2bVendorSale,
+  recordB2bVendorPayment,
+  type B2BPaymentKind,
+  type B2BTaxCalculationMode,
+  type B2BTaxMode,
+  type B2BTransactionKind,
+  type B2BVendorSale,
+  type B2BVendorSaleSummary,
+} from "@/services/b2b-sales";
+import { getComplianceTaxProfile } from "@/services/compliance";
+import { searchAdminBillingProducts, type BillingProductSearchRow } from "@/services/direct-sale-workspace";
+import { listStockLocations, type StockLocation } from "@/services/inventory";
+import { getAdminVendorOutstanding, type VendorOutstanding } from "@/services/vendor-ops";
+import { listVendors, type Vendor } from "@/services/vendors";
+
+type DraftLine = {
+  id: string;
+  product_id: number | null;
+  product_name: string;
+  product_code: string;
+  item_type: string;
+  available_stock: string;
+  retail_price: string;
+  wholesale_price: string | null;
+  unit_price: string;
+  quantity: string;
+  discount_amount: string;
+  gst_rate: string;
+  hsn_sac_code: string;
+  using_wholesale_rate: boolean;
+};
+
+function newDraftLine(): DraftLine {
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    product_id: null,
+    product_name: "",
+    product_code: "",
+    item_type: "",
+    available_stock: "0",
+    retail_price: "0.00",
+    wholesale_price: null,
+    unit_price: "0.00",
+    quantity: "1",
+    discount_amount: "0.00",
+    gst_rate: "18.00",
+    hsn_sac_code: "",
+    using_wholesale_rate: false,
+  };
+}
+
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function errorMessage(err: unknown, fallback: string): string {
+  if (err && typeof err === "object") {
+    const anyErr = err as { detail?: string; message?: string; data?: { detail?: string } };
+    return anyErr.data?.detail || anyErr.detail || anyErr.message || fallback;
+  }
+  return fallback;
+}
+
+export default function AdminB2bVendorSalesPage() {
+  const searchParams = useSearchParams();
+  const initialVendorParam = searchParams.get("vendor");
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [sales, setSales] = useState<B2BVendorSale[]>([]);
+  const [summary, setSummary] = useState<B2BVendorSaleSummary | null>(null);
+  const [vendors, setVendors] = useState<Vendor[]>([]);
+  const [stockLocations, setStockLocations] = useState<StockLocation[]>([]);
+  const [financeAccounts, setFinanceAccounts] = useState<FinanceAccount[]>([]);
+  const [sellerStateCode, setSellerStateCode] = useState<string>("");
+  const [isGstRegistered, setIsGstRegistered] = useState<boolean>(false);
+
+  // Register filters
+  const [filterSearch, setFilterSearch] = useState("");
+  const [filterStatus, setFilterStatus] = useState<string>("");
+  const [filterTaxMode, setFilterTaxMode] = useState<string>("");
+  const [filterKind, setFilterKind] = useState<string>("");
+  const [filterVendorId, setFilterVendorId] = useState<string>(initialVendorParam || "");
+
+  // Create form state
+  const [showCreateForm, setShowCreateForm] = useState(Boolean(initialVendorParam));
+  const [vendorSearch, setVendorSearch] = useState("");
+  const [selectedVendorId, setSelectedVendorId] = useState<number | "">(
+    initialVendorParam && Number(initialVendorParam) > 0 ? Number(initialVendorParam) : ""
+  );
+  const [vendorOutstanding, setVendorOutstanding] = useState<VendorOutstanding | null>(null);
+  const [saleDate, setSaleDate] = useState(todayIso());
+  const [dueDate, setDueDate] = useState("");
+  const [transactionKind, setTransactionKind] = useState<B2BTransactionKind>("WHOLESALE_SALE");
+  const [taxMode, setTaxMode] = useState<B2BTaxMode>("NON_GST");
+  const [taxCalcMode, setTaxCalcMode] = useState<B2BTaxCalculationMode>("NON_GST");
+  const [stockLocationId, setStockLocationId] = useState<string>("");
+  const [referenceNo, setReferenceNo] = useState("");
+  const [notes, setNotes] = useState("");
+  const [allowNegativeStock, setAllowNegativeStock] = useState(false);
+
+  // Initial payment on post
+  const [collectNow, setCollectNow] = useState(false);
+  const [initPayKind, setInitPayKind] = useState<B2BPaymentKind>("RECEIPT");
+  const [initPayAmount, setInitPayAmount] = useState("");
+  const [initFinanceAccountId, setInitFinanceAccountId] = useState<string>("");
+  const [initPayMethod, setInitPayMethod] = useState("CASH");
+  const [initPayRef, setInitPayRef] = useState("");
+
+  // Line items + product picker
+  const [lines, setLines] = useState<DraftLine[]>([newDraftLine()]);
+  const [productQuery, setProductQuery] = useState("");
+  const [productTypeFilter, setProductTypeFilter] = useState<"ALL" | "FINISHED_GOOD" | "RAW_MATERIAL" | "ACCESSORY">("ALL");
+  const [productResults, setProductResults] = useState<BillingProductSearchRow[]>([]);
+  const [searchingProducts, setSearchingProducts] = useState(false);
+  const [activeLineIdx, setActiveLineIdx] = useState<number>(0);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Quick Collect / Offset drawer
+  const [collectSale, setCollectSale] = useState<B2BVendorSale | null>(null);
+  const [drawerPayKind, setDrawerPayKind] = useState<B2BPaymentKind>("RECEIPT");
+  const [drawerPayDate, setDrawerPayDate] = useState(todayIso());
+  const [drawerPayAmount, setDrawerPayAmount] = useState("");
+  const [drawerFinanceAccountId, setDrawerFinanceAccountId] = useState("");
+  const [drawerPayMethod, setDrawerPayMethod] = useState("CASH");
+  const [drawerPayRef, setDrawerPayRef] = useState("");
+  const [drawerPayNotes, setDrawerPayNotes] = useState("");
+  const [drawerSubmitting, setDrawerSubmitting] = useState(false);
+  const [drawerError, setDrawerError] = useState<string | null>(null);
+
+  const loadWorkspace = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [salesRes, sumRes, vendorsRes, locsRes, faRes, taxRes] = await Promise.all([
+        listB2bVendorSales({
+          vendor: filterVendorId || undefined,
+          status: filterStatus || undefined,
+          tax_mode: filterTaxMode || undefined,
+          transaction_kind: filterKind || undefined,
+          search: filterSearch.trim() || undefined,
+          page_size: 100,
+        }),
+        getB2bVendorSalesSummary(),
+        listVendors({ page_size: 200 }),
+        listStockLocations({ page_size: 100 }),
+        listFinanceAccounts({ is_active: "true", page_size: 100 }),
+        getComplianceTaxProfile().catch(() => null),
+      ]);
+      const salesList = Array.isArray(salesRes) ? salesRes : (salesRes.results ?? []);
+      const vendorList = Array.isArray(vendorsRes) ? vendorsRes : (vendorsRes.results ?? []);
+      const locList = Array.isArray(locsRes) ? locsRes : (locsRes.results ?? []);
+      const faList = (faRes.results ?? []).filter((fa) => fa.is_real_settlement_account !== false);
+      setSales(salesList);
+      setSummary(sumRes);
+      setVendors(vendorList);
+      setStockLocations(locList);
+      setFinanceAccounts(faList);
+      if (!initFinanceAccountId && faList.length > 0) {
+        setInitFinanceAccountId(String(faList[0].id));
+      }
+      if (!drawerFinanceAccountId && faList.length > 0) {
+        setDrawerFinanceAccountId(String(faList[0].id));
+      }
+      if (taxRes?.active) {
+        const reg = taxRes.active.mode === "GST_REGULAR" || taxRes.active.mode === "GST_COMPOSITION";
+        setIsGstRegistered(reg);
+        setSellerStateCode((taxRes.active.state_code || "").trim().toUpperCase());
+      }
+      setError(null);
+    } catch (err) {
+      setError(errorMessage(err, "Failed to load B2B vendor sales workspace."));
+    } finally {
+      setLoading(false);
+    }
+  }, [filterVendorId, filterStatus, filterTaxMode, filterKind, filterSearch, initFinanceAccountId, drawerFinanceAccountId]);
+
+  useEffect(() => {
+    void loadWorkspace();
+  }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (!selectedVendorId) {
+      setVendorOutstanding(null);
+      return;
+    }
+    let mounted = true;
+    getAdminVendorOutstanding(Number(selectedVendorId))
+      .then((res) => {
+        if (mounted) setVendorOutstanding(res);
+      })
+      .catch(() => {
+        if (mounted) setVendorOutstanding(null);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [selectedVendorId]);
+
+  // Search products for B2B (includes Finished Goods, Raw Materials, Accessories — NOT gated by direct_sale_enabled!)
+  useEffect(() => {
+    const timer = setTimeout(async () => {
+      setSearchingProducts(true);
+      try {
+        const res = await searchAdminBillingProducts({
+          q: productQuery.trim() || undefined,
+          include_inventory: true,
+          page_size: 40,
+        });
+        const items = (res.results ?? []).filter((row) =>
+          productTypeFilter === "ALL" ? true : row.stock_item_type === productTypeFilter
+        );
+        setProductResults(items);
+      } catch {
+        setProductResults([]);
+      } finally {
+        setSearchingProducts(false);
+      }
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [productQuery, productTypeFilter]);
+
+  const selectedVendor = useMemo(
+    () => vendors.find((v) => v.id === Number(selectedVendorId)) ?? null,
+    [vendors, selectedVendorId]
+  );
+
+  const filteredVendors = useMemo(() => {
+    const q = vendorSearch.trim().toLowerCase();
+    if (!q) return vendors;
+    return vendors.filter(
+      (v) =>
+        v.name.toLowerCase().includes(q) ||
+        (v.vendor_code || "").toLowerCase().includes(q) ||
+        (v.phone || "").toLowerCase().includes(q) ||
+        (v.gstin || "").toLowerCase().includes(q)
+    );
+  }, [vendors, vendorSearch]);
+
+  const isInterState = useMemo(() => {
+    if (!selectedVendor || !sellerStateCode) return false;
+    const vState = (
+      selectedVendor.state_code ||
+      (selectedVendor.gstin && selectedVendor.gstin.length >= 2 ? selectedVendor.gstin.slice(0, 2) : "")
+    )
+      .trim()
+      .toUpperCase();
+    return Boolean(vState && vState !== sellerStateCode);
+  }, [selectedVendor, sellerStateCode]);
+
+  const previewTotals = useMemo(() => {
+    let subtotal = 0;
+    let discount = 0;
+    let taxable = 0;
+    let cgst = 0;
+    let sgst = 0;
+    let igst = 0;
+    let grand = 0;
+    for (const ln of lines) {
+      if (!ln.product_id) continue;
+      const qty = Math.max(0, Number(ln.quantity || 0));
+      const rate = Math.max(0, Number(ln.unit_price || 0));
+      const disc = Math.max(0, Number(ln.discount_amount || 0));
+      const gross = qty * rate;
+      const net = Math.max(0, gross - disc);
+      subtotal += gross;
+      discount += disc;
+      if (taxMode === "NON_GST") {
+        taxable += net;
+        grand += net;
+      } else {
+        const gstPct = Math.max(0, Number(ln.gst_rate || 0));
+        let lineTaxable = net;
+        let lineTax = 0;
+        if (taxCalcMode === "GST_INCLUSIVE" && gstPct > 0) {
+          lineTaxable = net / (1 + gstPct / 100);
+          lineTax = net - lineTaxable;
+        } else {
+          lineTax = (net * gstPct) / 100;
+        }
+        taxable += lineTaxable;
+        if (isInterState) {
+          igst += lineTax;
+        } else {
+          cgst += lineTax / 2;
+          sgst += lineTax / 2;
+        }
+        grand += lineTaxable + lineTax;
+      }
+    }
+    return {
+      subtotal,
+      discount,
+      taxable,
+      cgst,
+      sgst,
+      igst,
+      tax: cgst + sgst + igst,
+      grand,
+    };
+  }, [lines, taxMode, taxCalcMode, isInterState]);
+
+  function assignProductToLine(idx: number, row: BillingProductSearchRow) {
+    const hasWholesale = row.wholesale_price != null && row.wholesale_price !== "" && Number(row.wholesale_price) >= 0;
+    const chosenRate = hasWholesale ? String(row.wholesale_price) : String(row.base_price || "0.00");
+    setLines((prev) =>
+      prev.map((ln, i) =>
+        i === idx
+          ? {
+              ...ln,
+              product_id: row.id,
+              product_name: row.name,
+              product_code: row.product_code || row.sku || "",
+              item_type: row.stock_item_type || "FINISHED_GOOD",
+              available_stock: row.inventory_status?.available || row.current_stock_qty || "0",
+              retail_price: row.base_price || "0.00",
+              wholesale_price: row.wholesale_price ?? null,
+              unit_price: chosenRate,
+              gst_rate: row.gst_rate || "18.00",
+              hsn_sac_code: row.hsn_sac_code || "",
+              using_wholesale_rate: hasWholesale,
+            }
+          : ln
+      )
+    );
+  }
+
+  async function handleSubmitBill(autoPost: boolean) {
+    if (!selectedVendorId) {
+      setError("Please select a Vendor / Supplier first.");
+      return;
+    }
+    const validLines = lines.filter((ln) => ln.product_id && Number(ln.quantity) > 0);
+    if (validLines.length === 0) {
+      setError("Please add at least one product line with quantity > 0.");
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const created = await createB2bVendorSale({
+        vendor_id: Number(selectedVendorId),
+        sale_date: saleDate,
+        due_date: dueDate || null,
+        stock_location: stockLocationId ? Number(stockLocationId) : null,
+        transaction_kind: transactionKind,
+        tax_mode: taxMode,
+        tax_calculation_mode: taxMode === "NON_GST" ? "NON_GST" : taxCalcMode,
+        reference_no: referenceNo.trim(),
+        notes: notes.trim(),
+        auto_post: autoPost,
+        allow_negative_stock: allowNegativeStock,
+        initial_payment:
+          autoPost && collectNow && Number(initPayAmount || 0) > 0
+            ? {
+                amount: initPayAmount,
+                payment_date: saleDate,
+                payment_kind: initPayKind,
+                finance_account_id: initPayKind === "RECEIPT" && initFinanceAccountId ? Number(initFinanceAccountId) : null,
+                payment_method: initPayKind === "PAYABLE_OFFSET" ? "PAYABLE_OFFSET" : initPayMethod,
+                reference_no: initPayRef.trim(),
+              }
+            : null,
+        lines: validLines.map((ln) => ({
+          product_id: Number(ln.product_id),
+          description: ln.product_name,
+          quantity: ln.quantity,
+          unit_price: ln.unit_price,
+          discount_amount: ln.discount_amount || "0.00",
+          gst_rate: taxMode === "GST" ? (ln.gst_rate || "0.00") : null,
+          hsn_sac_code: ln.hsn_sac_code,
+        })),
+      });
+      setNotice(
+        `B2B Bill ${created.bill_no} ${autoPost ? "posted to stock, accounting & vendor ledger" : "saved as draft"}.`
+      );
+      setLines([newDraftLine()]);
+      setActiveLineIdx(0);
+      setReferenceNo("");
+      setNotes("");
+      setCollectNow(false);
+      setInitPayAmount("");
+      setInitPayRef("");
+      setShowCreateForm(false);
+      await loadWorkspace();
+    } catch (err) {
+      setError(errorMessage(err, "Failed to save B2B bill."));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handlePostDraft(sale: B2BVendorSale) {
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await postB2bVendorSale(sale.id);
+      setNotice(`Posted B2B bill ${res.b2b_sale.bill_no} to inventory, accounting, and vendor ledger.`);
+      await loadWorkspace();
+    } catch (err) {
+      setError(errorMessage(err, "Failed to post B2B bill."));
+    }
+  }
+
+  function openCollectDrawer(sale: B2BVendorSale) {
+    setCollectSale(sale);
+    setDrawerPayKind("RECEIPT");
+    setDrawerPayDate(todayIso());
+    setDrawerPayAmount(sale.balance_total);
+    setDrawerPayMethod("CASH");
+    setDrawerPayRef("");
+    setDrawerPayNotes("");
+    setDrawerError(null);
+  }
+
+  async function handleDrawerCollect(e: React.FormEvent) {
+    e.preventDefault();
+    if (!collectSale) return;
+    setDrawerSubmitting(true);
+    setDrawerError(null);
+    try {
+      const res = await recordB2bVendorPayment(collectSale.id, {
+        payment_date: drawerPayDate,
+        amount: drawerPayAmount,
+        payment_kind: drawerPayKind,
+        finance_account_id:
+          drawerPayKind === "RECEIPT" && drawerFinanceAccountId ? Number(drawerFinanceAccountId) : null,
+        payment_method: drawerPayKind === "PAYABLE_OFFSET" ? "PAYABLE_OFFSET" : drawerPayMethod,
+        reference_no: drawerPayRef.trim(),
+        notes: drawerPayNotes.trim(),
+      });
+      setNotice(`Recorded ${res.payment.receipt_no} (${formatRupee(res.payment.amount)}) for ${collectSale.bill_no}.`);
+      setCollectSale(null);
+      await loadWorkspace();
+    } catch (err) {
+      setDrawerError(errorMessage(err, "Failed to record B2B payment / offset."));
+    } finally {
+      setDrawerSubmitting(false);
+    }
+  }
+
+  return (
+    <ERPPageShell
+      eyebrow="B2B Wholesale & Vendor Transfers"
+      title="B2B Vendor Sales & Stock Transfers"
+      subtitle="Sell or transfer Finished Goods, Raw Materials, and Accessories to Suppliers/Vendors at PIM Wholesale Rates with GST or Non-GST bills and unified Vendor Ledger tracking."
+      breadcrumbs={[
+        { label: "Admin", href: ROUTES.admin.dashboard },
+        { label: "Billing", href: ROUTES.admin.billing },
+        { label: "B2B Vendor Sales" },
+      ]}
+      actions={[
+        { href: ROUTES.admin.pimProducts, label: "Configure PIM Wholesale Prices", variant: "secondary" },
+        { href: ROUTES.admin.vendorsLedger, label: "Vendor Ledger", variant: "secondary" },
+        {
+          label: showCreateForm ? "Hide New B2B Bill" : "+ New B2B Sale / Transfer",
+          onClick: () => setShowCreateForm((v) => !v),
+          variant: "primary",
+        },
+      ]}
+      stats={[
+        { label: "B2B Billed (Posted)", value: formatRupee(summary?.total_billed ?? 0), tone: "info" },
+        { label: "Collected / Offset", value: formatRupee(summary?.total_received ?? 0), tone: "success" },
+        { label: "B2B Receivable Due", value: formatRupee(summary?.total_balance ?? 0), tone: "warning" },
+        {
+          label: "Bills (GST / Non-GST)",
+          value: `${summary?.gst_count ?? 0} / ${summary?.non_gst_count ?? 0}`,
+          tone: "default",
+        },
+      ]}
+    >
+      {notice ? (
+        <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200 flex items-center gap-2">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{notice}</span>
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="mb-4">
+          <ERPErrorState title="Action needed" description={error} onRetry={() => setError(null)} />
+        </div>
+      ) : null}
+
+      {/* Create B2B Sale / Transfer Workbench */}
+      {showCreateForm ? (
+        <ERPSectionShell
+          title="New B2B Wholesale Bill / Vendor Transfer"
+          description="Completely separate from Direct Sales & Contracts. Uses each item's PIM Wholesale Price by default and posts directly to Inventory, Accounting, and Vendor Ledger."
+        >
+          <div className="space-y-6">
+            {/* Step 1: Vendor + Bill Metadata */}
+            <div className="grid gap-4 lg:grid-cols-4">
+              <div className="lg:col-span-2 space-y-2">
+                <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Supplier / Vendor *
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={vendorSearch}
+                    onChange={(e) => setVendorSearch(e.target.value)}
+                    placeholder="Filter vendors by name, code, GSTIN…"
+                    className="h-9 w-48 rounded-lg border bg-background px-3 text-xs"
+                  />
+                  <select
+                    value={selectedVendorId}
+                    onChange={(e) => setSelectedVendorId(e.target.value ? Number(e.target.value) : "")}
+                    className="h-9 flex-1 rounded-lg border bg-background px-3 text-sm font-medium"
+                  >
+                    <option value="">-- Select Vendor --</option>
+                    {filteredVendors.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.display_name || v.name} ({v.vendor_code}){v.gstin ? ` · GSTIN ${v.gstin}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {selectedVendor ? (
+                  <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span className="font-semibold flex items-center gap-1">
+                      <Building2 className="h-3.5 w-3.5 text-primary" />
+                      {selectedVendor.name}
+                    </span>
+                    {selectedVendor.gstin ? (
+                      <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                        GSTIN: {selectedVendor.gstin}
+                      </span>
+                    ) : (
+                      <span className="text-amber-700 dark:text-amber-300">Unregistered / No GSTIN</span>
+                    )}
+                    {vendorOutstanding ? (
+                      <>
+                        <span>
+                          Payable to Vendor:{" "}
+                          <strong className="text-foreground">{formatRupee(vendorOutstanding.outstanding)}</strong>
+                        </span>
+                        <span>
+                          B2B Receivable:{" "}
+                          <strong className="text-indigo-700 dark:text-indigo-300">
+                            {formatRupee(vendorOutstanding.b2b_receivable ?? "0.00")}
+                          </strong>
+                        </span>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Transaction Kind
+                </label>
+                <select
+                  value={transactionKind}
+                  onChange={(e) => setTransactionKind(e.target.value as B2BTransactionKind)}
+                  className="h-9 w-full rounded-lg border bg-background px-3 text-sm font-medium"
+                >
+                  <option value="WHOLESALE_SALE">B2B Wholesale Sale</option>
+                  <option value="VENDOR_TRANSFER">Vendor Stock Transfer / Issue</option>
+                </select>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] text-muted-foreground mb-0.5">Bill Date</label>
+                    <input
+                      type="date"
+                      value={saleDate}
+                      onChange={(e) => setSaleDate(e.target.value)}
+                      className="h-8 w-full rounded-lg border bg-background px-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-muted-foreground mb-0.5">Due Date</label>
+                    <input
+                      type="date"
+                      value={dueDate}
+                      onChange={(e) => setDueDate(e.target.value)}
+                      className="h-8 w-full rounded-lg border bg-background px-2 text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Billing Tax Mode
+                </label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTaxMode("NON_GST");
+                      setTaxCalcMode("NON_GST");
+                    }}
+                    className={`flex-1 h-9 rounded-lg border text-xs font-semibold transition ${
+                      taxMode === "NON_GST"
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "bg-background hover:bg-muted"
+                    }`}
+                  >
+                    Without GST
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isGstRegistered}
+                    title={
+                      isGstRegistered
+                        ? "Issue GST Tax Invoice (CGST+SGST or IGST)"
+                        : "Enable GST registration in Compliance settings to issue GST bills"
+                    }
+                    onClick={() => {
+                      setTaxMode("GST");
+                      setTaxCalcMode("GST_EXCLUSIVE");
+                    }}
+                    className={`flex-1 h-9 rounded-lg border text-xs font-semibold transition disabled:opacity-40 ${
+                      taxMode === "GST"
+                        ? "border-emerald-600 bg-emerald-600 text-white"
+                        : "bg-background hover:bg-muted"
+                    }`}
+                  >
+                    With GST
+                  </button>
+                </div>
+                {taxMode === "GST" ? (
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <select
+                      value={taxCalcMode}
+                      onChange={(e) => setTaxCalcMode(e.target.value as B2BTaxCalculationMode)}
+                      className="h-8 flex-1 rounded-lg border bg-background px-2 text-xs"
+                    >
+                      <option value="GST_EXCLUSIVE">GST Exclusive (+Tax)</option>
+                      <option value="GST_INCLUSIVE">GST Inclusive</option>
+                    </select>
+                    <span className="rounded bg-emerald-50 dark:bg-emerald-950/40 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                      {isInterState ? "IGST (Inter-state)" : "CGST + SGST"}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            {/* Step 2: Product Search Palette (Finished Goods, Raw Materials, Accessories) */}
+            <div className="rounded-xl border bg-muted/20 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-semibold flex items-center gap-1.5">
+                    <Package className="h-4 w-4 text-primary" />
+                    Pick Products for Line #{activeLineIdx + 1} (Finished Goods, Raw Materials &amp; Accessories)
+                  </h4>
+                  <p className="text-xs text-muted-foreground">
+                    Select a row below or click any item to auto-fill its <strong>PIM Wholesale Price</strong>.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(["ALL", "FINISHED_GOOD", "RAW_MATERIAL", "ACCESSORY"] as const).map((tp) => (
+                    <button
+                      key={tp}
+                      type="button"
+                      onClick={() => setProductTypeFilter(tp)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${
+                        productTypeFilter === tp
+                          ? "bg-primary text-primary-foreground border-primary"
+                          : "bg-background hover:bg-muted"
+                      }`}
+                    >
+                      {tp === "ALL"
+                        ? "All Types"
+                        : tp === "FINISHED_GOOD"
+                        ? "Finished Goods"
+                        : tp === "RAW_MATERIAL"
+                        ? "Raw Materials"
+                        : "Accessories"}
+                    </button>
+                  ))}
+                  <div className="relative">
+                    <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      type="text"
+                      value={productQuery}
+                      onChange={(e) => setProductQuery(e.target.value)}
+                      placeholder="Search SKU, name, barcode…"
+                      className="h-8 w-56 rounded-lg border bg-background pl-8 pr-3 text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="max-h-52 overflow-y-auto rounded-lg border bg-card divide-y">
+                {searchingProducts ? (
+                  <div className="p-4 text-center text-xs text-muted-foreground">Searching catalog…</div>
+                ) : productResults.length === 0 ? (
+                  <div className="p-4 text-center text-xs text-muted-foreground">No matching products found.</div>
+                ) : (
+                  productResults.map((row) => {
+                    const hasWholesale = row.wholesale_price != null && row.wholesale_price !== "";
+                    return (
+                      <button
+                        key={row.id}
+                        type="button"
+                        onClick={() => assignProductToLine(activeLineIdx, row)}
+                        className="w-full text-left px-3 py-2 hover:bg-muted/50 transition flex flex-wrap items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className="font-mono font-semibold text-foreground">{row.product_code || row.sku}</span>
+                          <span className="font-medium truncate max-w-xs">{row.name}</span>
+                          <span className="rounded-full border px-2 py-0.5 text-[10px] font-semibold bg-muted/60">
+                            {row.stock_item_type || "FINISHED_GOOD"}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-4 tabular-nums">
+                          <span className="text-muted-foreground">
+                            Stock: <strong className={Number(row.inventory_status?.available || 0) > 0 ? "text-emerald-600" : "text-rose-600"}>{row.inventory_status?.available || "0"}</strong>
+                          </span>
+                          <span className="text-muted-foreground">Retail: {formatRupee(row.base_price)}</span>
+                          <span className={hasWholesale ? "font-bold text-indigo-700 dark:text-indigo-300" : "text-amber-700 dark:text-amber-300"}>
+                            Wholesale: {hasWholesale ? formatRupee(row.wholesale_price) : `${formatRupee(row.base_price)} (base)`}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Step 3: Lines Table */}
+            <div className="overflow-x-auto rounded-xl border bg-card">
+              <table className="w-full text-xs">
+                <thead className="bg-muted/50 border-b text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2 text-left">#</th>
+                    <th className="px-3 py-2 text-left">Item / Type</th>
+                    <th className="px-3 py-2 text-right">Avail Stock</th>
+                    <th className="px-3 py-2 text-right">Qty</th>
+                    <th className="px-3 py-2 text-right">Retail Ref</th>
+                    <th className="px-3 py-2 text-right">Wholesale Rate *</th>
+                    <th className="px-3 py-2 text-right">Discount</th>
+                    {taxMode === "GST" ? (
+                      <>
+                        <th className="px-3 py-2 text-left">HSN/SAC</th>
+                        <th className="px-3 py-2 text-right">GST %</th>
+                      </>
+                    ) : null}
+                    <th className="px-3 py-2 text-right">Line Total</th>
+                    <th className="px-3 py-2"></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {lines.map((ln, idx) => {
+                    const qty = Math.max(0, Number(ln.quantity || 0));
+                    const rate = Math.max(0, Number(ln.unit_price || 0));
+                    const disc = Math.max(0, Number(ln.discount_amount || 0));
+                    const net = Math.max(0, qty * rate - disc);
+                    const gstPct = taxMode === "GST" ? Math.max(0, Number(ln.gst_rate || 0)) : 0;
+                    const lineTotal =
+                      taxMode === "NON_GST" || taxCalcMode === "GST_INCLUSIVE"
+                        ? net
+                        : net + (net * gstPct) / 100;
+                    return (
+                      <tr
+                        key={ln.id}
+                        onClick={() => setActiveLineIdx(idx)}
+                        className={activeLineIdx === idx ? "bg-primary/5" : "hover:bg-muted/20"}
+                      >
+                        <td className="px-3 py-2 font-mono">{idx + 1}</td>
+                        <td className="px-3 py-2">
+                          {ln.product_id ? (
+                            <div>
+                              <div className="font-semibold text-foreground">{ln.product_name}</div>
+                              <div className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+                                <span className="font-mono">{ln.product_code}</span>
+                                <span>·</span>
+                                <span>{ln.item_type}</span>
+                                {ln.using_wholesale_rate ? (
+                                  <span className="rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 px-1.5 py-0.2 font-semibold">
+                                    PIM Wholesale
+                                  </span>
+                                ) : (
+                                  <span className="rounded bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 px-1.5 py-0.2">
+                                    Base fallback
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground italic">
+                              Click any product above to assign to Line #{idx + 1}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums">{ln.available_stock}</td>
+                        <td className="px-3 py-2 text-right">
+                          <input
+                            type="number"
+                            min="0.001"
+                            step="0.001"
+                            value={ln.quantity}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, quantity: e.target.value } : row))
+                              )
+                            }
+                            className="h-8 w-20 rounded border bg-background px-2 text-right tabular-nums"
+                          />
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
+                          {formatRupee(ln.retail_price)}
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={ln.unit_price}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, unit_price: e.target.value } : row))
+                              )
+                            }
+                            className="h-8 w-24 rounded border border-indigo-300 bg-background px-2 text-right font-semibold tabular-nums"
+                          />
+                        </td>
+                        <td className="px-3 py-2 text-right">
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={ln.discount_amount}
+                            onChange={(e) =>
+                              setLines((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, discount_amount: e.target.value } : row))
+                              )
+                            }
+                            className="h-8 w-20 rounded border bg-background px-2 text-right tabular-nums"
+                          />
+                        </td>
+                        {taxMode === "GST" ? (
+                          <>
+                            <td className="px-3 py-2">
+                              <input
+                                type="text"
+                                value={ln.hsn_sac_code}
+                                onChange={(e) =>
+                                  setLines((prev) =>
+                                    prev.map((row, i) => (i === idx ? { ...row, hsn_sac_code: e.target.value } : row))
+                                  )
+                                }
+                                placeholder="HSN"
+                                className="h-8 w-20 rounded border bg-background px-2 font-mono"
+                              />
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={ln.gst_rate}
+                                onChange={(e) =>
+                                  setLines((prev) =>
+                                    prev.map((row, i) => (i === idx ? { ...row, gst_rate: e.target.value } : row))
+                                  )
+                                }
+                                className="h-8 w-16 rounded border bg-background px-2 text-right tabular-nums"
+                              />
+                            </td>
+                          </>
+                        ) : null}
+                        <td className="px-3 py-2 text-right font-bold tabular-nums">{formatRupee(lineTotal)}</td>
+                        <td className="px-3 py-2 text-right">
+                          {lines.length > 1 ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setLines((prev) => prev.filter((_, i) => i !== idx));
+                                setActiveLineIdx(0);
+                              }}
+                              className="text-rose-600 hover:text-rose-800 p-1"
+                              title="Remove line"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <div className="border-t px-3 py-2 flex flex-wrap items-center justify-between gap-2 bg-muted/20">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLines((prev) => {
+                      const next = [...prev, newDraftLine()];
+                      setActiveLineIdx(next.length - 1);
+                      return next;
+                    });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Another Item Line
+                </button>
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  <label className="inline-flex items-center gap-1.5">
+                    <span>Warehouse / Location:</span>
+                    <select
+                      value={stockLocationId}
+                      onChange={(e) => setStockLocationId(e.target.value)}
+                      className="h-8 rounded border bg-background px-2 text-xs"
+                    >
+                      <option value="">Item Default Location</option>
+                      {stockLocations.map((loc) => (
+                        <option key={loc.id} value={loc.id}>
+                          {loc.name} ({loc.code})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={allowNegativeStock}
+                      onChange={(e) => setAllowNegativeStock(e.target.checked)}
+                    />
+                    <span>Allow negative stock dispatch</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Step 4: Notes, Optional Immediate Settlement & Totals */}
+            <div className="grid gap-6 lg:grid-cols-3">
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium mb-1">Vendor PO / Challan Reference</label>
+                  <input
+                    type="text"
+                    value={referenceNo}
+                    onChange={(e) => setReferenceNo(e.target.value)}
+                    placeholder="e.g. VPO-2026-108 or Tempo No"
+                    className="h-9 w-full rounded-lg border bg-background px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Bill Notes / Transfer Remarks</label>
+                  <textarea
+                    rows={3}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Wholesale terms, vehicle/dispatch notes…"
+                    className="w-full rounded-lg border bg-background p-2.5 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border bg-muted/20 p-4 space-y-3">
+                <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={collectNow}
+                    onChange={(e) => {
+                      setCollectNow(e.target.checked);
+                      if (e.target.checked && !initPayAmount) {
+                        setInitPayAmount(previewTotals.grand.toFixed(2));
+                      }
+                    }}
+                  />
+                  Record Payment / Payable Offset Immediately on Post
+                </label>
+                {collectNow ? (
+                  <div className="space-y-2.5 text-xs">
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setInitPayKind("RECEIPT")}
+                        className={`h-8 rounded-lg border font-semibold ${
+                          initPayKind === "RECEIPT" ? "bg-primary text-primary-foreground border-primary" : "bg-background"
+                        }`}
+                      >
+                        Cash / Bank Receipt
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInitPayKind("PAYABLE_OFFSET")}
+                        className={`h-8 rounded-lg border font-semibold ${
+                          initPayKind === "PAYABLE_OFFSET"
+                            ? "bg-indigo-600 text-white border-indigo-600"
+                            : "bg-background"
+                        }`}
+                      >
+                        Offset vs Payable
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] text-muted-foreground mb-0.5">Amount</label>
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          value={initPayAmount}
+                          onChange={(e) => setInitPayAmount(e.target.value)}
+                          className="h-8 w-full rounded border bg-background px-2 text-right font-semibold"
+                        />
+                      </div>
+                      {initPayKind === "RECEIPT" ? (
+                        <div>
+                          <label className="block text-[11px] text-muted-foreground mb-0.5">Method</label>
+                          <select
+                            value={initPayMethod}
+                            onChange={(e) => setInitPayMethod(e.target.value)}
+                            className="h-8 w-full rounded border bg-background px-2"
+                          >
+                            <option value="CASH">Cash</option>
+                            <option value="BANK_TRANSFER">Bank / NEFT</option>
+                            <option value="UPI">UPI</option>
+                            <option value="CHEQUE">Cheque</option>
+                          </select>
+                        </div>
+                      ) : null}
+                    </div>
+                    {initPayKind === "RECEIPT" ? (
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] text-muted-foreground mb-0.5">Finance Account</label>
+                          <select
+                            value={initFinanceAccountId}
+                            onChange={(e) => setInitFinanceAccountId(e.target.value)}
+                            className="h-8 w-full rounded border bg-background px-2"
+                          >
+                            {financeAccounts.map((fa) => (
+                              <option key={fa.id} value={fa.id}>
+                                {fa.name} ({fa.kind})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-muted-foreground mb-0.5">UTR / Ref</label>
+                          <input
+                            type="text"
+                            value={initPayRef}
+                            onChange={(e) => setInitPayRef(e.target.value)}
+                            placeholder="Optional ref"
+                            className="h-8 w-full rounded border bg-background px-2"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-indigo-700 dark:text-indigo-300">
+                        Reduces what you owe this vendor (Accounts Payable) without cash movement.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Leave unchecked to post on credit to the Vendor&apos;s B2B Ledger and collect or offset later.
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-xl border bg-card p-4 space-y-2 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Subtotal</span>
+                  <span className="tabular-nums">{formatRupee(previewTotals.subtotal)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Discount</span>
+                  <span className="tabular-nums">-{formatRupee(previewTotals.discount)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Taxable Value</span>
+                  <span className="tabular-nums font-medium">{formatRupee(previewTotals.taxable)}</span>
+                </div>
+                {taxMode === "GST" ? (
+                  isInterState ? (
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">IGST</span>
+                      <span className="tabular-nums">{formatRupee(previewTotals.igst)}</span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">CGST</span>
+                        <span className="tabular-nums">{formatRupee(previewTotals.cgst)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">SGST</span>
+                        <span className="tabular-nums">{formatRupee(previewTotals.sgst)}</span>
+                      </div>
+                    </>
+                  )
+                ) : null}
+                <div className="border-t pt-2 flex justify-between text-base font-bold">
+                  <span>Grand Total</span>
+                  <span className="tabular-nums text-primary">{formatRupee(previewTotals.grand)}</span>
+                </div>
+                <div className="pt-2 flex gap-2">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleSubmitBill(false)}
+                    className="flex-1 h-10 rounded-xl border bg-background text-xs font-semibold hover:bg-muted disabled:opacity-50"
+                  >
+                    {submitting ? "Saving…" : "Save as Draft"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleSubmitBill(true)}
+                    className="flex-1 h-10 rounded-xl bg-primary text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                  >
+                    {submitting ? "Posting…" : "Create & Post Bill"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </ERPSectionShell>
+      ) : null}
+
+      {/* Register Table */}
+      <ERPSectionShell
+        title="B2B Bills & Vendor Transfers Register"
+        description="All wholesale sales and stock transfers to vendors, with GST / Non-GST status, ledger balance, and collection actions."
+        actions={
+          <button
+            type="button"
+            onClick={() => void loadWorkspace()}
+            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-muted"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          </button>
+        }
+      >
+        <div className="mb-4 flex flex-wrap gap-2">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              value={filterSearch}
+              onChange={(e) => setFilterSearch(e.target.value)}
+              placeholder="Search bill no, vendor name, GSTIN, reference…"
+              className="h-9 w-full rounded-lg border bg-background pl-9 pr-3 text-sm"
+            />
+          </div>
+          <select
+            value={filterVendorId}
+            onChange={(e) => setFilterVendorId(e.target.value)}
+            className="h-9 rounded-lg border bg-background px-3 text-sm"
+          >
+            <option value="">All Vendors</option>
+            {vendors.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.display_name || v.name}
+              </option>
+            ))}
+          </select>
+          <select
+            value={filterKind}
+            onChange={(e) => setFilterKind(e.target.value)}
+            className="h-9 rounded-lg border bg-background px-3 text-sm"
+          >
+            <option value="">All Kinds</option>
+            <option value="WHOLESALE_SALE">Wholesale Sale</option>
+            <option value="VENDOR_TRANSFER">Vendor Transfer</option>
+          </select>
+          <select
+            value={filterTaxMode}
+            onChange={(e) => setFilterTaxMode(e.target.value)}
+            className="h-9 rounded-lg border bg-background px-3 text-sm"
+          >
+            <option value="">All Tax Modes</option>
+            <option value="GST">GST</option>
+            <option value="NON_GST">Non-GST</option>
+          </select>
+          <select
+            value={filterStatus}
+            onChange={(e) => setFilterStatus(e.target.value)}
+            className="h-9 rounded-lg border bg-background px-3 text-sm"
+          >
+            <option value="">All Statuses</option>
+            <option value="DRAFT">Draft</option>
+            <option value="POSTED">Posted</option>
+            <option value="CANCELLED">Cancelled</option>
+          </select>
+        </div>
+
+        {loading ? (
+          <ERPLoadingState label="Loading B2B sales register…" />
+        ) : sales.length === 0 ? (
+          <ERPEmptyState
+            title="No B2B vendor bills yet"
+            description="Create a B2B Wholesale Sale or Vendor Stock Transfer using PIM wholesale pricing."
+            action={
+              <button
+                type="button"
+                onClick={() => setShowCreateForm(true)}
+                className="rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
+              >
+                + New B2B Sale / Transfer
+              </button>
+            }
+          />
+        ) : (
+          <div className="overflow-x-auto rounded-xl border">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50 border-b text-xs text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2.5 text-left">Bill No</th>
+                  <th className="px-3 py-2.5 text-left">Date</th>
+                  <th className="px-3 py-2.5 text-left">Vendor</th>
+                  <th className="px-3 py-2.5 text-left">Kind</th>
+                  <th className="px-3 py-2.5 text-left">Tax</th>
+                  <th className="px-3 py-2.5 text-right">Total</th>
+                  <th className="px-3 py-2.5 text-right">Paid / Offset</th>
+                  <th className="px-3 py-2.5 text-right">Balance</th>
+                  <th className="px-3 py-2.5 text-center">Status</th>
+                  <th className="px-3 py-2.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {sales.map((s) => (
+                  <tr key={s.id} className="hover:bg-muted/20">
+                    <td className="px-3 py-2.5 font-mono text-xs font-semibold">
+                      <Link href={buildAdminB2bSaleRoute(s.id)} className="text-primary hover:underline">
+                        {s.bill_no || `B2B-${s.id}`}
+                      </Link>
+                    </td>
+                    <td className="px-3 py-2.5 text-xs tabular-nums">{s.sale_date}</td>
+                    <td className="px-3 py-2.5 text-xs">
+                      <Link href={`/admin/vendors/${s.vendor}`} className="font-semibold hover:underline">
+                        {s.vendor_name_snapshot}
+                      </Link>
+                      {s.vendor_gstin_snapshot ? (
+                        <div className="font-mono text-[11px] text-muted-foreground">{s.vendor_gstin_snapshot}</div>
+                      ) : null}
+                    </td>
+                    <td className="px-3 py-2.5 text-xs">
+                      <span className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium">
+                        <ArrowLeftRight className="h-3 w-3" />
+                        {s.transaction_kind === "VENDOR_TRANSFER" ? "Transfer" : "Wholesale"}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-xs">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          s.tax_mode === "GST"
+                            ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                            : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                        }`}
+                      >
+                        {s.tax_mode === "GST" ? "GST" : "Non-GST"}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{formatRupee(s.grand_total)}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-emerald-700 dark:text-emerald-300">
+                      {formatRupee(s.received_total)}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums font-semibold">
+                      {Number(s.balance_total) > 0 ? (
+                        <span className="text-amber-700 dark:text-amber-300">{formatRupee(s.balance_total)}</span>
+                      ) : (
+                        <span className="text-muted-foreground">₹0.00</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-center">
+                      <ERPStatusBadge status={s.status} size="sm" />
+                    </td>
+                    <td className="px-3 py-2.5 text-right">
+                      <div className="inline-flex items-center gap-2 text-xs">
+                        {s.status === "DRAFT" ? (
+                          <button
+                            type="button"
+                            onClick={() => void handlePostDraft(s)}
+                            className="rounded-lg bg-primary px-2.5 py-1 font-semibold text-primary-foreground hover:opacity-90"
+                          >
+                            Post
+                          </button>
+                        ) : null}
+                        {s.status === "POSTED" && Number(s.balance_total) > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => openCollectDrawer(s)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+                          >
+                            <Wallet className="h-3 w-3" /> Collect / Offset
+                          </button>
+                        ) : null}
+                        <Link
+                          href={buildAdminB2bSaleRoute(s.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium hover:bg-muted"
+                        >
+                          <FileText className="h-3 w-3" /> Open
+                        </Link>
+                        <Link
+                          href={buildAdminB2bSalePrintRoute(s.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-medium hover:bg-muted"
+                        >
+                          <Printer className="h-3 w-3" /> Print
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </ERPSectionShell>
+
+      {/* Collect / Offset Drawer */}
+      <DrawerShell
+        open={Boolean(collectSale)}
+        onClose={() => setCollectSale(null)}
+        title={`Collect / Offset — ${collectSale?.bill_no || ""}`}
+        description={
+          collectSale
+            ? `${collectSale.vendor_name_snapshot} · Balance Due: ${formatRupee(collectSale.balance_total)}`
+            : undefined
+        }
+      >
+        {collectSale ? (
+          <form onSubmit={handleDrawerCollect} className="space-y-4 text-sm">
+            {drawerError ? (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+                {drawerError}
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setDrawerPayKind("RECEIPT")}
+                className={`h-9 rounded-lg border text-xs font-semibold ${
+                  drawerPayKind === "RECEIPT"
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-background"
+                }`}
+              >
+                Receive Payment (Cash/Bank/UPI)
+              </button>
+              <button
+                type="button"
+                onClick={() => setDrawerPayKind("PAYABLE_OFFSET")}
+                className={`h-9 rounded-lg border text-xs font-semibold ${
+                  drawerPayKind === "PAYABLE_OFFSET"
+                    ? "bg-indigo-600 text-white border-indigo-600"
+                    : "bg-background"
+                }`}
+              >
+                Offset Against Vendor Payable
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1">Payment Date</label>
+                <input
+                  type="date"
+                  required
+                  value={drawerPayDate}
+                  onChange={(e) => setDrawerPayDate(e.target.value)}
+                  className="h-9 w-full rounded-lg border bg-background px-3 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Amount (Max {collectSale.balance_total})</label>
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  max={collectSale.balance_total}
+                  step="0.01"
+                  value={drawerPayAmount}
+                  onChange={(e) => setDrawerPayAmount(e.target.value)}
+                  className="h-9 w-full rounded-lg border bg-background px-3 text-right font-semibold"
+                />
+              </div>
+            </div>
+
+            {drawerPayKind === "RECEIPT" ? (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Finance Account</label>
+                    <select
+                      required
+                      value={drawerFinanceAccountId}
+                      onChange={(e) => setDrawerFinanceAccountId(e.target.value)}
+                      className="h-9 w-full rounded-lg border bg-background px-3 text-sm"
+                    >
+                      {financeAccounts.map((fa) => (
+                        <option key={fa.id} value={fa.id}>
+                          {fa.name} ({fa.kind})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium mb-1">Method</label>
+                    <select
+                      value={drawerPayMethod}
+                      onChange={(e) => setDrawerPayMethod(e.target.value)}
+                      className="h-9 w-full rounded-lg border bg-background px-3 text-sm"
+                    >
+                      <option value="CASH">Cash</option>
+                      <option value="BANK_TRANSFER">Bank / NEFT / RTGS</option>
+                      <option value="UPI">UPI</option>
+                      <option value="CHEQUE">Cheque</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium mb-1">Reference / UTR / Cheque No</label>
+                  <input
+                    type="text"
+                    value={drawerPayRef}
+                    onChange={(e) => setDrawerPayRef(e.target.value)}
+                    className="h-9 w-full rounded-lg border bg-background px-3 text-sm"
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/30 dark:text-indigo-200">
+                Contra-settles this B2B receivable against what you owe {collectSale.vendor_name_snapshot} on Purchase Bills (Dr Accounts Payable / Cr Accounts Receivable).
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-medium mb-1">Notes</label>
+              <textarea
+                rows={2}
+                value={drawerPayNotes}
+                onChange={(e) => setDrawerPayNotes(e.target.value)}
+                className="w-full rounded-lg border bg-background p-2.5 text-sm"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCollectSale(null)}
+                className="h-9 rounded-lg border px-4 text-xs font-semibold hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={drawerSubmitting}
+                className="h-9 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {drawerSubmitting ? "Posting…" : "Post Receipt / Offset"}
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </DrawerShell>
+    </ERPPageShell>
+  );
+}

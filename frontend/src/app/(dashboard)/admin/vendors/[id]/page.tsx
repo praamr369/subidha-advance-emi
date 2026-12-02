@@ -38,6 +38,9 @@ import {
 import { listPurchaseBills } from "@/services/accounting";
 import { listVendorBills, listStockLocations, type StockLocation } from "@/services/inventory";
 import { getVendor, type Vendor } from "@/services/vendors";
+import { listB2bVendorSales, type B2BVendorSale } from "@/services/b2b-sales";
+import { buildAdminB2bSalePrintRoute, buildAdminB2bSaleRoute } from "@/lib/route-builders";
+import { formatRupee } from "@/lib/utils/currency";
 import { changeVendorAccount, getVendorAccountLink, linkVendorAccount, unlinkVendorAccount, type AccountLink } from "@/services/vendor-account-links";
 import { VendorPaymentDeskPanel } from "./VendorPaymentDeskPanel";
 
@@ -61,6 +64,9 @@ export default function AdminVendorDetailPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [ledger, setLedger] = useState<VendorLedgerEntry[]>([]);
   const [outstanding, setOutstanding] = useState("0.00");
+  const [b2bReceivable, setB2bReceivable] = useState("0.00");
+  const [netPosition, setNetPosition] = useState("0.00");
+  const [b2bSales, setB2bSales] = useState<B2BVendorSale[]>([]);
   const [accountLink, setAccountLink] = useState<AccountLink | null>(null);
   const [purchases, setPurchases] = useState<PurchaseSummary | null>(null);
   const [purchaseReturns, setPurchaseReturns] = useState<ReturnSummary | null>(null);
@@ -127,10 +133,14 @@ export default function AdminVendorDetailPage() {
       listAdminVendorPurchases(id),
       listAdminVendorPurchaseReturns(id),
       listAdminVendorPurchaseReturnRegister({ vendor: id }),
-    ]).then(([v, l, o, a, p, r, ret]) => {
+      listB2bVendorSales({ vendor: id, page_size: 20 }).catch(() => ({ results: [] })),
+    ]).then(([v, l, o, a, p, r, ret, b2b]) => {
       setVendor(v);
       setLedger(l.results ?? []);
       setOutstanding(String(o.outstanding ?? "0.00"));
+      setB2bReceivable(String(o.b2b_receivable ?? "0.00"));
+      setNetPosition(String(o.net_position ?? o.outstanding ?? "0.00"));
+      setB2bSales(Array.isArray(b2b) ? b2b : (b2b.results ?? []));
       setAccountLink(a);
       setPurchases(p);
       setPurchaseReturns(r);
@@ -343,6 +353,7 @@ export default function AdminVendorDetailPage() {
         { label: vendor?.name ?? String(id) },
       ]}
       actions={[
+        { href: `${ROUTES.admin.billingB2bSales}?vendor=${id}`, label: "+ B2B Sale / Transfer", variant: "secondary" },
         { href: ROUTES.admin.vendorsQuotes, label: "Vendor quotes", variant: "secondary" },
         { href: ROUTES.admin.purchaseOrders, label: "Purchase orders", variant: "primary" },
       ]}
@@ -370,12 +381,72 @@ export default function AdminVendorDetailPage() {
                 title="Vendor snapshot"
                 description="Vendor master profile and payable visibility. Procurement and accounting remain source-of-truth for posting and settlement."
               >
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
                   <DetailValue label="Vendor code" value={vendor?.vendor_code ?? "—"} />
                   <DetailValue label="Contact" value={vendor?.contact_person ?? "—"} />
                   <DetailValue label="Status" value={vendor?.status ?? "—"} />
-                  <DetailValue label="Outstanding" value={outstanding} />
+                  <DetailValue label="Payable Outstanding" value={formatRupee(outstanding)} />
+                  <DetailValue label="B2B Receivable" value={formatRupee(b2bReceivable)} />
+                  <DetailValue label="Net Position" value={formatRupee(netPosition)} />
                 </div>
+              </SectionCard>
+
+              <SectionCard
+                title="B2B Wholesale Sales & Transfers"
+                description="Products (Finished Goods, Raw Materials, Accessories) sold or transferred to this vendor at wholesale prices."
+                action={
+                  <Link
+                    href={`${ROUTES.admin.billingB2bSales}?vendor=${id}`}
+                    className="text-sm font-semibold text-primary hover:underline"
+                  >
+                    + New B2B Bill / Open Register →
+                  </Link>
+                }
+              >
+                {b2bSales.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No B2B wholesale bills or stock transfers for this vendor yet.</p>
+                ) : (
+                  <div className="overflow-x-auto rounded-lg border">
+                    <table className="w-full text-xs">
+                      <thead className="bg-muted/40 border-b text-muted-foreground">
+                        <tr>
+                          <th className="px-3 py-2 text-left">Bill No</th>
+                          <th className="px-3 py-2 text-left">Date</th>
+                          <th className="px-3 py-2 text-left">Kind / Tax</th>
+                          <th className="px-3 py-2 text-right">Total</th>
+                          <th className="px-3 py-2 text-right">Balance</th>
+                          <th className="px-3 py-2 text-center">Status</th>
+                          <th className="px-3 py-2 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {b2bSales.map((b) => (
+                          <tr key={b.id}>
+                            <td className="px-3 py-2 font-mono font-semibold">
+                              <Link href={buildAdminB2bSaleRoute(b.id)} className="text-primary hover:underline">
+                                {b.bill_no || `B2B-${b.id}`}
+                              </Link>
+                            </td>
+                            <td className="px-3 py-2 tabular-nums">{b.sale_date}</td>
+                            <td className="px-3 py-2">
+                              {b.transaction_kind === "VENDOR_TRANSFER" ? "Transfer" : "Wholesale"} · {b.tax_mode}
+                            </td>
+                            <td className="px-3 py-2 text-right font-semibold tabular-nums">{formatRupee(b.grand_total)}</td>
+                            <td className="px-3 py-2 text-right tabular-nums">{formatRupee(b.balance_total)}</td>
+                            <td className="px-3 py-2 text-center">
+                              <ERPStatusBadge status={b.status} size="sm" />
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              <Link href={buildAdminB2bSalePrintRoute(b.id)} className="text-primary hover:underline font-medium">
+                                Print
+                              </Link>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </SectionCard>
 
               <VendorPaymentDeskPanel
@@ -387,6 +458,8 @@ export default function AdminVendorDetailPage() {
                     loadReturnList(),
                   ]).then(([o, l]) => {
                     setOutstanding(String(o.outstanding ?? "0.00"));
+                    setB2bReceivable(String(o.b2b_receivable ?? "0.00"));
+                    setNetPosition(String(o.net_position ?? o.outstanding ?? "0.00"));
                     setLedger(l.results ?? []);
                   });
                 }}

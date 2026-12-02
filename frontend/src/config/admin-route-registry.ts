@@ -129,6 +129,7 @@ export const ADMIN_ROUTE_TREE: AdminRouteRegistryItem[] = [
   item("Sales & Contracts", "Create Advance EMI Contract", ROUTES.admin.subscriptionsAdvanceEmiCreate, "Create an Advance EMI contract."),
   item("Sales & Contracts", "Direct Sale", ROUTES.admin.billingDirectSaleWorkspace, "Direct-sale billing workspace and register."),
   item("Sales & Contracts", "Create Direct Sale Invoice", ROUTES.admin.billingDirectSaleCreate, "Open full-page direct-sale invoice creation."),
+  item("Sales & Contracts", "B2B Vendor Sales", ROUTES.admin.billingB2bSales, "B2B wholesale sales & stock transfers to vendors at PIM wholesale rates (GST & Non-GST bills)."),
   item("Sales & Contracts", "Billing / Invoices / Receipts", ROUTES.admin.billing, "Billing cockpit for invoices, receipts, document registers, and returns.", {
     children: [
       item("Sales & Contracts", "Invoices", ROUTES.admin.billingInvoices, "Invoice register."),

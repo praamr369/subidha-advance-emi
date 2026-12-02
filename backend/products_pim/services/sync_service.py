@@ -343,9 +343,15 @@ class PIMSyncService:
             if not variant:
                 variant = ProductVariant.objects.filter(sku=pim_product.code).first()
             if variant:
+                v_updates = []
                 if variant.operational_product_id != core_product.id:
                     variant.operational_product = core_product
-                    variant.save(update_fields=["operational_product"])
+                    v_updates.append("operational_product")
+                if variant.wholesale_price != pim_product.wholesale_price:
+                    variant.wholesale_price = pim_product.wholesale_price
+                    v_updates.append("wholesale_price")
+                if v_updates:
+                    variant.save(update_fields=v_updates)
             else:
                 try:
                     ProductVariant.objects.create(

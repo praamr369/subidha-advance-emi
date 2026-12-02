@@ -288,6 +288,14 @@ export function buildAdminDirectSalePrintRoute(id: number | string): string {
   return `${ROUTES.admin.billingDirectSaleWorkspace}/${id}/print`;
 }
 
+export function buildAdminB2bSaleRoute(id: number | string): string {
+  return `${ROUTES.admin.billingB2bSales}/${id}`;
+}
+
+export function buildAdminB2bSalePrintRoute(id: number | string): string {
+  return `${ROUTES.admin.billingB2bSales}/${id}/print`;
+}
+
 export function buildAdminBillingReceiptPrintRoute(id: number | string): string {
   return `${ROUTES.admin.billingReceipts}/${id}/print`;
 }

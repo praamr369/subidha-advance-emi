@@ -187,12 +187,20 @@ export default function AdminVendorsLedgerPage() {
             description="Balanced vendor payable evidence with the selected vendor's current outstanding amount."
             actions={
               selectedVendorId ? (
-                <Link
-                  href={`/admin/vendors/${selectedVendorId}`}
-                  className="workspace-pill px-3 py-2 text-xs font-semibold"
-                >
-                  Open vendor profile
-                </Link>
+                <div className="flex items-center gap-2">
+                  <Link
+                    href={`${ROUTES.admin.billingB2bSales}?vendor=${selectedVendorId}`}
+                    className="workspace-pill px-3 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300"
+                  >
+                    + New B2B Sale / Transfer
+                  </Link>
+                  <Link
+                    href={`/admin/vendors/${selectedVendorId}`}
+                    className="workspace-pill px-3 py-2 text-xs font-semibold"
+                  >
+                    Open vendor profile
+                  </Link>
+                </div>
               ) : null
             }
           >
@@ -210,7 +218,10 @@ export default function AdminVendorsLedgerPage() {
                     { label: "Vendor", value: selectedVendor.display_name || selectedVendor.name },
                     { label: "Vendor Code", value: selectedVendor.vendor_code },
                     { label: "Contact", value: selectedVendor.contact_person ?? "—" },
-                    { label: "Outstanding", value: formatRupee(outstandingValue) },
+                    { label: "Payable Outstanding", value: formatRupee(outstandingValue) },
+                    { label: "B2B Sales Billed", value: formatRupee(outstanding?.b2b_sales ?? "0.00") },
+                    { label: "B2B Receivable Due", value: formatRupee(outstanding?.b2b_receivable ?? "0.00") },
+                    { label: "Net Position", value: formatRupee(outstanding?.net_position ?? outstandingValue) },
                     { label: "Debit total", value: formatRupee(ledgerDebit) },
                     { label: "Credit total", value: formatRupee(ledgerCredit) },
                     { label: "Ledger rows", value: ledgerRows.length },

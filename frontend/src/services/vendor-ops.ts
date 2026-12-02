@@ -23,7 +23,11 @@ export type VendorLedgerEntryType =
   | "PURCHASE_RETURN"
   | "DEBIT_NOTE"
   | "CREDIT_ADJUSTMENT"
-  | "MANUAL_ADJUSTMENT";
+  | "MANUAL_ADJUSTMENT"
+  | "B2B_SALE"
+  | "B2B_SALE_RECEIPT"
+  | "B2B_SALE_REVERSAL"
+  | "B2B_PAYABLE_OFFSET";
 
 export interface VendorLedgerEntry {
   id: number;
@@ -64,6 +68,11 @@ export interface VendorOutstanding {
   debit_notes: string;
   adjustments: string;
   outstanding: string;
+  b2b_sales?: string;
+  b2b_payments_received?: string;
+  b2b_payable_offsets?: string;
+  b2b_receivable?: string;
+  net_position?: string;
   semantic_note: string;
 }
 

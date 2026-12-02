@@ -807,6 +807,21 @@ function PimPanel({
     }
   }, [onSyncRegister]);
 
+  const handleWholesalePriceSave = useCallback(async (product: PimProduct, nextPrice: string | null) => {
+    try {
+      const updated = await pimService.updateProduct(product.id, { wholesale_price: nextPrice });
+      setPimProducts((prev) =>
+        prev.map((item) =>
+          item.id === product.id ? { ...item, wholesale_price: updated.wholesale_price ?? nextPrice } : item
+        )
+      );
+      onSyncRegister?.();
+    } catch (error) {
+      setPimError(error instanceof Error ? error.message : "Failed to update wholesale price.");
+      throw error;
+    }
+  }, [onSyncRegister]);
+
   const handleBulkPublish = useCallback(async (published: boolean) => {
     const ids = Array.from(selectedPimIds);
     if (!ids.length) return;
@@ -1325,6 +1340,7 @@ function PimPanel({
                       }}
                       onQuickEdit={(prod) => setQuickEditPimProduct(prod)}
                       onOpenPublishControl={(prod) => setPublishControlProduct(prod)}
+                      onWholesalePriceSave={handleWholesalePriceSave}
                     />
                     {isExpanded && node.children.map((child) => (
                       <PimProductRow
@@ -1350,6 +1366,7 @@ function PimPanel({
                         }}
                         onQuickEdit={(prod) => setQuickEditPimProduct(prod)}
                         onOpenPublishControl={(prod) => setPublishControlProduct(prod)}
+                        onWholesalePriceSave={handleWholesalePriceSave}
                       />
                     ))}
                   </Fragment>
@@ -1380,6 +1397,7 @@ function PimPanel({
                   }}
                   onQuickEdit={(prod) => setQuickEditPimProduct(prod)}
                   onOpenPublishControl={(prod) => setPublishControlProduct(prod)}
+                  onWholesalePriceSave={handleWholesalePriceSave}
                 />
               ))}
             </tbody>

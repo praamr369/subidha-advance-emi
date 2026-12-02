@@ -9,6 +9,8 @@ export type BillingProductSearchRow = {
   subcategory?: string | null;
   base_price: string;
   sale_price: string;
+  wholesale_price?: string | null;
+  gst_rate?: string | null;
   image?: string | null;
   is_active: boolean;
   is_emi_enabled?: boolean;

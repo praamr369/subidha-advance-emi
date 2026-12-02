@@ -300,6 +300,7 @@ export const ROUTES = {
     billingDirectSaleWorkspace: "/admin/billing/direct-sale",
     billingDirectSaleCreate: "/admin/billing/direct-sale/create",
     salesDirectSaleCreate: "/admin/billing/direct-sale/create",
+    billingB2bSales: "/admin/billing/b2b-sales",
     billingRegister: "/admin/billing/register",
     billingDailyBook: "/admin/billing/dailybook",
     billingCashBook: "/admin/billing/cashbook",
