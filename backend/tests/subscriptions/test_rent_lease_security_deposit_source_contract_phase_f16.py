@@ -77,6 +77,7 @@ class RentLeaseSecurityDepositSourceContractPhaseF16Tests(TestCase):
             tenure_months=6,
             start_date=self.today.replace(day=1),
             security_deposit_percent=Decimal("20.00"),
+            monthly_yield_percent=Decimal("10.00"),
             performed_by=self.admin,
         )
 

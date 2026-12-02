@@ -31,7 +31,6 @@ function metric(payload: AccountingSetupStatusPayload | null, key: string, fallb
 }
 
 export default function AccountingChartOfAccountsPage() {
-  const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [selectedChartAccountId, setSelectedChartAccountId] = useState<number | null>(null);
   const [createChartOpen, setCreateChartOpen] = useState(false);
@@ -53,11 +52,16 @@ export default function AccountingChartOfAccountsPage() {
     },
   });
 
-  const chartAccounts: ChartOfAccount[] = query.data?.chartAccounts ?? [];
+  const chartAccounts = useMemo<ChartOfAccount[]>(
+    () => query.data?.chartAccounts ?? [],
+    [query.data?.chartAccounts]
+  );
   const setupStatus: AccountingSetupStatusPayload | null = query.data?.setupStatus ?? null;
 
   const loading = query.isLoading;
-  const error = (query.error ? accountingErrorMessage(query.error, "Failed to load chart of accounts.") : null) || actionError;
+  const error = query.error
+    ? accountingErrorMessage(query.error, "Failed to load chart of accounts.")
+    : null;
 
   const loadPage = useCallback(async () => {
     await query.refetch();

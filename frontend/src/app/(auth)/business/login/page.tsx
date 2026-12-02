@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-import { useI18n } from "@/components/i18n/I18nProvider";
 import { AuthLayoutShell } from "@/components/auth";
 import ActionButton from "@/components/ui/ActionButton";
 import { APP_NAME } from "@/lib/constants";
@@ -62,7 +61,6 @@ function BusinessLoginContent() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { login, isAuthenticated, role } = useAuth();
-  const { t } = useI18n();
 
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -130,7 +128,10 @@ function BusinessLoginContent() {
     const normalizedRole = (resolvedRole || "").trim().toUpperCase();
 
     // Strict boundary: Customer accounts are NOT permitted in business portal
-    if (normalizedRole === "CUSTOMER" || !ALLOWED_BUSINESS_ROLES.includes(normalizedRole as any)) {
+    if (
+      normalizedRole === "CUSTOMER" ||
+      !(ALLOWED_BUSINESS_ROLES as readonly string[]).includes(normalizedRole)
+    ) {
       setDetectedCustomer(true);
       setError(null);
       setSubmitting(false);

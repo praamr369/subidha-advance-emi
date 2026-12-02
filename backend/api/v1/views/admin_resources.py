@@ -2367,6 +2367,7 @@ class PaymentAdminViewSet(AdminOnlyModelViewSet):
             "emi",
             "collected_by",
             "verified_by",
+            "receipt_document",
         )
         .all()
         .order_by("-payment_date", "-id")

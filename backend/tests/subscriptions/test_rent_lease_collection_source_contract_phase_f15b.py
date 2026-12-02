@@ -62,6 +62,12 @@ class RentLeaseCollectionSourceContractPhaseF15BTests(TestCase):
             kind="CASH",
         )
         ensure_test_collection_purpose_mapping(finance_account=self.finance_account)
+        self.bank_finance_account = create_payment_collection_finance_account(
+            code="F15B-BANK",
+            name="F15B Bank Desk",
+            kind="BANK",
+        )
+        ensure_test_collection_purpose_mapping(finance_account=self.bank_finance_account)
         self.today = timezone.localdate()
         self.month_start = self.today.replace(day=1)
 
@@ -80,6 +86,8 @@ class RentLeaseCollectionSourceContractPhaseF15BTests(TestCase):
         )
         self.lease_product.is_lease_enabled = True
         self.lease_product.save(update_fields=["is_lease_enabled"])
+        from calendar import monthrange
+
         fy = FinancialYear.objects.create(
             code="FY2026-27",
             name="FY 2026-27",
@@ -87,13 +95,14 @@ class RentLeaseCollectionSourceContractPhaseF15BTests(TestCase):
             end_date=date(2027, 3, 31),
             is_active=True,
         )
+        month_end = self.today.replace(day=monthrange(self.today.year, self.today.month)[1])
         AccountingPeriod.objects.create(
-            code="FY2026-27-SEP",
-            label="September 2026",
-            name="September 2026",
+            code=f"FY2026-27-{self.today.strftime('%b').upper()}",
+            label=self.today.strftime("%B %Y"),
+            name=self.today.strftime("%B %Y"),
             financial_year=fy,
-            start_date=date(2026, 9, 1),
-            end_date=date(2026, 9, 30),
+            start_date=self.month_start,
+            end_date=month_end,
             status=AccountingPeriodStatus.OPEN,
         )
         DocumentSequence.objects.create(
@@ -113,6 +122,7 @@ class RentLeaseCollectionSourceContractPhaseF15BTests(TestCase):
             tenure_months=6,
             start_date=self.month_start,
             security_deposit_percent=Decimal("20.00"),
+            monthly_yield_percent=Decimal("10.00"),
             performed_by=self.admin,
         )
         generate_monthly_demands_for_subscription(subscription=subscription, performed_by=self.admin)
@@ -188,7 +198,7 @@ class RentLeaseCollectionSourceContractPhaseF15BTests(TestCase):
             amount=Decimal("1000.00"),
             performed_by=self.admin,
             reference_no="LEASE-F15B-001",
-            finance_account_id=self.finance_account.id,
+            finance_account_id=self.bank_finance_account.id,
             payment_method="UPI",
             payment_date=self.today,
             idempotency_key="lease-f15b-key-001",
@@ -201,7 +211,7 @@ class RentLeaseCollectionSourceContractPhaseF15BTests(TestCase):
         self.assertEqual(evidence.customer_id, self.customer.id)
         self.assertEqual(evidence.amount, Decimal("1000.00"))
         self.assertEqual(evidence.payment_method, "UPI")
-        self.assertEqual(evidence.finance_account_id, self.finance_account.id)
+        self.assertEqual(evidence.finance_account_id, self.bank_finance_account.id)
 
     def test_idempotency_prevents_duplicate_source_rows_and_preserves_demand_total(self):
         subscription = self._rent_subscription()
@@ -302,7 +312,7 @@ class RentLeaseCollectionSourceContractPhaseF15BTests(TestCase):
             amount=Decimal("1000.00"),
             performed_by=self.admin,
             reference_no="RENT-SURVIVE-001",
-            finance_account_id=self.finance_account.id,
+            finance_account_id=self.bank_finance_account.id,
             payment_method="BANK",
             payment_date=self.today,
         )

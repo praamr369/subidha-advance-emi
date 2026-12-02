@@ -48,6 +48,14 @@ class DeliveryServiceTests(TestCase):
             product_code="DLV-SVC-001",
             base_price=Decimal("3000.00"),
         )
+        from inventory.models import InventoryItem
+
+        InventoryItem.objects.create(
+            product=self.product,
+            sku="DLV-SVC-001",
+            opening_stock_qty=Decimal("10.000"),
+            reorder_level_qty=Decimal("1.000"),
+        )
         self.batch = create_batch(
             batch_code="DLVSVC2026",
             duration_months=3,
@@ -90,7 +98,7 @@ class DeliveryServiceTests(TestCase):
             ).exists()
         )
 
-        with self.assertRaisesMessage(ValueError, "active delivery"):
+        with self.assertRaisesMessage(ValueError, "already scheduled or in transit"):
             create_subscription_delivery(
                 subscription=self.subscription,
                 performed_by=self.admin,

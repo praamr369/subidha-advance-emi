@@ -287,10 +287,15 @@ def build_product_catalog_options() -> ProductCatalogOptions:
         key = pim_cat.name.strip().lower()
         if key not in seen_cat_names:
             seen_cat_names.add(key)
+            resolved_pim_type = (
+                pim_cat.product_type
+                if pim_cat.product_type and pim_cat.product_type not in ("ALL", "")
+                else "FINISHED_GOOD"
+            )
             master_cat, _ = ProductCategoryMaster.objects.get_or_create(
                 name=pim_cat.name.strip(),
                 defaults={
-                    "item_type": pim_cat.product_type or "FINISHED_GOOD",
+                    "item_type": resolved_pim_type,
                     "description": pim_cat.description or "",
                     "is_active": pim_cat.is_active,
                 },

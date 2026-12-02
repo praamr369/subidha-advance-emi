@@ -18,7 +18,6 @@ import {
   Power,
   RefreshCw,
   Sparkles,
-  Building2,
 } from "lucide-react";
 
 import EmptyState from "@/components/feedback/EmptyState";

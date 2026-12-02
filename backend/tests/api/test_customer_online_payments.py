@@ -64,6 +64,13 @@ class CustomerOnlinePaymentsApiTests(TestCase):
         self.assertIn("disabled", str(res.data.get("error", "")).lower())
 
     def test_public_business_profile_returns_gateway_status(self):
+        from business_setup.models.core import PublicBusinessProfile
+
+        PublicBusinessProfile.objects.create(
+            display_name="Subidha Furniture",
+            support_phone="9876543210",
+            is_active=True,
+        )
         url = "/api/v1/public/business-profile/"
         res = self.client.get(url)
         self.assertEqual(res.status_code, 200)

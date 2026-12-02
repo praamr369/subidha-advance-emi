@@ -156,34 +156,41 @@ export default function AdminOfflineControlCenter() {
         type="button"
         onClick={() => setIsOpen(true)}
         className={cn(
-          "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer shadow-xs",
+          "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition cursor-pointer shadow-xs",
           syncState.isSyncing
             ? "border-sky-500/50 bg-sky-500/10 text-sky-600 dark:text-sky-400"
             : !isOnline || pendingCount > 0
             ? "border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-400"
             : "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
         )}
-        title="Offline Operations & Database Sync Control Center"
+        title={
+          isOnline && pendingCount === 0 && !syncState.isSyncing
+            ? "Online (Synced) — Offline Operations & Database Sync Control Center"
+            : "Offline Operations & Database Sync Control Center"
+        }
+        aria-label="Offline Operations & Database Sync Control Center"
       >
         {syncState.isSyncing ? (
           <>
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500" />
-            <span className="hidden sm:inline">Syncing ({syncState.totalPending})</span>
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-500" />
+            <span className="hidden xl:inline">Syncing ({syncState.totalPending})</span>
           </>
         ) : !isOnline ? (
           <>
-            <WifiOff className="h-3.5 w-3.5 text-amber-500 animate-pulse" />
+            <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-500 animate-pulse" />
             <span>Offline {pendingCount > 0 ? `(${pendingCount})` : ""}</span>
           </>
         ) : pendingCount > 0 ? (
           <>
-            <ArrowDownToLine className="h-3.5 w-3.5 text-amber-500" />
-            <span>{pendingCount} Pending Sync</span>
+            <ArrowDownToLine className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+            <span>{pendingCount} Pending</span>
           </>
         ) : (
           <>
-            <Wifi className="h-3.5 w-3.5 text-emerald-500" />
-            <span className="hidden sm:inline">Online (Synced)</span>
+            <Wifi className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            <span className="hidden xl:inline">
+              Online<span className="hidden 2xl:inline"> (Synced)</span>
+            </span>
           </>
         )}
       </button>

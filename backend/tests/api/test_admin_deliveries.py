@@ -45,6 +45,14 @@ class AdminDeliveryApiTests(APITestCase):
             product_code="DLV-API-001",
             base_price=Decimal("2500.00"),
         )
+        from inventory.models import InventoryItem
+
+        InventoryItem.objects.create(
+            product=self.product,
+            sku="DLV-API-001",
+            opening_stock_qty=Decimal("10.000"),
+            reorder_level_qty=Decimal("1.000"),
+        )
         self.batch = create_batch(
             batch_code="DLVAPI2026",
             duration_months=3,
@@ -363,6 +371,14 @@ class AdminDeliveryApiTests(APITestCase):
             product_code="DLV-API-002",
             base_price=Decimal("1500.00"),
             is_rent_enabled=True,
+        )
+        from inventory.models import InventoryItem
+
+        InventoryItem.objects.create(
+            product=prod_b,
+            sku="DLV-API-002",
+            opening_stock_qty=Decimal("10.000"),
+            reorder_level_qty=Decimal("1.000"),
         )
         # Create ContractItems on the subscription: Product A (qty 2), Product B (qty 1)
         c_item_a = ContractItem.objects.create(

@@ -146,6 +146,11 @@ def create_direct_sale_from_enquiry(online_request: OnlineRequest, created_by=No
             'lines': [
                 {
                     'product': online_request.product,
+                    'description': (
+                        getattr(online_request.product, 'name', '')
+                        or getattr(online_request, 'request_number', '')
+                        or 'Direct Sale Item'
+                    )[:255],
                     'quantity': Decimal(str(online_request.quantity or 1)),
                     'unit_price': online_request.unit_price
                     if online_request.unit_price is not None

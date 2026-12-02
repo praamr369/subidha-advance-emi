@@ -762,13 +762,22 @@ class BundledItemsStockMovementTests(TestCase):
         self.assertEqual(v_hybr["available_stock"], "8.000")
 
         # Create direct sale with bed + chosen Hybrid rail ONLY (is_accessory=True, accessories_configured=True)
-        from accounting.models import FinancialYear
+        from accounting.models import AccountingPeriod, AccountingPeriodStatus, FinancialYear
         fy = FinancialYear.objects.create(
             code="FY2026-27",
             name="FY 2026-27",
             start_date=date(2026, 4, 1),
             end_date=date(2027, 3, 31),
             is_active=True,
+        )
+        AccountingPeriod.objects.create(
+            code="FY2026-27-OPEN",
+            label="FY 2026-27 Open",
+            name="FY 2026-27 Open",
+            financial_year=fy,
+            start_date=date(2026, 4, 1),
+            end_date=date(2027, 3, 31),
+            status=AccountingPeriodStatus.OPEN,
         )
         DocumentSequence.objects.create(
             series_code="DS-TEST-2026",
@@ -790,7 +799,7 @@ class BundledItemsStockMovementTests(TestCase):
         )
         sale = create_direct_sale(
             payload={
-                "sale_date": date.today(),
+                "sale_date": date(2026, 12, 2),
                 "customer": self.customer,
                 "tax_mode": "NON_GST",
                 "accessories_configured": True,
@@ -1462,7 +1471,7 @@ class BundledItemsStockMovementTests(TestCase):
 
         sale = create_direct_sale(
             payload={
-                "sale_date": date.today(),
+                "sale_date": date(2026, 12, 2),
                 "customer": self.customer,
                 "tax_mode": "NON_GST",
                 "accessories_configured": True,

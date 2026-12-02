@@ -179,6 +179,7 @@ class RentLeaseUnifiedCollectionRouterTests(APITestCase):
             tenure_months=6,
             start_date=date(2026, 6, 1),
             security_deposit_percent=Decimal("20.00"),
+            monthly_yield_percent=Decimal("10.00"),
             performed_by=self.admin,
         )
         collect_security_deposit(
@@ -300,6 +301,7 @@ class RentLeaseUnifiedCollectionRouterTests(APITestCase):
             tenure_months=6,
             start_date=date(2026, 6, 1),
             security_deposit_percent=Decimal("20.00"),
+            monthly_yield_percent=Decimal("10.00"),
             performed_by=self.admin,
         )
         collect_security_deposit(

@@ -134,21 +134,12 @@ def resolve_financial_year_for_document_date(document_date: date) -> FinancialYe
 
 
 def current_period_for_date(document_date: date) -> AccountingPeriod | None:
-    from accounting.services.period_service import list_periods_cached, generate_current_period, get_active_financial_year
+    from accounting.services.period_service import list_periods_cached
 
-    period = next(
+    return next(
         (row for row in list_periods_cached() if row.start_date <= document_date <= row.end_date),
         None,
     )
-    if period is None:
-        active = get_active_financial_year()
-        if active and active.start_date <= document_date <= active.end_date:
-            try:
-                res = generate_current_period(reference_date=document_date)
-                return res.get("period")
-            except Exception:
-                pass
-    return period
 
 
 def render_document_number(
@@ -282,10 +273,6 @@ def validate_document_numbering_ready(document_type: str, document_date: date, b
         .first()
     )
     if sequence is None:
-        try:
-            return get_or_create_sequence_for_document_type(document_type, document_date, branch=branch)
-        except Exception:
-            pass
         raise DocumentNumberingSetupError(
             f"No {document_type} numbering profile is configured for financial year {financial_year.code}."
         )
@@ -326,11 +313,6 @@ def allocate_document_number(document_type: str, document_date: date, branch=Non
     sequence = validate_document_numbering_ready(document_type, document_date, branch=branch)
     locked_sequence = DocumentSequence.objects.select_for_update(of=("self",)).get(pk=sequence.pk)
     number = preview_document_number(sequence=locked_sequence, branch=branch)
-    attempts = 0
-    while _number_collides(document_type=document_type, number=number) and attempts < 1000:
-        locked_sequence.next_number += 1
-        number = preview_document_number(sequence=locked_sequence, branch=branch)
-        attempts += 1
     if _number_collides(document_type=document_type, number=number):
         raise DocumentNumberingSetupError(f"Document number {number} already exists. Increase next number before issuing documents.")
     locked_sequence.next_number += 1

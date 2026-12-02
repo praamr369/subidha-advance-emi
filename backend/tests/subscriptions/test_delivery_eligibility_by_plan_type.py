@@ -57,6 +57,12 @@ class RentLeaseDeliveryEligibilityTests(TestCase):
             save_as_draft=True,
         )
 
+    def _clear_demands(self, subscription):
+        from subscriptions.models import RentLeaseDepositTransaction
+
+        RentLeaseDepositTransaction.objects.filter(subscription=subscription).delete()
+        RentLeaseBillingDemand.objects.filter(subscription=subscription).delete()
+
     def _deposit_demand(self, subscription, *, amount, collected):
         return RentLeaseBillingDemand.objects.create(
             subscription=subscription,
@@ -74,14 +80,14 @@ class RentLeaseDeliveryEligibilityTests(TestCase):
 
     def test_rent_without_deposit_demand_is_not_eligible(self):
         subscription = self._rent_contract()
-        RentLeaseBillingDemand.objects.filter(subscription=subscription).delete()
+        self._clear_demands(subscription)
         result = check_delivery_eligibility(subscription)
         self.assertFalse(result.eligible)
         self.assertIn("No security deposit demand", result.reason)
 
     def test_rent_with_uncollected_deposit_is_not_eligible(self):
         subscription = self._rent_contract()
-        RentLeaseBillingDemand.objects.filter(subscription=subscription).delete()
+        self._clear_demands(subscription)
         self._deposit_demand(subscription, amount="4200.00", collected="0.00")
         result = check_delivery_eligibility(subscription)
         self.assertFalse(result.eligible)
@@ -89,7 +95,7 @@ class RentLeaseDeliveryEligibilityTests(TestCase):
 
     def test_rent_with_part_collected_deposit_is_not_eligible(self):
         subscription = self._rent_contract()
-        RentLeaseBillingDemand.objects.filter(subscription=subscription).delete()
+        self._clear_demands(subscription)
         self._deposit_demand(subscription, amount="4200.00", collected="1000.00")
         result = check_delivery_eligibility(subscription)
         self.assertFalse(result.eligible)
@@ -99,7 +105,7 @@ class RentLeaseDeliveryEligibilityTests(TestCase):
         """The regression this suite exists for: a paid deposit releases delivery
         even though the contract has zero EMI rows."""
         subscription = self._rent_contract()
-        RentLeaseBillingDemand.objects.filter(subscription=subscription).delete()
+        self._clear_demands(subscription)
         self._deposit_demand(subscription, amount="4200.00", collected="4200.00")
         result = check_delivery_eligibility(subscription)
         self.assertTrue(result.eligible)
@@ -116,7 +122,7 @@ class RentLeaseDeliveryEligibilityTests(TestCase):
             performed_by=self.admin,
             save_as_draft=True,
         )
-        RentLeaseBillingDemand.objects.filter(subscription=subscription).delete()
+        self._clear_demands(subscription)
         self._deposit_demand(subscription, amount="5250.00", collected="5250.00")
         result = check_delivery_eligibility(subscription)
         self.assertEqual(result.gate, "SECURITY_DEPOSIT")

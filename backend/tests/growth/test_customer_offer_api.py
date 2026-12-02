@@ -15,6 +15,7 @@ from growth.models import (
 )
 from tests.helpers import (
     create_admin_user,
+    create_batch,
     create_customer_profile,
     create_customer_user,
     create_product,
@@ -199,6 +200,12 @@ class CustomerSelfOfferApiTests(APITestCase):
     def setUp(self):
         super().setUp()
         self.admin = create_admin_user(username="self_offer_admin", phone="9364000997")
+        self.batch = create_batch(
+            batch_code="SELFOFFER-BATCH-12",
+            duration_months=12,
+            total_slots=100,
+            draw_day=5,
+        )
         self.product = create_product(
             name="Self Sofa", product_code="SELFOFFER-001", base_price=Decimal("24000.00")
         )

@@ -11,6 +11,7 @@ import type { NavigationRole } from "@/config/navigation";
 import ErrorState from "@/components/feedback/ErrorState";
 import { NotificationListSkeleton } from "@/components/feedback/Skeleton";
 import { ROUTES } from "@/lib/routes";
+import { cn } from "@/lib/utils";
 import { notificationKeys } from "@/lib/query-keys";
 import { useAuth } from "@/providers/AuthProvider";
 import {
@@ -100,7 +101,13 @@ async function fetchBellItems(role: NavigationRole): Promise<NotificationBellSna
   };
 }
 
-export default function NotificationBellDropdown({ role }: { role: NavigationRole }) {
+export default function NotificationBellDropdown({
+  role,
+  compact = false,
+}: {
+  role: NavigationRole;
+  compact?: boolean;
+}) {
   const { isAuthenticated } = useAuth();
   const queryClient = useQueryClient();
   const queryKey = useMemo(() => notificationKeys.bell(role), [role]);
@@ -309,7 +316,10 @@ export default function NotificationBellDropdown({ role }: { role: NavigationRol
       <button
         type="button"
         onClick={() => void onToggle()}
-        className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--topbar-border)] bg-[var(--topbar-control)] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.78)] transition hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40 focus-visible:ring-offset-2"
+        className={cn(
+          "relative inline-flex shrink-0 items-center justify-center border border-[var(--topbar-border)] bg-[var(--topbar-control)] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.78)] transition hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/40 focus-visible:ring-offset-2",
+          compact ? "h-8 w-8 rounded-lg" : "h-11 w-11 rounded-xl"
+        )}
         aria-label="Notifications"
         title="Notifications"
         data-testid="header-notification-bell"

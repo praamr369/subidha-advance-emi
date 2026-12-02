@@ -28,6 +28,7 @@ from subscriptions.models import (
     DeliveryOrderStatus,
     DeliveryStatus,
     PODStatus,
+    PlanType,
     PossessionStatus,
     ProductPossession,
     ProofOfDelivery,

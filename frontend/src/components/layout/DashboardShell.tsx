@@ -73,8 +73,8 @@ import RoleSidebar from "@/components/layout/RoleSidebar";
 import SidebarHoverCard from "@/components/layout/SidebarHoverCard";
 import SidebarLiveStatusWidget from "@/components/layout/SidebarLiveStatusWidget";
 import BusinessSetupWorkflowBanner from "@/components/admin/business-setup/BusinessSetupWorkflowBanner";
-import WorkflowProvider, { useWorkflowLauncher } from "@/components/workflows/WorkflowProvider";
-import AdminWorkspaceMenubar from "@/components/layout/AdminWorkspaceMenubar";
+import WorkflowProvider from "@/components/workflows/WorkflowProvider";
+import AdminWorkspaceMenubar, { type AdminMenubarQuickAction } from "@/components/layout/AdminWorkspaceMenubar";
 import type { WorkflowId } from "@/config/workflows";
 import { WorkspaceBrandMark } from "@/components/brand/WorkspaceBrandMark";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -471,16 +471,19 @@ function UserDropdown({
   role,
   onLogout,
   isLoggingOut,
+  compact = false,
 }: {
   displayName: string;
   role: NavigationRole;
   onLogout: () => void;
   isLoggingOut: boolean;
+  compact?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const profileHref = getProfileHref(role);
   const settingsHref = getSettingsHref(role);
+  const roleLabel = formatRoleLabel(role);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -493,21 +496,36 @@ function UserDropdown({
   }, []);
 
   return (
-    <div className="relative" ref={dropdownRef}>
+    <div className="relative shrink-0" ref={dropdownRef}>
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="inline-flex h-11 items-center gap-2 rounded-xl border border-[var(--topbar-border)] bg-[linear-gradient(180deg,color-mix(in_oklab,var(--topbar-control)_96%,white_4%),color-mix(in_oklab,var(--topbar-control)_84%,var(--surface-muted)_16%))] px-2.5 pr-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.82),0_14px_34px_-30px_rgba(15,23,42,0.5)] transition hover:border-border hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/35"
+        className={cn(
+          "inline-flex items-center border border-[var(--topbar-border)] bg-[linear-gradient(180deg,color-mix(in_oklab,var(--topbar-control)_96%,white_4%),color-mix(in_oklab,var(--topbar-control)_84%,var(--surface-muted)_16%))] shadow-[inset_0_1px_0_rgba(255,255,255,0.82),0_14px_34px_-30px_rgba(15,23,42,0.5)] transition hover:border-border hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/35 cursor-pointer",
+          compact ? "h-8 gap-1.5 rounded-lg px-2" : "h-11 gap-2 rounded-xl px-2.5 pr-3"
+        )}
         aria-expanded={isOpen}
         aria-haspopup="menu"
-        aria-label={`Open account menu for ${displayName}, ${formatRoleLabel(role)}`}
+        aria-label={`Open account menu for ${displayName}, ${roleLabel}`}
+        title={`${displayName} (${roleLabel})`}
       >
-        <WorkspaceBrandMark size={32} variant="onLight" />
-        <span className="hidden min-w-0 text-left sm:block">
-          <span className="block max-w-[min(12rem,28vw)] truncate text-sm font-semibold text-foreground">{displayName}</span>
-          <span className="block text-xs text-muted-foreground">{formatRoleLabel(role)}</span>
-        </span>
-        <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+        <WorkspaceBrandMark size={compact ? 22 : 32} variant="onLight" />
+        {compact ? (
+          <span className="hidden min-w-0 items-center gap-1 sm:inline-flex">
+            <span className="max-w-[5.5rem] truncate text-xs font-semibold text-foreground">
+              {displayName}
+            </span>
+            <span className="hidden rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-muted-foreground 2xl:inline">
+              {roleLabel}
+            </span>
+          </span>
+        ) : (
+          <span className="hidden min-w-0 text-left sm:block">
+            <span className="block max-w-[min(12rem,28vw)] truncate text-sm font-semibold text-foreground">{displayName}</span>
+            <span className="block text-xs text-muted-foreground">{roleLabel}</span>
+          </span>
+        )}
+        <ChevronDown className={cn("shrink-0 text-muted-foreground", compact ? "h-3.5 w-3.5" : "h-4 w-4")} aria-hidden />
       </button>
 
       {isOpen ? (
@@ -1376,6 +1394,18 @@ function SidebarContent({
   );
 }
 
+function getAdminQuickCreateActions(): AdminMenubarQuickAction[] {
+  const candidates: TopbarQuickAction[] = [
+    { key: "create-customer", label: "Customer", title: "Create customer", href: `${ROUTES.admin.customers}/create`, workflowId: "admin.createCustomer" },
+    { key: "create-product", label: "Product", title: "Create product / PIM", href: "/admin/pim/products/create", workflowId: "admin.createProduct" },
+    { key: "create-contract", label: "Contract", title: "Create contract", href: ROUTES.admin.subscriptionsAdvanceEmiCreate },
+    { key: "create-direct-sale", label: "Direct Sale", title: "Create direct sale", href: ROUTES.admin.billingDirectSaleCreate },
+    { key: "collect-payment", label: "Payment", title: "Collect payment", href: ROUTES.admin.financeCollect },
+    { key: "open-delivery", label: "Delivery", title: "Open delivery", href: ROUTES.admin.deliveryCreate },
+  ];
+  return candidates.filter(hasValidTopbarHref);
+}
+
 function AdminDockTopbarButton() {
   const { windows, openInDock, restoreAll, minimizeAll } = useAdminWorkspaceDock();
   const count = windows.length;
@@ -1394,7 +1424,7 @@ function AdminDockTopbarButton() {
         }
       }}
       className={cn(
-        "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer",
+        "hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition cursor-pointer sm:inline-flex",
         count > 0
           ? "border-primary/60 bg-primary/15 text-primary hover:bg-primary/25 shadow-sm"
           : "border-[var(--topbar-border)] bg-[var(--topbar-control)] text-foreground hover:bg-muted/50"
@@ -1403,7 +1433,7 @@ function AdminDockTopbarButton() {
       title="Admin Workspace Dock (Alt+W) — Multi-window multitasking"
     >
       <LayoutGrid className="h-3.5 w-3.5 text-primary shrink-0" />
-      <span className="hidden md:inline">Workspace</span>
+      <span className="hidden xl:inline">Workspace</span>
       {count > 0 && (
         <span className="rounded-full bg-primary/20 px-1.5 py-0.2 text-[10px] font-bold text-primary">
           {count}
@@ -1421,7 +1451,7 @@ function AdminChromePinButton() {
       type="button"
       onClick={toggleAutoHideChrome}
       className={cn(
-        "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition cursor-pointer",
+        "hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 text-xs font-semibold transition cursor-pointer md:inline-flex",
         isAutoHideChrome
           ? "border-primary/50 bg-primary/10 text-primary hover:bg-primary/20 shadow-sm"
           : "border-[var(--topbar-border)] bg-[var(--topbar-control)] text-muted-foreground hover:bg-muted/50 hover:text-foreground"
@@ -1438,7 +1468,7 @@ function AdminChromePinButton() {
       ) : (
         <Pin className="h-3.5 w-3.5 shrink-0" />
       )}
-      <span className="hidden xl:inline">
+      <span className="hidden 2xl:inline">
         {isAutoHideChrome ? "Auto-Hide" : "Pinned"}
       </span>
     </button>
@@ -1460,7 +1490,7 @@ function GlobalBranchSelector() {
 
   return (
     <label
-      className="hidden h-8 items-center gap-1.5 rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] px-2 text-xs text-foreground shadow-xs md:inline-flex"
+      className="hidden h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] px-2 text-xs text-foreground shadow-xs lg:inline-flex"
       title="Filter ERP workspace by branch"
     >
       <Building2 className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
@@ -1472,7 +1502,7 @@ function GlobalBranchSelector() {
           setActiveBranchId(event.target.value);
           void queryClient.invalidateQueries();
         }}
-        className="max-w-[140px] cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none"
+        className="max-w-[110px] cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none"
       >
         <option value="">All Branches</option>
         {branches.map((b) => (
@@ -1508,32 +1538,18 @@ function Topbar({
   isLoggingOut: boolean;
   mobileOpen: boolean;
 }) {
-  const { openWorkflow } = useWorkflowLauncher();
-  const topbarActions: TopbarQuickAction[] =
-    role === "ADMIN"
-      ? [
-          { key: "create-customer", label: "Customer", title: "Create customer", href: `${ROUTES.admin.customers}/create`, workflowId: "admin.createCustomer" },
-          { key: "create-product", label: "Product", title: "Create product / PIM", href: "/admin/pim/products/create", workflowId: "admin.createProduct" },
-          { key: "create-contract", label: "Contract", title: "Create contract", href: ROUTES.admin.subscriptionsAdvanceEmiCreate },
-          { key: "create-direct-sale", label: "Direct Sale", title: "Create direct sale", href: ROUTES.admin.billingDirectSaleCreate },
-          { key: "collect-payment", label: "Payment", title: "Collect payment", href: ROUTES.admin.financeCollect },
-          { key: "open-delivery", label: "Delivery", title: "Open delivery", href: ROUTES.admin.deliveryCreate },
-        ]
-      : [];
-  const validTopbarActions = topbarActions.filter(hasValidTopbarHref);
-
-  // Admin: compact 52px desktop-app topbar with breadcrumb + centered search
+  // Admin: compact 48px desktop-app topbar with breadcrumb + search + compact actions
   if (role === "ADMIN") {
     const crumbs = buildBreadcrumb(pathname);
     return (
       <PortalHeader>
-        <div className="flex h-[52px] items-center gap-2 px-3 sm:px-4">
+        <div className="flex h-12 items-center justify-between gap-2 px-3 sm:px-4">
           {/* Left: mobile hamburger + breadcrumb */}
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
               onClick={onOpenSidebar}
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] text-foreground transition hover:bg-muted/50 md:hidden"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] text-foreground transition hover:bg-muted/50 md:hidden"
               aria-label="Open menu"
               aria-expanded={mobileOpen}
               aria-controls="mobile-sidebar-nav"
@@ -1541,7 +1557,7 @@ function Topbar({
               <Menu className="h-4 w-4" />
             </button>
             {crumbs.length === 0 ? (
-              <span className="text-sm font-semibold text-foreground">{title}</span>
+              <span className="truncate text-sm font-semibold text-foreground">{title}</span>
             ) : (
               <nav className="flex min-w-0 items-center gap-0.5 text-sm" aria-label="Breadcrumb">
                 {crumbs.map((crumb, i) => (
@@ -1563,69 +1579,43 @@ function Topbar({
             )}
           </div>
 
-          {/* Center: command palette search bar */}
+          {/* Center-right: compact command palette search bar */}
           <button
             type="button"
             onClick={onOpenCommandPalette}
-            className="hidden h-9 shrink-0 items-center gap-2 rounded-lg border border-[var(--topbar-border)] bg-[color-mix(in_oklab,var(--topbar-control)_80%,var(--surface-muted)_20%)] px-3 text-xs text-muted-foreground transition hover:bg-muted/50 hover:text-foreground lg:flex"
-            style={{ width: "260px" }}
+            className="hidden h-8 w-36 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--topbar-border)] bg-[color-mix(in_oklab,var(--topbar-control)_80%,var(--surface-muted)_20%)] px-2.5 text-xs text-muted-foreground transition hover:bg-muted/50 hover:text-foreground lg:flex xl:w-44 2xl:w-56"
             aria-label="Open command palette (Ctrl+K)"
             title="Command palette (Ctrl+K)"
             data-testid="command-palette-trigger"
           >
             <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="flex-1 text-left">Search anything…</span>
-            <kbd className="shrink-0 rounded border border-border bg-[var(--surface-card-elevated)] px-1.5 py-0.5 text-[10px] font-medium">
+            <span className="flex-1 truncate text-left">
+              <span className="2xl:hidden">Search…</span>
+              <span className="hidden 2xl:inline">Search anything…</span>
+            </span>
+            <kbd className="hidden shrink-0 rounded border border-border bg-[var(--surface-card-elevated)] px-1 py-0.5 text-[10px] font-medium xl:inline-flex">
               Ctrl K
             </kbd>
           </button>
 
-          {/* Right: action bar */}
+          {/* Right: compact action bar */}
           <div className="flex shrink-0 items-center gap-1">
-            {/* Search icon for ≤md */}
+            {/* Search icon for <=md */}
             <button
               type="button"
               onClick={onOpenCommandPalette}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] text-foreground transition hover:bg-muted/50 lg:hidden"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] text-foreground transition hover:bg-muted/50 lg:hidden"
               aria-label="Open command palette"
               data-testid="command-palette-trigger"
             >
-              <Search className="h-4 w-4" />
+              <Search className="h-3.5 w-3.5" />
             </button>
-
-            {/* Quick-create chips (xl only) */}
-            <div className="hidden items-center gap-1 xl:flex">
-              {validTopbarActions.map((action) =>
-                action.workflowId ? (
-                  <button
-                    key={action.key}
-                    type="button"
-                    onClick={() => openWorkflow(action.workflowId!)}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] px-2 text-xs font-medium text-foreground transition hover:border-border hover:bg-muted/50 cursor-pointer"
-                    title={action.title}
-                  >
-                    <Plus className="h-3 w-3 shrink-0" />
-                    {action.label}
-                  </button>
-                ) : (
-                  <Link
-                    key={action.key}
-                    href={action.href}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] px-2 text-xs font-medium text-foreground transition hover:border-border hover:bg-muted/50"
-                    title={action.title}
-                  >
-                    <Plus className="h-3 w-3 shrink-0" />
-                    {action.label}
-                  </Link>
-                )
-              )}
-            </div>
 
             {/* Quick actions button */}
             <button
               type="button"
               onClick={onOpenQuickActions}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-primary/80 bg-primary px-2.5 text-xs font-semibold text-primary-foreground shadow-[0_10px_24px_-16px_color-mix(in_oklab,var(--primary)_55%,transparent)] transition hover:bg-[color-mix(in_oklab,var(--primary)_90%,black_10%)]"
+              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-primary/80 bg-primary px-2 text-xs font-semibold text-primary-foreground shadow-[0_10px_24px_-16px_color-mix(in_oklab,var(--primary)_55%,transparent)] transition hover:bg-[color-mix(in_oklab,var(--primary)_90%,black_10%)] cursor-pointer"
               aria-label="Quick actions"
               title="Quick actions"
             >
@@ -1637,21 +1627,21 @@ function Topbar({
             <button
               type="button"
               onClick={() => openAdminHelp()}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] px-2.5 text-xs font-semibold text-foreground transition hover:border-primary/50 hover:bg-primary/10 hover:text-primary cursor-pointer"
+              className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] px-2 text-xs font-semibold text-foreground transition hover:border-primary/50 hover:bg-primary/10 hover:text-primary cursor-pointer sm:inline-flex"
               aria-label="Workflow & Setup Guide (F1)"
               title="Workflow & Setup Guide (F1)"
             >
               <CircleHelp className="h-3.5 w-3.5 text-primary shrink-0" />
-              <span className="hidden md:inline">Help</span>
+              <span className="hidden xl:inline">Help</span>
             </button>
 
             <AdminDockTopbarButton />
             <GlobalBranchSelector />
             <AdminChromePinButton />
             <AdminOfflineControlCenter />
-            <ThemeToggle variant="dashboard" />
-            <NotificationBellDropdown role={role} />
-            <UserDropdown displayName={displayName} role={role} onLogout={onLogout} isLoggingOut={isLoggingOut} />
+            <ThemeToggle variant="dashboard" compact />
+            <NotificationBellDropdown role={role} compact />
+            <UserDropdown displayName={displayName} role={role} onLogout={onLogout} isLoggingOut={isLoggingOut} compact />
           </div>
         </div>
       </PortalHeader>
@@ -1964,6 +1954,7 @@ export default function DashboardShell({ children }: DashboardShellProps) {
                       role={role}
                       onOpenCommandPalette={openCommandPalette}
                       onOpenQuickActions={() => setQuickActionsOpen(true)}
+                      quickCreateActions={getAdminQuickCreateActions()}
                     />
                   </div>
                 </>

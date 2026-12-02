@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AppWindow, BookOpen, Check, CircleHelp, MessageCircle, Settings, ShieldCheck } from "lucide-react";
+import { AppWindow, BookOpen, Check, CircleHelp, MessageCircle, Plus, Settings, ShieldCheck } from "lucide-react";
 
 import {
   Menubar,
@@ -12,16 +12,27 @@ import {
   MenubarTrigger,
 } from "@/components/ui/menubar";
 import type { NavigationRole } from "@/config/navigation";
+import type { WorkflowId } from "@/config/workflows";
 import { ROUTES } from "@/lib/routes";
 import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
 import { openAdminHelp } from "@/components/admin/help/AdminHelpDrawer";
 import { openEodReconciliationDrawer } from "@/components/admin/finance/EodReconciliationDrawer";
 import { useAdminWorkspaceDock } from "@/components/layout/AdminWorkspaceDockContext";
+import { useWorkflowLauncher } from "@/components/workflows/WorkflowProvider";
+
+export type AdminMenubarQuickAction = {
+  key: string;
+  label: string;
+  title: string;
+  href: string;
+  workflowId?: WorkflowId;
+};
 
 type AdminWorkspaceMenubarProps = {
   role: NavigationRole;
   onOpenCommandPalette: () => void;
   onOpenQuickActions: () => void;
+  quickCreateActions?: AdminMenubarQuickAction[];
 };
 
 /** Admin-only macOS-style menubar strip for non-destructive navigation accelerators. */
@@ -29,7 +40,9 @@ export default function AdminWorkspaceMenubar({
   role,
   onOpenCommandPalette,
   onOpenQuickActions,
+  quickCreateActions = [],
 }: AdminWorkspaceMenubarProps) {
+  const { openWorkflow } = useWorkflowLauncher();
   const {
     windows,
     openInDock,
@@ -49,11 +62,11 @@ export default function AdminWorkspaceMenubar({
   }
 
   return (
-    <Menubar className="hidden rounded-none border-b border-[var(--topbar-border)] bg-[linear-gradient(180deg,color-mix(in_oklab,var(--topbar-control)_92%,white_8%),color-mix(in_oklab,var(--topbar-control)_82%,var(--surface-muted)_18%))] px-2 py-1 lg:flex items-center justify-between">
-      <div className="flex items-center">
+    <Menubar className="hidden h-9 rounded-none border-b border-[var(--topbar-border)] bg-[linear-gradient(180deg,color-mix(in_oklab,var(--topbar-control)_92%,white_8%),color-mix(in_oklab,var(--topbar-control)_82%,var(--surface-muted)_18%))] px-2 py-0.5 lg:flex items-center justify-between gap-2">
+      <div className="flex shrink-0 items-center">
       {/* File — create & collect shortcuts */}
       <MenubarMenu>
-        <MenubarTrigger>File</MenubarTrigger>
+        <MenubarTrigger className="px-2 py-1">File</MenubarTrigger>
         <MenubarContent align="start">
           <MenubarItem asChild>
             <Link href={`${ROUTES.admin.customers}/create`}>New Customer…</Link>
@@ -94,7 +107,7 @@ export default function AdminWorkspaceMenubar({
 
       {/* View — palette, quick actions & desktop density */}
       <MenubarMenu>
-        <MenubarTrigger>View</MenubarTrigger>
+        <MenubarTrigger className="px-2 py-1">View</MenubarTrigger>
         <MenubarContent align="start">
           <MenubarItem onClick={() => onOpenCommandPalette()} className="justify-between gap-8">
             Command palette
@@ -122,7 +135,7 @@ export default function AdminWorkspaceMenubar({
 
       {/* Go — jump to key module hubs */}
       <MenubarMenu>
-        <MenubarTrigger>Go</MenubarTrigger>
+        <MenubarTrigger className="px-2 py-1">Go</MenubarTrigger>
         <MenubarContent align="start">
           <MenubarItem asChild>
             <Link href={ROUTES.admin.accounting}>Accounting</Link>
@@ -154,7 +167,7 @@ export default function AdminWorkspaceMenubar({
 
       {/* Window — Multi-window Workspace Dock controls */}
       <MenubarMenu>
-        <MenubarTrigger className="gap-1.5 font-medium">
+        <MenubarTrigger className="gap-1 px-2 py-1 font-medium">
           <AppWindow className="size-3.5 shrink-0" aria-hidden />
           Window
           {windows.length > 0 && (
@@ -228,13 +241,13 @@ export default function AdminWorkspaceMenubar({
         </MenubarContent>
       </MenubarMenu>
 
-      <div className="mx-1 hidden h-6 w-px shrink-0 bg-border lg:block" aria-hidden />
+      <div className="mx-0.5 hidden h-5 w-px shrink-0 bg-border lg:block" aria-hidden />
 
       {/* Help & Workflows */}
       <MenubarMenu>
-        <MenubarTrigger className="gap-1.5 font-medium text-primary">
+        <MenubarTrigger className="gap-1 px-2 py-1 font-medium text-primary">
           <CircleHelp className="size-3.5 shrink-0" aria-hidden />
-          Help &amp; Workflows
+          <span>Help<span className="hidden 2xl:inline">&nbsp;&amp; Workflows</span></span>
         </MenubarTrigger>
         <MenubarContent align="start" className="min-w-64">
           <MenubarItem
@@ -287,7 +300,7 @@ export default function AdminWorkspaceMenubar({
 
       {/* Settings */}
       <MenubarMenu>
-        <MenubarTrigger className="gap-1.5">
+        <MenubarTrigger className="gap-1 px-2 py-1">
           <Settings className="size-3.5 shrink-0" aria-hidden />
           Settings
         </MenubarTrigger>
@@ -302,23 +315,52 @@ export default function AdminWorkspaceMenubar({
       </MenubarMenu>
       </div>
 
-      <div className="flex items-center gap-2 pr-2">
+      {quickCreateActions.length > 0 ? (
+        <div className="hidden min-w-0 flex-1 items-center justify-center gap-1 overflow-x-auto px-1 xl:flex">
+          {quickCreateActions.map((action) =>
+            action.workflowId ? (
+              <button
+                key={action.key}
+                type="button"
+                onClick={() => openWorkflow(action.workflowId!)}
+                className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--topbar-border)] bg-[var(--topbar-control)] px-2 text-[11px] font-medium text-foreground transition hover:border-border hover:bg-muted/60 cursor-pointer"
+                title={action.title}
+              >
+                <Plus className="h-3 w-3 shrink-0" />
+                {action.label}
+              </button>
+            ) : (
+              <Link
+                key={action.key}
+                href={action.href}
+                className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--topbar-border)] bg-[var(--topbar-control)] px-2 text-[11px] font-medium text-foreground transition hover:border-border hover:bg-muted/60"
+                title={action.title}
+              >
+                <Plus className="h-3 w-3 shrink-0" />
+                {action.label}
+              </Link>
+            )
+          )}
+        </div>
+      ) : null}
+
+      <div className="flex shrink-0 items-center gap-1.5 pr-1">
         <button
           type="button"
           onClick={() => openEodReconciliationDrawer()}
-          className="flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-semibold text-primary hover:text-primary/90 bg-primary/10 hover:bg-primary/20 border border-primary/20 transition cursor-pointer"
+          className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-primary/20 bg-primary/10 px-2 text-[11px] font-semibold text-primary transition hover:bg-primary/20 hover:text-primary/90 cursor-pointer"
           title="1-Click Solopreneur EOD Reconciliation & Ledger Close"
         >
-          <ShieldCheck className="size-3.5" />
+          <ShieldCheck className="size-3.5 shrink-0" />
           <span>EOD Close</span>
         </button>
         <button
           type="button"
           onClick={() => openWhatsAppDirectModal()}
-          className="flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-semibold text-emerald-700 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 transition cursor-pointer"
+          className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-emerald-500/20 bg-emerald-500/10 px-2 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-500/20 hover:text-emerald-800 dark:text-emerald-400 dark:hover:text-emerald-300 cursor-pointer"
           title="WhatsApp Web Direct - Send messages, bills, receipts without saving contacts"
         >
-          <MessageCircle className="size-3.5 fill-current" />
+          <MessageCircle className="size-3.5 shrink-0 fill-current" />
           <span>WhatsApp Web</span>
         </button>
       </div>

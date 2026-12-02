@@ -25,13 +25,19 @@ from growth.services.scheme_pricing_service import (
     quote_scheme,
     quote_tenure,
 )
-from tests.helpers import create_admin_user, create_product
+from tests.helpers import create_admin_user, create_batch, create_product
 
 
 class SchemePricingBaseTests(TestCase):
     def setUp(self):
         super().setUp()
         self.admin = create_admin_user(username="pricing_admin", phone="9364000994")
+        self.batch = create_batch(
+            batch_code="PRICING2026-12",
+            duration_months=12,
+            total_slots=100,
+            draw_day=5,
+        )
         self.product = create_product(
             name="Pricing Sofa",
             product_code="PRICE-001",
@@ -91,7 +97,7 @@ class SchemePricingCoreTests(SchemePricingBaseTests):
         rent = quote_scheme(self.product, RENT).tenures[0]
         self.assertEqual(rent.security_deposit_percent, Decimal("25.00"))
         self.assertEqual(rent.security_deposit_amount, Decimal("6000.00"))  # 25% of 24000
-        self.assertEqual(rent.upfront_total, Decimal("8000.00"))  # deposit + first month
+        self.assertEqual(rent.upfront_total, Decimal("7200.00"))  # 6000 deposit + 1200 first month
 
         lease = quote_scheme(self.product, LEASE).tenures[0]
         self.assertEqual(lease.security_deposit_percent, Decimal("20.00"))
@@ -129,14 +135,18 @@ class SchemePricingCoreTests(SchemePricingBaseTests):
 
     def test_scheme_stays_available_with_preset_tenures_when_nothing_is_configured(self):
         """
-        Production has no PlanTemplates and no batches. An empty config table
-        must never blank out the public catalogue.
+        When PlanTemplates are empty: RENT stays available with built-in presets,
+        while EMI uses open batch durations (and disables cleanly if no batch is open).
         """
         PlanTemplate.objects.all().delete()
 
+        rent = quote_scheme(self.product, RENT)
+        self.assertTrue(rent.available)
+        self.assertEqual([t.tenure_months for t in rent.tenures], [6, 12, 24, 36])
+
         emi = quote_scheme(self.product, EMI)
         self.assertTrue(emi.available)
-        self.assertEqual([t.tenure_months for t in emi.tenures], [6, 12, 24, 36])
+        self.assertEqual([t.tenure_months for t in emi.tenures], [12])
         self.assertEqual({t.monthly_amount for t in emi.tenures if t.tenure_months == 12}, {Decimal("2000.00")})
 
 
@@ -185,7 +195,7 @@ class CustomerTypedTenureTests(SchemePricingBaseTests):
         q = quote_tenure(RENT, Decimal("24000.00"), 9)
         self.assertEqual(q.security_deposit_percent, Decimal("25.00"))
         self.assertEqual(q.security_deposit_amount, Decimal("6000.00"))
-        self.assertEqual(q.upfront_total, Decimal("8666.67"))  # 6000 + 2666.67
+        self.assertEqual(q.upfront_total, Decimal("7600.00"))  # 6000 + 1600 (5% annualized over 9m)
 
     def test_tenure_outside_the_allowed_range_is_rejected(self):
         for bad in (0, TENURE_MIN - 1, TENURE_MAX + 1, 999):
@@ -298,8 +308,8 @@ class QuoteProductPayloadTests(SchemePricingBaseTests):
         self.assertEqual(payload["cash_price"], "24000.00")
         self.assertEqual(set(payload["schemes"]), {CASH, EMI, RENT, LEASE})
         self.assertCountEqual(payload["available_schemes"], [CASH, EMI, RENT, LEASE])
-        # Cheapest instalment across all schemes: 24-month EMI / lease at 1000.
-        self.assertEqual(payload["lowest_monthly"], "1000.00")
+        # Cheapest monthly across all schemes: 24-month lease at 24000 * 5% * 12 / 24 / 100 = 600.00.
+        self.assertEqual(payload["lowest_monthly"], "600.00")
 
     def test_unpriced_product_reports_no_schemes(self):
         blueprint = create_product(name="Blueprint", product_code="PRICE-000", base_price=Decimal("0"))

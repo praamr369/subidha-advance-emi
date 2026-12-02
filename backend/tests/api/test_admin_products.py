@@ -79,7 +79,7 @@ class AdminProductsApiTests(APITestCase):
         product = Product.objects.get(id=response.data["id"])
         self.assertRegex(
             product.image.name,
-            r"^products/sf-sofa-001/sf-sofa-001-[0-9a-f]{10}\.png$",
+            r"^products/sf-sofa-001/sf-sofa-001-[0-9a-f]{10}\.webp$",
         )
         self.assertTrue(
             response.data["image"].startswith(

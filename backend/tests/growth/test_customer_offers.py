@@ -25,13 +25,19 @@ from growth.services.customer_offer_service import (
     withdraw_offer_grant,
 )
 from growth.services.scheme_pricing_service import EMI, quote_scheme
-from tests.helpers import create_admin_user, create_product
+from tests.helpers import create_admin_user, create_batch, create_product
 
 
 class CustomerOfferBase(TestCase):
     def setUp(self):
         super().setUp()
         self.admin = create_admin_user(username="offer_admin", phone="9364000995")
+        self.batch = create_batch(
+            batch_code="OFFER-BATCH-12",
+            duration_months=12,
+            total_slots=100,
+            draw_day=5,
+        )
         self.product = create_product(
             name="Offer Sofa", product_code="OFFER-001", base_price=Decimal("24000.00")
         )

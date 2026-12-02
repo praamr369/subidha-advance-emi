@@ -605,6 +605,7 @@ def record_emi_payment(
         finance_account = FinancePostingService.resolve_operational_finance_account(
             finance_account_id=resolved_finance_account_id,
         )
+        assert_finance_account_allowed_for_payment_collection(finance_account)
         from subscriptions.models import settlement_channel_for_method
 
         channel = settlement_channel_for_method(method)
