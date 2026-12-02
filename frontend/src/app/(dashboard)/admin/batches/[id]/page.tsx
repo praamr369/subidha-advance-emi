@@ -3,11 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import {
-  useCallback,
-  useEffect,
-  useState,
-} from "react";
+import { useCallback } from "react";
 
 import {
   ERPEmptyState,
@@ -357,12 +353,6 @@ export default function AdminBatchDetailPage() {
   const params = useParams<{ id: string }>();
   const batchId = params?.id;
 
-  const [batch, setBatch] = useState<BatchDetailRecord | null>(null);
-  const [summary, setSummary] = useState<BatchSummaryRecord | null>(null);
-  const [luckyIds, setLuckyIds] = useState<LuckyIdRow[]>([]);
-  const [subscriptions, setSubscriptions] = useState<SubscriptionRow[]>([]);
-  const [error, setError] = useState<string | null>(null);
-
   const query = useQuery({
     queryKey: ["admin_batch", batchId],
     queryFn: async () => {
@@ -392,21 +382,11 @@ export default function AdminBatchDetailPage() {
     enabled: !!batchId,
   });
 
-  useEffect(() => {
-    if (query.data) {
-      setBatch(query.data.batch);
-      setSummary(query.data.summary);
-      setLuckyIds(query.data.luckyIds);
-      setSubscriptions(query.data.subscriptions);
-      setError(null);
-    } else if (query.isError) {
-      setError(parseErrorMessage(query.error));
-      setBatch(null);
-      setSummary(null);
-      setLuckyIds([]);
-      setSubscriptions([]);
-    }
-  }, [query.data, query.isError, query.error]);
+  const batch: BatchDetailRecord | null = query.data?.batch ?? null;
+  const summary: BatchSummaryRecord | null = query.data?.summary ?? null;
+  const luckyIds: LuckyIdRow[] = query.data?.luckyIds ?? [];
+  const subscriptions: SubscriptionRow[] = query.data?.subscriptions ?? [];
+  const error: string | null = query.isError ? parseErrorMessage(query.error) : null;
 
   const activeSubscriptions = subscriptions.filter((row) =>
     ["ACTIVE", "APPROVED", "PAYMENT_PENDING", "DELIVERY_PENDING"].includes(row.status)
@@ -417,7 +397,7 @@ export default function AdminBatchDetailPage() {
 
   const loading = query.isLoading && !!batchId;
   const refreshing = query.isFetching && !query.isLoading;
-  const loadPage = useCallback(async (_mode: "initial" | "refresh" = "initial") => {
+  const loadPage = useCallback(async () => {
     if (!batchId) return;
     await query.refetch();
   }, [query, batchId]);

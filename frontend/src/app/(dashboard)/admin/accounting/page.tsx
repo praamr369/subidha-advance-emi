@@ -157,13 +157,6 @@ const MODULE_GROUPS: AccountingModuleGroup[] = [
   },
 ];
 
-const STATUS_STYLES: Record<ModuleStatus, string> = {
-  READY: "border-emerald-200 bg-emerald-50 text-emerald-800",
-  BLOCKED: "border-red-200 bg-red-50 text-red-800",
-  PARTIAL: "border-amber-200 bg-amber-50 text-amber-900",
-  DEFERRED: "border-border bg-muted/50 text-muted-foreground",
-};
-
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message.trim()) return error.message;
   return "Failed to load accounting cockpit.";

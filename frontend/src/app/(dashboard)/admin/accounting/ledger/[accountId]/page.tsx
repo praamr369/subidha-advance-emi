@@ -1,8 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import type { EnterpriseColumnDef } from "@/components/enterprise/columns";
@@ -16,7 +15,6 @@ import {
   getTransactionBadge,
 } from "@/components/accounting/shared";
 import ERPDataToolbar from "@/components/erp/ERPDataToolbar";
-import ERPEmptyState from "@/components/erp/ERPEmptyState";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import ERPSectionShell from "@/components/erp/ERPSectionShell";
 import { buildAdminLedgerStatementPrintRoute } from "@/lib/route-builders";
@@ -31,10 +29,7 @@ import { safeDocumentText } from "@/lib/documents/formatters";
 export default function AccountingLedgerPage() {
   const params = useParams<{ accountId: string }>();
   const accountId = params?.accountId;
-  
-  const [report, setReport] = useState<GeneralLedgerReport | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  
+
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [category, setCategory] = useState("");
@@ -56,18 +51,10 @@ export default function AccountingLedgerPage() {
     enabled: Boolean(accountId),
   });
 
+  const report: GeneralLedgerReport | null = query.data ?? null;
   const loading = query.isLoading && query.fetchStatus !== "idle";
   const refreshing = query.isRefetching && !query.isLoading;
-  const error = (query.error ? accountingErrorMessage(query.error, "Failed to load ledger statement.") : null) || actionError;
-
-  useEffect(() => {
-    if (query.data) {
-      setReport(query.data);
-      setActionError(null);
-    } else if (query.isError && query.error) {
-      setReport(null);
-    }
-  }, [query.data, query.isError, query.error]);
+  const error = query.error ? accountingErrorMessage(query.error, "Failed to load ledger statement.") : null;
 
   const loadPage = useCallback(async () => {
     await query.refetch();

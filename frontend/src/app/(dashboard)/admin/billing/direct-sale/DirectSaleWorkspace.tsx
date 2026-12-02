@@ -368,7 +368,10 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     if (withBlockers) return withBlockers;
     return rows[0];
   }, [rows]);
-  const financeAccounts = financeAccountsQuery.data ?? [];
+  const financeAccounts = useMemo(
+    () => financeAccountsQuery.data ?? [],
+    [financeAccountsQuery.data],
+  );
 
   const salesLoading = workspaceQueriesEnabled && salesQuery.isPending;
   const requirementsLoading = workspaceQueriesEnabled && requirementsQuery.isPending;
@@ -1210,12 +1213,12 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     createAttemptKey.current = null;
   }
 
-  function updateLine(lineId: string, patch: Partial<DraftLine>) {
+  const updateLine = useCallback((lineId: string, patch: Partial<DraftLine>) => {
     setLines((current) =>
       current.map((line) => (line.id === lineId ? { ...line, ...patch } : line))
     );
     setNotice(null);
-  }
+  }, []);
 
   function handleCustomerSearch(value: string) {
     const parsed = extractCustomerQuery(value);
@@ -1395,7 +1398,12 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     }, 250);
   }
 
-  function selectProduct(lineId: string, product: BillingProductSearchRow) {
+  const linesRef = useRef(lines);
+  useEffect(() => {
+    linesRef.current = lines;
+  }, [lines]);
+
+  const selectProduct = useCallback((lineId: string, product: BillingProductSearchRow) => {
     const basePrice = product.base_price || product.sale_price || "0.00";
     // Auto-calculate stock requirement: if out-of-stock or insufficient, flag it immediately
     const available = Number(product.inventory_status?.available ?? product.current_stock_qty ?? 0);
@@ -1414,7 +1422,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
       requirement_quantity: needsRequirement ? shortage : "1.000",
       requirement_note: needsRequirement ? "Auto-flagged: stock insufficient at time of sale" : "",
     });
-    const currentLine = lines.find((l) => l.id === lineId);
+    const currentLine = linesRef.current.find((l) => l.id === lineId);
     const parentQty = Math.max(1, Number(currentLine?.quantity || 1));
     // Open accessory panel whenever this product has related accessories/services or is a finished good
     if ((product.accessories && product.accessories.length > 0) || product.stock_item_type === "FINISHED_GOOD") {
@@ -1425,7 +1433,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
         parentQuantity: parentQty,
       });
     }
-  }
+  }, [updateLine]);
 
   const handleStockPosted = useCallback(async (result: StockPostedResult) => {
     // 1. Update matching lines in memory immediately so UI reflects in real-time
@@ -1490,7 +1498,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     } catch {
       // In-memory update is already applied
     }
-  }, [stockDrawer.targetLineId]);
+  }, [selectProduct, stockDrawer.targetLineId]);
 
   useEffect(() => {
     async function handlePimProductSaved(event: Event) {
@@ -1506,7 +1514,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
         });
         const match = searchRes.results.find((p) => p.id === saved.id) || searchRes.results[0];
         if (match) {
-          const targetLineId = lastActiveLineRef.current || lines[0]?.id;
+          const targetLineId = lastActiveLineRef.current || linesRef.current[0]?.id;
           if (targetLineId) {
             selectProduct(targetLineId, match);
           }
@@ -1518,7 +1526,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
 
     window.addEventListener("pim-product-saved", handlePimProductSaved);
     return () => window.removeEventListener("pim-product-saved", handlePimProductSaved);
-  }, [lines]);
+  }, [selectProduct]);
 
   useEffect(() => {
     function handleGlobalStockPosted(event: Event) {
@@ -3906,7 +3914,9 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                       <select
                         value={collateralType}
                         onChange={(e) => {
-                          setCollateralType(e.target.value as any);
+                          setCollateralType(
+                            e.target.value as "AADHAAR_ELECTRICITY" | "PDC_CHEQUE" | "UPI_AUTOPAY" | "NONE",
+                          );
                           setInstallmentTermsApplied(false);
                         }}
                         className="mt-1 h-7 w-full rounded border border-border bg-background px-2 text-xs"
