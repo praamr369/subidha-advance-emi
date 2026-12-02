@@ -202,7 +202,7 @@ def _scoped_payment_queryset(scope: DashboardScope, actor_user):
         )
 
     if isinstance(scope, CashierScope):
-        return _cashier_visible_payments_queryset().order_by("-created_at", "-id")
+        return _cashier_visible_payments_queryset(actor_user).order_by("-created_at", "-id")
 
     if isinstance(scope, CustomerScope):
         customer = getattr(actor_user, "customer_profile", None)

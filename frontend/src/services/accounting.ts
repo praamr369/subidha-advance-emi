@@ -54,6 +54,10 @@ export type FinanceAccount = {
   bank_last4?: string;
   upi_handle?: string;
   notes?: string;
+  collection_scope?: "COUNTER_CASH" | "UNIFIED_DIGITAL" | string;
+  counter_id?: number | null;
+  counter_code?: string | null;
+  counter_name?: string | null;
   created_at?: string;
   updated_at?: string;
 };

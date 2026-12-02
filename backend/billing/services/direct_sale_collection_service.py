@@ -78,10 +78,18 @@ def _resolve_branch_counter_and_finance_account(
     branch_id: int | None,
     cash_counter_id: int | None,
     finance_account_id: int | None,
+    payment_method: str | None = None,
 ):
+    from accounting.models import FinanceAccountKind
+    from payments.services.payment_service import _fallback_finance_account_for_method
+    from subscriptions.models import settlement_channel_for_method
+
     role = (getattr(actor, "role", "") or "").upper()
     assigned_counter = assigned_counter_for_user(actor)
     cash_counter = None
+
+    normalized_method = (payment_method or "").strip().upper()
+    requested_channel = settlement_channel_for_method(normalized_method) if normalized_method else None
 
     if cash_counter_id is not None:
         cash_counter = (
@@ -107,28 +115,54 @@ def _resolve_branch_counter_and_finance_account(
         raise ValueError("Direct-sale collections must use the sale branch.")
     assert_user_branch_access(user=actor, branch_id=resolved_branch_id or sale.branch_id)
 
-    resolved_finance_account_id = (
-        finance_account_id
-        or getattr(cash_counter, "finance_account_id", None)
-        or sale.finance_account_id
-    )
+    resolved_finance_account_id = finance_account_id
+    if resolved_finance_account_id is None and requested_channel != "BANK":
+        resolved_finance_account_id = (
+            getattr(cash_counter, "finance_account_id", None)
+            or sale.finance_account_id
+        )
+
     if resolved_finance_account_id is None:
-        raise ValueError("Finance account selection is required for direct-sale collection.")
+        fallback_fa = (
+            _fallback_finance_account_for_method(normalized_method)
+            if normalized_method
+            else None
+        )
+        if fallback_fa is None:
+            raise ValueError("Finance account selection is required for direct-sale collection.")
+        finance_account = fallback_fa
+    else:
+        finance_account = FinancePostingService.resolve_operational_finance_account(
+            finance_account_id=resolved_finance_account_id,
+        )
 
-    finance_account = FinancePostingService.resolve_operational_finance_account(
-        finance_account_id=resolved_finance_account_id,
+    if requested_channel == "BANK" and finance_account.kind == FinanceAccountKind.CASH:
+        fallback_fa = _fallback_finance_account_for_method(normalized_method)
+        if fallback_fa:
+            finance_account = fallback_fa
+    elif requested_channel == "CASH" and finance_account.kind in {FinanceAccountKind.BANK, FinanceAccountKind.UPI}:
+        fallback_fa = _fallback_finance_account_for_method(normalized_method)
+        if fallback_fa:
+            finance_account = fallback_fa
+
+    is_cash_collection = (
+        getattr(finance_account, "kind", None) == FinanceAccountKind.CASH
+        or normalized_method == "CASH"
     )
-
-    if cash_counter and cash_counter.finance_account_id != finance_account.id:
-        raise ValueError("Selected cash counter is linked to a different finance account.")
-    if cash_counter and sale.branch_id and cash_counter.branch_id != sale.branch_id:
-        raise ValueError("Selected cash counter does not belong to the direct-sale branch.")
-    if finance_account.branch_id and sale.branch_id and finance_account.branch_id != sale.branch_id:
-        raise ValueError("Selected finance account does not belong to the direct-sale branch.")
+    if is_cash_collection:
+        if cash_counter and cash_counter.finance_account_id != finance_account.id:
+            raise ValueError("Selected cash counter is linked to a different finance account.")
+        if cash_counter and sale.branch_id and cash_counter.branch_id != sale.branch_id:
+            raise ValueError("Selected cash counter does not belong to the direct-sale branch.")
+        if finance_account.branch_id and sale.branch_id and finance_account.branch_id != sale.branch_id:
+            raise ValueError("Selected finance account does not belong to the direct-sale branch.")
+    else:
+        # Bank/UPI collection is unified across branches and does not use a physical cash counter drawer.
+        cash_counter = None
 
     assert_finance_account_allowed_for_payment_collection(finance_account)
 
-    resolved_branch_id = resolved_branch_id or finance_account.branch_id or sale.branch_id
+    resolved_branch_id = resolved_branch_id or sale.branch_id or finance_account.branch_id
 
     return resolved_branch_id, cash_counter, finance_account
 
@@ -313,23 +347,8 @@ def collect_direct_sale_payment(
         branch_id=branch_id,
         cash_counter_id=cash_counter_id,
         finance_account_id=finance_account_id,
+        payment_method=payment_method,
     )
-
-    if payment_method:
-        from subscriptions.models import settlement_channel_for_method
-        from payments.services.payment_service import _fallback_finance_account_for_method
-        from accounting.models import FinanceAccountKind
-
-        normalized_method = payment_method.strip().upper()
-        channel = settlement_channel_for_method(normalized_method)
-        if channel == "BANK" and finance_account.kind == FinanceAccountKind.CASH:
-            fallback_fa = _fallback_finance_account_for_method(normalized_method)
-            if fallback_fa:
-                finance_account = fallback_fa
-        elif channel == "CASH" and finance_account.kind in {FinanceAccountKind.BANK, FinanceAccountKind.UPI}:
-            fallback_fa = _fallback_finance_account_for_method(normalized_method)
-            if fallback_fa:
-                finance_account = fallback_fa
 
     effective_method = normalize_payment_method(payment_method) or (getattr(finance_account, "kind", "") or "CASH").upper()
     normalized_reference = require_online_utr_reference(

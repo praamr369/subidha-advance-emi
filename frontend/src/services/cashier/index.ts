@@ -41,6 +41,30 @@ export type CashierTransaction = {
   status_label?: string;
 };
 
+export type CashierCounterInfo = {
+  id: number;
+  code: string;
+  name: string;
+  finance_account_id?: number | null;
+  finance_account_name?: string | null;
+};
+
+export type CashierBranchInfo = {
+  id: number;
+  code: string;
+  name: string;
+};
+
+export type CashierOperationalPosture = {
+  today_direct_sales_count: number;
+  today_direct_sales_amount: string;
+  today_direct_sale_receipts_total: string;
+  pending_direct_sales_count: number;
+  pending_direct_sales_amount: string;
+  today_contracts_created: number;
+  unified_digital_accounts_count: number;
+};
+
 export type CashierDashboardResponse = {
   summary: CanonicalDashboardSummary;
   winner_surface?: DashboardWinnerSurface;
@@ -57,7 +81,183 @@ export type CashierDashboardResponse = {
   today_gross_amount?: string;
   today_reversed_amount?: string;
   today_net_amount?: string;
+  branch?: CashierBranchInfo | null;
+  assigned_counter?: CashierCounterInfo | null;
+  operational_posture?: CashierOperationalPosture | null;
   today_transactions: CashierTransaction[];
+};
+
+export type CashierCatalogProduct = {
+  id: number;
+  name: string;
+  product_code?: string | null;
+  sku?: string | null;
+  category?: string | null;
+  subcategory?: string | null;
+  base_price: string;
+  sale_price: string;
+  gst_rate?: string | null;
+  image?: string | null;
+  is_active: boolean;
+  is_direct_sale_enabled: boolean;
+  is_emi_enabled: boolean;
+  is_rent_enabled: boolean;
+  is_lease_enabled: boolean;
+  brand?: string;
+  hsn_sac_code?: string;
+  unit_of_measure?: string;
+  description?: string;
+  inventory_status: {
+    on_hand: string;
+    branch_on_hand?: string | null;
+    reserved: string;
+    available: string;
+    incoming: string;
+    is_in_stock: boolean;
+    requires_purchase: boolean;
+  };
+};
+
+export type CashierCatalogResponse = {
+  count: number;
+  page: number;
+  page_size: number;
+  branch_id?: number | null;
+  results: CashierCatalogProduct[];
+};
+
+export type CashierCustomerRecord = {
+  id: number;
+  customer_code?: string | null;
+  name: string;
+  phone: string;
+  email?: string;
+  address?: string;
+  city?: string;
+  kyc_status?: string;
+};
+
+export type CashierDirectSaleRecord = {
+  id: number;
+  sale_no?: string | null;
+  sale_date?: string | null;
+  status: string;
+  tax_mode?: string;
+  customer_id?: number | null;
+  customer_name?: string;
+  customer_phone?: string;
+  branch_id?: number | null;
+  branch_code?: string | null;
+  branch_name?: string | null;
+  cash_counter_id?: number | null;
+  cash_counter_code?: string | null;
+  finance_account_id?: number | null;
+  finance_account_name?: string | null;
+  finance_account_kind?: string | null;
+  subtotal: string;
+  discount_total: string;
+  tax_total: string;
+  grand_total: string;
+  received_total: string;
+  balance_total: string;
+  billing_invoice_id?: number | null;
+  billing_invoice_no?: string | null;
+  billing_invoice_status?: string | null;
+  lines?: Array<{
+    id: number;
+    product_id?: number | null;
+    product_name?: string;
+    product_code?: string;
+    quantity: string;
+    unit_price: string;
+    discount_amount: string;
+    line_total: string;
+  }>;
+};
+
+export type CreateCashierDirectSalePayload = {
+  customer_id?: number | null;
+  new_customer_name?: string;
+  new_customer_phone?: string;
+  new_customer_city?: string;
+  new_customer_address?: string;
+  tax_mode?: "NON_GST" | "GST";
+  delivery_required?: boolean;
+  paid_amount?: number;
+  payment_method?: "CASH" | "UPI" | "BANK" | "CARD";
+  finance_account_id?: number | null;
+  payment_reference?: string;
+  notes?: string;
+  auto_finalize?: boolean;
+  lines: Array<{
+    product_id: number;
+    quantity: number;
+    discount_amount?: number;
+    description?: string;
+  }>;
+};
+
+export type CashierContractBatchOption = {
+  id: number;
+  batch_code: string;
+  duration_months: number;
+  total_slots: number;
+  available_slots: number;
+  available_sfemi_numbers: number[];
+};
+
+export type CashierContractOptionsResponse = {
+  branch?: CashierBranchInfo | null;
+  assigned_counter?: CashierCounterInfo | null;
+  batches: CashierContractBatchOption[];
+};
+
+export type CashierContractRecord = {
+  id: number;
+  subscription_number: string;
+  contract_reference?: string | null;
+  plan_type: "EMI" | "RENT" | "LEASE";
+  status: string;
+  start_date?: string | null;
+  tenure_months: number;
+  monthly_amount: string;
+  total_amount: string;
+  customer_id: number;
+  customer_name: string;
+  customer_phone: string;
+  product_id: number;
+  product_name: string;
+  product_code?: string;
+  branch_id?: number | null;
+  branch_code?: string | null;
+  branch_name?: string | null;
+  batch_id?: number | null;
+  batch_code?: string | null;
+  lucky_id?: number | null;
+  lucky_number?: number | null;
+  created_at?: string | null;
+};
+
+export type CreateCashierContractPayload = {
+  plan_type: "EMI" | "RENT" | "LEASE";
+  customer_id?: number | null;
+  new_customer_name?: string;
+  new_customer_phone?: string;
+  new_customer_city?: string;
+  new_customer_address?: string;
+  product_id: number;
+  batch_id?: number | null;
+  lucky_number?: number | null;
+  tenure_months?: number | null;
+  start_date?: string;
+  security_deposit_percent?: number;
+  monthly_yield_percent?: number;
+  deposit_payment_option?: "FULL" | "PARTIAL";
+  initial_deposit_payment?: number | null;
+  deposit_finance_account_id?: number | null;
+  deposit_payment_method?: "CASH" | "UPI" | "BANK";
+  deposit_reference_no?: string;
+  handover_notes?: string;
 };
 
 export type PendingEmiRecord = {
@@ -714,6 +914,18 @@ export async function getCashierDashboard(): Promise<CashierDashboardResponse> {
       payload.today_net_amount === null || payload.today_net_amount === undefined
         ? undefined
         : toMoneyString(payload.today_net_amount),
+    branch:
+      payload.branch && typeof payload.branch === "object"
+        ? (payload.branch as CashierBranchInfo)
+        : null,
+    assigned_counter:
+      payload.assigned_counter && typeof payload.assigned_counter === "object"
+        ? (payload.assigned_counter as CashierCounterInfo)
+        : null,
+    operational_posture:
+      payload.operational_posture && typeof payload.operational_posture === "object"
+        ? (payload.operational_posture as CashierOperationalPosture)
+        : null,
     today_transactions: rawTransactions.map((item) =>
       normalizeTransaction(item as Record<string, unknown>)
     ),
@@ -898,4 +1110,96 @@ export async function getCashierPaymentDetail(
           ? "REVERSED"
           : "POSTED",
   };
+}
+
+export async function listCashierProducts(params: {
+  q?: string;
+  plan_type?: string;
+  stock?: string;
+  page?: number;
+  page_size?: number;
+} = {}): Promise<CashierCatalogResponse> {
+  return apiFetch<CashierCatalogResponse>(`/cashier/products/${buildQuery(params)}`);
+}
+
+export async function searchCashierCustomers(q = ""): Promise<{
+  count: number;
+  results: CashierCustomerRecord[];
+}> {
+  return apiFetch<{ count: number; results: CashierCustomerRecord[] }>(
+    `/cashier/customers/${buildQuery({ q })}`
+  );
+}
+
+export async function createCashierCustomer(payload: {
+  name: string;
+  phone: string;
+  email?: string;
+  address?: string;
+  city?: string;
+}): Promise<{ created: boolean; customer: CashierCustomerRecord }> {
+  return apiFetch<{ created: boolean; customer: CashierCustomerRecord }>(
+    "/cashier/customers/",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function listCashierDirectSales(q = ""): Promise<{
+  count: number;
+  results: CashierDirectSaleRecord[];
+}> {
+  return apiFetch<{ count: number; results: CashierDirectSaleRecord[] }>(
+    `/cashier/direct-sales/${buildQuery({ q })}`
+  );
+}
+
+export async function createCashierDirectSale(
+  payload: CreateCashierDirectSalePayload
+): Promise<{
+  message: string;
+  direct_sale: CashierDirectSaleRecord;
+  receipt?: Record<string, unknown> | null;
+}> {
+  return apiFetch<{
+    message: string;
+    direct_sale: CashierDirectSaleRecord;
+    receipt?: Record<string, unknown> | null;
+  }>("/cashier/direct-sales/", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getCashierContractOptions(): Promise<CashierContractOptionsResponse> {
+  return apiFetch<CashierContractOptionsResponse>("/cashier/contracts/options/");
+}
+
+export async function listCashierContracts(params: {
+  q?: string;
+  plan_type?: string;
+} = {}): Promise<{
+  count: number;
+  results: CashierContractRecord[];
+}> {
+  return apiFetch<{ count: number; results: CashierContractRecord[] }>(
+    `/cashier/contracts/${buildQuery(params)}`
+  );
+}
+
+export async function createCashierContract(
+  payload: CreateCashierContractPayload
+): Promise<{
+  message: string;
+  contract: CashierContractRecord;
+}> {
+  return apiFetch<{ message: string; contract: CashierContractRecord }>(
+    "/cashier/contracts/",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
 }

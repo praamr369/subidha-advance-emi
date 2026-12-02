@@ -343,8 +343,14 @@ class DirectSale(BillingTimeStampedModel):
             if self.branch_id and counter_branch_id and self.branch_id != counter_branch_id:
                 errors["cash_counter"] = "Selected cash counter must belong to the same branch."
         if self.finance_account_id:
+            finance_kind = (getattr(self.finance_account, "kind", "") or "").upper()
             finance_branch_id = getattr(self.finance_account, "branch_id", None)
-            if self.branch_id and finance_branch_id and self.branch_id != finance_branch_id:
+            if (
+                finance_kind == "CASH"
+                and self.branch_id
+                and finance_branch_id
+                and self.branch_id != finance_branch_id
+            ):
                 errors["finance_account"] = "Selected finance account must belong to the sale branch."
         if self.delivery_required and self.status == DirectSaleStatus.DELIVERED and not self.delivered_at:
             errors["delivered_at"] = "Delivered sales must store the delivery timestamp."

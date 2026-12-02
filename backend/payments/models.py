@@ -644,8 +644,14 @@ class Payment(TimeStampedModel):
         if self.finance_account_id:
             if not self.finance_account.is_active:
                 errors["finance_account"] = "Selected finance account must be active."
+            finance_kind = (getattr(self.finance_account, "kind", "") or "").upper()
             finance_branch_id = getattr(self.finance_account, "branch_id", None)
-            if self.branch_id and finance_branch_id and self.branch_id != finance_branch_id:
+            if (
+                finance_kind == "CASH"
+                and self.branch_id
+                and finance_branch_id
+                and self.branch_id != finance_branch_id
+            ):
                 errors["finance_account"] = "Selected finance account must belong to the payment branch."
 
         if self.reference_no is not None:
@@ -781,8 +787,14 @@ class CustomerAdvance(TimeStampedModel):
         if self.finance_account_id:
             if not self.finance_account.is_active:
                 errors["finance_account"] = "Selected finance account must be active."
+            finance_kind = (getattr(self.finance_account, "kind", "") or "").upper()
             finance_branch_id = getattr(self.finance_account, "branch_id", None)
-            if self.branch_id and finance_branch_id and self.branch_id != finance_branch_id:
+            if (
+                finance_kind == "CASH"
+                and self.branch_id
+                and finance_branch_id
+                and self.branch_id != finance_branch_id
+            ):
                 errors["finance_account"] = "Selected finance account must belong to the advance branch."
         if self.reference_no is not None:
             self.reference_no = self.reference_no.strip() or None

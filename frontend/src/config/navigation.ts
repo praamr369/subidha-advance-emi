@@ -103,6 +103,9 @@ type CashierRoutes = {
   dashboard: string;
   collect: string;
   collectionControlCenter: string;
+  posSale: string;
+  products: string;
+  contracts: string;
   payments: string;
   dayClose: string;
   notifications: string;
@@ -184,6 +187,9 @@ const CASHIER_ROUTES = buildRouteNamespace<CashierRoutes>(roleRouteNamespaces.ca
   dashboard: "/cashier",
   collect: "/cashier/collect",
   collectionControlCenter: "/cashier/collections/control-center",
+  posSale: "/cashier/billing/direct-sale",
+  products: "/cashier/products",
+  contracts: "/cashier/contracts",
   payments: "/cashier/payments",
   dayClose: "/cashier/day-close",
   notifications: "/cashier/notifications",
@@ -346,6 +352,15 @@ export const groupedNavigationByRole: Record<NavigationRole, NavGroup[]> = {
   ],
   CASHIER: [
     { title: "Cashier Dashboard", icon: "dashboard", items: [{ label: "Dashboard", href: CASHIER_ROUTES.dashboard, icon: "dashboard" }] },
+    {
+      title: "Sales & Contracts",
+      icon: "billing",
+      items: [
+        { label: "Sell Item (POS)", href: CASHIER_ROUTES.posSale, icon: "billing" },
+        { label: "All Products", href: CASHIER_ROUTES.products, icon: "products" },
+        { label: "Create Contract", href: CASHIER_ROUTES.contracts, icon: "subscriptions" },
+      ],
+    },
     { title: "Customer Search", icon: "cashCounter", items: [{ label: "Customer Search", href: CASHIER_ROUTES.collect, icon: "customers" }] },
     {
       title: "Collections",

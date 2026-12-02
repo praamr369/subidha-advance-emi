@@ -184,6 +184,7 @@ def create_rent_contract(
     security_deposit_percent: Decimal,
     monthly_yield_percent: Decimal = Decimal("5.00"),
     performed_by=None,
+    branch=None,
     handover_notes: str = "",
     contract_terms_snapshot: str = "",
     save_as_draft: bool = False,
@@ -281,6 +282,7 @@ def create_rent_contract(
     subscription = Subscription.objects.create(
         customer=customer,
         product=primary_product,
+        branch=branch,
         plan_type=PlanType.RENT,
         tenure_months=tenure_months,
         start_date=start_date,
@@ -495,6 +497,7 @@ def create_lease_contract(
     buyout_amount: Decimal | None = None,
     ownership_transfer_allowed: bool = False,
     performed_by=None,
+    branch=None,
     handover_notes: str = "",
     contract_terms_snapshot: str = "",
     save_as_draft: bool = False,
@@ -598,6 +601,7 @@ def create_lease_contract(
     subscription = Subscription.objects.create(
         customer=customer,
         product=primary_product,
+        branch=branch,
         plan_type=PlanType.LEASE,
         tenure_months=tenure_months,
         start_date=start_date,

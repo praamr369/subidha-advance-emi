@@ -6,8 +6,19 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from branch_control.services.branch_service import scope_queryset_to_user_branches
-from core.services.operational_visibility import subscription_collectible_q
+from accounting.models import FinanceAccount, FinanceAccountKind
+from accounting.services.finance_account_collection_guard import (
+    filter_finance_accounts_for_payment_collection,
+)
+from billing.models import BillingDocumentStatus, DirectSale, ReceiptDocument, ReceiptType
+from branch_control.models import Branch
+from branch_control.services.branch_service import (
+    assigned_branch_ids_for_user,
+    assigned_counter_for_user,
+    get_primary_branch,
+    scope_queryset_to_user_branches,
+)
+from core.services.operational_visibility import invoice_active_q, subscription_collectible_q
 from api.v1.permissions import IsCashierOrAdmin
 from api.v1.serializers.admin_resources import EmiAdminSerializer as EmiSerializer
 from api.v1.serializers.payment import PaymentSerializer
@@ -15,7 +26,7 @@ from subscriptions.services.dashboard_canonical_financial_summary_service import
     get_dashboard_summary,
 )
 from subscriptions.services.dashboard_scopes import CashierScope
-from subscriptions.models import Customer, Emi, EmiStatus, Payment
+from subscriptions.models import Customer, Emi, EmiStatus, Payment, Subscription
 
 
 def _pending_emi_queryset(*, user):
@@ -165,6 +176,62 @@ class CashierDashboardView(APIView):
     def get(self, request):
         dashboard = get_dashboard_summary(CashierScope(), request.user)
         metrics = dashboard.metrics
+        today = timezone.localdate()
+
+        role = (getattr(request.user, "role", "") or "").upper()
+        counter = assigned_counter_for_user(request.user)
+        assigned_branch_ids = assigned_branch_ids_for_user(request.user)
+        branch = (
+            getattr(counter, "branch", None)
+            or (Branch.objects.filter(pk=assigned_branch_ids[0]).first() if assigned_branch_ids else None)
+            or (get_primary_branch() if role == "ADMIN" else None)
+        )
+
+        # Direct sale & contract operational telemetry for the cashier's branch
+        direct_sales_qs = scope_queryset_to_user_branches(
+            DirectSale.objects.all(),
+            user=request.user,
+            field_name="branch_id",
+        )
+        today_direct_sales = direct_sales_qs.filter(sale_date=today).exclude(
+            status__in=[
+                "CANCELLED",
+                "CANCELLED_PRE_INVOICE",
+                "CANCELLED_AFTER_DELIVERY",
+                "REVERSED_POST_INVOICE",
+                "RETURNED",
+                "ARCHIVED",
+                "EXCHANGED_CLOSED",
+            ]
+        )
+        pending_direct_sales = direct_sales_qs.filter(
+            status="INVOICED",
+            balance_total__gt=Decimal("0.00"),
+            billing_invoices__status="POSTED",
+        ).filter(invoice_active_q(prefix="billing_invoices__")).distinct()
+
+        today_receipts = scope_queryset_to_user_branches(
+            ReceiptDocument.objects.filter(
+                receipt_date=today,
+                receipt_type=ReceiptType.RETAIL_RECEIPT,
+                status=BillingDocumentStatus.POSTED,
+            ),
+            user=request.user,
+            field_name="branch_id",
+        )
+
+        branch_contracts_today = scope_queryset_to_user_branches(
+            Subscription.objects.filter(created_at__date=today),
+            user=request.user,
+            field_name="branch_id",
+        ).count()
+
+        unified_digital_count = filter_finance_accounts_for_payment_collection(
+            FinanceAccount.objects.filter(
+                is_active=True,
+                kind__in=[FinanceAccountKind.BANK, FinanceAccountKind.UPI],
+            )
+        ).count()
 
         return Response(
             {
@@ -183,6 +250,41 @@ class CashierDashboardView(APIView):
                 "today_gross_amount": metrics["today_gross_amount"],
                 "today_reversed_amount": metrics["today_reversed_amount"],
                 "today_net_amount": metrics["today_net_amount"],
+                "branch": (
+                    {
+                        "id": branch.id,
+                        "code": branch.code,
+                        "name": branch.name,
+                    }
+                    if branch is not None
+                    else None
+                ),
+                "assigned_counter": (
+                    {
+                        "id": counter.id,
+                        "code": counter.code,
+                        "name": counter.name,
+                        "finance_account_id": counter.finance_account_id,
+                        "finance_account_name": getattr(counter.finance_account, "name", None),
+                    }
+                    if counter is not None
+                    else None
+                ),
+                "operational_posture": {
+                    "today_direct_sales_count": today_direct_sales.count(),
+                    "today_direct_sales_amount": str(
+                        today_direct_sales.aggregate(total=Sum("grand_total"))["total"] or Decimal("0.00")
+                    ),
+                    "today_direct_sale_receipts_total": str(
+                        today_receipts.aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
+                    ),
+                    "pending_direct_sales_count": pending_direct_sales.count(),
+                    "pending_direct_sales_amount": str(
+                        pending_direct_sales.aggregate(total=Sum("balance_total"))["total"] or Decimal("0.00")
+                    ),
+                    "today_contracts_created": branch_contracts_today,
+                    "unified_digital_accounts_count": unified_digital_count,
+                },
                 "today_transactions": PaymentSerializer(
                     dashboard.payment_rows,
                     many=True,

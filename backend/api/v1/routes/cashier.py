@@ -30,6 +30,13 @@ from api.v1.views.notifications import (
 from api.v1.views.direct_sale_workspace import (
     CashierBillingProductSearchView,
     CashierDirectSalePreviewView,
+    CashierProductCatalogView,
+)
+from api.v1.views.cashier_operations import (
+    CashierContractListCreateView,
+    CashierContractOptionsView,
+    CashierCustomerListCreateView,
+    CashierDirectSaleListCreateView,
 )
 from api.v1.views.customer_intelligence import CustomerOperationalSummaryView
 from api.v1.views.cashier_day_close import (
@@ -70,7 +77,12 @@ urlpatterns = [
     path("collect-advance/", CashierCollectAdvance.as_view(), name="cashier-collect-advance"),
     path("collect-direct-sale/", CashierCollectDirectSalePayment.as_view(), name="cashier-collect-direct-sale"),
     path("billing/products/search/", CashierBillingProductSearchView.as_view(), name="cashier-billing-product-search"),
+    path("products/", CashierProductCatalogView.as_view(), name="cashier-product-catalog"),
+    path("customers/", CashierCustomerListCreateView.as_view(), name="cashier-customer-list-create"),
     path("direct-sales/preview/", CashierDirectSalePreviewView.as_view(), name="cashier-direct-sale-preview"),
+    path("direct-sales/", CashierDirectSaleListCreateView.as_view(), name="cashier-direct-sale-list-create"),
+    path("contracts/options/", CashierContractOptionsView.as_view(), name="cashier-contract-options"),
+    path("contracts/", CashierContractListCreateView.as_view(), name="cashier-contract-list-create"),
     # Day close endpoints
     path("day-close/preview/", CashierDayClosePreviewView.as_view(), name="cashier-day-close-preview"),
     path("day-close/current/", CashierDayCloseCurrentView.as_view(), name="cashier-day-close-current"),

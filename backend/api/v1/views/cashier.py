@@ -6,7 +6,7 @@ from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounting.models import FinanceAccount
+from accounting.models import FinanceAccount, FinanceAccountKind
 from accounting.services.finance_account_readiness import FinanceAccountPostingReadinessError
 from accounts.capabilities import require_capability
 from api.v1.permissions import IsCashierOrAdmin
@@ -19,7 +19,10 @@ from api.v1.serializers.billing import DirectSaleCollectionSerializer
 from billing.models import DirectSale
 from core.services.operational_visibility import invoice_active_q
 from billing.services.direct_sale_collection_service import collect_direct_sale_payment
-from branch_control.services.branch_service import scope_queryset_to_user_branches
+from branch_control.services.branch_service import (
+    assigned_counter_for_user,
+    scope_queryset_to_user_branches,
+)
 from payments.services.customer_advance_service import CustomerAdvanceService
 from payments.services.payment_collection_service import PaymentCollectionService
 
@@ -89,11 +92,23 @@ class CashierFinanceAccountListView(APIView):
 
         queryset = FinanceAccount.objects.select_related("chart_account", "branch")
         queryset = filter_finance_accounts_for_payment_collection(queryset)
-        queryset = scope_queryset_to_user_branches(
-            queryset,
-            user=request.user,
-            field_name="branch_id",
-        )
+
+        role = (getattr(request.user, "role", "") or "").upper()
+        assigned_counter = assigned_counter_for_user(request.user)
+
+        if role != "ADMIN":
+            # Cash collection is strictly branch + counter-scoped; Bank/UPI accounts are unified across branches.
+            cash_qs = scope_queryset_to_user_branches(
+                queryset.filter(kind=FinanceAccountKind.CASH),
+                user=request.user,
+                field_name="branch_id",
+            )
+            if assigned_counter is not None and assigned_counter.finance_account_id:
+                cash_qs = cash_qs.filter(pk=assigned_counter.finance_account_id)
+            digital_qs = queryset.filter(
+                kind__in=[FinanceAccountKind.BANK, FinanceAccountKind.UPI]
+            )
+            queryset = (cash_qs | digital_qs).distinct()
 
         is_active = request.query_params.get("is_active")
         if is_active is not None:
@@ -111,17 +126,43 @@ class CashierFinanceAccountListView(APIView):
             page_size = 100
         page_size = max(1, min(page_size, 200))
 
-        rows = list(queryset.order_by("name", "id")[:page_size])
+        rows = list(queryset.order_by("kind", "name", "id")[:page_size])
         payload = FinanceAccountSerializer(
             rows,
             many=True,
             context={"request": request},
         ).data
+        for item in payload:
+            is_cash = (item.get("kind") or "").upper() == FinanceAccountKind.CASH
+            item["collection_scope"] = "COUNTER_CASH" if is_cash else "UNIFIED_DIGITAL"
+            if is_cash and assigned_counter is not None:
+                item["counter_id"] = assigned_counter.id
+                item["counter_code"] = assigned_counter.code
+                item["counter_name"] = assigned_counter.name
+            else:
+                item["counter_id"] = None
+                item["counter_code"] = None
+                item["counter_name"] = None
+
+        counter_summary = (
+            {
+                "id": assigned_counter.id,
+                "code": assigned_counter.code,
+                "name": assigned_counter.name,
+                "branch_id": assigned_counter.branch_id,
+                "branch_code": getattr(assigned_counter.branch, "code", None),
+                "branch_name": getattr(assigned_counter.branch, "name", None),
+                "finance_account_id": assigned_counter.finance_account_id,
+            }
+            if assigned_counter is not None
+            else None
+        )
         return Response(
             {
                 "count": len(payload),
                 "next": None,
                 "previous": None,
+                "assigned_counter": counter_summary,
                 "results": payload,
             },
             status=status.HTTP_200_OK,

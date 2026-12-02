@@ -1466,6 +1466,16 @@ def create_manual_receipt(
             or direct_sale.sale_no
             or f"SALE-{direct_sale.id}"
         )
+    is_cash_receipt = (getattr(finance_account, "kind", "") or "").upper() == "CASH"
+    resolved_counter_id = (
+        (
+            cash_counter_id
+            or getattr(payment, "cash_counter_id", None)
+            or getattr(direct_sale, "cash_counter_id", None)
+        )
+        if is_cash_receipt
+        else None
+    )
     receipt = ReceiptDocument.objects.create(
         receipt_no=_issue_series_number(sequence, prefix_fallback="RCT"),
         receipt_type=receipt_type,
@@ -1475,9 +1485,7 @@ def create_manual_receipt(
         or getattr(payment, "branch_id", None)
         or getattr(direct_sale, "branch_id", None)
         or getattr(billing_invoice, "branch_id", None),
-        cash_counter_id=cash_counter_id
-        or getattr(payment, "cash_counter_id", None)
-        or getattr(direct_sale, "cash_counter_id", None),
+        cash_counter_id=resolved_counter_id,
         finance_account=finance_account,
         billing_invoice_id=billing_invoice_id,
         direct_sale=direct_sale,

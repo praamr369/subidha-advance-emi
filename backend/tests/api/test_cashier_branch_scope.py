@@ -387,3 +387,216 @@ class CashierBranchScopeTests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
         self.assertEqual(response.data["detail"], "User is not assigned to any branch.")
+
+    def _create_unified_upi_and_bank_accounts(self):
+        unified_upi = FinanceAccount.objects.create(
+            name="Central Store UPI",
+            branch=self.branch_one,
+            kind=FinanceAccountKind.UPI,
+            chart_account=ChartOfAccount.objects.create(
+                code="UNIFIED-UPI-001",
+                name="Unified UPI Settlement",
+                account_type=ChartOfAccountType.ASSET,
+            ),
+            opening_balance=Decimal("0.00"),
+            is_real_settlement_account=True,
+        )
+        ensure_test_collection_purpose_mapping(finance_account=unified_upi)
+        unified_bank = FinanceAccount.objects.create(
+            name="Central Bank Current",
+            branch=None,
+            kind=FinanceAccountKind.BANK,
+            chart_account=ChartOfAccount.objects.create(
+                code="UNIFIED-BANK-001",
+                name="Unified Bank Account",
+                account_type=ChartOfAccountType.ASSET,
+            ),
+            opening_balance=Decimal("0.00"),
+            is_real_settlement_account=True,
+        )
+        ensure_test_collection_purpose_mapping(finance_account=unified_bank)
+        return unified_upi, unified_bank
+
+    def test_unified_bank_upi_vs_counter_cash_scope_across_branches(self):
+        unified_upi, unified_bank = self._create_unified_upi_and_bank_accounts()
+
+        # Second counter on branch_two with its own cash drawer
+        other_br2_cash = FinanceAccount.objects.create(
+            name="Branch Two Desk B Cash",
+            branch=self.branch_two,
+            kind=FinanceAccountKind.CASH,
+            chart_account=ChartOfAccount.objects.create(
+                code="BR2-CASH-002",
+                name="Branch Two Desk B Cash Book",
+                account_type=ChartOfAccountType.ASSET,
+            ),
+            opening_balance=Decimal("0.00"),
+        )
+        ensure_test_collection_purpose_mapping(finance_account=other_br2_cash)
+
+        self.client.force_authenticate(user=self.branch_two_cashier)
+        fa_resp = self.client.get("/api/v1/cashier/finance-accounts/?is_active=1&page_size=100")
+        self.assertEqual(fa_resp.status_code, status.HTTP_200_OK, fa_resp.data)
+        returned_ids = {row["id"] for row in fa_resp.data["results"]}
+        self.assertIn(self.cash_account_two.id, returned_ids)
+        self.assertIn(unified_upi.id, returned_ids)
+        self.assertIn(unified_bank.id, returned_ids)
+        self.assertNotIn(self.cash_account_one.id, returned_ids)
+        self.assertNotIn(other_br2_cash.id, returned_ids)
+        self.assertEqual(fa_resp.data["assigned_counter"]["id"], self.counter_two.id)
+
+        # Branch two direct sale can be collected via branch_one/central Unified UPI
+        upi_collect = self.client.post(
+            "/api/v1/cashier/collect-direct-sale/",
+            {
+                "direct_sale_id": self.branch_two_direct_sale.id,
+                "amount": "250.00",
+                "payment_method": "UPI",
+                "finance_account_id": unified_upi.id,
+                "reference_no": "UTR-UNIFIED-9901",
+            },
+            format="json",
+        )
+        self.assertEqual(upi_collect.status_code, status.HTTP_201_CREATED, upi_collect.data)
+        self.assertEqual(upi_collect.data["receipt"]["branch_id"], self.branch_two.id)
+        self.assertIsNone(upi_collect.data["receipt"]["cash_counter_id"])
+        self.assertEqual(upi_collect.data["receipt"]["finance_account_id"], unified_upi.id)
+
+        # Branch two cashier cannot collect CASH into branch one cash account
+        cross_cash = self.client.post(
+            "/api/v1/cashier/collect-direct-sale/",
+            {
+                "direct_sale_id": self.branch_two_direct_sale.id,
+                "amount": "100.00",
+                "payment_method": "CASH",
+                "finance_account_id": self.cash_account_one.id,
+                "reference_no": "CROSS-CASH-DENIED",
+            },
+            format="json",
+        )
+        self.assertEqual(cross_cash.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_cashier_all_products_catalog_hides_cost_and_wholesale_fields(self):
+        emi_only_product = create_product(
+            name="SFEMI Bedroom Set",
+            product_code="CAT-EMI-001",
+            base_price=Decimal("24000.00"),
+        )
+        emi_only_product.is_emi_enabled = True
+        emi_only_product.is_direct_sale_enabled = False
+        emi_only_product.wholesale_price = Decimal("16000.00")
+        emi_only_product.save(update_fields=["is_emi_enabled", "is_direct_sale_enabled", "wholesale_price"])
+        InventoryItem.objects.create(
+            product=emi_only_product,
+            sku="CAT-EMI-SKU-001",
+            opening_stock_qty=Decimal("3.000"),
+            reorder_level_qty=Decimal("1.000"),
+            standard_unit_cost=Decimal("15000.00"),
+        )
+        self.client.force_authenticate(user=self.cashier)
+
+        resp = self.client.get("/api/v1/cashier/products/?q=CAT-EMI-001")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertEqual(resp.data["count"], 1)
+        row = resp.data["results"][0]
+        self.assertEqual(row["sale_price"], "24000.00")
+        for forbidden_key in (
+            "wholesale_price",
+            "cost_price",
+            "standard_unit_cost",
+            "purchase_unit_cost",
+            "profit",
+            "margin",
+        ):
+            self.assertNotIn(forbidden_key, row)
+
+        search_resp = self.client.get("/api/v1/cashier/billing/products/search/?include_all=1&q=CAT-EMI-001")
+        self.assertEqual(search_resp.status_code, status.HTTP_200_OK, search_resp.data)
+        self.assertNotIn("wholesale_price", search_resp.data["results"][0])
+
+    def test_cashier_pos_direct_sale_and_branch_contract_creation(self):
+        unified_upi, _ = self._create_unified_upi_and_bank_accounts()
+        sale_product = create_product(
+            name="POS Tea Table",
+            product_code="POS-TBL-001",
+            base_price=Decimal("3500.00"),
+        )
+        sale_product.is_direct_sale_enabled = True
+        sale_product.is_emi_enabled = True
+        sale_product.is_rent_enabled = True
+        sale_product.wholesale_price = Decimal("2200.00")
+        sale_product.save(update_fields=["is_direct_sale_enabled", "is_emi_enabled", "is_rent_enabled", "wholesale_price"])
+        InventoryItem.objects.create(
+            product=sale_product,
+            sku="POS-TBL-SKU-001",
+            opening_stock_qty=Decimal("8.000"),
+            reorder_level_qty=Decimal("2.000"),
+            standard_unit_cost=Decimal("2000.00"),
+        )
+        open_batch = create_batch(
+            batch_code="POSBATCH2",
+            total_slots=100,
+            duration_months=12,
+            status="OPEN",
+        )
+        create_lucky_id(batch=open_batch, lucky_number=15)
+
+        self.client.force_authenticate(user=self.branch_two_cashier)
+        pos_resp = self.client.post(
+            "/api/v1/cashier/direct-sales/",
+            {
+                "new_customer_name": "Branch Two Walkin Buyer",
+                "new_customer_phone": "9888777661",
+                "new_customer_city": "Durgapur",
+                "tax_mode": "NON_GST",
+                "paid_amount": "3500.00",
+                "payment_method": "UPI",
+                "finance_account_id": unified_upi.id,
+                "payment_reference": "UPI-POS-8877",
+                "lines": [{"product_id": sale_product.id, "quantity": "1.000"}],
+            },
+            format="json",
+        )
+        self.assertEqual(pos_resp.status_code, status.HTTP_201_CREATED, pos_resp.data)
+        self.assertEqual(pos_resp.data["direct_sale"]["branch_id"], self.branch_two.id)
+        self.assertEqual(pos_resp.data["direct_sale"]["balance_total"], "0.00")
+        self.assertEqual(pos_resp.data["receipt"]["branch_id"], self.branch_two.id)
+        self.assertIsNone(pos_resp.data["receipt"]["cash_counter_id"])
+
+        contract_resp = self.client.post(
+            "/api/v1/cashier/contracts/",
+            {
+                "plan_type": "EMI",
+                "new_customer_name": "Branch Two SFEMI Customer",
+                "new_customer_phone": "9888777662",
+                "product_id": sale_product.id,
+                "batch_id": open_batch.id,
+                "lucky_number": 15,
+            },
+            format="json",
+        )
+        self.assertEqual(contract_resp.status_code, status.HTTP_201_CREATED, contract_resp.data)
+        self.assertEqual(contract_resp.data["contract"]["branch_id"], self.branch_two.id)
+        self.assertEqual(contract_resp.data["contract"]["lucky_number"], 15)
+
+    def test_cashier_blocked_from_critical_admin_controls(self):
+        self.client.force_authenticate(user=self.cashier)
+        for endpoint in (
+            "/api/v1/admin/products/",
+            "/api/v1/admin/sales/direct-sales/",
+            "/api/v1/admin/subscriptions/",
+            "/api/v1/admin/payments/reversals/",
+            "/api/v1/admin/lucky-draws/",
+        ):
+            resp = self.client.get(endpoint)
+            self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN, endpoint)
+
+    def test_cashier_dashboard_isolates_metrics_by_branch(self):
+        self.client.force_authenticate(user=self.cashier)
+        resp = self.client.get("/api/v1/cashier/dashboard/")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertEqual(resp.data["branch"]["id"], self.branch_one.id)
+        self.assertEqual(resp.data["assigned_counter"]["id"], self.counter_one.id)
+        for tx in resp.data["today_transactions"]:
+            self.assertEqual(tx["branch_id"], self.branch_one.id)
+        self.assertIn("operational_posture", resp.data)

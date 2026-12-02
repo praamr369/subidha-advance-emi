@@ -102,8 +102,17 @@ class CustomerAdvanceService:
             if fallback_fa:
                 finance_account = fallback_fa
 
-        if resolved_branch_id and finance_account.branch_id and resolved_branch_id != finance_account.branch_id:
-            raise ValueError("Selected finance account does not belong to the advance branch.")
+        is_cash_collection = (
+            getattr(finance_account, "kind", None) == FinanceAccountKind.CASH
+            or normalized_method == "CASH"
+        )
+        if is_cash_collection:
+            if counter and counter.finance_account_id and counter.finance_account_id != finance_account.id:
+                raise ValueError("Selected cash counter is linked to a different finance account.")
+            if resolved_branch_id and finance_account.branch_id and resolved_branch_id != finance_account.branch_id:
+                raise ValueError("Selected finance account does not belong to the advance branch.")
+        else:
+            counter = None
         normalized_reference = (reference_no or "").strip() or None
         normalized_idempotency = (idempotency_key or "").strip() or None
         if not normalized_reference and normalized_idempotency:

@@ -157,12 +157,21 @@ def _partner_collection_request_queryset(partner):
     )
 
 
-def _cashier_visible_payments_queryset():
-    return (
+def _cashier_visible_payments_queryset(actor_user=None):
+    queryset = (
         _payment_queryset()
         .filter(collected_by__role="CASHIER")
         .order_by("-created_at", "-id")
     )
+    if actor_user is not None:
+        from branch_control.services.branch_service import scope_queryset_to_user_branches
+
+        queryset = scope_queryset_to_user_branches(
+            queryset,
+            user=actor_user,
+            field_name="branch_id",
+        )
+    return queryset
 
 
 def _safe_sort_int(val, default: int = 0) -> int:
@@ -722,7 +731,12 @@ def get_dashboard_summary(
 
     elif isinstance(scope, CashierScope):
         today = timezone.localdate()
-        today_payments = _cashier_visible_payments_queryset().filter(created_at__date=today)
+        scoped_cashier_payments = _cashier_visible_payments_queryset(actor_user)
+        if effective_window.branch_id:
+            scoped_cashier_payments = scoped_cashier_payments.filter(
+                branch_id=effective_window.branch_id
+            )
+        today_payments = scoped_cashier_payments.filter(created_at__date=today)
         today_payment_totals = get_payment_collection_totals(today_payments)
         metrics = {
             "today_total_collected": _money(today_payment_totals["active_amount"]),
@@ -745,7 +759,7 @@ def get_dashboard_summary(
         }
         payment_rows = list(
             _apply_date_window_to_queryset(
-                _cashier_visible_payments_queryset().order_by("-created_at", "-id"),
+                scoped_cashier_payments.order_by("-created_at", "-id"),
                 field_name="created_at__date",
                 window_params=effective_window,
             )[:12]

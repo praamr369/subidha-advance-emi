@@ -617,9 +617,19 @@ def record_emi_payment(
             if fallback_fa:
                 finance_account = fallback_fa
     assert_finance_account_allowed_for_payment_collection(finance_account)
-    finance_branch_id = getattr(finance_account, "branch_id", None)
-    if branch and finance_branch_id and branch.id != finance_branch_id:
-        raise ValueError("Selected finance account does not belong to the payment branch.")
+    is_cash_collection = (
+        getattr(finance_account, "kind", None) == FinanceAccountKind.CASH
+        or method == "CASH"
+    )
+    if is_cash_collection:
+        if cash_counter and cash_counter.finance_account_id and cash_counter.finance_account_id != finance_account.id:
+            raise ValueError("Selected cash counter is linked to a different finance account.")
+        finance_branch_id = getattr(finance_account, "branch_id", None)
+        if branch and finance_branch_id and branch.id != finance_branch_id:
+            raise ValueError("Selected finance account does not belong to the payment branch.")
+    else:
+        # Unified Bank/UPI collections are not bound to a physical cash drawer counter.
+        cash_counter = None
 
     payment = Payment.objects.create(
         customer=subscription.customer,

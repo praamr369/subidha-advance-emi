@@ -96,8 +96,16 @@ function overdueLabel(emi: PendingEmiRecord | null | undefined): string {
 function financeAccountOptionLabel(account: FinanceAccount): string {
   const coaCode = account.mapped_chart_account_code || account.chart_account_code || "No COA";
   const coaName = account.mapped_chart_account_name || account.chart_account_name || "unmapped";
+  const scopeTag =
+    account.collection_scope === "COUNTER_CASH"
+      ? account.counter_code
+        ? `Counter ${account.counter_code}`
+        : "Branch Cash Counter"
+      : account.kind !== "CASH"
+        ? "Unified All-Branch"
+        : "Branch Cash";
   const ready = account.collection_ready === false ? "Blocked" : "Ready";
-  return `${account.name} · ${account.kind} · ${coaCode} ${coaName} · ${ready}`;
+  return `${account.name} · ${account.kind} (${scopeTag}) · ${coaCode} ${coaName} · ${ready}`;
 }
 
 function financeAccountBlocker(account: FinanceAccount | null | undefined): string | null {

@@ -264,13 +264,24 @@ export default function CashierDashboardPage() {
     legacy && todayActiveTransactionCount > 0
       ? money(Number(legacy.today_total_collected) / todayActiveTransactionCount)
       : "₹0.00";
+  const branchInfo = legacy?.branch ?? null;
+  const counterInfo = legacy?.assigned_counter ?? null;
+  const posture = legacy?.operational_posture ?? null;
 
   return (
     <ERPPageShell
       eyebrow="Counter Operations"
-      title="Cashier Dashboard"
-      subtitle="Daily counter workspace with canonical financial scope visibility on top, while keeping collection posting and receipt lookup fast for shop operations."
-      helperNote="Counter actions here remain branch-safe and traceable; collection posting and receipt generation continue using the existing audited payment flow. Digital totals include UPI, bank, and other non-cash postings returned by the cashier dashboard API."
+      title={
+        branchInfo
+          ? `Cashier Dashboard · ${branchInfo.code}`
+          : "Cashier Dashboard"
+      }
+      subtitle={
+        counterInfo
+          ? `Assigned desk ${counterInfo.code} (${counterInfo.name}) · Counter-scoped Cash + Unified Bank/UPI collections, POS billing, all-product catalog, and contract desk.`
+          : "Daily counter workspace for collections, POS billing, all-product browsing, and branch contracts."
+      }
+      helperNote="Counter cash collections stay isolated to your assigned branch Cash Counter. Unified Bank and UPI accounts remain available across branches. Cost margins and critical financial controls remain admin-protected."
       helperTone="info"
       breadcrumbs={[{ label: "Cashier" }]}
       actions={[
@@ -280,8 +291,18 @@ export default function CashierDashboardPage() {
           variant: "primary",
         },
         {
-          href: "/cashier/collect?workflow=direct-sale",
-          label: "Collect Direct Sale",
+          href: "/cashier/billing/direct-sale",
+          label: "Sell Item (POS)",
+          variant: "secondary",
+        },
+        {
+          href: "/cashier/products",
+          label: "All Products",
+          variant: "secondary",
+        },
+        {
+          href: "/cashier/contracts",
+          label: "New Contract",
           variant: "secondary",
         },
         {
@@ -299,31 +320,118 @@ export default function CashierDashboardPage() {
                 tone: "success",
               },
               {
-                label: "Receipts Today",
-                value: String(todayActiveTransactionCount),
-              },
-              {
-                label: "Cash Today",
+                label: counterInfo ? `Counter Cash (${counterInfo.code})` : "Cash Today",
                 value: money(legacy.today_cash_total),
               },
               {
-                label: "Digital Today",
+                label: "Unified Bank / UPI",
                 value: money(legacy.today_digital_total),
                 tone: "info",
+              },
+              {
+                label: "Receipts Today",
+                value: String(todayActiveTransactionCount),
               },
             ]
           : []
       }
-      statusBadge={{ label: "Cashier Operations", tone: "info" }}
+      statusBadge={{
+        label: counterInfo
+          ? `${branchInfo?.code || "Branch"} · ${counterInfo.code}`
+          : "Cashier Operations",
+        tone: counterInfo ? "info" : "warning",
+      }}
     >
       <div className="space-y-6">
+        {legacy && !counterInfo ? (
+          <WorkspaceNotice tone="warning" title="No cash counter assigned">
+            Physical drawer cash collection requires a branch Cash Counter assigned to your account by Admin.
+            Unified Bank / UPI collections, product catalog, and customer search remain accessible.
+          </WorkspaceNotice>
+        ) : null}
+
+        {legacy && branchInfo ? (
+          <section className="grid gap-3 rounded-[1.6rem] border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                Branch &amp; Cash Desk
+              </p>
+              <p className="mt-1.5 text-sm font-semibold text-slate-950">
+                {branchInfo.code} · {branchInfo.name}
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                {counterInfo
+                  ? `${counterInfo.code} · ${counterInfo.name}`
+                  : "No counter linked yet"}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                Unified Digital Channel
+              </p>
+              <p className="mt-1.5 text-sm font-semibold text-slate-950">
+                {posture?.unified_digital_accounts_count ?? 0} active Bank/UPI accounts
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                Shared central settlement across all branches
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                POS Direct Sales Today
+              </p>
+              <p className="mt-1.5 text-sm font-semibold text-slate-950">
+                {posture?.today_direct_sales_count ?? 0} bill(s) · {money(posture?.today_direct_sales_amount ?? 0)}
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                {posture?.pending_direct_sales_count ?? 0} open receivable ({money(posture?.pending_direct_sales_amount ?? 0)})
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                Contracts Opened Today
+              </p>
+              <p className="mt-1.5 text-sm font-semibold text-slate-950">
+                {posture?.today_contracts_created ?? 0} branch contract(s)
+              </p>
+              <p className="mt-1 text-xs text-slate-600">
+                SFEMI, Rent &amp; Lease enrollment at desk
+              </p>
+            </div>
+          </section>
+        ) : null}
+
         <FormSection
           title="Start at the counter"
-          description="Collection-first: post payments from the collect flow. Search receipts when the customer needs proof or a reference lookup."
+          description="Mobile-first desk controls: collect EMIs, sell items with POS billing, browse full catalog prices (without admin cost), or create a customer contract."
         >
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-            <ActionButton href="/cashier/collect" variant="primary" size="lg" className="w-full sm:w-auto sm:min-w-[200px]">
+            <ActionButton href="/cashier/collect" variant="primary" size="lg" className="w-full sm:w-auto sm:min-w-[180px]">
               Collect payment
+            </ActionButton>
+            <ActionButton
+              href="/cashier/billing/direct-sale"
+              variant="secondary"
+              size="lg"
+              className="w-full sm:w-auto"
+            >
+              Sell item (POS)
+            </ActionButton>
+            <ActionButton
+              href="/cashier/products"
+              variant="outline"
+              size="lg"
+              className="w-full sm:w-auto"
+            >
+              All products
+            </ActionButton>
+            <ActionButton
+              href="/cashier/contracts"
+              variant="outline"
+              size="lg"
+              className="w-full sm:w-auto"
+            >
+              Create contract
             </ActionButton>
             <ActionButton
               href="/cashier/collect?workflow=direct-sale"
@@ -335,6 +443,9 @@ export default function CashierDashboardPage() {
             </ActionButton>
             <ActionButton href="/cashier/payments" variant="outline" size="lg" className="w-full sm:w-auto">
               Payment history
+            </ActionButton>
+            <ActionButton href="/cashier/day-close" variant="outline" size="lg" className="w-full sm:w-auto">
+              Cash closing
             </ActionButton>
           </div>
 
@@ -428,16 +539,30 @@ export default function CashierDashboardPage() {
             presets={[
               {
                 id: "counter-collection",
-                label: "Counter collection",
-                description: "Keep collection and direct-sale actions at top.",
-                order: ["collect-emi", "collect-direct-sale", "history"],
-                pinned: ["collect-emi", "collect-direct-sale"],
+                label: "Counter & POS",
+                description: "Keep collection, POS billing, products, and contract desk at top.",
+                order: [
+                  "collect-emi",
+                  "sell-item-pos",
+                  "all-products",
+                  "create-contract",
+                  "collect-direct-sale",
+                  "history",
+                ],
+                pinned: ["collect-emi", "sell-item-pos", "create-contract"],
               },
               {
                 id: "payment-history-focus",
                 label: "History focus",
                 description: "Prioritize payment-history lookup during audit/review windows.",
-                order: ["history", "collect-emi", "collect-direct-sale"],
+                order: [
+                  "history",
+                  "collect-emi",
+                  "collect-direct-sale",
+                  "sell-item-pos",
+                  "all-products",
+                  "create-contract",
+                ],
                 pinned: ["history"],
               },
             ]}
@@ -451,6 +576,42 @@ export default function CashierDashboardPage() {
                 content: (
                   <ActionButton href="/cashier/collect" variant="outline" className="justify-between">
                     Open collection workspace
+                    <ArrowRight className="h-4 w-4" />
+                  </ActionButton>
+                ),
+              },
+              {
+                id: "sell-item-pos",
+                title: "Sell item (POS)",
+                subtitle: "Create a branch direct sale & invoice (counter cash or unified UPI/Bank).",
+                group: "core",
+                content: (
+                  <ActionButton href="/cashier/billing/direct-sale" variant="outline" className="justify-between">
+                    Open POS sale desk
+                    <ArrowRight className="h-4 w-4" />
+                  </ActionButton>
+                ),
+              },
+              {
+                id: "all-products",
+                title: "Browse all products",
+                subtitle: "Inspect active catalog selling prices & branch stock.",
+                group: "operational",
+                content: (
+                  <ActionButton href="/cashier/products" variant="outline" className="justify-between">
+                    Open product catalog
+                    <ArrowRight className="h-4 w-4" />
+                  </ActionButton>
+                ),
+              },
+              {
+                id: "create-contract",
+                title: "Create contract",
+                subtitle: "Enroll customers in SFEMI, Rent, or Lease in your branch.",
+                group: "quick-actions",
+                content: (
+                  <ActionButton href="/cashier/contracts" variant="outline" className="justify-between">
+                    Open contract desk
                     <ArrowRight className="h-4 w-4" />
                   </ActionButton>
                 ),

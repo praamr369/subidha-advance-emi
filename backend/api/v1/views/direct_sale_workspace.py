@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from django.db.models import Q
+from django.db.models import Q, Sum
 from rest_framework import permissions, serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -11,7 +11,14 @@ from api.v1.permissions import IsAdmin, IsCashierOrAdmin
 from billing.models import DirectSale
 from billing.services.direct_sale_operational_state import get_direct_sale_operational_state
 from billing.models import DirectSaleLine
-from inventory.models import InventoryItem, PurchaseNeed, PurchaseNeedStatus
+from branch_control.services.branch_service import assigned_branch_ids_for_user
+from inventory.models import (
+    InventoryItem,
+    PurchaseNeed,
+    PurchaseNeedStatus,
+    SOFT_HOLD_MOVEMENT_TYPES,
+    StockLedger,
+)
 from urllib.parse import parse_qs, unquote, urlparse
 from subscriptions.models import Product
 
@@ -75,11 +82,12 @@ def _product_search_queryset(query: str):
     return queryset.filter(base_query).distinct()
 
 
-def _inventory_payload(product: Product) -> dict:
+def _inventory_payload(product: Product, *, branch_id: int | None = None) -> dict:
     item = getattr(product, "inventory_profile", None)
     if item is None:
         return {
             "on_hand": "0.000",
+            "branch_on_hand": "0.000" if branch_id is not None else None,
             "reserved": "0.000",
             "available": "0.000",
             "incoming": "0.000",
@@ -90,8 +98,23 @@ def _inventory_payload(product: Product) -> dict:
     reserved = item.reserved_qty()
     available = item.available_qty()
     incoming = Decimal("0.000")
+    branch_on_hand_str = None
+    if branch_id is not None:
+        branch_agg = (
+            StockLedger.objects.filter(
+                inventory_item=item,
+                stock_location__branch_id=branch_id,
+            )
+            .exclude(movement_type__in=list(SOFT_HOLD_MOVEMENT_TYPES))
+            .aggregate(total_in=Sum("quantity_in"), total_out=Sum("quantity_out"))
+        )
+        branch_qty = Decimal(str(branch_agg["total_in"] or "0.000")) - Decimal(
+            str(branch_agg["total_out"] or "0.000")
+        )
+        branch_on_hand_str = f"{branch_qty:.3f}"
     return {
         "on_hand": f"{on_hand:.3f}",
+        "branch_on_hand": branch_on_hand_str,
         "reserved": f"{reserved:.3f}",
         "available": f"{available:.3f}",
         "incoming": f"{incoming:.3f}",
@@ -111,11 +134,16 @@ def _last_sale_price(product_id: int) -> str | None:
     return str(row) if row is not None else None
 
 
-def _serialize_product_row(product: Product, *, include_extended: bool) -> dict:
+def _serialize_product_row(
+    product: Product,
+    *,
+    include_extended: bool,
+    branch_id: int | None = None,
+) -> dict:
     from inventory.models import FinishedGoodAccessoryLink
     from products_core.models import ProductRelationship
 
-    inventory = _inventory_payload(product)
+    inventory = _inventory_payload(product, branch_id=branch_id)
     inv_profile = getattr(product, "inventory_profile", None)
     payload = {
         "id": product.id,
@@ -126,11 +154,13 @@ def _serialize_product_row(product: Product, *, include_extended: bool) -> dict:
         "subcategory": product.subcategory,
         "base_price": str(product.base_price),
         "sale_price": str(product.base_price),
-        "wholesale_price": str(product.wholesale_price) if getattr(product, "wholesale_price", None) is not None else None,
         "gst_rate": str(product.gst_rate) if getattr(product, "gst_rate", None) is not None else None,
         "image": product.image.url if getattr(product, "image", None) else None,
         "is_active": product.is_active,
         "is_direct_sale_enabled": bool(getattr(product, "is_direct_sale_enabled", False)),
+        "is_emi_enabled": bool(getattr(product, "is_emi_enabled", False)),
+        "is_rent_enabled": bool(getattr(product, "is_rent_enabled", False)),
+        "is_lease_enabled": bool(getattr(product, "is_lease_enabled", False)),
         "inventory_status": inventory,
         "last_sale_price": _last_sale_price(product.id),
         "brand": getattr(product, "brand", "") or "",
@@ -142,6 +172,11 @@ def _serialize_product_row(product: Product, *, include_extended: bool) -> dict:
     }
     if include_extended:
         from django.db.models import Q as _Q
+        payload["wholesale_price"] = (
+            str(product.wholesale_price)
+            if getattr(product, "wholesale_price", None) is not None
+            else None
+        )
         payload["lifecycle_status"] = getattr(product, "lifecycle_status", None)
 
         merged_accessories: list[dict] = []
@@ -299,11 +334,21 @@ class CashierBillingProductSearchView(APIView):
     def get(self, request):
         q = (request.query_params.get("q") or "").strip()
         stock_filter = (request.query_params.get("stock") or "all").strip().lower()
-        queryset = _product_search_queryset(q).filter(is_active=True, is_direct_sale_enabled=True)
+        include_all = (request.query_params.get("include_all") or "").strip().lower() in {"1", "true", "yes"}
+        queryset = _product_search_queryset(q).filter(is_active=True)
+        if not include_all:
+            queryset = queryset.filter(is_direct_sale_enabled=True)
+
+        branch_ids = assigned_branch_ids_for_user(request.user)
+        scoped_branch_id = branch_ids[0] if branch_ids else None
 
         rows = []
         for product in queryset[:100]:
-            row = _serialize_product_row(product, include_extended=False)
+            row = _serialize_product_row(
+                product,
+                include_extended=False,
+                branch_id=scoped_branch_id,
+            )
             in_stock = bool(row["inventory_status"]["is_in_stock"])
             available = _as_decimal(row["inventory_status"]["available"], "0")
             if stock_filter == "in_stock" and not in_stock:
@@ -314,6 +359,65 @@ class CashierBillingProductSearchView(APIView):
                 continue
             rows.append(row)
         return Response({"count": len(rows), "results": rows})
+
+
+class CashierProductCatalogView(APIView):
+    """
+    Zero-cost cashier catalog across ALL active products (EMI, Rent, Lease, Direct Sale).
+    Excludes cost_price, standard_unit_cost, purchase_unit_cost, wholesale_price, and margin fields.
+    """
+
+    permission_classes = [permissions.IsAuthenticated, IsCashierOrAdmin]
+
+    def get(self, request):
+        q = (request.query_params.get("q") or "").strip()
+        stock_filter = (request.query_params.get("stock") or "all").strip().lower()
+        plan_type = (request.query_params.get("plan_type") or "ALL").strip().upper()
+        page = max(_as_int(request.query_params.get("page"), 1), 1)
+        page_size = min(max(_as_int(request.query_params.get("page_size"), 50), 1), 150)
+
+        queryset = _product_search_queryset(q).filter(is_active=True)
+        if plan_type == "EMI":
+            queryset = queryset.filter(is_emi_enabled=True)
+        elif plan_type == "RENT":
+            queryset = queryset.filter(is_rent_enabled=True)
+        elif plan_type == "LEASE":
+            queryset = queryset.filter(is_lease_enabled=True)
+        elif plan_type == "DIRECT_SALE":
+            queryset = queryset.filter(is_direct_sale_enabled=True)
+
+        branch_ids = assigned_branch_ids_for_user(request.user)
+        scoped_branch_id = branch_ids[0] if branch_ids else None
+
+        filtered_rows = []
+        for product in queryset:
+            row = _serialize_product_row(
+                product,
+                include_extended=False,
+                branch_id=scoped_branch_id,
+            )
+            in_stock = bool(row["inventory_status"]["is_in_stock"])
+            available = _as_decimal(row["inventory_status"]["available"], "0")
+            if stock_filter == "in_stock" and not in_stock:
+                continue
+            if stock_filter == "low_stock" and not (available > Decimal("0") and available <= Decimal("5")):
+                continue
+            if stock_filter == "out_of_stock" and in_stock:
+                continue
+            filtered_rows.append(row)
+
+        total_count = len(filtered_rows)
+        start = (page - 1) * page_size
+        end = start + page_size
+        return Response(
+            {
+                "count": total_count,
+                "page": page,
+                "page_size": page_size,
+                "branch_id": scoped_branch_id,
+                "results": filtered_rows[start:end],
+            }
+        )
 
 
 class _BaseDirectSalePreviewView(APIView):
