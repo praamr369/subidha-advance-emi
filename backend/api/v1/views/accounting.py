@@ -264,8 +264,8 @@ class FinanceAccountViewSet(AdminAccountingModelViewSet):
             from accounting.services.finance_account_collection_guard import filter_finance_accounts_for_cash_counter
 
             queryset = filter_finance_accounts_for_cash_counter(queryset, branch_id=branch_id_for_counter)
-        elif branch_qp:
-            queryset = queryset.filter(branch_id=branch_qp)
+        elif branch_id_for_counter:
+            queryset = queryset.filter(branch_id=branch_id_for_counter)
         if self.request.query_params.get("for_payment_collection") in _truthy:
             queryset = filter_finance_accounts_for_payment_collection(queryset)
         return queryset
