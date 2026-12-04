@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
-import { Activity, AlertTriangle, ShieldCheck, WifiOff, Zap } from "lucide-react";
+import { Activity, AlertTriangle, ShieldCheck, WifiOff } from "lucide-react";
 import { API_BASE_URL } from "@/lib/env";
 
 type HealthState = {
@@ -162,67 +162,64 @@ export default function SidebarLiveStatusWidget({
 
   if (collapsed && !isMobile) {
     return (
-      <div
-        className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-card/4 ring-1 ring-inset ring-white/6 transition-all cursor-pointer"
-        title={`${health.label} (${latencyDisplay})`}
+      <button
+        type="button"
+        className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.04] ring-1 ring-inset ring-white/[0.08] transition hover:bg-white/[0.09] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/50"
+        title={`${health.label} (${latencyDisplay}) — ${health.isHttps ? "Secure TLS" : "Active Session"} (click to re-ping)`}
+        aria-label={`${health.label} (${latencyDisplay})`}
         onClick={() => void checkHealth()}
       >
-        <div className="relative flex h-3 w-3">
+        <span className="relative flex h-2.5 w-2.5">
           {pulse ? (
             <span className={`absolute inline-flex h-full w-full animate-ping rounded-full ${toneConfig.pingBg} opacity-75`} />
           ) : null}
-          <span className={`relative inline-flex h-3 w-3 rounded-full ${toneConfig.dotBg}`} />
-        </div>
-      </div>
+          <span className={`relative inline-flex h-2.5 w-2.5 rounded-full ${toneConfig.dotBg}`} />
+        </span>
+      </button>
     );
   }
 
   return (
-    <div className="group relative flex w-full flex-col overflow-hidden rounded-2xl bg-linear-to-b from-card/8 to-card/2 p-3 ring-1 ring-inset ring-white/8 transition-all hover:bg-card/10">
-      {/* 3D Glass shine effect */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-px w-full bg-linear-to-r from-transparent via-white/20 to-transparent" />
-      
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className={`flex h-7 w-7 items-center justify-center rounded-lg ${toneConfig.bg} ring-1 ring-inset ${toneConfig.ring}`}>
-            <Icon className={`h-4 w-4 ${toneConfig.text}`} />
-          </div>
-          <div>
-            <div className="text-[12px] font-semibold leading-none tracking-tight text-[var(--sidebar-foreground)]">
-              {health.label}
-            </div>
-            <div className="mt-1 text-[10px] font-medium text-[var(--sidebar-item-muted)]">
-              {latencyDisplay}
-            </div>
-          </div>
+    <div
+      onClick={() => void checkHealth()}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          void checkHealth();
+        }
+      }}
+      title="Click to re-check server latency"
+      className="group relative flex w-full cursor-pointer items-center justify-between gap-2 overflow-hidden rounded-xl bg-white/[0.04] px-2.5 py-2 ring-1 ring-inset ring-white/[0.07] transition hover:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <div className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${toneConfig.bg} ring-1 ring-inset ${toneConfig.ring}`}>
+          <Icon className={`h-3.5 w-3.5 ${toneConfig.text}`} />
         </div>
-        
-        {/* Heartbeat dot */}
-      <div
-          className="relative flex h-2 w-2 cursor-pointer"
-          title="Click to re-ping server"
-          onClick={() => void checkHealth()}
-        >
-          {pulse ? (
-            <span className={`absolute inline-flex h-full w-full animate-ping rounded-full ${toneConfig.pingBg} opacity-75`} />
-          ) : null}
-          <span className={`relative inline-flex h-2 w-2 rounded-full ${toneConfig.dotBg}`} />
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[11.5px] font-semibold leading-none text-[var(--sidebar-foreground)]">
+              {health.label}
+            </span>
+            <span className="relative flex h-1.5 w-1.5 shrink-0">
+              {pulse ? (
+                <span className={`absolute inline-flex h-full w-full animate-ping rounded-full ${toneConfig.pingBg} opacity-75`} />
+              ) : null}
+              <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${toneConfig.dotBg}`} />
+            </span>
+          </div>
+          <div className="mt-0.5 truncate text-[10px] font-medium tabular-nums text-[var(--sidebar-item-muted)]">
+            {latencyDisplay}
+          </div>
         </div>
       </div>
 
-      <div className="mt-3 flex items-center justify-between rounded-lg bg-black/20 px-2.5 py-1.5 shadow-inner">
-        <div className="flex items-center gap-1.5">
-          <ShieldCheck className={`h-3 w-3 ${health.isHttps ? "text-emerald-500" : "text-amber-500"}`} />
-          <span className="text-[10px] font-semibold text-[var(--sidebar-item-muted)]">
-            {health.isHttps ? "Secure TLS" : "Active Session"}
-          </span>
-        </div>
-        <div className="flex items-center gap-1">
-          <Zap className={`h-3 w-3 ${health.status === "offline" ? "text-rose-500" : "text-amber-500"}`} />
-          <span className="text-[10px] font-bold text-[var(--sidebar-foreground)]">
-            {health.status === "offline" ? "Degraded" : "Active"}
-          </span>
-        </div>
+      <div className="flex shrink-0 items-center gap-1 rounded-md bg-black/20 px-1.5 py-1 ring-1 ring-inset ring-white/[0.05]">
+        <ShieldCheck className={`h-3 w-3 ${health.isHttps ? "text-emerald-400" : "text-amber-400"}`} />
+        <span className="text-[10px] font-semibold text-[var(--sidebar-item-muted)]">
+          {health.status === "offline" ? "Err" : health.isHttps ? "TLS" : "Live"}
+        </span>
       </div>
     </div>
   );

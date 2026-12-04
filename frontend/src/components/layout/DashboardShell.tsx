@@ -18,21 +18,33 @@ import {
 useId } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
+  ArrowLeftRight,
+  Award,
   BarChart3,
   BellRing,
+  BookOpen,
+  Bot,
   Boxes,
   Building2,
+  Calendar,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   CircleDollarSign,
   CircleHelp,
   ClipboardList,
+  Clock,
+  Coins,
   CreditCard,
+  Database,
+  Download,
   Factory,
+  FileCheck,
+  FileText,
+  FolderTree,
   GaugeCircle,
   Handshake,
   Home,
+  KeyRound,
   Landmark,
   LayoutDashboard,
   LayoutGrid,
@@ -40,25 +52,42 @@ import {
   LogOut,
   Maximize2,
   Menu,
+  MessageSquare,
   Package,
   PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PieChart,
   Pin,
   PinOff,
   Plus,
+  Printer,
   Receipt,
   ReceiptText,
+  RotateCcw,
+  Scale,
+  ScanBarcode,
   Search,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   ShoppingCart,
+  SlidersHorizontal,
+  Sparkles,
   Star,
+  Store,
   Ticket,
+  TrendingUp,
   Trophy,
   Truck,
+  Upload,
   UserCircle2,
   UserCog,
+  UserPlus,
   Users,
   Wallet,
+  Warehouse,
+  Wrench,
   X,
 } from "lucide-react";
 
@@ -192,6 +221,34 @@ const ICON_MAP: Record<NavIconKey, React.ComponentType<{ className?: string }>> 
   profile: UserCircle2,
   support: LifeBuoy,
   collectPayment: CircleDollarSign,
+  sparkles: Sparkles,
+  bot: Bot,
+  calendar: Calendar,
+  clock: Clock,
+  fileText: FileText,
+  fileCheck: FileCheck,
+  folderTree: FolderTree,
+  barcode: ScanBarcode,
+  wrench: Wrench,
+  warehouse: Warehouse,
+  arrowLeftRight: ArrowLeftRight,
+  rotateCcw: RotateCcw,
+  scale: Scale,
+  bookOpen: BookOpen,
+  shieldAlert: ShieldAlert,
+  keyRound: KeyRound,
+  database: Database,
+  trendingUp: TrendingUp,
+  pieChart: PieChart,
+  messageSquare: MessageSquare,
+  userPlus: UserPlus,
+  store: Store,
+  award: Award,
+  coins: Coins,
+  printer: Printer,
+  sliders: SlidersHorizontal,
+  upload: Upload,
+  download: Download,
 };
 
 const SIDEBAR_COLLAPSED_LEGACY_KEY = "subidha:dashboard-sidebar-collapsed:v1";
@@ -612,6 +669,7 @@ function SidebarContent({
   collapsed,
   onToggleCollapse,
   onClose,
+  onOpenCommandPalette,
   workspaceWidthPreset,
   onWorkspaceWidthPresetChange,
 }: {
@@ -624,6 +682,7 @@ function SidebarContent({
   collapsed: boolean;
   onToggleCollapse: () => void;
   onClose?: () => void;
+  onOpenCommandPalette?: () => void;
   workspaceWidthPreset: 0 | 1 | 2;
   onWorkspaceWidthPresetChange: (preset: 0 | 1 | 2) => void;
 }) {
@@ -651,7 +710,37 @@ function SidebarContent({
     return matches[0]?.href ?? null;
   }, [currentUrl, navGroups, pathname]);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => readExpandedGroups());
-  const [flyoutGroup, setFlyoutGroup] = useState<string | null>(null);
+  const [roleFlyout, setRoleFlyout] = useState<{ title: string; rect: DOMRect; pinned: boolean } | null>(null);
+  const roleCloseTimerRef = useRef<number | null>(null);
+  const clearRoleFlyoutTimer = useCallback(() => {
+    if (roleCloseTimerRef.current !== null) {
+      window.clearTimeout(roleCloseTimerRef.current);
+      roleCloseTimerRef.current = null;
+    }
+  }, []);
+  const scheduleRoleFlyoutClose = useCallback(() => {
+    clearRoleFlyoutTimer();
+    roleCloseTimerRef.current = window.setTimeout(() => {
+      setRoleFlyout((current) => (current?.pinned ? current : null));
+    }, 160);
+  }, [clearRoleFlyoutTimer]);
+  const closeRoleFlyoutNow = useCallback(() => {
+    clearRoleFlyoutTimer();
+    setRoleFlyout(null);
+  }, [clearRoleFlyoutTimer]);
+  useEffect(() => () => clearRoleFlyoutTimer(), [clearRoleFlyoutTimer]);
+  useEffect(() => {
+    if (!roleFlyout || !collapsed || isMobile) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest("[data-sidebar-flyout='true']")) return;
+      if (target.closest("[data-sidebar-rail-trigger='true']")) return;
+      closeRoleFlyoutNow();
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => document.removeEventListener("mousedown", handlePointerDown);
+  }, [roleFlyout, collapsed, isMobile, closeRoleFlyoutNow]);
   const [navQuery, setNavQuery] = useState("");
   const normalizedNavQuery = navQuery.trim().toLowerCase();
   const [favorites, setFavorites] = useState<string[]>(() => (sessionId ? readFavorites(sessionId, role) : []));
@@ -740,7 +829,6 @@ function SidebarContent({
   const toggleGroup = useCallback(
     (title: string, defaultOpen: boolean) => {
       if (collapsed && !isMobile) {
-        setFlyoutGroup((current) => (current === title ? null : title));
         return;
       }
       setExpandedGroups((current) => {
@@ -770,70 +858,6 @@ function SidebarContent({
       ) : null,
     [queueBadges]
   );
-
-  function renderFlyoutItem(groupTitle: string, item: ShellNavItem, depth = 0): ReactNode {
-      const active = item.href === activeHref;
-      const childActive = item.children?.some((child) =>
-        flattenShellItems([child]).some((candidate) => candidate.href === activeHref)
-      );
-      const Icon = item.icon;
-      const rowActive = !item.disabled && (active || childActive);
-      const rowShell = cn(
-        "flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm transition-colors outline-none",
-        depth > 0 ? "ml-2" : "",
-        item.disabled
-          ? "cursor-not-allowed text-[var(--sidebar-item-muted)] opacity-60"
-          : rowActive
-            ? "bg-[color-mix(in_oklab,var(--sidebar-primary)_22%,transparent)] text-[var(--sidebar-foreground)]"
-            : "text-[var(--sidebar-item-muted)] hover:bg-card/[0.06] hover:text-[var(--sidebar-foreground)]"
-      );
-
-      const key = `${groupTitle}:${item.href}:${item.label}:${depth}`;
-      const row = item.disabled ? (
-        <div key={key} className={rowShell} aria-disabled="true" title="Not available yet">
-          <span className="h-5 w-0.5 shrink-0 rounded-full bg-transparent" aria-hidden />
-          <Icon className="h-4 w-4 shrink-0 opacity-70" />
-          <span className="min-w-0 truncate text-[13px] font-medium">{item.label}</span>
-          {renderBadge(item)}
-        </div>
-      ) : (
-        <Link
-          key={key}
-          href={item.href}
-          onClick={isMobile ? onClose : undefined}
-          className={cn(rowShell, "focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45")}
-          role="menuitem"
-          aria-current={active ? "page" : undefined}
-        >
-          <span
-            className={cn(
-              "h-5 w-0.5 shrink-0 rounded-full transition-colors",
-              active ? "bg-[var(--sidebar-primary)]" : "bg-transparent"
-            )}
-            aria-hidden
-          />
-          <Icon
-            className={cn(
-              "h-4 w-4 shrink-0",
-              active || childActive ? "text-[var(--sidebar-primary)]" : "opacity-90"
-            )}
-          />
-          <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{item.label}</span>
-          {renderBadge(item)}
-        </Link>
-      );
-
-      return (
-        <div key={key}>
-          {row}
-          {item.children && item.children.length > 0 ? (
-            <div className="mt-0.5 space-y-0.5 border-l border-white/[0.08] pl-2 ml-2">
-              {item.children.map((child) => renderFlyoutItem(groupTitle, child, depth + 1))}
-            </div>
-          ) : null}
-        </div>
-      );
-  }
 
   function renderExpandedItem(groupTitle: string, item: ShellNavItem, depth = 0): ReactNode {
       const active = item.href === activeHref;
@@ -939,47 +963,75 @@ function SidebarContent({
       );
   }
 
-  if (role === "ADMIN" && !collapsed) {
-    const adminFooter = (
+  if (role === "ADMIN") {
+    const adminFooter = collapsed && !isMobile ? (
+      <div className="flex flex-col items-center gap-1.5">
+        <SidebarLiveStatusWidget isMobile={isMobile} collapsed={true} />
+        <Link
+          href={getProfileHref(role)}
+          className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[var(--sidebar-item-muted)] transition hover:bg-white/[0.08] hover:text-[var(--sidebar-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45"
+          title={`Profile — ${displayName} (${formatRoleLabel(role)})`}
+          aria-label={`Profile — ${displayName}`}
+        >
+          <WorkspaceBrandMark size={26} variant="onSidebar" />
+        </Link>
+        <Link
+          href={getSettingsHref(role)}
+          className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-[var(--sidebar-item-muted)] transition hover:bg-white/[0.08] hover:text-[var(--sidebar-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45"
+          title="Settings"
+          aria-label="Settings"
+        >
+          <Settings className="h-4 w-4" />
+        </Link>
+        <button
+          type="button"
+          onClick={onLogout}
+          disabled={isLoggingOut}
+          className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-red-200/95 transition hover:bg-red-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/35 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+          title="Logout"
+          aria-label="Logout"
+        >
+          <LogOut className="h-4 w-4" />
+        </button>
+      </div>
+    ) : (
       <div className="space-y-2">
-        <div className="flex items-center gap-3">
-          <WorkspaceBrandMark size={32} variant="onSidebar" />
+        <div className="flex items-center gap-2.5">
+          <WorkspaceBrandMark size={30} variant="onSidebar" />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-semibold text-[var(--sidebar-foreground)]">
+            <div className="truncate text-[12.5px] font-semibold leading-tight text-[var(--sidebar-foreground)]">
               {displayName}
             </div>
-            <div className="truncate text-[11px] text-[var(--sidebar-section-label)]">
+            <div className="truncate text-[10.5px] text-[var(--sidebar-section-label)]">
               {formatRoleLabel(role)}
             </div>
           </div>
-        </div>
-
-        <div className="mb-4">
-          <SidebarLiveStatusWidget isMobile={isMobile} collapsed={collapsed} />
-        </div>
-
-        <div className="flex gap-2">
-          <Link
-            href={getProfileHref(role)}
-            onClick={isMobile ? onClose : undefined}
-            className="inline-flex h-9 flex-1 items-center justify-center rounded-xl bg-card/[0.05] text-[12px] font-semibold text-[var(--sidebar-foreground)] transition-colors hover:bg-card/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45"
-          >
-            Profile
-          </Link>
           <Link
             href={getSettingsHref(role)}
             onClick={isMobile ? onClose : undefined}
-            className="inline-flex h-9 w-10 items-center justify-center rounded-xl bg-card/[0.05] text-[var(--sidebar-item-muted)] transition-colors hover:bg-card/[0.09] hover:text-[var(--sidebar-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white/[0.05] text-[var(--sidebar-item-muted)] transition hover:bg-white/[0.1] hover:text-[var(--sidebar-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45"
             title="Settings"
             aria-label="Settings"
           >
-            <Settings className="h-4 w-4" />
+            <Settings className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+
+        <SidebarLiveStatusWidget isMobile={isMobile} collapsed={false} />
+
+        <div className="flex gap-1.5">
+          <Link
+            href={getProfileHref(role)}
+            onClick={isMobile ? onClose : undefined}
+            className="inline-flex h-8 flex-1 items-center justify-center rounded-xl bg-white/[0.05] text-[12px] font-semibold text-[var(--sidebar-foreground)] transition hover:bg-white/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45"
+          >
+            Profile
           </Link>
           <button
             type="button"
             onClick={onLogout}
             disabled={isLoggingOut}
-            className="inline-flex h-9 flex-1 items-center justify-center rounded-xl bg-card/[0.05] text-[12px] font-semibold text-red-200/95 transition-colors hover:bg-red-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/35 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex h-8 flex-1 items-center justify-center rounded-xl bg-white/[0.05] text-[12px] font-semibold text-red-200/95 transition hover:bg-red-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/35 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
           >
             {isLoggingOut ? "..." : "Logout"}
           </button>
@@ -995,6 +1047,7 @@ function SidebarContent({
           brandName={brandConfig.companyName}
           roleLabel={formatRoleLabel(role)}
           isMobile={isMobile}
+          collapsed={collapsed}
           navQuery={navQuery}
           onNavQueryChange={setNavQuery}
           expandedGroups={expandedGroups}
@@ -1007,11 +1060,14 @@ function SidebarContent({
           canFavorite={Boolean(sessionId)}
           badges={queueBadges}
           favoriteLinks={favoriteLinks}
-          brandSlot={<WorkspaceBrandMark size={32} variant="onSidebar" />}
+          recentLinks={recentLinks}
+          countsForGroup={(groupTitle) => countsForGroup(groupTitle, queueBadges)}
+          brandSlot={<WorkspaceBrandMark size={30} variant="onSidebar" />}
           footerSlot={adminFooter}
           onToggleCollapse={onToggleCollapse}
           onClose={onClose}
           onOpenCustomizer={() => setIsNavCustomizerOpen(true)}
+          onOpenCommandPalette={onOpenCommandPalette}
         />
         <NavigationCustomizerModal
           isOpen={isNavCustomizerOpen}
@@ -1021,13 +1077,37 @@ function SidebarContent({
     );
   }
 
-  return (
-    <div className="flex h-full min-h-0 flex-col" onMouseLeave={() => setFlyoutGroup(null)}>
-      <div className="sticky top-0 z-20 shrink-0 border-b border-white/[0.06] bg-[color-mix(in_oklab,var(--sidebar-surface)_96%,black_4%)]">
-        <div className="flex h-[3.25rem] items-center gap-2.5 px-3 sm:px-3.5">
-          <WorkspaceBrandMark size={32} variant="onSidebar" />
+  const activeRoleFlyoutGroup =
+    collapsed && !isMobile && roleFlyout
+      ? visibleGroups.find((g) => g.title === roleFlyout.title) ?? null
+      : null;
 
-          {!collapsed ? (
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="sticky top-0 z-20 shrink-0 border-b border-white/[0.06] bg-[color-mix(in_oklab,var(--sidebar-surface)_96%,black_4%)]">
+        {collapsed && !isMobile ? (
+          <div className="flex flex-col items-center gap-2 px-2 py-2.5">
+            <WorkspaceBrandMark size={30} variant="onSidebar" />
+            <span className="sr-only">
+              {brandConfig.companyName}. {formatRoleLabel(role)} workspace.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                closeRoleFlyoutNow();
+                onToggleCollapse();
+              }}
+              className="inline-flex h-8 w-10 items-center justify-center rounded-xl bg-white/[0.05] text-[var(--sidebar-item-muted)] ring-1 ring-inset ring-white/[0.08] transition hover:bg-white/[0.11] hover:text-[var(--sidebar-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45 cursor-pointer"
+              data-testid="sidebar-expand-button"
+              aria-label="Expand sidebar"
+              title="Expand sidebar (Ctrl+B)"
+            >
+              <PanelLeftOpen className="h-4 w-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="flex h-[3.25rem] items-center gap-2.5 px-3 sm:px-3.5">
+            <WorkspaceBrandMark size={30} variant="onSidebar" />
             <div
               className="min-w-0 flex-1"
               title={`${brandConfig.systemProductName} — operational shell (internal)`}
@@ -1039,37 +1119,33 @@ function SidebarContent({
                 {formatRoleLabel(role)} workspace
               </div>
             </div>
-          ) : (
-            <span className="sr-only">
-              {brandConfig.companyName}. {formatRoleLabel(role)} workspace.
-            </span>
-          )}
 
-          {!isMobile ? (
-            <button
-              type="button"
-              onClick={() => {
-                setFlyoutGroup(null);
-                onToggleCollapse();
-              }}
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-item-muted)] transition-colors hover:bg-card/[0.06] hover:text-[var(--sidebar-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45"
-              data-testid={collapsed ? "sidebar-expand-button" : "sidebar-collapse-button"}
-              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            >
-              {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onClose}
-              className="ml-auto inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-item-muted)] transition-colors hover:bg-card/[0.06] hover:text-[var(--sidebar-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45"
-              aria-label="Close sidebar"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          )}
-        </div>
+            {!isMobile ? (
+              <button
+                type="button"
+                onClick={() => {
+                  closeRoleFlyoutNow();
+                  onToggleCollapse();
+                }}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--sidebar-item-muted)] transition hover:bg-white/[0.08] hover:text-[var(--sidebar-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45 cursor-pointer"
+                data-testid="sidebar-collapse-button"
+                aria-label="Collapse sidebar"
+                title="Collapse sidebar (Ctrl+B)"
+              >
+                <PanelLeftClose className="h-4 w-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                className="ml-auto inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--sidebar-item-muted)] transition-colors hover:bg-card/[0.06] hover:text-[var(--sidebar-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45"
+                aria-label="Close sidebar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {!collapsed ? (
@@ -1138,11 +1214,12 @@ function SidebarContent({
                 value={navQuery}
                 onChange={(event) => setNavQuery(event.target.value)}
                 placeholder="Search modules"
-                className="h-9 w-full rounded-lg bg-card/[0.04] pl-9 pr-2.5 text-sm text-[var(--sidebar-foreground)] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)] placeholder:text-[var(--sidebar-item-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--sidebar-ring)]/40"
+                className="h-9 w-full rounded-xl border border-white/[0.1] !bg-white/[0.06] pl-9 pr-2.5 text-sm !text-[var(--sidebar-foreground)] !shadow-none placeholder:!text-[var(--sidebar-item-muted)]/75 focus:outline-none focus:border-[var(--sidebar-ring)]/60 focus:!bg-white/[0.09] focus:ring-2 focus:ring-[var(--sidebar-ring)]/35"
               />
             </div>
           </div>
 
+          {!isMobile ? (
           <div
             className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-white/[0.06] pt-2.5"
             title="Layout preference for this browser only (not stored on the server)."
@@ -1189,32 +1266,24 @@ function SidebarContent({
               </ToggleGroup>
             </div>
           </div>
+          ) : null}
         </div>
       ) : null}
 
       <nav
-        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2.5 py-2 sm:px-3"
+        onScroll={() => {
+          if (roleFlyout && !roleFlyout.pinned) {
+            closeRoleFlyoutNow();
+          }
+        }}
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto overflow-x-hidden py-2",
+          collapsed && !isMobile ? "px-2" : "px-2.5 sm:px-3"
+        )}
         role="navigation"
         aria-label={`${formatRoleLabel(role)} sidebar navigation`}
       >
-        <div className="space-y-4">
-          {collapsed && !isMobile ? (
-            <div className="sticky top-0 z-30 pb-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setFlyoutGroup(null);
-                  onToggleCollapse();
-                }}
-                data-testid="sidebar-expand-button"
-                className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-white/[0.08] bg-[color-mix(in_oklab,var(--sidebar-surface)_88%,black_12%)] text-[var(--sidebar-foreground)] shadow-[0_8px_22px_-16px_rgba(0,0,0,0.65)] transition hover:bg-card/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/55"
-                aria-label="Expand sidebar"
-                title="Expand sidebar"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          ) : null}
+        <div className={cn(collapsed && !isMobile ? "space-y-1.5" : "space-y-3")}>
           {visibleGroups.length === 0 && !collapsed ? (
             <div className="rounded-lg bg-card/[0.03] px-3 py-2.5 text-xs text-[var(--sidebar-item-muted)]">
               No navigation matches for &quot;{navQuery.trim()}&quot;.
@@ -1225,41 +1294,63 @@ function SidebarContent({
             const groupActive = flattenShellItems(group.items).some((item) => item.href === activeHref);
             const defaultOpen = true;
             const groupOpen = !collapsed && (groupActive || (expandedGroups[group.title] ?? defaultOpen));
-            const flyoutOpen = collapsed && flyoutGroup === group.title;
+            const flyoutOpen = collapsed && !isMobile && roleFlyout?.title === group.title;
 
             return (
               <section
                 key={group.title}
                 className="group relative space-y-1"
-                onMouseEnter={() => {
-                  if (!collapsed) return;
-                  setFlyoutGroup(group.title);
-                }}
-                onFocus={() => {
-                  if (!collapsed) return;
-                  setFlyoutGroup(group.title);
-                }}
-                onBlur={(event) => {
-                  if (!collapsed) return;
-                  const nextTarget = event.relatedTarget as Node | null;
-                  if (nextTarget && event.currentTarget.contains(nextTarget)) return;
-                  setFlyoutGroup(null);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    setFlyoutGroup(null);
-                  }
-                }}
               >
+                {collapsed && !isMobile && groupActive ? (
+                  <span
+                    aria-hidden
+                    className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-[var(--sidebar-primary)]"
+                  />
+                ) : null}
                 <button
                   type="button"
-                  onClick={() => toggleGroup(group.title, defaultOpen)}
+                  data-sidebar-rail-trigger={collapsed && !isMobile ? "true" : undefined}
+                  onMouseEnter={(event) => {
+                    if (!collapsed || isMobile) return;
+                    clearRoleFlyoutTimer();
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setRoleFlyout((prev) => {
+                      if (prev?.pinned && prev.title !== group.title) return prev;
+                      if (prev?.title === group.title && prev.pinned) return prev;
+                      return { title: group.title, rect, pinned: false };
+                    });
+                  }}
+                  onMouseLeave={() => {
+                    if (!collapsed || isMobile) return;
+                    scheduleRoleFlyoutClose();
+                  }}
+                  onFocus={(event) => {
+                    if (!collapsed || isMobile) return;
+                    clearRoleFlyoutTimer();
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setRoleFlyout({ title: group.title, rect, pinned: false });
+                  }}
+                  onClick={(event) => {
+                    if (collapsed && !isMobile) {
+                      clearRoleFlyoutTimer();
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setRoleFlyout((prev) =>
+                        prev?.title === group.title && prev.pinned
+                          ? null
+                          : { title: group.title, rect, pinned: true }
+                      );
+                      return;
+                    }
+                    toggleGroup(group.title, defaultOpen);
+                  }}
                   className={cn(
-                    "flex w-full min-h-10 items-center gap-2 rounded-lg px-2 py-2 text-left text-xs font-semibold uppercase tracking-[0.1em] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45",
-                    collapsed ? "min-h-10 min-w-10 justify-center px-0" : "",
-                    groupActive
-                      ? "text-[var(--sidebar-foreground)]"
-                      : "text-[var(--sidebar-section-label)] hover:bg-card/[0.04] hover:text-[var(--sidebar-foreground)]"
+                    "flex w-full min-h-10 items-center gap-2 rounded-xl px-2 py-2 text-left text-xs font-semibold uppercase tracking-[0.1em] transition-all outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45 cursor-pointer",
+                    collapsed && !isMobile ? "mx-auto h-10 w-10 justify-center px-0" : "",
+                    collapsed && !isMobile && (groupActive || flyoutOpen)
+                      ? "bg-[linear-gradient(180deg,color-mix(in_oklab,var(--sidebar-primary)_24%,transparent),color-mix(in_oklab,var(--sidebar-primary)_12%,transparent))] text-[var(--sidebar-primary)] ring-1 ring-inset ring-[color-mix(in_oklab,var(--sidebar-primary)_42%,transparent)]"
+                      : groupActive
+                        ? "text-[var(--sidebar-foreground)]"
+                        : "text-[var(--sidebar-section-label)] hover:bg-white/[0.06] hover:text-[var(--sidebar-foreground)]"
                   )}
                   aria-expanded={collapsed ? flyoutOpen : groupOpen}
                   aria-haspopup={collapsed ? "menu" : undefined}
@@ -1267,8 +1358,9 @@ function SidebarContent({
                 >
                   <GroupIcon
                     className={cn(
-                      "h-4 w-4 shrink-0 opacity-90",
-                      groupActive ? "text-[var(--sidebar-primary)]" : ""
+                      "shrink-0 opacity-90",
+                      collapsed && !isMobile ? "h-[1.15rem] w-[1.15rem]" : "h-4 w-4",
+                      groupActive || flyoutOpen ? "text-[var(--sidebar-primary)]" : ""
                     )}
                   />
                   {!collapsed ? (
@@ -1279,27 +1371,9 @@ function SidebarContent({
                       {groupOpen ? <ChevronDown className="h-4 w-4 shrink-0 opacity-70" /> : <ChevronRight className="h-4 w-4 shrink-0 opacity-70" />}
                     </>
                   ) : (
-                    <>
-                      <span className="sr-only">{group.title}</span>
-                      <RailTooltip label={group.title} />
-                    </>
+                    <span className="sr-only">{group.title}</span>
                   )}
                 </button>
-
-                {collapsed && flyoutOpen ? (
-                  <div role="menu" aria-label={`${group.title} navigation`}>
-                    <SidebarHoverCard
-                      title={group.title}
-                      counts={countsForGroup(group.title, queueBadges)}
-                      quickActions={group.items.slice(0, 3).map((item) => ({ label: item.label, href: item.href }))}
-                      recentRoutes={recentLinks}
-                      primaryAction={group.items[0] ? { label: `Open ${group.items[0].label}`, href: group.items[0].href } : undefined}
-                    />
-                    <div className="absolute left-full top-[14.5rem] z-50 ml-3 w-72 rounded-xl bg-[color-mix(in_oklab,var(--sidebar-surface)_94%,black_6%)] p-2 shadow-[0_22px_50px_-34px_rgba(28,25,23,0.55)] ring-1 ring-white/[0.08]">
-                      <div className="space-y-0.5">{group.items.map((item) => renderFlyoutItem(group.title, item))}</div>
-                    </div>
-                  </div>
-                ) : null}
 
                 {groupOpen ? (
                   <div className="space-y-0.5 border-l border-white/[0.08] pl-2 ml-1.5">
@@ -1311,6 +1385,29 @@ function SidebarContent({
           })}
         </div>
       </nav>
+
+      {collapsed && !isMobile && activeRoleFlyoutGroup && roleFlyout ? (
+        <SidebarHoverCard
+          title={activeRoleFlyoutGroup.title}
+          icon={activeRoleFlyoutGroup.icon}
+          anchorRect={roleFlyout.rect}
+          items={activeRoleFlyoutGroup.items}
+          activeHref={activeHref}
+          badges={queueBadges}
+          counts={countsForGroup(activeRoleFlyoutGroup.title, queueBadges)}
+          favorites={favorites}
+          onToggleFavorite={(href) => {
+            if (!sessionId) return;
+            setFavorites(toggleFavorite(sessionId, role, href));
+          }}
+          canFavorite={Boolean(sessionId)}
+          recentRoutes={recentLinks}
+          pinned={roleFlyout.pinned}
+          onMouseEnter={clearRoleFlyoutTimer}
+          onMouseLeave={scheduleRoleFlyoutClose}
+          onClose={closeRoleFlyoutNow}
+        />
+      ) : null}
 
       <div className="sticky bottom-0 z-10 shrink-0 border-t border-white/[0.06] bg-[color-mix(in_oklab,var(--sidebar-surface)_97%,black_3%)] px-3 py-3 sm:px-3.5">
         {!collapsed ? (
@@ -1756,7 +1853,7 @@ export default function DashboardShell({ children }: DashboardShellProps) {
     setCommandOpen(true);
   }, [setCommandEpoch, setCommandOpen]);
 
-  function toggleSidebarCollapse() {
+  const toggleSidebarCollapse = useCallback(() => {
     const next = !sidebarCollapsed;
     try {
       window.localStorage.setItem(collapsedStorageKey, String(next));
@@ -1764,7 +1861,7 @@ export default function DashboardShell({ children }: DashboardShellProps) {
       // Non-critical preference persistence.
     }
     notifyDashboardShellChanged();
-  }
+  }, [collapsedStorageKey, sidebarCollapsed]);
 
   const displayName = session?.name || "User";
   const title = pathname === getRoleBasePath(role) ? "Dashboard" : buildPageTitle(pathname);
@@ -1796,12 +1893,15 @@ export default function DashboardShell({ children }: DashboardShellProps) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         openCommandPalette();
+      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        toggleSidebarCollapse();
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [nested, openCommandPalette]);
+  }, [nested, openCommandPalette, toggleSidebarCollapse]);
 
   const closeMobileMenu = useCallback(() => {
     setMobileMenuOpen(false);
@@ -1893,6 +1993,7 @@ export default function DashboardShell({ children }: DashboardShellProps) {
                   isLoggingOut={isLoggingOut}
                   collapsed={sidebarCollapsed}
                   onToggleCollapse={toggleSidebarCollapse}
+                  onOpenCommandPalette={openCommandPalette}
                   workspaceWidthPreset={workspaceWidthPreset}
                   onWorkspaceWidthPresetChange={persistWorkspaceWidthPreset}
                 />
@@ -2007,6 +2108,7 @@ export default function DashboardShell({ children }: DashboardShellProps) {
               collapsed={false}
               onToggleCollapse={toggleSidebarCollapse}
               onClose={closeMobileMenu}
+              onOpenCommandPalette={openCommandPalette}
               workspaceWidthPreset={workspaceWidthPreset}
               onWorkspaceWidthPresetChange={persistWorkspaceWidthPreset}
             />
