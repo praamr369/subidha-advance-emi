@@ -12,6 +12,7 @@ import { pimService, type PimProduct, type PimCategory, type PimTreeSummary } fr
 import QRLabelPrintModal, { type QRLabelItem } from "@/components/inventory/QRLabelPrintModal";
 import PimQuickEditModal from "@/components/admin/pim/PimQuickEditModal";
 import PimVariantPublishControlModal from "@/components/admin/pim/PimVariantPublishControlModal";
+import { ProductRowMediaCell } from "@/components/admin/pim/ProductMediaGallery";
 import ProductCatalogShareModal from "@/components/admin/products/ProductCatalogShareModal";
 
 import ProductQuickActions from "@/components/admin/products/ProductQuickActions";
@@ -268,6 +269,7 @@ function PimProductRow({
   onQuickEdit,
   onOpenPublishControl,
   onWholesalePriceSave,
+  onMediaUpdated,
 }: {
   p: PimProduct;
   isChild?: boolean;
@@ -283,6 +285,7 @@ function PimProductRow({
   onQuickEdit?: (p: PimProduct) => void;
   onOpenPublishControl?: (p: PimProduct) => void;
   onWholesalePriceSave?: (p: PimProduct, nextPrice: string | null) => Promise<void>;
+  onMediaUpdated?: (productId: number) => Promise<void> | void;
 }) {
   const hasChildren = !isChild && (childCount ?? 0) > 0;
   const [editingWholesale, setEditingWholesale] = useState(false);
@@ -313,8 +316,8 @@ function PimProductRow({
 
   return (
     <tr className={`hover:bg-muted/30 transition-colors ${isChild ? "bg-muted/20" : ""}`}>
-      {/* Code + expand toggle */}
-      <td className="px-4 py-2.5">
+      {/* Code + expand toggle + media thumbnails */}
+      <td className="px-4 py-2.5 align-top min-w-[235px]">
         <div className={`flex items-center gap-1.5 ${isChild ? "pl-6" : ""}`}>
           {onSelect ? (
             <input
@@ -343,6 +346,9 @@ function PimProductRow({
           )}
           <span className="font-mono text-xs text-muted-foreground">{p.code}</span>
         </div>
+        {onMediaUpdated ? (
+          <ProductRowMediaCell product={p} isChild={isChild} onMediaUpdated={onMediaUpdated} />
+        ) : null}
       </td>
 
       {/* Name + badges */}
@@ -821,6 +827,44 @@ function PimPanel({
       throw error;
     }
   }, [onSyncRegister]);
+
+  const handleProductMediaUpdated = useCallback(async (productId: number) => {
+    try {
+      const fresh = await pimService.getProduct(productId);
+      const relatedParentId = fresh.parent_id || fresh.id;
+      const inStockParam =
+        pimStockFilter === "IN_STOCK" ? true : pimStockFilter === "OUT_OF_STOCK" ? false : undefined;
+      const typeParam = pimTypeFilter === "ALL" ? undefined : pimTypeFilter;
+
+      const [parentFresh, freshChildren] = await Promise.all([
+        fresh.parent_id ? pimService.getProduct(fresh.parent_id) : Promise.resolve(fresh),
+        fetchVariantSkus([relatedParentId], inStockParam, typeParam),
+      ]);
+
+      const updatedById = new Map<number, PimProduct>();
+      updatedById.set(parentFresh.id, parentFresh);
+      updatedById.set(fresh.id, fresh);
+      for (const child of freshChildren) {
+        updatedById.set(child.id, child);
+      }
+
+      setPimProducts((prev) =>
+        prev.map((item) => {
+          const next = updatedById.get(item.id);
+          if (!next) return item;
+          return {
+            ...item,
+            image: next.image,
+            variant_id: next.variant_id,
+            media_items: next.media_items,
+          };
+        })
+      );
+      onSyncRegister?.();
+    } catch {
+      void loadPimProducts();
+    }
+  }, [loadPimProducts, onSyncRegister, pimStockFilter, pimTypeFilter]);
 
   const handleBulkPublish = useCallback(async (published: boolean) => {
     const ids = Array.from(selectedPimIds);
@@ -1341,6 +1385,7 @@ function PimPanel({
                       onQuickEdit={(prod) => setQuickEditPimProduct(prod)}
                       onOpenPublishControl={(prod) => setPublishControlProduct(prod)}
                       onWholesalePriceSave={handleWholesalePriceSave}
+                      onMediaUpdated={handleProductMediaUpdated}
                     />
                     {isExpanded && node.children.map((child) => (
                       <PimProductRow
@@ -1367,6 +1412,7 @@ function PimPanel({
                         onQuickEdit={(prod) => setQuickEditPimProduct(prod)}
                         onOpenPublishControl={(prod) => setPublishControlProduct(prod)}
                         onWholesalePriceSave={handleWholesalePriceSave}
+                        onMediaUpdated={handleProductMediaUpdated}
                       />
                     ))}
                   </Fragment>
@@ -1398,6 +1444,7 @@ function PimPanel({
                   onQuickEdit={(prod) => setQuickEditPimProduct(prod)}
                   onOpenPublishControl={(prod) => setPublishControlProduct(prod)}
                   onWholesalePriceSave={handleWholesalePriceSave}
+                  onMediaUpdated={handleProductMediaUpdated}
                 />
               ))}
             </tbody>
@@ -1639,12 +1686,22 @@ export default function AdminProductsPage() {
       title: "Product",
       sortable: true,
       render: (row) => (
-        <div className="space-y-1.5 min-w-50">
-          <div className="font-semibold text-foreground leading-tight">{row.name}</div>
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground flex-wrap">
-            <span className="font-mono">{row.product_code ?? `#${row.id}`}</span>
-            {row.sku && <><span>·</span><span className="font-mono">SKU {row.sku}</span></>}
-          </div>
+        <div className="flex items-start gap-2.5 min-w-50">
+          {row.image ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={row.image}
+              alt={row.name}
+              loading="lazy"
+              className="h-10 w-10 shrink-0 rounded-lg border border-border object-cover bg-muted/20"
+            />
+          ) : null}
+          <div className="space-y-1.5 min-w-0">
+            <div className="font-semibold text-foreground leading-tight">{row.name}</div>
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground flex-wrap">
+              <span className="font-mono">{row.product_code ?? `#${row.id}`}</span>
+              {row.sku && <><span>·</span><span className="font-mono">SKU {row.sku}</span></>}
+            </div>
           <div className="flex flex-wrap gap-1 mt-0.5">
             <ItemTypeBadge value={row.item_type} />
             <StockTypeBadge value={row.stock_type} />
@@ -1658,6 +1715,7 @@ export default function AdminProductsPage() {
               <History className="h-2.5 w-2.5" /> Timeline &amp; P&amp;L Sheet
             </Link>
             <span className="text-[10px] text-muted-foreground/60">{formatDateTime(row.created_at)}</span>
+          </div>
           </div>
         </div>
       ),

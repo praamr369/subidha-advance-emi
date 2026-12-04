@@ -125,6 +125,7 @@ export interface PimVariant {
   variant_name?: string | null;
   product_name?: string;
   image?: string | null;
+  video?: string | null;
   brand?: string;
   description?: string;
   warranty_enabled?: boolean | null;
@@ -156,6 +157,8 @@ export interface PimProduct {
   subcategory_name: string | null;
   image?: string | null;
   image_url?: string | null;
+  variant_id?: number | null;
+  media_items?: PimProductListMediaItem[];
   base_price: string;
   cost_price: string | null;
   wholesale_price?: string | null;
@@ -216,6 +219,7 @@ export interface PimProductCreatePayload {
   category: number;
   subcategory?: number | null;
   parent?: number | null;
+  image?: string | null;
   base_price: string;
   cost_price?: string;
   wholesale_price?: string | null;
@@ -418,6 +422,21 @@ export interface PriceListQuoteResponse {
 const BASE = "/api/v1/pim";
 
 // DRF global pagination wraps lists in {count, results}. Unwrap safely.
+export interface PimProductListMediaItem {
+  id: number | null;
+  kind: "IMAGE" | "VIDEO";
+  scope: "ALL_VARIANTS" | "VARIANT";
+  file_url: string;
+  title: string;
+  is_hero: boolean;
+  display_order: number;
+  variant: number | null;
+  variant_sku: string | null;
+  source: "media_item" | "product_image" | "variant_image" | "variant_video" | "product_asset";
+  is_own: boolean;
+  inherited: boolean;
+}
+
 export interface PimMediaItem {
   id: number;
   product: number;
@@ -645,7 +664,7 @@ export const pimService = {
 
   patchVariant: (
     variantId: number,
-    data: Partial<Pick<PimVariant, "is_active" | "barcode">>
+    data: Partial<Pick<PimVariant, "is_active" | "barcode" | "image" | "video">> & { image?: string | null; video?: string | null }
   ): Promise<PimVariant> =>
     request<PimVariant>(`${BASE}/variants/${variantId}/`, {
       method: "PATCH",

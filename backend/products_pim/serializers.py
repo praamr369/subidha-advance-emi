@@ -376,54 +376,111 @@ def get_single_pim_stock(obj):
     return 0
 
 
-def resolve_pim_image_url(obj):
+def _resolve_absolute_media_url(request, field_file):
+    if not field_file:
+        return None
+    if isinstance(field_file, str):
+        val = field_file
+    else:
+        try:
+            val = field_file.url
+        except Exception:
+            return None
+    if not val:
+        return None
+    if val.startswith("http://") or val.startswith("https://"):
+        return val
+    if not val.startswith("/"):
+        media_url = getattr(settings, "MEDIA_URL", "/media/")
+        val = f"{media_url}{val}"
+    if request:
+        return request.build_absolute_uri(val)
+    return val
+
+
+def _find_matching_variant(obj):
+    if not obj or not getattr(obj, "parent_id", None) or not getattr(obj, "parent", None):
+        return None
+    try:
+        for v in obj.parent.variants.all():
+            if getattr(v, "sku", None) == obj.code:
+                return v
+    except Exception:
+        return None
+    return None
+
+
+def resolve_pim_variant_id(obj):
+    variant = _find_matching_variant(obj)
+    return variant.id if variant else None
+
+
+def resolve_pim_image_url(obj, request=None):
     """
     Resolve canonical image URL for a PimProduct instance.
     Checks in order:
     1. Direct obj.image
     2. obj.media_items (kind=IMAGE, is_hero first, then any image)
-    3. If variant (has parent), parent.variants matching sku code
-    4. If base blueprint, any variant image
-    5. obj.assets (hero first, then any)
-    6. Parent blueprint image/media/assets if child variant
+    3. If variant (has parent), parent.media_items scoped to matching variant SKU (is_hero first)
+    4. If variant (has parent), parent.variants matching sku code image
+    5. If base blueprint, any variant image or variant-scoped media
+    6. obj.assets (hero first, then any)
+    7. Parent blueprint image/media/assets if child variant
     """
     if not obj:
         return None
 
     if getattr(obj, "image", None):
-        try:
-            return obj.image.url
-        except Exception:
-            return str(obj.image)
+        resolved = _resolve_absolute_media_url(request, obj.image)
+        if resolved:
+            return resolved
 
-    # Media items (prioritizing in-memory/prefetched items if available)
+    # Own media items (prioritizing shared ALL_VARIANTS hero first, then any shared, then variant media)
     if hasattr(obj, "media_items"):
         try:
-            media_list = list(obj.media_items.all())
-            hero_m = next((m for m in media_list if getattr(m, "kind", None) == "IMAGE" and getattr(m, "is_hero", False) and getattr(m, "file", None)), None)
-            if hero_m and hero_m.file:
-                return hero_m.file
-            first_m = next((m for m in media_list if getattr(m, "kind", None) == "IMAGE" and getattr(m, "file", None)), None)
-            if first_m and first_m.file:
-                return first_m.file
+            media_list = [
+                m for m in obj.media_items.all()
+                if getattr(m, "kind", None) == "IMAGE" and getattr(m, "file", None)
+            ]
+            if media_list:
+                media_list.sort(
+                    key=lambda m: (
+                        getattr(m, "scope", "ALL_VARIANTS") != "ALL_VARIANTS",
+                        not getattr(m, "is_hero", False),
+                        getattr(m, "display_order", 0),
+                        -getattr(m, "id", 0),
+                    )
+                )
+                return _resolve_absolute_media_url(request, media_list[0].file)
         except Exception:
             pass
 
-    # Variant SKU match on parent
-    if getattr(obj, "parent_id", None) and getattr(obj, "parent", None) and hasattr(obj.parent, "variants"):
-        try:
-            for v in obj.parent.variants.all():
-                if getattr(v, "sku", None) == obj.code and getattr(v, "image", None):
-                    return str(v.image)
-        except Exception:
-            pass
+    # Variant SKU match on parent (variant-scoped ProductMediaItem first, then ProductVariant.image)
+    if getattr(obj, "parent_id", None) and getattr(obj, "parent", None):
+        own_variant = _find_matching_variant(obj)
+        if own_variant and hasattr(obj.parent, "media_items"):
+            try:
+                p_media = [
+                    m for m in obj.parent.media_items.all()
+                    if getattr(m, "kind", None) == "IMAGE"
+                    and getattr(m, "scope", None) == "VARIANT"
+                    and getattr(m, "variant_id", None) == own_variant.id
+                    and getattr(m, "file", None)
+                ]
+                p_media.sort(key=lambda m: (not getattr(m, "is_hero", False), getattr(m, "display_order", 0), -getattr(m, "id", 0)))
+                if p_media:
+                    return _resolve_absolute_media_url(request, p_media[0].file)
+            except Exception:
+                pass
+        if own_variant and getattr(own_variant, "image", None):
+            return _resolve_absolute_media_url(request, own_variant.image)
 
     # Base blueprint variants
     if not getattr(obj, "parent_id", None) and hasattr(obj, "variants"):
         try:
             for v in obj.variants.all():
                 if getattr(v, "image", None):
-                    return str(v.image)
+                    return _resolve_absolute_media_url(request, v.image)
         except Exception:
             pass
 
@@ -433,24 +490,255 @@ def resolve_pim_image_url(obj):
             assets_list = list(obj.assets.all())
             hero_a = next((a for a in assets_list if getattr(a, "is_hero", False) and getattr(a, "image", None)), None)
             if hero_a and hero_a.image:
-                try:
-                    return hero_a.image.url
-                except Exception:
-                    return str(hero_a.image)
+                resolved = _resolve_absolute_media_url(request, hero_a.image)
+                if resolved:
+                    return resolved
             first_a = next((a for a in assets_list if getattr(a, "image", None)), None)
             if first_a and first_a.image:
-                try:
-                    return first_a.image.url
-                except Exception:
-                    return str(first_a.image)
+                resolved = _resolve_absolute_media_url(request, first_a.image)
+                if resolved:
+                    return resolved
         except Exception:
             pass
 
     # Parent fallback
     if getattr(obj, "parent_id", None) and getattr(obj, "parent", None):
-        return resolve_pim_image_url(obj.parent)
+        return resolve_pim_image_url(obj.parent, request=request)
 
     return None
+
+
+def _media_dict(
+    *,
+    item_id,
+    kind,
+    scope,
+    file_url,
+    title="",
+    is_hero=False,
+    display_order=0,
+    variant_id=None,
+    variant_sku=None,
+    source="media_item",
+    is_own=True,
+    inherited=False,
+):
+    return {
+        "id": item_id,
+        "kind": kind,
+        "scope": scope,
+        "file_url": file_url,
+        "title": title or "",
+        "is_hero": bool(is_hero),
+        "display_order": int(display_order or 0),
+        "variant": variant_id,
+        "variant_sku": variant_sku,
+        "source": source,
+        "is_own": is_own,
+        "inherited": inherited,
+    }
+
+
+def resolve_pim_media_gallery(obj, request=None):
+    """Return ordered image & video thumbnails for a PimProduct (base or variant SKU)."""
+    if not obj:
+        return []
+
+    items = []
+    seen_urls = set()
+
+    def _add(entry):
+        url = entry.get("file_url")
+        if not url or url in seen_urls:
+            return
+        seen_urls.add(url)
+        items.append(entry)
+
+    def _serialize_media_item(m, *, is_own, inherited):
+        url = _resolve_absolute_media_url(request, getattr(m, "file", None))
+        if not url:
+            return None
+        return _media_dict(
+            item_id=m.id,
+            kind=m.kind,
+            scope=m.scope,
+            file_url=url,
+            title=getattr(m, "title", "") or "",
+            is_hero=bool(getattr(m, "is_hero", False)),
+            display_order=getattr(m, "display_order", 0),
+            variant_id=getattr(m, "variant_id", None),
+            variant_sku=getattr(getattr(m, "variant", None), "sku", None) if getattr(m, "variant_id", None) else None,
+            source="media_item",
+            is_own=is_own,
+            inherited=inherited,
+        )
+
+    if getattr(obj, "parent_id", None) and getattr(obj, "parent", None):
+        own_variant = _find_matching_variant(obj)
+        parent_media = list(obj.parent.media_items.all()) if hasattr(obj.parent, "media_items") else []
+
+        # 1. Variant-scoped media on parent
+        if own_variant:
+            v_media = [
+                m for m in parent_media
+                if getattr(m, "kind", None) in ("IMAGE", "VIDEO")
+                and getattr(m, "scope", None) == "VARIANT"
+                and getattr(m, "variant_id", None) == own_variant.id
+            ]
+            v_media.sort(key=lambda m: (m.kind != "IMAGE", not m.is_hero, m.display_order, -m.id))
+            for m in v_media:
+                entry = _serialize_media_item(m, is_own=True, inherited=False)
+                if entry:
+                    _add(entry)
+
+        # 2. Direct media_items on child PimProduct (if any)
+        if hasattr(obj, "media_items"):
+            direct_media = [m for m in obj.media_items.all() if getattr(m, "kind", None) in ("IMAGE", "VIDEO")]
+            direct_media.sort(key=lambda m: (m.kind != "IMAGE", not m.is_hero, m.display_order, -m.id))
+            for m in direct_media:
+                entry = _serialize_media_item(m, is_own=True, inherited=False)
+                if entry:
+                    _add(entry)
+
+        # 3. Legacy variant single image/video fields
+        if own_variant and getattr(own_variant, "image", None):
+            _add(_media_dict(
+                item_id=None,
+                kind="IMAGE",
+                scope="VARIANT",
+                file_url=_resolve_absolute_media_url(request, own_variant.image),
+                title=obj.code,
+                is_hero=not any(i["kind"] == "IMAGE" and i["is_hero"] for i in items),
+                variant_id=own_variant.id,
+                variant_sku=own_variant.sku,
+                source="variant_image",
+                is_own=True,
+                inherited=False,
+            ))
+        if own_variant and getattr(own_variant, "video", None):
+            _add(_media_dict(
+                item_id=None,
+                kind="VIDEO",
+                scope="VARIANT",
+                file_url=_resolve_absolute_media_url(request, own_variant.video),
+                title=f"{obj.code} video",
+                variant_id=own_variant.id,
+                variant_sku=own_variant.sku,
+                source="variant_video",
+                is_own=True,
+                inherited=False,
+            ))
+
+        # 4. Legacy child PimProduct.image
+        if getattr(obj, "image", None):
+            _add(_media_dict(
+                item_id=None,
+                kind="IMAGE",
+                scope="VARIANT",
+                file_url=_resolve_absolute_media_url(request, obj.image),
+                title=obj.code,
+                is_hero=not any(i["kind"] == "IMAGE" and i["is_hero"] for i in items),
+                variant_id=own_variant.id if own_variant else None,
+                variant_sku=obj.code,
+                source="product_image",
+                is_own=True,
+                inherited=False,
+            ))
+
+        # 5. Inherited shared media from parent blueprint (for fallback thumbnail display)
+        shared_media = [
+            m for m in parent_media
+            if getattr(m, "kind", None) in ("IMAGE", "VIDEO")
+            and getattr(m, "scope", None) == "ALL_VARIANTS"
+        ]
+        shared_media.sort(key=lambda m: (m.kind != "IMAGE", not m.is_hero, m.display_order, -m.id))
+        for m in shared_media:
+            entry = _serialize_media_item(m, is_own=False, inherited=True)
+            if entry:
+                _add(entry)
+        if getattr(obj.parent, "image", None):
+            _add(_media_dict(
+                item_id=None,
+                kind="IMAGE",
+                scope="ALL_VARIANTS",
+                file_url=_resolve_absolute_media_url(request, obj.parent.image),
+                title=obj.parent.code,
+                source="product_image",
+                is_own=False,
+                inherited=True,
+            ))
+        return items
+
+    # Base product (root blueprint)
+    if hasattr(obj, "media_items"):
+        all_media = [m for m in obj.media_items.all() if getattr(m, "kind", None) in ("IMAGE", "VIDEO")]
+        shared = [m for m in all_media if getattr(m, "scope", None) == "ALL_VARIANTS"]
+        shared.sort(key=lambda m: (m.kind != "IMAGE", not m.is_hero, m.display_order, -m.id))
+        for m in shared:
+            entry = _serialize_media_item(m, is_own=True, inherited=False)
+            if entry:
+                _add(entry)
+
+    if getattr(obj, "image", None):
+        _add(_media_dict(
+            item_id=None,
+            kind="IMAGE",
+            scope="ALL_VARIANTS",
+            file_url=_resolve_absolute_media_url(request, obj.image),
+            title=obj.code,
+            is_hero=not any(i["kind"] == "IMAGE" and i["is_hero"] for i in items),
+            source="product_image",
+            is_own=True,
+            inherited=False,
+        ))
+
+    if hasattr(obj, "assets"):
+        assets_list = sorted(
+            [a for a in obj.assets.all() if getattr(a, "image", None)],
+            key=lambda a: (not getattr(a, "is_hero", False), getattr(a, "display_order", 0), -getattr(a, "id", 0)),
+        )
+        for a in assets_list:
+            _add(_media_dict(
+                item_id=None,
+                kind="IMAGE",
+                scope="ALL_VARIANTS",
+                file_url=_resolve_absolute_media_url(request, a.image),
+                title=obj.code,
+                is_hero=bool(getattr(a, "is_hero", False)) and not any(i["kind"] == "IMAGE" and i["is_hero"] for i in items),
+                source="product_asset",
+                is_own=True,
+                inherited=False,
+            ))
+
+    # Include variant-scoped previews on base row if base has no shared media yet (read-only preview)
+    if not items and hasattr(obj, "media_items"):
+        variant_media = [
+            m for m in obj.media_items.all()
+            if getattr(m, "kind", None) in ("IMAGE", "VIDEO") and getattr(m, "scope", None) == "VARIANT"
+        ]
+        variant_media.sort(key=lambda m: (m.kind != "IMAGE", not m.is_hero, m.display_order, -m.id))
+        for m in variant_media[:6]:
+            entry = _serialize_media_item(m, is_own=False, inherited=False)
+            if entry:
+                _add(entry)
+
+    if not items and hasattr(obj, "variants"):
+        for v in obj.variants.all():
+            if getattr(v, "image", None):
+                _add(_media_dict(
+                    item_id=None,
+                    kind="IMAGE",
+                    scope="VARIANT",
+                    file_url=_resolve_absolute_media_url(request, v.image),
+                    title=v.sku,
+                    variant_id=v.id,
+                    variant_sku=v.sku,
+                    source="variant_image",
+                    is_own=False,
+                    inherited=False,
+                ))
+
+    return items
 
 
 class PimProductListSerializer(serializers.ModelSerializer):
@@ -467,6 +755,8 @@ class PimProductListSerializer(serializers.ModelSerializer):
     full_name = serializers.SerializerMethodField()
     current_stock_qty = serializers.SerializerMethodField()
     image = serializers.SerializerMethodField()
+    variant_id = serializers.SerializerMethodField()
+    media_items = serializers.SerializerMethodField()
     service_catalog_summary = serializers.SerializerMethodField()
 
     class Meta:
@@ -474,9 +764,9 @@ class PimProductListSerializer(serializers.ModelSerializer):
         fields = [
             "id", "code", "brand", "name", "full_name", "category", "category_name", "category_product_type",
             "subcategory", "subcategory_name", "base_price", "cost_price", "wholesale_price",
-            "is_active", "is_published", "product_type", "variant_count",
+            "is_active", "is_published", "product_type", "variant_count", "variant_id",
             "parent_id", "parent_code", "parent_name", "parent_is_published", "child_count",
-            "attributes", "current_stock_qty", "image", "service_catalog_summary",
+            "attributes", "current_stock_qty", "image", "media_items", "service_catalog_summary",
         ]
 
     def get_service_catalog_summary(self, obj):
@@ -511,7 +801,13 @@ class PimProductListSerializer(serializers.ModelSerializer):
         }
 
     def get_image(self, obj):
-        return resolve_pim_image_url(obj)
+        return resolve_pim_image_url(obj, request=self.context.get("request"))
+
+    def get_variant_id(self, obj):
+        return resolve_pim_variant_id(obj)
+
+    def get_media_items(self, obj):
+        return resolve_pim_media_gallery(obj, request=self.context.get("request"))
 
     def get_current_stock_qty(self, obj):
         stock_map = self.context.get("stock_map")
@@ -591,6 +887,8 @@ class PimProductDetailSerializer(serializers.ModelSerializer):
     variant_attribute_values = serializers.SerializerMethodField()
     current_stock_qty = serializers.SerializerMethodField()
     image = serializers.SerializerMethodField()
+    variant_id = serializers.SerializerMethodField()
+    media_items = serializers.SerializerMethodField()
     costing_summary = serializers.SerializerMethodField()
     service_catalog_summary = serializers.SerializerMethodField()
 
@@ -607,8 +905,8 @@ class PimProductDetailSerializer(serializers.ModelSerializer):
             "created_at", "updated_at",
             "rent_monthly_yield_percent", "lease_monthly_yield_percent",
             "is_emi_enabled", "is_rent_enabled", "is_lease_enabled", "is_direct_sale_enabled",
-            "attributes", "variants", "variant_count",
-            "inherited_attribute_values", "variant_attribute_values", "current_stock_qty", "image",
+            "attributes", "variants", "variant_count", "variant_id",
+            "inherited_attribute_values", "variant_attribute_values", "current_stock_qty", "image", "media_items",
             "costing_summary", "service_catalog_summary",
         ]
 
@@ -699,7 +997,13 @@ class PimProductDetailSerializer(serializers.ModelSerializer):
         return VariantAttributeValueSerializer(variant.attribute_values.all(), many=True).data
 
     def get_image(self, obj):
-        return resolve_pim_image_url(obj)
+        return resolve_pim_image_url(obj, request=self.context.get("request"))
+
+    def get_variant_id(self, obj):
+        return resolve_pim_variant_id(obj)
+
+    def get_media_items(self, obj):
+        return resolve_pim_media_gallery(obj, request=self.context.get("request"))
 
 
 class PimProductCreateUpdateSerializer(serializers.ModelSerializer):
@@ -713,10 +1017,11 @@ class PimProductCreateUpdateSerializer(serializers.ModelSerializer):
             "subcategory", "base_price", "cost_price", "wholesale_price", "rent_monthly_yield_percent", "lease_monthly_yield_percent",
             "is_emi_enabled", "is_rent_enabled", "is_lease_enabled", "is_direct_sale_enabled",
             "is_active", "is_published", "product_type", "locked_attributes", "attributes", "remove_attributes",
-            "ar_width_cm", "ar_depth_cm", "ar_height_cm", "parent",
+            "ar_width_cm", "ar_depth_cm", "ar_height_cm", "parent", "image",
             "warranty_enabled", "warranty_months_manufacturing", "warranty_months_structural",
             "warranty_months_extended_max", "extended_warranty_cost_percentage",
         ]
+        extra_kwargs = {"image": {"required": False, "allow_null": True}}
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -1030,28 +1335,7 @@ class ProductMediaItemSerializer(serializers.ModelSerializer):
         return attrs
 
     def _absolute(self, field_file):
-        request = self.context.get("request")
-        if not field_file:
-            return None
-            
-        if isinstance(field_file, str):
-            val = field_file
-        else:
-            try:
-                val = field_file.url
-            except Exception:
-                return None
-                
-        if val.startswith("http://") or val.startswith("https://"):
-            pass
-        elif not val.startswith("/"):
-            from django.conf import settings
-            media_url = getattr(settings, 'MEDIA_URL', '/media/')
-            val = f"{media_url}{val}"
-            
-        if request:
-            return request.build_absolute_uri(val)
-        return val
+        return _resolve_absolute_media_url(self.context.get("request"), field_file)
 
     def get_file_url(self, obj):
         return self._absolute(obj.file)

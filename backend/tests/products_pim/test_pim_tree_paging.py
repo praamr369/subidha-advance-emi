@@ -186,3 +186,167 @@ class PimTreePagingTests(APITestCase):
         self.assertEqual(infer_product_type(bed_prod), "FINISHED_GOOD")
         pim_bed = ensure_pim_product_for_product(bed_prod)
         self.assertEqual(pim_bed.product_type, "FINISHED_GOOD")
+
+    def test_list_serializes_variant_id_and_scoped_media_items(self):
+        from products_pim.models import MediaKind, MediaScope, ProductMediaItem, ProductVariant
+
+        v_king = ProductVariant.objects.create(product=self.bed, sku="TR-BED-K", price=Decimal("1200"))
+        v_queen = ProductVariant.objects.create(product=self.bed, sku="TR-BED-Q", price=Decimal("1100"))
+
+        base_img = ProductMediaItem.objects.create(
+            product=self.bed,
+            kind=MediaKind.IMAGE,
+            scope=MediaScope.ALL_VARIANTS,
+            file="https://cdn.example.com/bed-base.jpg",
+            is_hero=True,
+        )
+        king_img_1 = ProductMediaItem.objects.create(
+            product=self.bed,
+            variant=v_king,
+            kind=MediaKind.IMAGE,
+            scope=MediaScope.VARIANT,
+            file="https://cdn.example.com/bed-king-1.jpg",
+            is_hero=True,
+        )
+        king_img_2 = ProductMediaItem.objects.create(
+            product=self.bed,
+            variant=v_king,
+            kind=MediaKind.IMAGE,
+            scope=MediaScope.VARIANT,
+            file="https://cdn.example.com/bed-king-2.jpg",
+            is_hero=False,
+        )
+        king_vid = ProductMediaItem.objects.create(
+            product=self.bed,
+            variant=v_king,
+            kind=MediaKind.VIDEO,
+            scope=MediaScope.VARIANT,
+            file="https://cdn.example.com/bed-king.mp4",
+        )
+        queen_img = ProductMediaItem.objects.create(
+            product=self.bed,
+            variant=v_queen,
+            kind=MediaKind.IMAGE,
+            scope=MediaScope.VARIANT,
+            file="https://cdn.example.com/bed-queen.jpg",
+            is_hero=True,
+        )
+
+        # Calling set_hero on queen must not clear king's hero image
+        hero_resp = self.client.post(f"/api/v1/pim/media/{queen_img.id}/set_hero/")
+        self.assertEqual(hero_resp.status_code, status.HTTP_200_OK)
+        king_img_1.refresh_from_db()
+        base_img.refresh_from_db()
+        self.assertTrue(king_img_1.is_hero)
+        self.assertTrue(base_img.is_hero)
+
+        resp = self.client.get(URL, {"category": self.category.id, "page_size": 50})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        rows = resp.data.get("results", resp.data)
+        by_code = {r["code"]: r for r in rows}
+
+        # Base product exposes own shared media
+        base_media = by_code["TR-BED"]["media_items"]
+        self.assertEqual([m["id"] for m in base_media], [base_img.id])
+        self.assertEqual(by_code["TR-BED"]["image"], "https://cdn.example.com/bed-base.jpg")
+
+        # King variant exposes variant_id, own 2 images + 1 video (with inherited base media marked inherited=True)
+        king_row = by_code["TR-BED-K"]
+        self.assertEqual(king_row["variant_id"], v_king.id)
+        self.assertEqual(king_row["image"], "https://cdn.example.com/bed-king-1.jpg")
+        own_king_ids = [m["id"] for m in king_row["media_items"] if m["is_own"]]
+        self.assertEqual(set(own_king_ids), {king_img_1.id, king_img_2.id, king_vid.id})
+        inherited_king_ids = [m["id"] for m in king_row["media_items"] if m["inherited"]]
+        self.assertEqual(inherited_king_ids, [base_img.id])
+
+        # Delete king video via /api/v1/pim/media/{id}/
+        del_resp = self.client.delete(f"/api/v1/pim/media/{king_vid.id}/")
+        self.assertEqual(del_resp.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(ProductMediaItem.objects.filter(id=king_vid.id).exists())
+
+    def test_multipart_media_upload_and_legacy_clear(self):
+        import io
+        import tempfile
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+        from products_pim.models import MediaKind, MediaScope, ProductMediaItem, ProductVariant
+
+        v_king = ProductVariant.objects.create(
+            product=self.bed,
+            sku="TR-BED-K",
+            price=Decimal("1200"),
+            image="https://cdn.example.com/legacy-king.jpg",
+            video="https://cdn.example.com/legacy-king.mp4",
+        )
+
+        img_buf = io.BytesIO()
+        Image.new("RGB", (4, 4), color=(12, 85, 160)).save(img_buf, format="PNG")
+        img_file = SimpleUploadedFile("variant-photo.png", img_buf.getvalue(), content_type="image/png")
+        vid_file = SimpleUploadedFile("variant-demo.mp4", b"\x00\x00\x00\x18ftypmp42", content_type="video/mp4")
+
+        with tempfile.TemporaryDirectory() as media_dir:
+            with override_settings(MEDIA_ROOT=media_dir):
+                # 1. Multipart variant image upload with hero flag
+                up_img = self.client.post(
+                    "/api/v1/pim/media/",
+                    {
+                        "product": self.bed.id,
+                        "variant": v_king.id,
+                        "kind": MediaKind.IMAGE,
+                        "scope": MediaScope.VARIANT,
+                        "is_hero": "true",
+                        "file": img_file,
+                    },
+                    format="multipart",
+                    HTTP_HOST="127.0.0.1:8000",
+                )
+                self.assertEqual(up_img.status_code, status.HTTP_201_CREATED, up_img.data)
+                self.assertTrue(up_img.data["is_hero"])
+                self.assertEqual(up_img.data["variant"], v_king.id)
+                self.assertIn("/pim/gallery/", up_img.data["file_url"])
+
+                # 2. Multipart variant video upload
+                up_vid = self.client.post(
+                    "/api/v1/pim/media/",
+                    {
+                        "product": self.bed.id,
+                        "variant": v_king.id,
+                        "kind": MediaKind.VIDEO,
+                        "scope": MediaScope.VARIANT,
+                        "file": vid_file,
+                    },
+                    format="multipart",
+                    HTTP_HOST="127.0.0.1:8000",
+                )
+                self.assertEqual(up_vid.status_code, status.HTTP_201_CREATED, up_vid.data)
+                self.assertEqual(up_vid.data["kind"], MediaKind.VIDEO)
+
+                # 3. Verify tree endpoint returns newly uploaded + legacy media items
+                list_resp = self.client.get(URL, {"parent": self.bed.id, "page_size": 50})
+                self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
+                king_row = next(r for r in list_resp.data["results"] if r["code"] == "TR-BED-K")
+                own_sources = [(m["kind"], m["source"]) for m in king_row["media_items"] if m["is_own"]]
+                self.assertIn(("IMAGE", "media_item"), own_sources)
+                self.assertIn(("VIDEO", "media_item"), own_sources)
+                self.assertIn(("IMAGE", "variant_image"), own_sources)
+                self.assertIn(("VIDEO", "variant_video"), own_sources)
+
+                # 4. Clear legacy variant image and video via PATCH null
+                clr_resp = self.client.patch(
+                    f"/api/v1/pim/variants/{v_king.id}/",
+                    {"image": None, "video": None},
+                    format="json",
+                )
+                self.assertEqual(clr_resp.status_code, status.HTTP_200_OK, clr_resp.data)
+                v_king.refresh_from_db()
+                self.assertIsNone(v_king.image)
+                self.assertIsNone(v_king.video)
+
+                # 5. Clear legacy product image via PATCH null
+                bed_img = SimpleUploadedFile("base.png", img_buf.getvalue(), content_type="image/png")
+                self.bed.image.save("base.png", bed_img, save=True)
+                clr_prod = self.client.patch(f"{URL}{self.bed.id}/", {"image": None}, format="json")
+                self.assertEqual(clr_prod.status_code, status.HTTP_200_OK, clr_prod.data)
+                self.bed.refresh_from_db()
+                self.assertFalse(bool(self.bed.image))

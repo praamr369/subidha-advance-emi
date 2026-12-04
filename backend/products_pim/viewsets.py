@@ -337,6 +337,11 @@ class PimProductViewSet(viewsets.ModelViewSet):
             "attributes__attribute__options",
             "variants__attribute_values__attribute",
             "child_pim_products",
+            "media_items__variant",
+            "parent__media_items__variant",
+            "parent__variants",
+            "assets",
+            "parent__assets",
         )
         request = cast(Request, self.request)
         category_id = request.query_params.get("category")
@@ -2216,11 +2221,27 @@ class ProductMediaItemViewSet(viewsets.ModelViewSet):
             
         return data
 
+    def _clear_hero_in_scope(self, item):
+        qs = ProductMediaItem.objects.filter(
+            product=item.product,
+            kind=item.kind,
+            scope=item.scope,
+            is_hero=True,
+        ).exclude(pk=item.pk)
+        if item.scope == "VARIANT" and item.variant_id:
+            qs = qs.filter(variant_id=item.variant_id)
+        elif item.scope == "ALL_VARIANTS":
+            qs = qs.filter(variant__isnull=True)
+        qs.update(is_hero=False)
+
     def create(self, request, *args, **kwargs):
         data = self._handle_file_uploads(request)
         serializer = self.get_serializer(data=data)
         serializer.is_valid(raise_exception=True)
         self.perform_create(serializer)
+        instance = serializer.instance
+        if instance and instance.is_hero:
+            self._clear_hero_in_scope(instance)
         headers = self.get_success_headers(serializer.data)
         from rest_framework.response import Response
         from rest_framework import status
@@ -2233,17 +2254,16 @@ class ProductMediaItemViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(instance, data=data, partial=partial)
         serializer.is_valid(raise_exception=True)
         self.perform_update(serializer)
+        if instance.is_hero:
+            self._clear_hero_in_scope(instance)
         from rest_framework.response import Response
         return Response(serializer.data)
 
     @action(detail=True, methods=["post"])
     def set_hero(self, request, pk=None):
-        """Mark this item as the hero of its kind; clears hero on the product's other items of that kind.
-
-        Kind-scoped so choosing the primary 3D model never un-stars the hero photo.
-        """
+        """Mark this item as the hero of its kind/scope; clears hero on matching items in that same scope."""
         item = self.get_object()
-        ProductMediaItem.objects.filter(product=item.product, kind=item.kind, is_hero=True).update(is_hero=False)
+        self._clear_hero_in_scope(item)
         item.is_hero = True
         item.save(update_fields=["is_hero"])
         return Response(ProductMediaItemSerializer(item, context={"request": request}).data)
