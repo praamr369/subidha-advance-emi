@@ -15,7 +15,7 @@ import {
   DocumentTitleStrip,
 } from "@/components/documents/document-shell";
 import { PrintToolbar, type PrintDocumentFormat } from "@/components/documents/print-toolbar";
-import { subidhaDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
+import { useLiveDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
 import {
   documentStatusWatermark,
   documentUnsafeStatusMessage,
@@ -68,6 +68,7 @@ export default function BillingReceiptPrintPage() {
   const [error, setError] = useState<string | null>(null);
   const [copyLabel, setCopyLabel] = useState<DocumentCopyLabel>("Original");
   const [printFormat, setPrintFormat] = useState<PrintDocumentFormat>("A4");
+  const docTheme = useLiveDocumentTheme();
 
   useEffect(() => {
     let cancelled = false;
@@ -185,9 +186,16 @@ export default function BillingReceiptPrintPage() {
           <div className="thermal-slip-container mx-auto max-w-[80mm] rounded-lg border border-stone-300 bg-white p-4 shadow-xl print:border-none print:p-1 print:shadow-none">
             {/* Header */}
             <div className="mb-2.5 border-b border-dashed border-stone-400 pb-2.5 text-center">
-              <h1 className="text-sm font-black tracking-tight text-black">{subidhaDocumentTheme.businessName.toUpperCase()}</h1>
-              <p className="mt-0.5 text-[10px] text-stone-600">{subidhaDocumentTheme.addressLines.join(", ")}</p>
-              <p className="text-[10px] text-stone-600">Ph: {subidhaDocumentTheme.phone || "Counter"}</p>
+              <h1 className="text-sm font-black tracking-tight text-black">{docTheme.businessName.toUpperCase()}</h1>
+              {docTheme.addressLines.length > 0 ? (
+                <p className="mt-0.5 text-[10px] text-stone-600">{docTheme.addressLines.join(", ")}</p>
+              ) : null}
+              {docTheme.phone ? (
+                <p className="text-[10px] text-stone-600">Ph: {docTheme.phone}</p>
+              ) : null}
+              {docTheme.email ? (
+                <p className="text-[10px] text-stone-600">{docTheme.email}</p>
+              ) : null}
               <div className="mt-1.5 inline-block rounded border border-stone-800 px-2 py-0.5 text-[10px] font-bold">
                 {receiptTitle(receipt)} ({copyLabel.toUpperCase()})
               </div>
@@ -262,7 +270,7 @@ export default function BillingReceiptPrintPage() {
           </div>
         </main>
       ) : (
-        <DocumentPage watermark={watermark}>
+        <DocumentPage watermark={watermark} theme={docTheme}>
           <DocumentHeader
             copyLabel={copyLabel}
             documentNo={receipt.receipt_no || `Receipt ${receipt.id}`}
@@ -294,10 +302,10 @@ export default function BillingReceiptPrintPage() {
             parties={[
               {
                 title: "Received By",
-                name: subidhaDocumentTheme.businessName,
-                phone: subidhaDocumentTheme.phone,
-                email: subidhaDocumentTheme.email,
-                address: subidhaDocumentTheme.addressLines.join("\n"),
+                name: docTheme.businessName,
+                phone: docTheme.phone,
+                email: docTheme.email,
+                address: docTheme.addressLines.join("\n"),
               },
               {
                 title: "Received From",
@@ -326,8 +334,8 @@ export default function BillingReceiptPrintPage() {
           />
           <DocumentSignatureBlock
             labels={[
-              subidhaDocumentTheme.signatureLabels.authorized,
-              subidhaDocumentTheme.signatureLabels.customer,
+              docTheme.signatureLabels.authorized,
+              docTheme.signatureLabels.customer,
             ]}
           />
           <DocumentAuditFooter />

@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from 'react'
 import { paymentService, Receipt } from '@/services/payments'
+import { useLiveDocumentTheme } from '@/lib/documents/document-theme'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
 
 export default function ReceiptPage() {
   const params = useParams()
+  const docTheme = useLiveDocumentTheme()
   const [receipt, setReceipt] = useState<Receipt | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -68,7 +70,9 @@ export default function ReceiptPage() {
               <p className="text-gray-500 text-sm"># {receipt.id.slice(0, 8).toUpperCase()}</p>
             </div>
             <div className="text-right">
-              <p className="text-gray-600">Subidha Furniture</p>
+              <p className="font-semibold text-gray-800">{docTheme.businessName}</p>
+              {docTheme.phone ? <p className="text-xs text-gray-500">{docTheme.phone}</p> : null}
+              {docTheme.email ? <p className="text-xs text-gray-500">{docTheme.email}</p> : null}
               <p className="text-sm text-gray-500">Subscription Payments</p>
             </div>
           </div>

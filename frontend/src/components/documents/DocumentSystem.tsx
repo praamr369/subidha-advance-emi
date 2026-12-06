@@ -1,6 +1,9 @@
+"use client";
+
 import type { ReactNode } from "react";
 
 import { brandConfig } from "@/config/brand";
+import { useLiveDocumentTheme } from "@/lib/documents/document-theme";
 import { isDisplayEmpty } from "@/lib/print/formatters";
 import { cn } from "@/lib/utils";
 
@@ -102,24 +105,51 @@ export function BrandMasthead({
   branchLabel?: string;
   className?: string;
 }) {
+  const theme = useLiveDocumentTheme();
+  const resolvedLogo = theme.logoPath || brandConfig.publicLogoSrc;
+  const resolvedName = theme.businessName || brandConfig.companyName;
+  const resolvedTagline = theme.tagline || brandConfig.publicProgramName;
+  const resolvedAddress =
+    branchLabel ||
+    (theme.addressLines.length > 0 ? theme.addressLines.join(", ") : "");
+  const contactLine = [
+    theme.phone ? `Ph: ${theme.phone}` : "",
+    theme.email ? `Email: ${theme.email}` : "",
+    theme.website ? `Web: ${theme.website}` : "",
+    theme.taxLabel || "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
     <div className={cn("flex min-w-0 items-start gap-3", className)}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={brandConfig.publicLogoSrc}
-        alt={brandConfig.publicLogoAlt}
-        className="h-12 w-12 rounded-xl border border-border bg-card object-contain p-2"
-      />
+      {theme.showLogo ? (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img
+          src={resolvedLogo}
+          alt={`${resolvedName} logo`}
+          className="h-12 w-12 rounded-xl border border-border bg-card object-contain p-1.5"
+        />
+      ) : null}
       <div className="min-w-0">
-        <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-          {brandConfig.companyName}
+        <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-foreground">
+          {resolvedName}
         </div>
-        <div className="text-[12px] font-medium text-foreground">
-          {brandConfig.publicProgramName}
-        </div>
-        <div className="text-[11px] text-muted-foreground">
-          {branchLabel || brandConfig.publicBranchLocation}
-        </div>
+        {resolvedTagline ? (
+          <div className="text-[12px] font-medium text-muted-foreground">
+            {resolvedTagline}
+          </div>
+        ) : null}
+        {resolvedAddress ? (
+          <div className="text-[11px] text-muted-foreground">
+            {resolvedAddress}
+          </div>
+        ) : null}
+        {contactLine ? (
+          <div className="text-[10px] text-muted-foreground">
+            {contactLine}
+          </div>
+        ) : null}
       </div>
     </div>
   );

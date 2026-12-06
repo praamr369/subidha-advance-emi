@@ -508,48 +508,23 @@ def generate_price_list_quote(
 
     # Resolve authentic business profile & document print settings
     b_name = "Subidha Furniture"
-    b_phone = "+91 94764 90946"
-    b_address = "South Dhadka Sukantapally, Near Rupkatha Cinema Hall, Dakhin Dhadka, Asansol, Paschim Barddhaman, West Bengal 713302, India"
-    b_email = "subidhafurnitureofficial@gmail.com"
+    b_phone = ""
+    b_address = ""
+    b_email = ""
+    b_website = ""
     b_logo_url = "/brand/logo.png"
 
     try:
-        from business_setup.models import BusinessProfile, DocumentPrintSettings
-        print_settings = DocumentPrintSettings.objects.filter(is_active=True).first()
-        profile = BusinessProfile.objects.first()
+        from contracts.services.document_print_settings_service import get_resolved_document_print_payload
 
-        if print_settings:
-            if print_settings.business_name:
-                b_name = print_settings.business_name.strip()
-            if print_settings.print_phone:
-                b_phone = print_settings.print_phone.strip()
-            if print_settings.print_address:
-                b_address = ", ".join([line.strip() for line in print_settings.print_address.splitlines() if line.strip()])
-            if print_settings.print_email:
-                b_email = print_settings.print_email.strip()
-            if print_settings.business_logo:
-                b_logo_url = getattr(print_settings.business_logo, "url", "") or b_logo_url
-        elif profile:
-            if profile.trade_name:
-                b_name = profile.trade_name.strip()
-            if profile.primary_phone:
-                b_phone = profile.primary_phone.strip()
-            if profile.primary_email:
-                b_email = profile.primary_email.strip()
-            if profile.logo_url:
-                b_logo_url = profile.logo_url.strip()
-            addr_parts = [
-                profile.address_line_1,
-                profile.address_line_2,
-                profile.landmark,
-                profile.city,
-                profile.district,
-                f"{profile.state} {profile.postal_code}".strip() if profile.postal_code else profile.state,
-                profile.country,
-            ]
-            valid_parts = [p.strip() for p in addr_parts if p and p.strip()]
-            if valid_parts:
-                b_address = ", ".join(valid_parts)
+        resolved = get_resolved_document_print_payload()
+        b_name = str(resolved.get("business_name") or "").strip() or b_name
+        b_phone = str(resolved.get("print_phone") or "").strip()
+        raw_addr = str(resolved.get("print_address") or "").strip()
+        b_address = ", ".join([line.strip() for line in raw_addr.splitlines() if line.strip()])
+        b_email = str(resolved.get("print_email") or "").strip()
+        b_website = str(resolved.get("print_website") or "").strip()
+        b_logo_url = str(resolved.get("business_logo_url") or "").strip() or b_logo_url
     except Exception:
         pass
 

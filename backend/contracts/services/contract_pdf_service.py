@@ -31,29 +31,20 @@ def _subscription_number(subscription: Subscription) -> str:
 
 
 def _business_header_lines() -> list[str]:
-    profile = BusinessProfile.get_current()
-    if not profile:
-        return ["Subidha Furniture", "Lucky Plan EMI System"]
-
-    name = profile.trade_name or profile.legal_name
-    address_bits = [
-        profile.address_line_1,
-        profile.address_line_2,
-        profile.landmark,
-        profile.city,
-        profile.district,
-        profile.state,
-        profile.postal_code,
-        profile.country,
-    ]
-    address = ", ".join([bit for bit in address_bits if (bit or "").strip()])
-    lines = [name]
-    if address:
-        lines.append(address)
-    if profile.primary_phone:
-        lines.append(f"Phone: {profile.primary_phone}")
-    if profile.primary_email:
-        lines.append(f"Email: {profile.primary_email}")
+    branding = get_branding_context()
+    if not branding or (not branding.address and not branding.phone and not branding.email):
+        profile = BusinessProfile.get_current()
+        if not profile:
+            return ["Subidha Furniture", "Subidha EMI (SFEMI)"]
+    lines = [branding.business_name]
+    if branding.address:
+        lines.append(branding.address)
+    if branding.phone:
+        lines.append(f"Phone: {branding.phone}")
+    if branding.email:
+        lines.append(f"Email: {branding.email}")
+    if getattr(branding, "website", ""):
+        lines.append(f"Website: {branding.website}")
     return lines
 
 

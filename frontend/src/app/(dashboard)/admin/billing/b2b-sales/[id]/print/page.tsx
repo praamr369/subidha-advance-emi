@@ -17,7 +17,7 @@ import {
   type DocumentLineItem,
 } from "@/components/documents/document-shell";
 import { PrintToolbar } from "@/components/documents/print-toolbar";
-import { subidhaDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
+import { useLiveDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
 import {
   documentStatusWatermark,
   formatDocumentDate,
@@ -54,6 +54,7 @@ export default function B2bVendorSalePrintPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copyLabel, setCopyLabel] = useState<DocumentCopyLabel>("Original");
+  const docTheme = useLiveDocumentTheme();
 
   useEffect(() => {
     const id = Number(params.id);
@@ -114,7 +115,7 @@ export default function B2bVendorSalePrintPage() {
         onCopyLabelChange={setCopyLabel}
         backHref={buildAdminB2bSaleRoute(sale.id)}
       />
-      <DocumentPage watermark={documentStatusWatermark(sale.status)}>
+      <DocumentPage watermark={documentStatusWatermark(sale.status)} theme={docTheme}>
         <DocumentHeader
           copyLabel={copyLabel}
           documentNo={sale.bill_no || `B2B-${sale.id}`}
@@ -129,10 +130,11 @@ export default function B2bVendorSalePrintPage() {
           parties={[
             {
               title: "Supplier / Billed By",
-              name: subidhaDocumentTheme.businessName || "Subidha Furniture",
-              address: (subidhaDocumentTheme.addressLines || []).join(", "),
-              phone: subidhaDocumentTheme.phone || null,
-              gstin: subidhaDocumentTheme.gstLabel || null,
+              name: docTheme.businessName || "Subidha Furniture",
+              address: (docTheme.addressLines || []).join(", "),
+              phone: docTheme.phone || null,
+              email: docTheme.email || null,
+              gstin: docTheme.gstLabel || null,
             },
             {
               title: "Billed / Transferred To (Vendor)",

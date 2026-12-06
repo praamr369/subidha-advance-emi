@@ -517,10 +517,10 @@ export default function ProductCatalogShareModal({
     logoUrl: string;
   }>({
     name: "Subidha Furniture",
-    phone: "+91 94764 90946",
-    address: "South Dhadka Sukantapally, Near Rupkatha Cinema Hall, Dakhin Dhadka, Asansol, Paschim Barddhaman, West Bengal 713302, India",
-    email: "subidhafurnitureofficial@gmail.com",
-    website: "subidhafurnitureasansol.com",
+    phone: "",
+    address: "",
+    email: "",
+    website: "",
     logoUrl: "/brand/logo.png",
   });
 
@@ -531,15 +531,15 @@ export default function ProductCatalogShareModal({
         if (!active || !settings) return;
         setBusinessInfo((prev) => ({
           name: settings.business_name?.trim() || prev.name,
-          phone: settings.print_phone?.trim() || prev.phone,
-          address: settings.print_address?.replace(/\r?\n+/g, ", ").trim() || prev.address,
-          email: settings.print_email?.trim() || prev.email,
-          website: settings.print_website?.trim() || prev.website,
+          phone: settings.print_phone?.trim() ?? "",
+          address: settings.print_address?.replace(/\r?\n+/g, ", ").trim() ?? "",
+          email: settings.print_email?.trim() ?? "",
+          website: settings.print_website?.trim() ?? "",
           logoUrl: settings.business_logo_url?.trim() || prev.logoUrl,
         }));
       })
       .catch(() => {
-        // Fallback to authentic defaults
+        // Keep clean empty fallback if settings unavailable
       });
     return () => {
       active = false;

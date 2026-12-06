@@ -17,7 +17,7 @@ import {
   type DocumentLineItem,
 } from "@/components/documents/document-shell";
 import { PrintToolbar, type PrintDocumentFormat } from "@/components/documents/print-toolbar";
-import { subidhaDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
+import { useLiveDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
 import {
   documentStatusWatermark,
   documentTitleForTaxMode,
@@ -87,10 +87,11 @@ export default function DirectSaleInvoicePrintPage() {
   const [signModalOpen, setSignModalOpen] = useState(false);
   const [signModalRole, setSignModalRole] = useState<"CUSTOMER" | "AUTHORIZED" | "BOTH">("CUSTOMER");
   const [upiQrModalOpen, setUpiQrModalOpen] = useState(false);
+  const docTheme = useLiveDocumentTheme();
 
   const balanceAmount = Number(sale?.balance_total || 0);
-  const resolvedUpiId = (subidhaDocumentTheme.upiId || "").trim() || "subidha@upi";
-  const resolvedMerchantName = (subidhaDocumentTheme.businessName || "").trim() || "Subidha Furniture";
+  const resolvedUpiId = (docTheme.upiId || "").trim() || "subidha@upi";
+  const resolvedMerchantName = (docTheme.businessName || "").trim() || "Subidha Furniture";
 
   const directSaleBalanceUpiUri = useMemo(() => {
     if (!sale) return "";
@@ -239,9 +240,16 @@ export default function DirectSaleInvoicePrintPage() {
           <div className="thermal-slip-container mx-auto max-w-[80mm] rounded-lg border border-stone-300 bg-white p-4 shadow-xl print:border-none print:p-1 print:shadow-none">
             {/* Header */}
             <div className="mb-2.5 border-b border-dashed border-stone-400 pb-2.5 text-center">
-              <h1 className="text-sm font-black tracking-tight text-black">{subidhaDocumentTheme.businessName.toUpperCase()}</h1>
-              <p className="mt-0.5 text-[10px] text-stone-600">{subidhaDocumentTheme.addressLines.join(", ")}</p>
-              <p className="text-[10px] text-stone-600">Ph: {subidhaDocumentTheme.phone || "Showroom"}</p>
+              <h1 className="text-sm font-black tracking-tight text-black">{docTheme.businessName.toUpperCase()}</h1>
+              {docTheme.addressLines.length > 0 ? (
+                <p className="mt-0.5 text-[10px] text-stone-600">{docTheme.addressLines.join(", ")}</p>
+              ) : null}
+              {docTheme.phone ? (
+                <p className="text-[10px] text-stone-600">Ph: {docTheme.phone}</p>
+              ) : null}
+              {docTheme.email ? (
+                <p className="text-[10px] text-stone-600">{docTheme.email}</p>
+              ) : null}
               <div className="mt-1.5 inline-block rounded border border-stone-800 px-2 py-0.5 text-[10px] font-bold">
                 {title} ({copyLabel.toUpperCase()})
               </div>
@@ -339,13 +347,13 @@ export default function DirectSaleInvoicePrintPage() {
             ) : null}
 
             <div className="mt-4 border-t border-dashed border-stone-400 pt-2 text-center text-[10px] text-stone-500">
-              Thank you for choosing Subidha Furniture!
+              Thank you for choosing {docTheme.businessName}!
             </div>
           </div>
         </main>
       ) : printFormat === "A4_EXPANDED" ? (
         /* Multi-Page Classic Expanded Card Layout */
-        <DocumentPage watermark={watermark}>
+        <DocumentPage watermark={watermark} theme={docTheme}>
           <DocumentHeader
             copyLabel={copyLabel}
             documentNo={sale.billing_invoice_no || sale.sale_no || `Direct Sale ${sale.id}`}
@@ -380,11 +388,11 @@ export default function DirectSaleInvoicePrintPage() {
             parties={[
               {
                 title: "Billed By",
-                name: subidhaDocumentTheme.businessName,
-                phone: subidhaDocumentTheme.phone,
-                email: subidhaDocumentTheme.email,
-                address: subidhaDocumentTheme.addressLines.join("\n"),
-                gstin: sale.tax_mode === "GST" ? subidhaDocumentTheme.gstLabel.replace(/^GSTIN:\s*/i, "") : undefined,
+                name: docTheme.businessName,
+                phone: docTheme.phone,
+                email: docTheme.email,
+                address: docTheme.addressLines.join("\n"),
+                gstin: sale.tax_mode === "GST" ? docTheme.gstLabel.replace(/^GSTIN:\s*/i, "") : undefined,
               },
               {
                 title: "Billed To",
@@ -453,8 +461,8 @@ export default function DirectSaleInvoicePrintPage() {
           <DocumentTermsBlock />
           <DocumentSignatureBlock
             labels={[
-              subidhaDocumentTheme.signatureLabels.authorized,
-              subidhaDocumentTheme.signatureLabels.customer,
+              docTheme.signatureLabels.authorized,
+              docTheme.signatureLabels.customer,
             ]}
             authorizedSignatureUrl={sale.authorized_signature}
             authorizedSignatureTimestamp={sale.authorized_signed_at}
@@ -527,30 +535,36 @@ export default function DirectSaleInvoicePrintPage() {
               {/* Header: Company Profile + Document Identification */}
               <div className="flex items-start justify-between border-b-2 border-[#8a5a22] pb-3">
                 <div className="flex items-start gap-3.5">
-                  <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-[#d9c39c] bg-white p-1 shadow-2xs overflow-hidden">
-                    <img
-                      src="/brand/logo.png"
-                      alt={subidhaDocumentTheme.businessName}
-                      className="h-full w-full object-contain"
-                    />
-                  </div>
+                  {docTheme.showLogo ? (
+                    <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-[#d9c39c] bg-white p-1 shadow-2xs overflow-hidden">
+                      <img
+                        src={docTheme.logoPath || "/brand/logo.png"}
+                        alt={docTheme.businessName}
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                  ) : null}
                   <div>
                     <h1 className="text-xl font-black uppercase tracking-wide text-[#5e3818] leading-tight">
-                      {subidhaDocumentTheme.businessName}
+                      {docTheme.businessName}
                     </h1>
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-[#8a5a22]">
-                      {subidhaDocumentTheme.tagline}
-                    </p>
-                    <p className="text-[10.5px] text-[#6f5c46] leading-tight mt-0.5 max-w-md">
-                      {subidhaDocumentTheme.addressLines.join(", ")}
-                    </p>
+                    {docTheme.tagline ? (
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-[#8a5a22]">
+                        {docTheme.tagline}
+                      </p>
+                    ) : null}
+                    {docTheme.addressLines.length > 0 ? (
+                      <p className="text-[10.5px] text-[#6f5c46] leading-tight mt-0.5 max-w-md">
+                        {docTheme.addressLines.join(", ")}
+                      </p>
+                    ) : null}
                     <div className="mt-1 flex flex-wrap gap-x-3 text-[9px] font-medium text-[#6f5c46]">
-                      <span>Ph: {subidhaDocumentTheme.phone}</span>
-                      <span>Email: {subidhaDocumentTheme.email}</span>
-                      <span>Web: {subidhaDocumentTheme.website}</span>
-                      {sale.tax_mode === "GST" && (
-                        <span className="font-bold text-[#8a5a22]">{subidhaDocumentTheme.gstLabel}</span>
-                      )}
+                      {docTheme.phone ? <span>Ph: {docTheme.phone}</span> : null}
+                      {docTheme.email ? <span>Email: {docTheme.email}</span> : null}
+                      {docTheme.website ? <span>Web: {docTheme.website}</span> : null}
+                      {sale.tax_mode === "GST" && docTheme.gstLabel ? (
+                        <span className="font-bold text-[#8a5a22]">{docTheme.gstLabel}</span>
+                      ) : null}
                     </div>
                   </div>
                 </div>
@@ -702,7 +716,7 @@ export default function DirectSaleInvoicePrintPage() {
                           {sale.terms || sale.notes || "Balance is due as per agreed showroom installment plan."}
                         </p>
                         <p className="text-[9px] text-amber-800 mt-0.5">
-                          <strong>Title Retention:</strong> Goods remain the property of Subidha Furniture until full payment is received.
+                          <strong>Title Retention:</strong> Goods remain the property of {docTheme.businessName} until full payment is received.
                         </p>
                       </div>
                     )}
@@ -711,9 +725,12 @@ export default function DirectSaleInvoicePrintPage() {
                     <div className="rounded border border-[#e6d6bd] bg-white/70 p-2 text-[9px] text-[#6f5c46] leading-tight">
                       <div className="font-bold uppercase tracking-wider text-[#8a5a22] mb-0.5">Terms &amp; Conditions</div>
                       <ol className="list-decimal pl-3.5 space-y-0.5">
-                        <li>Goods once sold and delivered in good condition cannot be returned.</li>
-                        <li>Manufacturer warranty applies as per product specifications.</li>
-                        <li>Subject to Asansol jurisdiction.</li>
+                        {(docTheme.terms.invoice_terms && docTheme.terms.invoice_terms.length > 0
+                          ? docTheme.terms.invoice_terms
+                          : docTheme.defaultTerms
+                        ).map((term) => (
+                          <li key={term}>{term}</li>
+                        ))}
                       </ol>
                     </div>
                   </div>
@@ -758,10 +775,10 @@ export default function DirectSaleInvoicePrintPage() {
                         className="group relative flex flex-col items-center justify-center w-full min-h-[48px] rounded border border-dashed border-[#8a5a22]/30 hover:border-[#8a5a22] hover:bg-[#8a5a22]/5 transition cursor-pointer print:border-none print:bg-transparent"
                         title="Click to capture Authorized Store signature"
                       >
-                        {sale.authorized_signature ? (
+                        {sale.authorized_signature || docTheme.authorizedSignatureUrl ? (
                           <div className="flex flex-col items-center justify-center h-11 pb-1">
                             <img
-                              src={sale.authorized_signature}
+                              src={sale.authorized_signature || docTheme.authorizedSignatureUrl || ""}
                               alt="Authorized Signatory"
                               className="max-h-10 max-w-full object-contain"
                             />
@@ -774,7 +791,7 @@ export default function DirectSaleInvoicePrintPage() {
                         )}
                       </button>
                       <div className="border-t border-[#8a7255] pt-0.5 text-[9px] font-bold uppercase tracking-wider text-[#6f4e27]">
-                        For Subidha Furniture
+                        For {docTheme.businessName}
                         {sale.authorized_signed_at && (
                           <span className="block text-[8px] font-normal text-stone-500">
                             {formatDocumentDate(sale.authorized_signed_at)}
@@ -863,7 +880,7 @@ export default function DirectSaleInvoicePrintPage() {
 
               {/* Audit Footer: Compact Single Line */}
               <div className="border-t border-[#e6d6bd] pt-1 text-center text-[9px] text-[#8a7255]">
-                Computer Generated Invoice · {formatDocumentDate(new Date())} · Audit Copy for Subidha Furniture
+                Computer Generated Invoice · {formatDocumentDate(new Date())} · Audit Copy for {docTheme.businessName}
               </div>
             </div>
           </section>

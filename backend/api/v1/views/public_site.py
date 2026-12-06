@@ -17,6 +17,8 @@ class PublicBusinessProfileView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
+        from contracts.services.document_print_settings_service import get_resolved_document_print_payload
+
         profile = get_active_public_business_profile()
         if not profile:
             from business_setup.models.core import BusinessProfile, PublicBusinessProfile
@@ -31,8 +33,14 @@ class PublicBusinessProfileView(APIView):
                     is_active=True,
                 )
             else:
-                return Response({"profile": None})
-        return Response({"profile": PublicBusinessProfilePublicSerializer(profile).data})
+                return Response({
+                    "profile": None,
+                    "document_branding": get_resolved_document_print_payload(request=request),
+                })
+        return Response({
+            "profile": PublicBusinessProfilePublicSerializer(profile, context={"request": request}).data,
+            "document_branding": get_resolved_document_print_payload(request=request),
+        })
 
 
 class PublicAnnouncementsView(APIView):

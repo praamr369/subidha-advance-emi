@@ -142,3 +142,68 @@ class AdminBusinessSetupApiTests(APITestCase):
         by_key_after = {row["key"]: row for row in response_after.data["items"]}
         self.assertEqual(by_key_after["chart_of_accounts"]["status"], "complete")
         self.assertEqual(by_key_after["products"]["status"], "missing")
+
+    def test_updating_business_profile_syncs_document_print_settings_and_public_branding(self):
+        from subscriptions.models_business_setup import BusinessProfile
+        from subscriptions.models_document_print_settings import DocumentPrintSettings
+
+        self.client.force_authenticate(self.admin)
+        BusinessProfile.objects.all().delete()
+        DocumentPrintSettings.objects.all().delete()
+
+        # Simulate stale bootstrap print settings before Business Setup Profile update
+        DocumentPrintSettings.objects.create(
+            business_name="Subidha Furniture",
+            print_email="support@subidhafurnitureasansol.com",
+            print_website="www.subidhafurnitureasansol.com",
+            print_address="Old Address",
+            print_phone="+910000000000",
+            is_active=True,
+        )
+
+        res = self.client.patch(
+            "/api/v1/admin/business-profile/",
+            {
+                "legal_name": "Subidha Furniture",
+                "trade_name": "Subidha Furniture",
+                "primary_email": "subidhafurnitureofficial@gmail.com",
+                "primary_phone": "+919476490946",
+                "website_url": "",
+                "address_line_1": "South Dhadka Sukantapally",
+                "address_line_2": "Near Rupkatha Cinema Hall",
+                "city": "Dakhin Dhadka",
+                "district": "Paschim Bardhaman",
+                "state": "West Bengal",
+                "postal_code": "713302",
+                "country": "India",
+                "upi_id": "subidha.live@okaxis",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, msg=str(res.data))
+        dps = res.data["document_print_settings"]
+        self.assertEqual(dps["print_email"], "subidhafurnitureofficial@gmail.com")
+        self.assertEqual(dps["print_website"], "")
+        self.assertEqual(dps["print_phone"], "+919476490946")
+        self.assertEqual(dps["upi_id"], "subidha.live@okaxis")
+        self.assertIn("Dakhin Dhadka, Paschim Bardhaman", dps["print_address"])
+
+        # Both admin document-print-settings section and public endpoint reflect updated real setup data
+        res_dps = self.client.get("/api/v1/admin/business-profile/?section=document-print-settings")
+        self.assertEqual(res_dps.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_dps.data["print_email"], "subidhafurnitureofficial@gmail.com")
+        self.assertEqual(res_dps.data["print_website"], "")
+
+        res_public = self.client.get("/api/v1/public/business-profile/")
+        self.assertEqual(res_public.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            res_public.data["document_branding"]["print_email"],
+            "subidhafurnitureofficial@gmail.com",
+        )
+        self.assertEqual(res_public.data["document_branding"]["print_website"], "")
+        self.assertEqual(res_public.data["document_branding"]["upi_id"], "subidha.live@okaxis")
+
+    def tearDown(self):
+        from django.core.cache import cache
+        cache.clear()
+        super().tearDown()

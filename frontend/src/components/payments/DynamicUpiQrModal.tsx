@@ -19,7 +19,7 @@ import {
 
 import { formatRupee } from "@/lib/utils/currency";
 import { getPublicBusinessProfile, type PublicBusinessProfile } from "@/services/public";
-import { subidhaDocumentTheme } from "@/lib/documents/document-theme";
+import { useLiveDocumentTheme } from "@/lib/documents/document-theme";
 import {
   buildClientDirectWhatsAppUrl,
   normalizePhone,
@@ -63,6 +63,7 @@ export default function DynamicUpiQrModal({
   sourceId,
 }: DynamicUpiQrModalProps) {
   const [profile, setProfile] = useState<PublicBusinessProfile | null>(null);
+  const docTheme = useLiveDocumentTheme();
   const [amountInput, setAmountInput] = useState<string>("");
   const [noteInput, setNoteInput] = useState<string>("");
   const [phoneInput, setPhoneInput] = useState<string>("");
@@ -111,12 +112,12 @@ export default function DynamicUpiQrModal({
   // Fallback to configured or standard Subidha UPI
   const resolvedUpiId =
     (profile?.upi_id || "").trim() ||
-    (subidhaDocumentTheme.upiId || "").trim() ||
+    (docTheme.upiId || "").trim() ||
     "subidha@upi";
 
   const resolvedMerchantName =
     (profile?.merchant_name || profile?.display_name || "").trim() ||
-    subidhaDocumentTheme.businessName ||
+    docTheme.businessName ||
     "Subidha Furniture";
 
   const numAmount = useMemo(() => {

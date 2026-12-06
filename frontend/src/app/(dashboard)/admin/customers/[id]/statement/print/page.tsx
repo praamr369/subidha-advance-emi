@@ -17,7 +17,7 @@ import { PrintToolbar } from "@/components/documents/print-toolbar";
 import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import { apiFetch } from "@/lib/api";
-import { subidhaDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
+import { useLiveDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
 import {
   documentStatusWatermark,
   formatDocumentDate,
@@ -217,6 +217,7 @@ export default function AdminCustomerAccountStatementPrintPage() {
   const endDate = searchParams.get("end_date") || searchParams.get("date_to");
 
   const [copyLabel, setCopyLabel] = useState<DocumentCopyLabel>("Original");
+  const docTheme = useLiveDocumentTheme();
   const [payload, setPayload] = useState<StatementPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -281,7 +282,7 @@ export default function AdminCustomerAccountStatementPrintPage() {
           });
         }}
       />
-      <DocumentPage watermark={unsafeCustomer ? documentStatusWatermark(status) : null}>
+      <DocumentPage watermark={unsafeCustomer ? documentStatusWatermark(status) : null} theme={docTheme}>
         <DocumentHeader copyLabel={copyLabel} documentNo={`CUST-STMT-${customer.id}`} documentDate={formatDocumentDate(generatedAt)} />
 
         <DocumentTitleStrip
@@ -314,10 +315,10 @@ export default function AdminCustomerAccountStatementPrintPage() {
             },
             {
               title: "Business",
-              name: subidhaDocumentTheme.businessName,
-              phone: subidhaDocumentTheme.phone,
-              email: subidhaDocumentTheme.email,
-              address: subidhaDocumentTheme.addressLines.join("\n"),
+              name: docTheme.businessName,
+              phone: docTheme.phone,
+              email: docTheme.email,
+              address: docTheme.addressLines.join("\n"),
             },
           ]}
         />

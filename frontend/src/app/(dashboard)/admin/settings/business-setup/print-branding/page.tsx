@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent,
 import BusinessSetupLinks from "@/components/admin/business-setup/BusinessSetupLinks";
 import PageHeader from "@/components/ui/PageHeader";
 import { shouldBypassNextImageOptimization } from "@/lib/media";
+import { clearLiveDocumentThemeCache } from "@/lib/documents/document-theme";
 import {
   getDocumentPrintSettings,
   saveDocumentPrintSettings,
@@ -283,6 +284,7 @@ export default function PrintBrandingSettingsPage() {
       if (clearSignature) formData.append("clear_signature", "true");
 
       const saved = await saveDocumentPrintSettings(formData);
+      clearLiveDocumentThemeCache();
       setSettings({ ...emptySettings(), ...saved });
       setLogoFile(null);
       setClearLogo(false);
@@ -491,9 +493,17 @@ export default function PrintBrandingSettingsPage() {
                 ) : null}
                 <div>
                   <div className="text-lg font-black uppercase tracking-wide">{settings.business_name || "Subidha Furniture"}</div>
-                  <div className="text-xs font-semibold uppercase tracking-wider text-[#8a5a22]">{settings.business_tagline || "Furniture, Advance EMI, Rent & Lease"}</div>
-                  <div className="mt-1 whitespace-pre-line text-xs text-[#6f5c46]">{settings.print_address || "Subidha Furniture, Asansol\nWest Bengal, India"}</div>
-                  <div className="mt-2 text-xs text-[#6f5c46]">{settings.print_phone || "+91 94764 90946"} · {settings.print_email || "support@subidhafurnitureasansol.com"}</div>
+                  {settings.business_tagline ? (
+                    <div className="text-xs font-semibold uppercase tracking-wider text-[#8a5a22]">{settings.business_tagline}</div>
+                  ) : null}
+                  {settings.print_address ? (
+                    <div className="mt-1 whitespace-pre-line text-xs text-[#6f5c46]">{settings.print_address}</div>
+                  ) : null}
+                  <div className="mt-2 flex flex-wrap gap-x-2 text-xs text-[#6f5c46]">
+                    {settings.print_phone ? <span>{settings.print_phone}</span> : null}
+                    {settings.print_email ? <span>· {settings.print_email}</span> : null}
+                    {settings.print_website ? <span>· {settings.print_website}</span> : null}
+                  </div>
                 </div>
               </div>
             </section>

@@ -20,7 +20,7 @@ import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import { apiFetch } from "@/lib/api";
 import {
-  subidhaDocumentTheme,
+  useLiveDocumentTheme,
   type DocumentCopyLabel,
 } from "@/lib/documents/document-theme";
 import {
@@ -183,6 +183,7 @@ export default function AdminRentLeaseContractPrintPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [upiQrModalOpen, setUpiQrModalOpen] = useState(false);
+  const docTheme = useLiveDocumentTheme();
 
   useEffect(() => {
     let mounted = true;
@@ -316,8 +317,8 @@ export default function AdminRentLeaseContractPrintPage() {
     ? formatDocumentDateTime(customerSignatureDoc.created_at)
     : null;
 
-  const resolvedUpiId = (subidhaDocumentTheme.upiId || "").trim() || "subidha@upi";
-  const resolvedMerchantName = (subidhaDocumentTheme.businessName || "").trim() || "Subidha Furniture";
+  const resolvedUpiId = (docTheme.upiId || "").trim() || "subidha@upi";
+  const resolvedMerchantName = (docTheme.businessName || "").trim() || "Subidha Furniture";
   const monthlyAmt = Number(subscription?.monthly_amount || 0);
   const depositAmt = Number(profile?.security_deposit_amount || 0);
 
@@ -351,7 +352,7 @@ export default function AdminRentLeaseContractPrintPage() {
         backHref={buildAdminSubscriptionRoute(subscription.id)}
         onUpiQrClick={() => setUpiQrModalOpen(true)}
       />
-      <DocumentPage watermark={watermark}>
+      <DocumentPage watermark={watermark} theme={docTheme}>
         <DocumentHeader
           copyLabel={copyLabel}
           documentNo={reference}
@@ -389,10 +390,10 @@ export default function AdminRentLeaseContractPrintPage() {
             },
             {
               title: "Business",
-              name: subidhaDocumentTheme.businessName,
-              phone: subidhaDocumentTheme.phone,
-              email: subidhaDocumentTheme.email,
-              address: subidhaDocumentTheme.addressLines.join("\n"),
+              name: docTheme.businessName,
+              phone: docTheme.phone,
+              email: docTheme.email,
+              address: docTheme.addressLines.join("\n"),
             },
           ]}
         />
@@ -620,8 +621,8 @@ export default function AdminRentLeaseContractPrintPage() {
 
         <DocumentSignatureBlock
           labels={[
-            subidhaDocumentTheme.signatureLabels.customer,
-            subidhaDocumentTheme.signatureLabels.authorized,
+            docTheme.signatureLabels.customer,
+            docTheme.signatureLabels.authorized,
           ]}
           customerSignatureUrl={customerSignatureUrl}
           customerSignatureTimestamp={customerSignatureTimestamp}

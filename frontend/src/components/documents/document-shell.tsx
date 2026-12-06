@@ -1,19 +1,18 @@
 "use client";
 
 import Image from "next/image";
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 import {
-  documentThemeFromSettings,
   subidhaDocumentTheme,
   termsForDocument,
+  useLiveDocumentTheme,
   type DocumentBrandTheme,
   type DocumentCopyLabel,
   type DocumentTermsKey,
 } from "@/lib/documents/document-theme";
 import { formatDocumentDateTime, safeDocumentText } from "@/lib/documents/formatters";
 import { shouldBypassNextImageOptimization } from "@/lib/media";
-import { getDocumentPrintSettings } from "@/services/business-setup";
 
 type MetadataItem = { label: string; value: ReactNode };
 type PartyPanel = { title: string; name?: string | null; phone?: string | null; email?: string | null; address?: string | null; gstin?: string | null; photoUrl?: string | null };
@@ -51,16 +50,16 @@ function inferredTermsKey(): DocumentTermsKey | null {
   return null;
 }
 
-export function DocumentPage({ children, watermark }: { children: ReactNode; watermark?: string | null }) {
-  const [theme, setTheme] = useState<DocumentBrandTheme>(subidhaDocumentTheme);
-
-  useEffect(() => {
-    let mounted = true;
-    getDocumentPrintSettings()
-      .then((settings) => mounted && setTheme(documentThemeFromSettings(settings)))
-      .catch(() => mounted && setTheme(subidhaDocumentTheme));
-    return () => { mounted = false; };
-  }, []);
+export function DocumentPage({
+  children,
+  watermark,
+  theme: themeOverride,
+}: {
+  children: ReactNode;
+  watermark?: string | null;
+  theme?: DocumentBrandTheme;
+}) {
+  const theme = useLiveDocumentTheme(themeOverride);
 
   const resolvedWatermark = theme.showWatermark ? watermark : null;
   const padding = theme.layoutDensity === "COMPACT" ? "p-6 print:p-0" : "p-8 print:p-0";
@@ -124,11 +123,13 @@ export function DocumentHeader({ copyLabel, documentNo, documentDate }: { copyLa
           <div>
             <div className="text-2xl font-black uppercase tracking-[0.08em] text-[#5e3818]">{theme.businessName}</div>
             {theme.tagline ? <div className="mt-0.5 text-xs font-semibold uppercase tracking-[0.14em] text-[#8a5a22]">{theme.tagline}</div> : null}
-            <div className="mt-1 whitespace-pre-line text-sm leading-5 text-[#6f5c46]">{theme.addressLines.join("\n")}</div>
+            {theme.addressLines.length > 0 ? (
+              <div className="mt-1 whitespace-pre-line text-sm leading-5 text-[#6f5c46]">{theme.addressLines.join("\n")}</div>
+            ) : null}
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium text-[#6f5c46]">
-              <span>Phone: {theme.phone}</span>
-              <span>Email: {theme.email}</span>
-              <span>Web: {theme.website}</span>
+              {theme.phone ? <span>Phone: {theme.phone}</span> : null}
+              {theme.email ? <span>Email: {theme.email}</span> : null}
+              {theme.website ? <span>Web: {theme.website}</span> : null}
               {theme.taxLabel ? <span>{theme.taxLabel}</span> : null}
             </div>
           </div>

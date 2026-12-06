@@ -75,17 +75,31 @@ class DocumentPrintSettingsSerializer(BusinessSetupModelSerializer):
 
     def get_business_logo_url(self, instance):
         url = self._image_url(getattr(instance, "business_logo", None))
-        if not url and instance.business_profile and instance.business_profile.logo_url:
-            return instance.business_profile.logo_url
+        if not url:
+            from subscriptions.services.business_setup_service import get_active_business_profile
+
+            profile = instance.business_profile or get_active_business_profile()
+            if profile and profile.logo_url:
+                return profile.logo_url
         return url
 
     def get_authorized_signature_url(self, instance):
         return self._image_url(getattr(instance, "authorized_signature", None))
 
     def get_upi_id(self, instance):
-        if instance.business_profile and instance.business_profile.upi_id:
-            return instance.business_profile.upi_id
+        from subscriptions.services.business_setup_service import get_active_business_profile
+
+        profile = instance.business_profile or get_active_business_profile()
+        if profile and profile.upi_id:
+            return profile.upi_id
         return ""
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        from contracts.services.document_print_settings_service import resolve_document_print_identity
+
+        data.update(resolve_document_print_identity(instance))
+        return data
 
     def _validate_image(self, value, max_bytes, label):
         if not value:

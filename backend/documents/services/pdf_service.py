@@ -20,16 +20,39 @@ def _build_doc(buffer, title):
     )
 
 
-def _header_table(doc_type, ref_no, date_str, business_name="Subidha Finance"):
+def _header_table(doc_type, ref_no, date_str, business_name=None):
+    from xml.sax.saxutils import escape as xml_escape
+    from subscriptions.services.pdf_branding_service import get_branding_context
+
+    branding = get_branding_context()
+    resolved_name = business_name or branding.business_name or "Subidha Furniture"
+    styles = getSampleStyleSheet()
+    left_lines = [f"<b>{xml_escape(resolved_name)}</b>"]
+    if branding.address:
+        left_lines.append(xml_escape(branding.address))
+    contact = " | ".join(
+        p for p in [
+            f"Ph: {xml_escape(branding.phone)}" if branding.phone else "",
+            f"Email: {xml_escape(branding.email)}" if branding.email else "",
+            f"Web: {xml_escape(branding.website)}" if getattr(branding, "website", "") else "",
+        ]
+        if p
+    )
+    if contact:
+        left_lines.append(contact)
+    if branding.tax_line:
+        left_lines.append(xml_escape(branding.tax_line))
+
     data = [
-        [Paragraph(f"<b>{business_name}</b>", getSampleStyleSheet()["Normal"]),
-         Paragraph(f"<b>{doc_type}</b>", getSampleStyleSheet()["Heading2"])],
+        [Paragraph("<br/>".join(left_lines), styles["Normal"]),
+         Paragraph(f"<b>{xml_escape(doc_type)}</b>", styles["Heading2"])],
         [f"Ref: {ref_no}", f"Date: {date_str}"],
     ]
-    t = Table(data, colWidths=[90 * mm, 80 * mm])
+    t = Table(data, colWidths=[105 * mm, 65 * mm])
     t.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("ALIGN", (1, 0), (1, -1), "RIGHT"),
-        ("FONTSIZE", (0, 0), (-1, -1), 10),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]))
     return t

@@ -1,4 +1,6 @@
-import type { DocumentPrintSettings } from "@/services/business-setup";
+import { useEffect, useState } from "react";
+import { getDocumentPrintSettings, type DocumentPrintSettings } from "@/services/business-setup";
+import { getPublicDocumentBranding } from "@/services/public";
 
 export type DocumentCopyLabel = "Original" | "Customer Copy" | "Office Copy" | "Duplicate";
 
@@ -55,12 +57,6 @@ export const documentCopyLabels: DocumentCopyLabel[] = [
   "Duplicate",
 ];
 
-const fallbackAddressLines = [
-  "South Dhadka Sukantapally, Near Rupkatha Cinema Hall",
-  "Dakhin Dhadka, Asansol, Paschim Barddhaman",
-  "West Bengal 713302, India",
-];
-
 function splitTerms(value?: string | null): string[] {
   return String(value || "")
     .split(/\r?\n/)
@@ -69,26 +65,25 @@ function splitTerms(value?: string | null): string[] {
 }
 
 function splitAddress(value?: string | null): string[] {
-  const lines = splitTerms(value);
-  return lines.length ? lines : fallbackAddressLines;
+  return splitTerms(value);
 }
 
 export const subidhaDocumentTheme: DocumentBrandTheme = {
   businessName: "Subidha Furniture",
-  tagline: "Furniture, Advance EMI, Rent & Lease",
+  tagline: "",
   logoPath: "/brand/logo.png",
   showLogo: true,
   showWatermark: true,
   showUpiQr: true,
   upiId: "",
   layoutDensity: "COMFORTABLE",
-  phone: "+91 94764 90946",
-  email: "support@subidhafurnitureasansol.com",
-  website: "subidhafurnitureasansol.com",
-  addressLines: fallbackAddressLines,
-  panLabel: "PAN: —",
-  gstLabel: "GSTIN: —",
-  taxLabel: "GSTIN: —",
+  phone: "",
+  email: "",
+  website: "",
+  addressLines: [],
+  panLabel: "",
+  gstLabel: "",
+  taxLabel: "",
   defaultTerms: [
     "All amounts and balances are shown from posted business records only.",
     "This document is system generated and valid with authorized signature/stamp where required.",
@@ -115,21 +110,21 @@ export const subidhaDocumentTheme: DocumentBrandTheme = {
 
 export function documentThemeFromSettings(settings?: DocumentPrintSettings | null): DocumentBrandTheme {
   if (!settings) return subidhaDocumentTheme;
-  const taxLabel = settings.tax_label?.trim() || subidhaDocumentTheme.taxLabel;
+  const taxLabel = settings.tax_label?.trim() || "";
   const logoPath = settings.business_logo_url?.trim() || subidhaDocumentTheme.logoPath;
   return {
     ...subidhaDocumentTheme,
     businessName: settings.business_name?.trim() || subidhaDocumentTheme.businessName,
-    tagline: settings.business_tagline?.trim() || subidhaDocumentTheme.tagline,
+    tagline: settings.business_tagline?.trim() || "",
     logoPath,
     showLogo: settings.show_logo !== false,
     showWatermark: settings.show_watermark !== false,
     showUpiQr: settings.show_upi_qr !== false,
-    upiId: settings.upi_id || subidhaDocumentTheme.upiId,
+    upiId: settings.upi_id?.trim() || "",
     layoutDensity: settings.document_layout_density || subidhaDocumentTheme.layoutDensity,
-    phone: settings.print_phone?.trim() || subidhaDocumentTheme.phone,
-    email: settings.print_email?.trim() || subidhaDocumentTheme.email,
-    website: settings.print_website?.trim() || subidhaDocumentTheme.website,
+    phone: settings.print_phone?.trim() || "",
+    email: settings.print_email?.trim() || "",
+    website: settings.print_website?.trim() || "",
     addressLines: splitAddress(settings.print_address),
     taxLabel,
     gstLabel: taxLabel,
@@ -154,6 +149,67 @@ export function documentThemeFromSettings(settings?: DocumentPrintSettings | nul
       customer: settings.customer_signature_label?.trim() || subidhaDocumentTheme.signatureLabels.customer,
     },
   };
+}
+
+let cachedLiveTheme: DocumentBrandTheme | null = null;
+let inFlightLiveThemePromise: Promise<DocumentBrandTheme> | null = null;
+
+export function clearLiveDocumentThemeCache(): void {
+  cachedLiveTheme = null;
+  inFlightLiveThemePromise = null;
+}
+
+export async function fetchLiveDocumentTheme(): Promise<DocumentBrandTheme> {
+  if (cachedLiveTheme) {
+    return cachedLiveTheme;
+  }
+  if (!inFlightLiveThemePromise) {
+    inFlightLiveThemePromise = (async () => {
+      try {
+        const settings = await getDocumentPrintSettings();
+        const theme = documentThemeFromSettings(settings);
+        cachedLiveTheme = theme;
+        return theme;
+      } catch {
+        try {
+          const publicBranding = await getPublicDocumentBranding();
+          const theme = documentThemeFromSettings(publicBranding);
+          cachedLiveTheme = theme;
+          return theme;
+        } catch {
+          return subidhaDocumentTheme;
+        }
+      } finally {
+        inFlightLiveThemePromise = null;
+      }
+    })();
+  }
+  return inFlightLiveThemePromise;
+}
+
+export function useLiveDocumentTheme(overrideTheme?: DocumentBrandTheme): DocumentBrandTheme {
+  const [theme, setTheme] = useState<DocumentBrandTheme>(
+    () => overrideTheme ?? cachedLiveTheme ?? subidhaDocumentTheme
+  );
+
+  useEffect(() => {
+    if (overrideTheme) {
+      return;
+    }
+    let mounted = true;
+    fetchLiveDocumentTheme()
+      .then((resolved) => {
+        if (mounted) setTheme(resolved);
+      })
+      .catch(() => {
+        if (mounted) setTheme(subidhaDocumentTheme);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [overrideTheme]);
+
+  return overrideTheme ?? theme;
 }
 
 export function termsForDocument(theme: DocumentBrandTheme, key?: DocumentTermsKey | null): string[] {

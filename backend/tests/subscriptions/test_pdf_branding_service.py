@@ -101,6 +101,11 @@ class RentContractPdfWithBrandingTests(TestCase):
         self.assertEqual(subscription.plan_type, PlanType.RENT)
         self.assertTrue(document.file.name)
 
+    def tearDown(self):
+        from django.core.cache import cache
+        cache.clear()
+        super().tearDown()
+
     def test_rent_contract_pdf_generates_with_full_branding(self):
         BusinessProfile.objects.all().delete()
         BusinessProfile.objects.create(
@@ -122,3 +127,57 @@ class RentContractPdfWithBrandingTests(TestCase):
         self.assertTrue(document.file.name)
         branding = get_branding_context()
         self.assertIn("PAN: ABCDE1234F", branding.tax_line)
+
+    def test_pdf_service_and_branding_override_stale_bootstrap_print_settings(self):
+        from datetime import timedelta
+        from documents.services.pdf_service import generate_invoice_pdf
+        from subscriptions.models_document_print_settings import DocumentPrintSettings
+
+        BusinessProfile.objects.all().delete()
+        DocumentPrintSettings.objects.all().delete()
+        profile = BusinessProfile.objects.create(
+            legal_name="Subidha Furniture",
+            trade_name="Subidha Furniture",
+            primary_phone="+919476490946",
+            primary_email="subidhafurnitureofficial@gmail.com",
+            website_url="",
+            address_line_1="South Dhadka Sukantapally",
+            address_line_2="Near Rupkatha Cinema Hall",
+            city="Dakhin Dhadka",
+            district="Paschim Bardhaman",
+            state="West Bengal",
+            postal_code="713302",
+            country="India",
+            is_active=True,
+        )
+        stale = DocumentPrintSettings.objects.create(
+            business_profile=profile,
+            business_name="Subidha Furniture",
+            print_email="support@subidhafurnitureasansol.com",
+            print_website="www.subidhafurnitureasansol.com",
+            print_address="Old Asansol Address",
+            print_phone="+919476490946",
+            is_active=True,
+        )
+        DocumentPrintSettings.objects.filter(pk=stale.pk).update(
+            updated_at=profile.updated_at - timedelta(days=1)
+        )
+
+        branding = get_branding_context()
+        self.assertEqual(branding.email, "subidhafurnitureofficial@gmail.com")
+        self.assertEqual(branding.website, "")
+        self.assertIn("Paschim Bardhaman", branding.address)
+        self.assertNotIn("subidhafurnitureasansol", branding.email)
+        self.assertNotIn("Old Asansol", branding.address)
+
+        pdf_bytes = generate_invoice_pdf({
+            "ref_no": "INV/FY2026-27/00007",
+            "date": "2026-12-06",
+            "customer_name": "Subhadip Sil",
+            "customer_address": "Dakhin Dhadka",
+            "items": [{"description": "King Bed", "qty": 1, "rate": 1000.0, "amount": 1000.0}],
+            "total": 1000.0,
+            "tax": 0.0,
+            "grand_total": 1000.0,
+        })
+        self.assertTrue(pdf_bytes.startswith(b"%PDF"))

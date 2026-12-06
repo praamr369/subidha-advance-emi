@@ -21,7 +21,7 @@ import { PrintToolbar } from "@/components/documents/print-toolbar";
 import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import { apiFetch } from "@/lib/api";
-import { subidhaDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
+import { useLiveDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
 import {
   documentStatusWatermark,
   documentUnsafeStatusMessage,
@@ -145,6 +145,7 @@ export default function AdminPurchaseBillPrintPage() {
   const [vendor, setVendor] = useState<VendorRecord | null>(null);
   const [outstanding, setOutstanding] = useState<VendorOutstandingRecord | null>(null);
   const [copyLabel, setCopyLabel] = useState<DocumentCopyLabel>("Original");
+  const docTheme = useLiveDocumentTheme();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -211,7 +212,7 @@ export default function AdminPurchaseBillPrintPage() {
   return (
     <>
       <PrintToolbar copyLabel={copyLabel} onCopyLabelChange={setCopyLabel} backHref={ROUTES.admin.purchaseBills} />
-      <DocumentPage watermark={watermark}>
+      <DocumentPage watermark={watermark} theme={docTheme}>
         <DocumentHeader copyLabel={copyLabel} documentNo={bill.bill_no || `Vendor Bill ${bill.id}`} documentDate={formatDocumentDate(bill.bill_date)} />
         <DocumentTitleStrip title="PURCHASE BILL / VENDOR BILL" subtitle="Read-only vendor bill generated from existing purchase records." status={status} />
         {unsafeMessage ? (
@@ -243,10 +244,10 @@ export default function AdminPurchaseBillPrintPage() {
             },
             {
               title: "Billed To",
-              name: subidhaDocumentTheme.businessName,
-              phone: subidhaDocumentTheme.phone,
-              email: subidhaDocumentTheme.email,
-              address: subidhaDocumentTheme.addressLines.join("\n"),
+              name: docTheme.businessName,
+              phone: docTheme.phone,
+              email: docTheme.email,
+              address: docTheme.addressLines.join("\n"),
             },
           ]}
         />
@@ -278,7 +279,7 @@ export default function AdminPurchaseBillPrintPage() {
             <div className="mt-2 whitespace-pre-line text-xs leading-5 text-[#6f5c46]">{bill.notes}</div>
           </section>
         ) : null}
-        <DocumentSignatureBlock labels={[subidhaDocumentTheme.signatureLabels.authorized, "Vendor Acknowledgement Signature"]} />
+        <DocumentSignatureBlock labels={[docTheme.signatureLabels.authorized, "Vendor Acknowledgement Signature"]} />
         <div className="document-screen-only mt-5 flex justify-between gap-4 text-xs text-[#7c6a56]">
           <Link href={ROUTES.admin.purchaseBills} className="font-semibold text-[#6f4e27] underline-offset-4 hover:underline">
             Back to vendor bills

@@ -13,6 +13,8 @@ class PdfBrandingContext:
     email: str
     tax_line: str
     watermark: str
+    website: str = ""
+    tagline: str = ""
 
 
 def _first_branding_value(profile, candidate_fields: tuple[str, ...]) -> str:
@@ -44,7 +46,15 @@ def get_branding_context() -> PdfBrandingContext:
             email="",
             tax_line="",
             watermark="SUBIDHA",
+            website="",
+            tagline="",
         )
+
+    from contracts.services.document_print_settings_service import resolve_document_print_identity
+    from subscriptions.models_document_print_settings import DocumentPrintSettings
+
+    settings_obj = DocumentPrintSettings.objects.filter(is_active=True).select_related("business_profile").first()
+    resolved = resolve_document_print_identity(settings_obj, profile=profile) if settings_obj else None
 
     address_bits = [
         _first_branding_value(profile, ("address_line_1",)),
@@ -56,7 +66,11 @@ def get_branding_context() -> PdfBrandingContext:
         _first_branding_value(profile, ("postal_code",)),
         _first_branding_value(profile, ("country",)),
     ]
-    address = ", ".join([bit for bit in address_bits if bit])
+    profile_address = ", ".join([bit for bit in address_bits if bit])
+    if resolved and resolved.get("print_address"):
+        address = ", ".join([line.strip() for line in resolved["print_address"].splitlines() if line.strip()])
+    else:
+        address = profile_address
 
     gst_value = _first_branding_value(profile, ("gstin", "gst", "gst_number", "tax_id"))
     pan_value = _first_branding_value(
@@ -67,17 +81,30 @@ def get_branding_context() -> PdfBrandingContext:
         tax_bits.append(f"GST: {gst_value}")
     if pan_value:
         tax_bits.append(f"PAN: {pan_value}")
+    tax_line = " | ".join(tax_bits) or (resolved.get("tax_label", "") if resolved else "")
 
     legal_name = _first_branding_value(profile, ("legal_name",))
     trade_name = _first_branding_value(profile, ("trade_name",))
-    business_name = trade_name or legal_name or "Subidha Furniture"
+    business_name = (resolved.get("business_name") if resolved else "") or trade_name or legal_name or "Subidha Furniture"
+    phone = (resolved.get("print_phone") if resolved else None)
+    if phone is None:
+        phone = _first_branding_value(profile, ("primary_phone", "phone"))
+    email = (resolved.get("print_email") if resolved else None)
+    if email is None:
+        email = _first_branding_value(profile, ("primary_email", "email"))
+    website = (resolved.get("print_website") if resolved else None)
+    if website is None:
+        website = _first_branding_value(profile, ("website_url",))
+    tagline = (getattr(settings_obj, "business_tagline", "") or "").strip() if settings_obj else ""
     return PdfBrandingContext(
         business_name=business_name,
         address=address,
-        phone=_first_branding_value(profile, ("primary_phone", "phone")),
-        email=_first_branding_value(profile, ("primary_email", "email")),
-        tax_line=" | ".join(tax_bits),
-        watermark=(trade_name or legal_name or "SUBIDHA").upper(),
+        phone=phone,
+        email=email,
+        tax_line=tax_line,
+        watermark=(business_name or "SUBIDHA").upper(),
+        website=website,
+        tagline=tagline,
     )
 
 
@@ -89,8 +116,15 @@ def draw_brand_header_footer(*, canvas, width, height, margin_x, branding: PdfBr
     if branding.address:
         canvas.drawString(margin_x, y, branding.address[:140])
         y -= 12
-    if branding.phone or branding.email:
-        canvas.drawString(margin_x, y, f"Phone: {branding.phone or '—'}  Email: {branding.email or '—'}")
+    contact_parts = []
+    if branding.phone:
+        contact_parts.append(f"Phone: {branding.phone}")
+    if branding.email:
+        contact_parts.append(f"Email: {branding.email}")
+    if branding.website:
+        contact_parts.append(f"Web: {branding.website}")
+    if contact_parts:
+        canvas.drawString(margin_x, y, "  ".join(contact_parts)[:140])
         y -= 12
     if branding.tax_line:
         canvas.drawString(margin_x, y, branding.tax_line)

@@ -53,19 +53,202 @@ def _tax_label(profile: BusinessProfile | None) -> str:
     return ""
 
 
+IDENTITY_FIELDS = (
+    "business_name",
+    "print_address",
+    "print_phone",
+    "print_email",
+    "print_website",
+    "tax_label",
+)
+
+LEGACY_BOOTSTRAP_VALUES = {
+    "print_email": {"support@subidhafurnitureasansol.com"},
+    "print_website": {
+        "subidhafurnitureasansol.com",
+        "www.subidhafurnitureasansol.com",
+        "https://subidhafurnitureasansol.com",
+        "http://subidhafurnitureasansol.com",
+    },
+}
+
+
+def build_profile_print_identity(profile: BusinessProfile | None) -> dict[str, str]:
+    if not profile:
+        return {field: "" for field in IDENTITY_FIELDS}
+    return {
+        "business_name": (profile.trade_name or profile.legal_name or "").strip(),
+        "print_address": _profile_address(profile).strip(),
+        "print_phone": (profile.primary_phone or profile.alternate_phone or "").strip(),
+        "print_email": (profile.primary_email or "").strip(),
+        "print_website": (profile.website_url or "").strip(),
+        "tax_label": _tax_label(profile).strip(),
+    }
+
+
+def _is_stale_bootstrap_or_diverged(
+    *,
+    field: str,
+    settings_value: str,
+    settings_obj: DocumentPrintSettings | None,
+    profile: BusinessProfile | None,
+) -> bool:
+    if not profile:
+        return False
+    norm = (settings_value or "").strip()
+    if norm.lower() in LEGACY_BOOTSTRAP_VALUES.get(field, set()):
+        return True
+    if not norm:
+        return True
+    # If BusinessProfile was edited more recently than DocumentPrintSettings,
+    # treat BusinessProfile as the canonical source of truth.
+    if settings_obj and getattr(profile, "updated_at", None) and getattr(settings_obj, "updated_at", None):
+        if profile.updated_at > settings_obj.updated_at:
+            return True
+    return False
+
+
+def resolve_document_print_identity(
+    settings_obj: DocumentPrintSettings | None = None,
+    profile: BusinessProfile | None = None,
+) -> dict[str, str]:
+    """
+    Resolve effective print/PDF business identity strictly from active BusinessProfile
+    and DocumentPrintSettings without falling back to stale hardcoded defaults.
+    """
+    resolved_profile = profile or (getattr(settings_obj, "business_profile", None) if settings_obj else None) or get_active_business_profile()
+    profile_identity = build_profile_print_identity(resolved_profile)
+    resolved: dict[str, str] = {}
+
+    for field in IDENTITY_FIELDS:
+        s_val = (getattr(settings_obj, field, "") or "").strip() if settings_obj else ""
+        p_val = profile_identity[field]
+        if resolved_profile is not None:
+            if _is_stale_bootstrap_or_diverged(
+                field=field,
+                settings_value=s_val,
+                settings_obj=settings_obj,
+                profile=resolved_profile,
+            ):
+                resolved[field] = p_val
+            else:
+                resolved[field] = s_val or p_val
+        else:
+            resolved[field] = s_val
+    return resolved
+
+
+def sync_document_print_settings_from_profile(
+    profile: BusinessProfile | None,
+    *,
+    previous_identity: dict[str, str] | None = None,
+    force: bool = False,
+) -> DocumentPrintSettings | None:
+    """
+    Keep DocumentPrintSettings synchronized when BusinessProfile changes in Business Setup.
+    Preserves custom print-only overrides unless force=True or the field tracked BusinessProfile / legacy bootstrap values.
+    """
+    if not profile:
+        return None
+    settings_obj = DocumentPrintSettings.objects.filter(is_active=True).select_related("business_profile").first()
+    new_identity = build_profile_print_identity(profile)
+    if not settings_obj:
+        return DocumentPrintSettings.objects.create(
+            business_profile=profile,
+            **new_identity,
+            authorized_signatory_label="Authorized Signature",
+            customer_signature_label="Customer Signature",
+            **DEFAULT_PRINT_TERMS,
+        )
+
+    update_fields: list[str] = []
+    if settings_obj.business_profile_id != profile.id:
+        settings_obj.business_profile = profile
+        update_fields.append("business_profile")
+
+    for field in IDENTITY_FIELDS:
+        current_val = (getattr(settings_obj, field, "") or "").strip()
+        prev_val = (previous_identity or {}).get(field, "").strip() if previous_identity else None
+        is_legacy = current_val.lower() in LEGACY_BOOTSTRAP_VALUES.get(field, set())
+        should_sync = (
+            force
+            or not current_val
+            or is_legacy
+            or (prev_val is not None and current_val == prev_val)
+        )
+        if should_sync and current_val != new_identity[field]:
+            setattr(settings_obj, field, new_identity[field])
+            update_fields.append(field)
+
+    if update_fields:
+        settings_obj.save()
+    return settings_obj
+
+
+def _build_media_url(field_value, request=None) -> str:
+    if not field_value:
+        return ""
+    try:
+        url = field_value.url
+    except ValueError:
+        return ""
+    return request.build_absolute_uri(url) if request else url
+
+
+def get_resolved_document_print_payload(
+    *,
+    settings_obj: DocumentPrintSettings | None = None,
+    profile: BusinessProfile | None = None,
+    request=None,
+) -> dict[str, object]:
+    """Return non-secret document branding & print settings payload for all roles/PDFs."""
+    resolved_settings = settings_obj or DocumentPrintSettings.objects.filter(is_active=True).select_related("business_profile").first()
+    resolved_profile = profile or (getattr(resolved_settings, "business_profile", None) if resolved_settings else None) or get_active_business_profile()
+    identity = resolve_document_print_identity(resolved_settings, profile=resolved_profile)
+
+    logo_url = _build_media_url(getattr(resolved_settings, "business_logo", None), request=request) if resolved_settings else ""
+    if not logo_url and resolved_profile and getattr(resolved_profile, "logo_url", ""):
+        logo_url = (resolved_profile.logo_url or "").strip()
+    signature_url = _build_media_url(getattr(resolved_settings, "authorized_signature", None), request=request) if resolved_settings else ""
+
+    return {
+        **identity,
+        "business_tagline": (getattr(resolved_settings, "business_tagline", "") or "").strip() if resolved_settings else "",
+        "business_logo_url": logo_url,
+        "authorized_signature_url": signature_url,
+        "upi_id": ((getattr(resolved_profile, "upi_id", "") or "").strip() if resolved_profile else ""),
+        "authorized_signatory_name": ((getattr(resolved_profile, "authorized_signatory_name", "") or "").strip() if resolved_profile else ""),
+        "authorized_signatory_designation": ((getattr(resolved_profile, "authorized_signatory_designation", "") or "").strip() if resolved_profile else ""),
+        "authorized_signatory_label": (getattr(resolved_settings, "authorized_signatory_label", "") or "Authorized Signature").strip() if resolved_settings else "Authorized Signature",
+        "customer_signature_label": (getattr(resolved_settings, "customer_signature_label", "") or "Customer Signature").strip() if resolved_settings else "Customer Signature",
+        "document_layout_density": getattr(resolved_settings, "document_layout_density", "COMFORTABLE") if resolved_settings else "COMFORTABLE",
+        "show_watermark": bool(getattr(resolved_settings, "show_watermark", True)) if resolved_settings else True,
+        "show_logo": bool(getattr(resolved_settings, "show_logo", True)) if resolved_settings else True,
+        "show_upi_qr": bool(getattr(resolved_settings, "show_upi_qr", True)) if resolved_settings else True,
+        "invoice_terms": getattr(resolved_settings, "invoice_terms", DEFAULT_PRINT_TERMS["invoice_terms"]) if resolved_settings else DEFAULT_PRINT_TERMS["invoice_terms"],
+        "receipt_terms": getattr(resolved_settings, "receipt_terms", DEFAULT_PRINT_TERMS["receipt_terms"]) if resolved_settings else DEFAULT_PRINT_TERMS["receipt_terms"],
+        "delivery_challan_terms": getattr(resolved_settings, "delivery_challan_terms", DEFAULT_PRINT_TERMS["delivery_challan_terms"]) if resolved_settings else DEFAULT_PRINT_TERMS["delivery_challan_terms"],
+        "subscription_contract_terms": getattr(resolved_settings, "subscription_contract_terms", DEFAULT_PRINT_TERMS["subscription_contract_terms"]) if resolved_settings else DEFAULT_PRINT_TERMS["subscription_contract_terms"],
+        "rent_lease_contract_terms": getattr(resolved_settings, "rent_lease_contract_terms", DEFAULT_PRINT_TERMS["rent_lease_contract_terms"]) if resolved_settings else DEFAULT_PRINT_TERMS["rent_lease_contract_terms"],
+        "purchase_bill_terms": getattr(resolved_settings, "purchase_bill_terms", DEFAULT_PRINT_TERMS["purchase_bill_terms"]) if resolved_settings else DEFAULT_PRINT_TERMS["purchase_bill_terms"],
+        "vendor_voucher_terms": getattr(resolved_settings, "vendor_voucher_terms", DEFAULT_PRINT_TERMS["vendor_voucher_terms"]) if resolved_settings else DEFAULT_PRINT_TERMS["vendor_voucher_terms"],
+        "account_statement_terms": getattr(resolved_settings, "account_statement_terms", DEFAULT_PRINT_TERMS["account_statement_terms"]) if resolved_settings else DEFAULT_PRINT_TERMS["account_statement_terms"],
+        "report_footer_note": getattr(resolved_settings, "report_footer_note", DEFAULT_PRINT_TERMS["report_footer_note"]) if resolved_settings else DEFAULT_PRINT_TERMS["report_footer_note"],
+    }
+
+
 def get_or_create_document_print_settings() -> DocumentPrintSettings:
     settings = DocumentPrintSettings.objects.filter(is_active=True).select_related("business_profile").first()
-    if settings:
-        return settings
     profile = get_active_business_profile()
+    if settings:
+        if settings.business_profile_id is None and profile is not None:
+            settings.business_profile = profile
+            settings.save()
+        return settings
+    identity = build_profile_print_identity(profile)
     return DocumentPrintSettings.objects.create(
         business_profile=profile,
-        business_name=(profile.trade_name or profile.legal_name) if profile else "",
-        print_address=_profile_address(profile),
-        print_phone=profile.primary_phone if profile else "",
-        print_email=profile.primary_email if profile else "",
-        print_website=profile.website_url if profile else "",
-        tax_label=_tax_label(profile),
+        **identity,
         authorized_signatory_label="Authorized Signature",
         customer_signature_label="Customer Signature",
         **DEFAULT_PRINT_TERMS,

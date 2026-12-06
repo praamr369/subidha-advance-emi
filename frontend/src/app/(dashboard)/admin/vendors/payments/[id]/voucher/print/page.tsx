@@ -21,7 +21,7 @@ import { PrintToolbar } from "@/components/documents/print-toolbar";
 import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import { apiFetch } from "@/lib/api";
-import { subidhaDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
+import { useLiveDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
 import {
   documentStatusWatermark,
   documentUnsafeStatusMessage,
@@ -131,6 +131,7 @@ export default function AdminVendorPaymentVoucherPrintPage() {
   const [outstanding, setOutstanding] = useState<VendorOutstandingRecord | null>(null);
   const [vendorBill, setVendorBill] = useState<VendorBillRecord | null>(null);
   const [copyLabel, setCopyLabel] = useState<DocumentCopyLabel>("Original");
+  const docTheme = useLiveDocumentTheme();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -207,7 +208,7 @@ export default function AdminVendorPaymentVoucherPrintPage() {
   return (
     <>
       <PrintToolbar copyLabel={copyLabel} onCopyLabelChange={setCopyLabel} backHref={ROUTES.admin.purchaseVendorPayments} />
-      <DocumentPage watermark={watermark}>
+      <DocumentPage watermark={watermark} theme={docTheme}>
         <DocumentHeader copyLabel={copyLabel} documentNo={payment.payment_no || `Vendor Payment ${payment.id}`} documentDate={formatDocumentDate(payment.payment_date)} />
         <DocumentTitleStrip title="VENDOR PAYMENT VOUCHER" subtitle="Read-only payment voucher generated from existing vendor payment records." status={status} />
         {unsafeMessage ? (
@@ -239,10 +240,10 @@ export default function AdminVendorPaymentVoucherPrintPage() {
             },
             {
               title: "Paid By",
-              name: subidhaDocumentTheme.businessName,
-              phone: subidhaDocumentTheme.phone,
-              email: subidhaDocumentTheme.email,
-              address: subidhaDocumentTheme.addressLines.join("\n"),
+              name: docTheme.businessName,
+              phone: docTheme.phone,
+              email: docTheme.email,
+              address: docTheme.addressLines.join("\n"),
             },
           ]}
         />
@@ -268,7 +269,7 @@ export default function AdminVendorPaymentVoucherPrintPage() {
             <div className="mt-2 whitespace-pre-line text-xs leading-5 text-[#6f5c46]">{payment.notes}</div>
           </section>
         ) : null}
-        <DocumentSignatureBlock labels={[subidhaDocumentTheme.signatureLabels.authorized, "Vendor Receiver Signature"]} />
+        <DocumentSignatureBlock labels={[docTheme.signatureLabels.authorized, "Vendor Receiver Signature"]} />
         <div className="document-screen-only mt-5 flex justify-between gap-4 text-xs text-[#7c6a56]">
           <Link href={ROUTES.admin.purchaseVendorPayments} className="font-semibold text-[#6f4e27] underline-offset-4 hover:underline">
             Back to vendor payments

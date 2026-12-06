@@ -16,8 +16,14 @@ def get_active_business_profile():
 
 @transaction.atomic
 def upsert_business_profile(*, data: dict, instance: BusinessProfile | None = None) -> BusinessProfile:
+    from contracts.services.document_print_settings_service import (
+        build_profile_print_identity,
+        sync_document_print_settings_from_profile,
+    )
+
     payload = dict(data)
     payload.setdefault("is_active", True)
+    previous_identity = build_profile_print_identity(instance or get_active_business_profile())
 
     if instance is None:
         profile = BusinessProfile(**payload)
@@ -30,6 +36,12 @@ def upsert_business_profile(*, data: dict, instance: BusinessProfile | None = No
 
     if profile.is_active:
         BusinessProfile.objects.filter(is_active=True).exclude(pk=profile.pk).update(is_active=False)
+
+    sync_document_print_settings_from_profile(
+        profile,
+        previous_identity=previous_identity,
+        force=True,
+    )
 
     return profile
 

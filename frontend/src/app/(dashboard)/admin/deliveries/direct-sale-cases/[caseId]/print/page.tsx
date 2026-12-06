@@ -17,7 +17,7 @@ import {
   type DocumentLineItem,
 } from "@/components/documents/document-shell";
 import { PrintToolbar } from "@/components/documents/print-toolbar";
-import { subidhaDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
+import { useLiveDocumentTheme, type DocumentCopyLabel } from "@/lib/documents/document-theme";
 import {
   documentStatusWatermark,
   formatDocumentDate,
@@ -70,6 +70,7 @@ export default function DirectSaleDeliveryChallanPrintPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copyLabel, setCopyLabel] = useState<DocumentCopyLabel>("Original");
+  const docTheme = useLiveDocumentTheme();
 
   useEffect(() => {
     let cancelled = false;
@@ -126,7 +127,7 @@ export default function DirectSaleDeliveryChallanPrintPage() {
   return (
     <>
       <PrintToolbar copyLabel={copyLabel} onCopyLabelChange={setCopyLabel} backHref={backHref} />
-      <DocumentPage watermark={documentStatusWatermark(delivery.status)}>
+      <DocumentPage watermark={documentStatusWatermark(delivery.status)} theme={docTheme}>
         <DocumentHeader
           copyLabel={copyLabel}
           documentNo={challanNo}
@@ -153,10 +154,10 @@ export default function DirectSaleDeliveryChallanPrintPage() {
           parties={[
             {
               title: "Issued By",
-              name: subidhaDocumentTheme.businessName,
-              phone: subidhaDocumentTheme.phone,
-              email: subidhaDocumentTheme.email,
-              address: subidhaDocumentTheme.addressLines.join("\n"),
+              name: docTheme.businessName,
+              phone: docTheme.phone,
+              email: docTheme.email,
+              address: docTheme.addressLines.join("\n"),
             },
             {
               title: "Deliver To",
@@ -225,8 +226,8 @@ export default function DirectSaleDeliveryChallanPrintPage() {
         />
         <DocumentSignatureBlock
           labels={[
-            subidhaDocumentTheme.signatureLabels.staff,
-            subidhaDocumentTheme.signatureLabels.receiver,
+            docTheme.signatureLabels.staff,
+            docTheme.signatureLabels.receiver,
           ]}
         />
         <DocumentAuditFooter />

@@ -1,6 +1,7 @@
 import { API_BASE_URL } from "@/lib/constants";
 import { resolveApiMediaUrl } from "@/lib/media";
 import type { ArModel } from "@/lib/model-viewer";
+import type { DocumentPrintSettings } from "@/services/business-setup";
 
 export type PublicStats = {
   total_batches: number;
@@ -326,6 +327,7 @@ export type PublicBusinessComplianceSummary = {
 
 type PublicBusinessProfileResponse = {
   profile: PublicBusinessProfile | null;
+  document_branding?: DocumentPrintSettings | null;
 };
 
 export type PublicProductCategory = {
@@ -703,6 +705,31 @@ export async function getPublicBusinessProfile(): Promise<PublicBusinessProfile 
   );
 
   return payload.profile ?? null;
+}
+
+export async function getPublicDocumentBranding(): Promise<DocumentPrintSettings | null> {
+  const payload = await fetchPublic<PublicBusinessProfileResponse>(
+    "/public/business-profile/",
+    { cache: "no-store" },
+    "Unable to load public business profile right now."
+  );
+
+  if (payload.document_branding) {
+    return payload.document_branding;
+  }
+  if (payload.profile) {
+    return {
+      business_name: payload.profile.merchant_name || payload.profile.display_name || "",
+      business_tagline: payload.profile.tagline || "",
+      print_address: payload.profile.address_text || "",
+      print_phone: payload.profile.support_phone || "",
+      print_email: payload.profile.support_email || "",
+      print_website: "",
+      business_logo_url: payload.profile.public_logo_url || "",
+      upi_id: payload.profile.upi_id || "",
+    };
+  }
+  return null;
 }
 
 export async function listPublicPolicies(): Promise<PublicPolicyListResponse> {

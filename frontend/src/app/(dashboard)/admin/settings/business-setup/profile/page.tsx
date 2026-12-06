@@ -14,6 +14,7 @@ import { FormSection } from "@/components/ui/operations";
 import { WorkspaceNotice } from "@/components/ui/role-workspace";
 import { usePincodeAutofill } from "@/hooks/usePincodeAutofill";
 import { invalidateAfterBusinessSetupMutation } from "@/lib/operational-query-invalidation";
+import { clearLiveDocumentThemeCache } from "@/lib/documents/document-theme";
 import { ApiError, apiFetch } from "@/lib/api";
 
 import {
@@ -544,6 +545,7 @@ export default function UnifiedBusinessProfilePage() {
         saveBrandDirectProfile(brandPayload).catch((e) => { console.warn("Brand Data API missing/error", e); return null; }),
       ]);
 
+      clearLiveDocumentThemeCache();
       setMessage({ text: "Unified business and brand profile saved successfully.", type: "success" });
       await invalidateAfterBusinessSetupMutation(queryClient);
     } catch (error) {
