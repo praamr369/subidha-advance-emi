@@ -67,7 +67,11 @@ class CollectionSplitSerializer(serializers.Serializer):
 
 class UnifiedReceivableCollectSerializer(serializers.Serializer):
     source_type = serializers.ChoiceField(
-        choices=[*ContractReferenceType.choices, ("LEGACY_RECEIVABLE", "Legacy Receivable")]
+        choices=[
+            *ContractReferenceType.choices,
+            ("SECURITY_DEPOSIT", "Security Deposit"),
+            ("LEGACY_RECEIVABLE", "Legacy Receivable"),
+        ]
     )
     source_id = serializers.IntegerField(min_value=1)
     amount = serializers.DecimalField(max_digits=12, decimal_places=2)

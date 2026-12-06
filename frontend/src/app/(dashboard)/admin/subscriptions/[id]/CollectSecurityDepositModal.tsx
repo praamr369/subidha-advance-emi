@@ -81,7 +81,12 @@ export function CollectSecurityDepositModal({
         setAccounts(raw);
         if (raw.length > 0) {
           const cashAcc = raw.find((a) => a.kind === "CASH" && a.collection_ready !== false) || raw[0];
-          if (cashAcc) setFinanceAccountId(String(cashAcc.id));
+          if (cashAcc) {
+            setFinanceAccountId(String(cashAcc.id));
+            setPaymentMethod(
+              cashAcc.kind === "UPI" ? "UPI" : cashAcc.kind === "BANK" ? "TRANSFER" : "CASH"
+            );
+          }
         }
       })
       .catch((err) => {
@@ -229,9 +234,9 @@ export function CollectSecurityDepositModal({
           </div>
           <input
             type="number"
-            min="1"
+            min="0.01"
             max={remainingDeposit}
-            step="1"
+            step="0.01"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             disabled={saving}

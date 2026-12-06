@@ -370,3 +370,89 @@ class RentLeaseUnifiedCollectionRouterTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_can_collect_remaining_security_deposit_with_security_deposit_source_type_and_upi_utr(self):
+        bank_account = create_payment_collection_finance_account(
+            code="RL-COLL-BANK",
+            name="Main UPI / Bank Account",
+            kind="BANK",
+        )
+        subscription = create_rent_contract(
+            customer=self.customer,
+            product=self.rent_product,
+            tenure_months=6,
+            start_date=date(2026, 6, 1),
+            security_deposit_percent=Decimal("25.00"),  # 25% of 12000 = 3000.00
+            monthly_yield_percent=Decimal("10.00"),
+            performed_by=self.admin,
+        )
+        collect_security_deposit(
+            subscription=subscription,
+            amount=Decimal("2100.00"),
+            performed_by=self.admin,
+            reference_no="RL-DEP-INIT",
+        )
+        generate_monthly_demands_for_subscription(
+            subscription=subscription,
+            through_date=date(2026, 7, 1),
+            performed_by=self.admin,
+        )
+        self.client.force_authenticate(user=self.admin)
+
+        missing_utr = self.client.post(
+            "/api/v1/admin/receivables/collect/",
+            {
+                "source_type": "SECURITY_DEPOSIT",
+                "source_id": subscription.id,
+                "amount": "900",
+                "payment_method": "UPI",
+                "finance_account_id": bank_account.id,
+                "payment_date": "2026-06-06",
+            },
+            format="json",
+        )
+        self.assertEqual(missing_utr.status_code, status.HTTP_400_BAD_REQUEST)
+
+        response = self.client.post(
+            "/api/v1/admin/receivables/collect/",
+            {
+                "source_type": "SECURITY_DEPOSIT",
+                "source_id": subscription.id,
+                "amount": "900",
+                "payment_method": "UPI",
+                "finance_account_id": bank_account.id,
+                "reference_no": "506904481928",
+                "payment_date": "2026-06-06",
+                "note": f"Security deposit collection for SUB-{subscription.id}",
+                "idempotency_key": f"SEC-DEP-{subscription.id}-TEST",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, msg=str(response.data))
+        self.assertEqual(response.data["source_type"], "SECURITY_DEPOSIT")
+        self.assertEqual(response.data["demand_type"], RentLeaseDemandType.SECURITY_DEPOSIT)
+        self.assertEqual(response.data["payment_method"], "UPI")
+        self.assertEqual(response.data["finance_account_id"], bank_account.id)
+
+        deposit_demand = RentLeaseBillingDemand.objects.get(
+            subscription=subscription,
+            demand_type=RentLeaseDemandType.SECURITY_DEPOSIT,
+        )
+        self.assertEqual(deposit_demand.collected_amount, Decimal("3000.00"))
+        self.assertEqual(deposit_demand.status, RentLeaseDemandStatus.PAID)
+
+        tx = RentLeaseDepositTransaction.objects.get(pk=response.data["deposit_source_transaction_id"])
+        self.assertEqual(tx.amount, Decimal("900.00"))
+        self.assertEqual(tx.external_reference_no, "506904481928")
+        self.assertEqual(tx.finance_account_id, bank_account.id)
+
+        # Monthly rent demands remain untouched
+        monthly_collected = sum(
+            d.collected_amount
+            for d in RentLeaseBillingDemand.objects.filter(
+                subscription=subscription,
+                demand_type=RentLeaseDemandType.RENT_MONTHLY,
+            )
+        )
+        self.assertEqual(monthly_collected, Decimal("0.00"))
