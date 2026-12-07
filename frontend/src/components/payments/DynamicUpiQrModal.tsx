@@ -338,22 +338,23 @@ export default function DynamicUpiQrModal({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm animate-in fade-in duration-200"
+      aria-labelledby="dynamic-upi-qr-title"
+      className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/65 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] backdrop-blur-sm animate-in fade-in duration-200 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-3xl border border-border bg-card shadow-2xl animate-in zoom-in-95 duration-200"
+        className="relative w-full max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain rounded-2xl sm:rounded-3xl border border-border bg-card shadow-2xl animate-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border/80 bg-card/95 px-6 py-4 backdrop-blur">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border/80 bg-card/95 px-4 py-3 sm:px-6 sm:py-4 backdrop-blur">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400">
               <QrCode className="h-5 w-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-foreground">
+                <h3 id="dynamic-upi-qr-title" className="text-base font-bold text-foreground">
                   {title || "Dynamic UPI Payment QR"}
                 </h3>
                 <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">

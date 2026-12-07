@@ -1056,13 +1056,13 @@ export default function InventoryOpeningStockPage() {
       {/* Correction modal */}
       {correctionFor ? (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center p-4 md:items-center"
+          className="fixed inset-0 z-[70] flex items-end justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] md:items-center sm:p-4"
           style={{ background: "rgba(10,14,28,0.74)" }}
           role="dialog"
           aria-modal
           aria-labelledby="corr-title"
         >
-          <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl">
+          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-card p-4 shadow-2xl sm:p-6">
             <div className="flex items-start justify-between">
               <div>
                 <h2 id="corr-title" className="text-base font-semibold text-foreground">

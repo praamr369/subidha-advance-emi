@@ -85,7 +85,7 @@ export default function KanbanBoard({
   };
 
   return (
-    <div className="flex gap-4 overflow-x-auto pb-8 px-4">
+    <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-6 sm:gap-4 sm:px-4 sm:pb-8">
       {STAGES.map(stage => {
         const stageleads = leads.filter(l => l.current_stage === stage);
         const stageCount = stageleads.length;
@@ -100,6 +100,7 @@ export default function KanbanBoard({
             onDrop={handleDrop}
             onLeadClick={onLeadClick}
             onDragStart={handleDragStart}
+            onStageChange={onStageChange}
             isLoading={loading}
           />
         );
@@ -116,6 +117,7 @@ interface KanbanColumnProps {
   onDrop: (e: React.DragEvent, stage: string) => void;
   onLeadClick: (lead: KanbanLead) => void;
   onDragStart: (e: React.DragEvent, leadId: number) => void;
+  onStageChange: (leadId: number, newStage: string) => Promise<void>;
   isLoading: boolean;
 }
 
@@ -127,10 +129,11 @@ function KanbanColumn({
   onDrop,
   onLeadClick,
   onDragStart,
+  onStageChange,
   isLoading,
 }: KanbanColumnProps) {
   return (
-    <div className="flex-shrink-0 w-80">
+    <div className="w-[min(84vw,20rem)] shrink-0 snap-center sm:w-80">
       <div className={`${STAGE_COLORS[stage]} rounded-lg border border-border p-4`}>
         {/* Column Header */}
         <div className="flex items-center justify-between mb-4 pb-3 border-b border-border">
@@ -160,6 +163,7 @@ function KanbanColumn({
                 lead={lead}
                 onClick={() => onLeadClick(lead)}
                 onDragStart={onDragStart}
+                onStageChange={onStageChange}
                 disabled={isLoading}
               />
             ))
@@ -174,17 +178,18 @@ interface LeadCardProps {
   lead: KanbanLead;
   onClick: () => void;
   onDragStart: (e: React.DragEvent, leadId: number) => void;
+  onStageChange: (leadId: number, newStage: string) => Promise<void>;
   disabled: boolean;
 }
 
-function LeadCard({ lead, onClick, onDragStart, disabled }: LeadCardProps) {
+function LeadCard({ lead, onClick, onDragStart, onStageChange, disabled }: LeadCardProps) {
   return (
     <div
       draggable={!disabled}
       onDragStart={(e) => onDragStart(e, lead.id)}
       onClick={onClick}
       className={`
-        bg-card border border-border rounded-lg p-4 cursor-move
+        bg-card border border-border rounded-lg p-3.5 sm:p-4 sm:cursor-move
         hover:shadow-md hover:border-primary/50 transition-all
         ${disabled ? 'opacity-50 cursor-not-allowed' : ''}
       `}
@@ -227,6 +232,34 @@ function LeadCard({ lead, onClick, onDragStart, disabled }: LeadCardProps) {
           ✓ Approved by {lead.approved_by}
         </div>
       )}
+
+      {/* Touch-friendly Stage Switcher (mobile & iOS Safari alternative to drag-drop) */}
+      <div
+        className="mt-3 pt-2 border-t border-border/60 flex items-center justify-between gap-2"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <label className="text-[11px] font-medium text-muted-foreground" htmlFor={`lead-stage-${lead.id}`}>
+          Stage
+        </label>
+        <select
+          id={`lead-stage-${lead.id}`}
+          value={lead.current_stage}
+          disabled={disabled}
+          onChange={(e) => {
+            const next = e.target.value;
+            if (next !== lead.current_stage) {
+              void onStageChange(lead.id, next);
+            }
+          }}
+          className="h-8 rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground"
+        >
+          {STAGES.map((s) => (
+            <option key={s} value={s}>
+              {STAGE_LABELS[s]}
+            </option>
+          ))}
+        </select>
+      </div>
     </div>
   );
 }

@@ -6,8 +6,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
+import Link from "next/link";
 import {
   ArrowLeft,
   ArrowRight,
@@ -212,30 +213,35 @@ export default function AdminWorkspaceDock() {
     isResize: boolean;
   } | null>(null);
 
-  // Stop drag/resize on mouse up or mouse leave
-  const handleMouseUp = useCallback(() => {
+  // Stop drag/resize on pointer up or cancel
+  const handlePointerEnd = useCallback(() => {
     if (dragRef.current) {
       dragRef.current = null;
       setDraggingOrResizing(false);
     }
   }, [setDraggingOrResizing]);
 
-  const handleMouseMove = useCallback(
-    (e: MouseEvent) => {
+  const handlePointerMove = useCallback(
+    (e: PointerEvent) => {
       if (!dragRef.current) return;
       const { windowId, startX, startY, initialX, initialY, initialW, initialH, isResize } =
         dragRef.current;
 
       const deltaX = e.clientX - startX;
       const deltaY = e.clientY - startY;
+      const isNarrow = window.innerWidth < 640;
+      const minW = isNarrow ? Math.min(280, window.innerWidth - 16) : 380;
+      const minH = isNarrow ? 220 : 260;
+      const bottomReserve = isNarrow ? 64 : 50;
 
       if (isResize) {
-        const nextW = Math.max(380, Math.min(window.innerWidth - initialX - 20, initialW + deltaX));
-        const nextH = Math.max(260, Math.min(window.innerHeight - initialY - 50, initialH + deltaY));
+        const nextW = Math.max(minW, Math.min(window.innerWidth - initialX - (isNarrow ? 8 : 20), initialW + deltaX));
+        const nextH = Math.max(minH, Math.min(window.innerHeight - initialY - bottomReserve, initialH + deltaY));
         updateWindowPosition(windowId, { width: nextW, height: nextH });
       } else {
-        const maxX = Math.max(0, window.innerWidth - initialW);
-        const maxY = Math.max(50, window.innerHeight - 80);
+        const effectiveW = Math.min(initialW, window.innerWidth - 8);
+        const maxX = Math.max(0, window.innerWidth - effectiveW);
+        const maxY = Math.max(50, window.innerHeight - 96);
         const nextX = Math.max(0, Math.min(maxX, initialX + deltaX));
         const nextY = Math.max(50, Math.min(maxY, initialY + deltaY));
         updateWindowPosition(windowId, { x: nextX, y: nextY });
@@ -245,30 +251,33 @@ export default function AdminWorkspaceDock() {
   );
 
   useEffect(() => {
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerEnd);
+    window.addEventListener("pointercancel", handlePointerEnd);
     return () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerEnd);
+      window.removeEventListener("pointercancel", handlePointerEnd);
     };
-  }, [handleMouseMove, handleMouseUp]);
+  }, [handlePointerMove, handlePointerEnd]);
 
-  // Viewport resize auto-clamping edge case
+  // Viewport resize auto-clamping edge case (including initial mount for mobile restoration)
   useEffect(() => {
     function handleWindowResize() {
       if (typeof window === "undefined") return;
       const screenW = window.innerWidth;
       const screenH = window.innerHeight;
+      const isNarrow = screenW < 640;
 
       windows.forEach((w) => {
         if (w.state === "normal") {
-          const maxWidth = Math.max(380, screenW - 20);
-          const maxHeight = Math.max(260, screenH - 100);
+          const maxWidth = isNarrow ? Math.max(280, screenW - 12) : Math.max(380, screenW - 20);
+          const maxHeight = Math.max(220, screenH - 110);
 
           const newW = Math.min(w.position.width, maxWidth);
           const newH = Math.min(w.position.height, maxHeight);
-          const newX = Math.max(0, Math.min(screenW - newW, w.position.x));
-          const newY = Math.max(50, Math.min(screenH - newH - 40, w.position.y));
+          const newX = Math.max(isNarrow ? 6 : 0, Math.min(screenW - newW, w.position.x));
+          const newY = Math.max(50, Math.min(screenH - newH - 48, w.position.y));
 
           if (
             newW !== w.position.width ||
@@ -282,6 +291,7 @@ export default function AdminWorkspaceDock() {
       });
     }
 
+    handleWindowResize();
     window.addEventListener("resize", handleWindowResize);
     return () => window.removeEventListener("resize", handleWindowResize);
   }, [windows, updateWindowPosition]);
@@ -464,12 +474,12 @@ export default function AdminWorkspaceDock() {
   };
 
   const startDrag = (
-    e: ReactMouseEvent,
+    e: ReactPointerEvent,
     windowId: string,
     currentPos: DockWindowPosition,
     isResize = false
   ) => {
-    if (e.button !== 0) return; // primary mouse button only
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     e.preventDefault();
     focusWindow(windowId);
     setDraggingOrResizing(true);
@@ -513,7 +523,8 @@ export default function AdminWorkspaceDock() {
 
   return (
     <>
-      {/* 1. RENDER ALL OPEN DOCKED WINDOWS */}
+      {/* 1. RENDER ALL OPEN DOCKED WINDOWS (stacked below z-50 modals) */}
+      <div className="pointer-events-none fixed inset-0 z-[32]">
       {windows.map((w) => {
         const isMinimized = w.state === "minimized";
         const isMaximized = w.state === "maximized";
@@ -533,10 +544,10 @@ export default function AdminWorkspaceDock() {
               if (!isActive) focusWindow(w.id);
             }}
             className={cn(
-              "transition-opacity duration-150 flex flex-col bg-background/95 backdrop-blur-md border border-[var(--topbar-border)] shadow-2xl overflow-hidden",
+              "pointer-events-auto transition-opacity duration-150 flex flex-col bg-background/95 backdrop-blur-md border border-[var(--topbar-border)] shadow-2xl overflow-hidden",
               isMinimized && "hidden pointer-events-none",
               isMaximized
-                ? "fixed inset-x-0 top-[52px] bottom-10 z-[120] rounded-none border-x-0"
+                ? "fixed inset-x-0 top-[52px] bottom-[calc(2.75rem+env(safe-area-inset-bottom,0px))] sm:bottom-10 z-[38] rounded-none border-x-0"
                 : "fixed rounded-xl"
             )}
             style={{
@@ -546,14 +557,16 @@ export default function AdminWorkspaceDock() {
                     left: `${w.position.x}px`,
                     top: `${w.position.y}px`,
                     width: `${w.position.width}px`,
+                    maxWidth: "calc(100vw - 12px)",
                     height: `${w.position.height}px`,
+                    maxHeight: "calc(100dvh - 108px)",
                   }
                 : {}),
             }}
           >
             {/* Titlebar */}
             <div
-              onMouseDown={(e) => {
+              onPointerDown={(e) => {
                 if (!isMaximized) {
                   startDrag(e, w.id, w.position, false);
                 }
@@ -566,7 +579,7 @@ export default function AdminWorkspaceDock() {
                 }
               }}
               className={cn(
-                "h-10 select-none flex items-center justify-between px-3 border-b border-[var(--topbar-border)] cursor-grab active:cursor-grabbing",
+                "h-10 touch-none select-none flex items-center justify-between px-2.5 sm:px-3 border-b border-[var(--topbar-border)] cursor-grab active:cursor-grabbing",
                 isActive
                   ? "bg-[linear-gradient(180deg,color-mix(in_oklab,var(--topbar-control)_95%,white_5%),color-mix(in_oklab,var(--topbar-control)_80%,var(--surface-muted)_20%))] text-foreground font-medium"
                   : "bg-muted/40 text-muted-foreground"
@@ -584,7 +597,7 @@ export default function AdminWorkspaceDock() {
                 >
                   <IconComponent className="size-3.5" />
                 </span>
-                <span className="truncate text-xs font-semibold max-w-[200px] sm:max-w-[320px]">
+                <span className="truncate text-xs font-semibold max-w-[140px] sm:max-w-[320px]">
                   {w.title}
                 </span>
                 <span className="hidden sm:inline-block rounded border border-border/50 bg-muted/40 px-1.5 py-0.5 text-[10px] text-muted-foreground font-mono truncate max-w-[160px]">
@@ -593,7 +606,7 @@ export default function AdminWorkspaceDock() {
               </div>
 
               {/* Titlebar Actions */}
-              <div className="flex items-center gap-1 shrink-0" onMouseDown={(e) => e.stopPropagation()}>
+              <div className="flex items-center gap-0.5 sm:gap-1 shrink-0" onPointerDown={(e) => e.stopPropagation()}>
                 {/* History Back */}
                 <button
                   type="button"
@@ -606,7 +619,7 @@ export default function AdminWorkspaceDock() {
                       // safe fallback
                     }
                   }}
-                  className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition"
+                  className="hidden sm:inline-flex p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition"
                 >
                   <ArrowLeft className="size-3.5" />
                 </button>
@@ -623,7 +636,7 @@ export default function AdminWorkspaceDock() {
                       // safe fallback
                     }
                   }}
-                  className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition"
+                  className="hidden sm:inline-flex p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition"
                 >
                   <ArrowRight className="size-3.5" />
                 </button>
@@ -637,7 +650,7 @@ export default function AdminWorkspaceDock() {
                     const iframe = document.getElementById(`iframe-${w.id}`) as HTMLIFrameElement | null;
                     if (iframe) iframe.src = iframeSrc;
                   }}
-                  className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition"
+                  className="p-1.5 sm:p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition"
                 >
                   <RotateCw className="size-3.5" />
                 </button>
@@ -647,7 +660,7 @@ export default function AdminWorkspaceDock() {
                   type="button"
                   title="Copy route URL"
                   onClick={() => handleCopyLink(w)}
-                  className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition"
+                  className="hidden sm:inline-flex p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition"
                 >
                   {copiedWindowId === w.id ? (
                     <Check className="size-3.5 text-emerald-600" />
@@ -747,18 +760,19 @@ export default function AdminWorkspaceDock() {
             {/* Resize Handle (floating mode only) */}
             {!isMaximized && (
               <div
-                onMouseDown={(e) => startDrag(e, w.id, w.position, true)}
-                className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize flex items-end justify-end p-0.5 text-muted-foreground/50 hover:text-foreground z-10"
+                onPointerDown={(e) => startDrag(e, w.id, w.position, true)}
+                className="absolute bottom-0 right-0 w-7 h-7 sm:w-4 sm:h-4 touch-none cursor-se-resize flex items-end justify-end p-1 sm:p-0.5 text-muted-foreground/60 hover:text-foreground z-10"
                 title="Resize window"
               >
-                <div className="w-2 h-2 border-r-2 border-b-2 border-muted-foreground/60" />
+                <div className="w-2.5 h-2.5 sm:w-2 sm:h-2 border-r-2 border-b-2 border-muted-foreground/70" />
               </div>
             )}
           </div>
         );
       })}
+      </div>
 
-      {/* 2. DOCK TASKBAR STRIP (Bottom of Screen) */}
+      {/* 2. DOCK TASKBAR STRIP (Bottom of Screen — strictly below z-50 modals) */}
       <div
         onMouseEnter={() => {
           lockBottomDock(true);
@@ -766,8 +780,10 @@ export default function AdminWorkspaceDock() {
         }}
         onMouseLeave={() => lockBottomDock(false)}
         className={cn(
-          "fixed bottom-0 inset-x-0 z-[130] flex items-center justify-between border-t border-[var(--topbar-border)] bg-[linear-gradient(180deg,color-mix(in_oklab,var(--topbar-control)_95%,white_5%),color-mix(in_oklab,var(--topbar-control)_80%,var(--surface-muted)_20%))] px-2 shadow-lg select-none transition-all duration-300 ease-out",
-          isDockCollapsed ? "h-6" : "h-10",
+          "fixed bottom-0 inset-x-0 z-[39] flex items-center justify-between border-t border-[var(--topbar-border)] bg-[linear-gradient(180deg,color-mix(in_oklab,var(--topbar-control)_95%,white_5%),color-mix(in_oklab,var(--topbar-control)_80%,var(--surface-muted)_20%))] px-2 pb-[env(safe-area-inset-bottom,0px)] shadow-lg select-none transition-all duration-300 ease-out",
+          isDockCollapsed
+            ? "min-h-6 sm:h-6"
+            : "min-h-[calc(2.75rem+env(safe-area-inset-bottom,0px))] sm:min-h-10 sm:h-10",
           isAutoHideChrome
             ? isBottomDockVisible || menuOpen
               ? "translate-y-0 opacity-100 shadow-2xl"
@@ -785,14 +801,15 @@ export default function AdminWorkspaceDock() {
               menuOpen
                 ? "bg-primary text-primary-foreground border-primary"
                 : "bg-[var(--topbar-control)] hover:bg-muted text-foreground",
-              isDockCollapsed ? "h-5 text-[11px] py-0" : "h-7"
+              isDockCollapsed ? "h-5 text-[11px] py-0" : "h-8 sm:h-7"
             )}
             title="Open Workspace Dock Launcher (Alt + W)"
           >
             <Plus className="size-3.5 shrink-0" />
-            <span>Workspace Dock</span>
+            <span className="sm:hidden">Dock</span>
+            <span className="hidden sm:inline">Workspace Dock</span>
             {windows.length > 0 && (
-              <span className="ml-1 rounded-full bg-primary/20 px-1.5 py-0.2 text-[10px] font-bold">
+              <span className="ml-0.5 rounded-full bg-primary/20 px-1.5 py-0.2 text-[10px] font-bold">
                 {windows.length}
               </span>
             )}
@@ -801,8 +818,8 @@ export default function AdminWorkspaceDock() {
           {/* Full Admin Workspace Launch Center Popover */}
           {menuOpen && (
             <div
-              className="fixed sm:absolute bottom-11 left-1 sm:left-2 w-[calc(100vw-8px)] sm:w-[680px] max-h-[82vh] rounded-2xl border border-[var(--topbar-border)] bg-popover/98 p-0 shadow-2xl backdrop-blur-xl z-[140] flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-2"
-              onMouseDown={(e) => e.stopPropagation()}
+              className="fixed sm:absolute bottom-[calc(3.125rem+env(safe-area-inset-bottom,0px))] sm:bottom-11 left-1 sm:left-2 w-[calc(100vw-8px)] sm:w-[680px] max-h-[min(78dvh,calc(100vh-5.5rem))] rounded-2xl border border-[var(--topbar-border)] bg-popover/98 p-0 shadow-2xl backdrop-blur-xl z-[42] flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-2"
+              onPointerDown={(e) => e.stopPropagation()}
             >
               {/* Popover Header */}
               <div className="flex items-center justify-between px-4 py-2.5 border-b border-border/60 bg-muted/30 select-none">
@@ -850,7 +867,7 @@ export default function AdminWorkspaceDock() {
                         setMenuOpen(false);
                       }
                     }}
-                    className="h-9 w-full rounded-lg border border-input bg-background/90 pl-9 pr-8 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1.5 focus:ring-primary shadow-sm"
+                    className="h-9 w-full rounded-lg border border-input bg-background/90 pl-9 pr-8 text-base sm:text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1.5 focus:ring-primary shadow-sm"
                   />
                   {routeSearch && (
                     <button
@@ -888,7 +905,7 @@ export default function AdminWorkspaceDock() {
               </div>
 
               {/* Results List Section */}
-              <div className="flex-1 max-h-[360px] overflow-y-auto p-2 space-y-1 scrollbar-thin">
+              <div className="flex-1 max-h-[46dvh] sm:max-h-[360px] overflow-y-auto overscroll-contain p-2 space-y-1 scrollbar-thin">
                 {/* 1. Quick Presets View (When selected and no query) */}
                 {selectedCategory === "★ Quick Presets" && !routeSearch.trim() && (
                   <div className="space-y-1">
@@ -1132,7 +1149,7 @@ export default function AdminWorkspaceDock() {
                     e.stopPropagation();
                     closeWindow(w.id);
                   }}
-                  className="ml-1 rounded p-0.5 hover:bg-muted-foreground/20 text-muted-foreground hover:text-foreground opacity-60 group-hover:opacity-100 transition"
+                  className="ml-1 rounded p-0.5 hover:bg-muted-foreground/20 text-muted-foreground hover:text-foreground opacity-100 sm:opacity-60 sm:group-hover:opacity-100 transition"
                   title="Close window"
                 >
                   <X className="size-3" />
@@ -1157,9 +1174,26 @@ export default function AdminWorkspaceDock() {
           )}
 
           {windows.length === 0 && !lastClosedWindow && (
-            <span className="text-[11px] text-muted-foreground italic hidden sm:inline-block">
-              No docked workbenches. Click + or hold <kbd className="px-1 py-0.5 border rounded bg-muted/60 text-[10px]">Alt</kbd> + click any link to open inside dashboard.
-            </span>
+            <>
+              <div className="flex items-center gap-1 sm:hidden">
+                <button
+                  type="button"
+                  onClick={() => window.history.back()}
+                  aria-label="Back"
+                  title="Go back"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border/60 bg-background/80 text-foreground"
+                >
+                  <ArrowLeft className="size-3.5" />
+                </button>
+                <Link href="/admin" className="inline-flex h-8 items-center rounded-md border border-border/60 bg-background/80 px-2 text-[11px] font-medium text-foreground">Home</Link>
+                <Link href="/admin/finance/collect" className="inline-flex h-8 items-center rounded-md border border-border/60 bg-background/80 px-2 text-[11px] font-medium text-foreground">Collect</Link>
+                <Link href="/admin/products" className="inline-flex h-8 items-center rounded-md border border-border/60 bg-background/80 px-2 text-[11px] font-medium text-foreground">Products</Link>
+                <Link href="/admin/billing/direct-sale/create" className="inline-flex h-8 items-center rounded-md border border-border/60 bg-background/80 px-2 text-[11px] font-medium text-foreground">POS</Link>
+              </div>
+              <span className="text-[11px] text-muted-foreground italic hidden sm:inline-block">
+                No docked workbenches. Click + or hold <kbd className="px-1 py-0.5 border rounded bg-muted/60 text-[10px]">Alt</kbd> + click any link to open inside dashboard.
+              </span>
+            </>
           )}
         </div>
 

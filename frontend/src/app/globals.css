@@ -451,6 +451,7 @@ html.dark {
     background: color-mix(in oklab, var(--surface-muted) 65%, var(--card) 35%);
     border-bottom: 1.5px solid var(--border);
     white-space: nowrap;
+    -webkit-user-select: none;
     user-select: none;
   }
 
@@ -619,7 +620,6 @@ html.dark {
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  -webkit-overflow-scrolling: touch;
 }
 
 .ops-readable {
@@ -1101,7 +1101,7 @@ a, button, input, select, textarea {
 
 /* Mobile WebKit (iOS Safari) safeguard: prevent auto-zoom on input focus */
 @media (max-width: 767px) {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]),
   select,
   textarea {
     font-size: 16px !important;
@@ -1501,6 +1501,7 @@ button {
   background: color-mix(in oklab, var(--surface-card) 94%, var(--muted) 6%);
   border-color: var(--border);
   box-shadow: var(--surface-shadow);
+  -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
 }
 
@@ -1840,6 +1841,7 @@ button {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.74),
     0 24px 58px -44px rgba(15, 23, 42, 0.5);
+  -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
 }
 
@@ -2001,6 +2003,7 @@ button {
 }
 
 .dashboard-app .dashboard-shell-chrome {
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
 
@@ -2111,7 +2114,9 @@ button {
 }
 
 .table-surface-frame {
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
   border-radius: 1.3rem;
   border: 1px solid color-mix(in oklab, var(--surface-border-strong) 84%, white 16%);
   background: linear-gradient(
@@ -2331,21 +2336,54 @@ button {
   border-radius: 1rem;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05));
+  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
 
 @media (max-width: 768px) {
+  .dashboard-app,
+  .dashboard-app .portal-scroll-area,
+  .dashboard-app .workspace-shell-stage,
+  .dashboard-app .portal-page,
+  .dashboard-app .portal-page-content {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  .dashboard-app .portal-scroll-area,
+  .dashboard-app .workflow-scroll-area,
+  .dashboard-app .ops-modal-body {
+    overscroll-behavior-y: contain;
+  }
+
+  .dashboard-app .overflow-x-auto,
+  .dashboard-app .ops-table-scroll,
+  .dashboard-app .table-surface-frame > div {
+    max-width: 100%;
+    overscroll-behavior-x: contain;
+  }
+
   .dashboard-app .enterprise-title {
-    font-size: clamp(1.35rem, 7vw, 1.8rem);
+    font-size: clamp(1.3rem, 6vw, 1.75rem);
   }
 
   .dashboard-app .portal-page {
-    padding-inline: 0.25rem;
+    padding-inline: 0.125rem;
+  }
+
+  .dashboard-app .workspace-header-panel {
+    padding: 0.9375rem;
+    border-radius: 1.125rem;
+  }
+
+  .dashboard-app .portal-stat-tile {
+    padding: 0.875rem;
   }
 
   .dashboard-app .popup-action-bar {
     position: sticky;
     bottom: 0;
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
     flex-direction: column;
     align-items: stretch;
   }

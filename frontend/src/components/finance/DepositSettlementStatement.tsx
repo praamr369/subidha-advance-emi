@@ -48,6 +48,7 @@ export default function DepositSettlementStatement({ settlement }: { settlement:
         <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Deposit settlement</h3>
         <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${status.tone}`}>{status.label}</span>
       </div>
+      <div className="ops-table-scroll max-w-full overflow-x-auto">
       <table className="mt-3 w-full text-sm">
         <tbody>
           <Row label="Deposit received from customer" value={formatRupee(settlement.received)} />
@@ -74,6 +75,7 @@ export default function DepositSettlementStatement({ settlement }: { settlement:
           />
         </tbody>
       </table>
+      </div>
       {owed && isPositive(settlement.refund_approved) ? (
         <p className="mt-3 text-xs text-muted-foreground">
           A refund of {formatRupee(settlement.refund_approved)} is approved but not paid yet. Record the payout from

@@ -65,7 +65,7 @@ export default function PaymentReversalsPage() {
     >
       <div className="space-y-6">
         {!loading && (
-          <div className="grid grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
             {[
               { label: "Pending", count: pending.length, color: "yellow" },
               { label: "Approved", count: reversals.filter((r) => r.status === "APPROVED").length, color: "blue" },

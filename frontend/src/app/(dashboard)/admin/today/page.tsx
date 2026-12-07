@@ -181,7 +181,7 @@ export default function SolopreneurTodayPage() {
               <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
                 Cash Position
               </h2>
-              <div className="rounded-xl border border-border bg-card overflow-hidden">
+              <div className="ops-table-scroll max-w-full rounded-xl border border-border bg-card overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <tbody className="divide-y divide-border">
                     {data?.cash_position.map((acct) => (

@@ -23,7 +23,7 @@ export default function ERPDataToolbar({ left, right, className }: ERPDataToolba
     >
       <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center">
         {left ? <div className="min-w-0 flex-1">{left}</div> : <div className="min-w-0 flex-1" />}
-        {right ? <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{right}</div> : null}
+        {right ? <div className="flex shrink-0 flex-wrap items-center justify-start gap-2 sm:justify-end">{right}</div> : null}
       </div>
     </DataToolbar>
   );

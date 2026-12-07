@@ -105,7 +105,7 @@ export default function EodReconciliationDrawer() {
       description="Audit ledger trial balance, verify double-entry health, and instantly post pending collections & sales bridges."
       size="default"
       footer={
-        <div className="flex items-center justify-between w-full">
+        <div className="flex flex-wrap items-center justify-between gap-2 w-full">
           <Link
             href={ROUTES.admin.financeDailyClose}
             onClick={() => setOpen(false)}

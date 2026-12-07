@@ -109,19 +109,19 @@ export default function InventoryProfileCostEditor({
     (Number(costs.manufacturing_overhead_cost) || 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-background shadow-2xl">
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-background px-6 py-4">
-          <div>
-            <h2 className="text-lg font-semibold">{productName}</h2>
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4">
+      <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-2xl bg-background shadow-2xl">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-background px-4 py-3 sm:px-6 sm:py-4">
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-semibold truncate">{productName}</h2>
             <p className="text-xs text-muted-foreground mt-1">Cost & Pricing Configuration</p>
           </div>
-          <button aria-label="Close" onClick={onClose} className="rounded-lg p-1.5 hover:bg-muted">
+          <button aria-label="Close" onClick={onClose} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg hover:bg-muted">
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="space-y-6 p-6">
+        <div className="space-y-6 p-4 sm:p-6">
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 flex items-start gap-2">
               <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />

@@ -233,8 +233,8 @@ export default function AdminHrStaffDocumentsPage() {
       {!loading && !error && rows.length === 0 ? <ERPEmptyState title="No staff documents" description="Upload KYC, appointment, and salary agreement documents from this page or the staff profile." /> : null}
 
       {reviewModal ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-3">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl border border-border bg-card p-4 sm:p-6 shadow-xl">
             <h2 className="text-lg font-bold mb-1">
               {reviewModal.action === "verify" ? "Verify document" : "Reject document"}
             </h2>

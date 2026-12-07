@@ -136,7 +136,7 @@ export default function PODArchivePage() {
       )}
 
       {pods.length > 0 && (
-        <div className="rounded-xl border border-border overflow-hidden">
+        <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-muted/40 text-xs text-muted-foreground">
               <tr>
@@ -148,7 +148,7 @@ export default function PODArchivePage() {
                 <th className="px-4 py-3 text-center">Photos</th>
                 <th className="px-4 py-3 text-center">Signature</th>
                 <th className="px-4 py-3 text-left">Status</th>
-                <th className="px-4 py-3"></th>
+                <th className="px-4 py-3"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -183,9 +183,9 @@ export default function PODArchivePage() {
 
       {/* POD Detail Modal */}
       {selectedPOD && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-background rounded-xl p-6 w-full max-w-2xl shadow-xl max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-start mb-4">
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4">
+          <div className="bg-background rounded-xl p-4 sm:p-6 w-full max-w-2xl shadow-xl max-h-[90dvh] overflow-y-auto">
+            <div className="flex justify-between items-start gap-3 mb-4">
               <div>
                 <div className="font-semibold text-lg">POD #{selectedPOD.pod_id}</div>
                 <div className="text-xs text-muted-foreground">{selectedPOD.customer_name} — {selectedPOD.contract_ref}</div>
@@ -203,7 +203,7 @@ export default function PODArchivePage() {
             ) : (
               <div className="space-y-4">
                 {/* Meta */}
-                <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                   <div>
                     <span className="text-muted-foreground">Delivery Date:</span>
                     <div className="font-medium">{new Date(selectedPOD.delivery_date).toLocaleString()}</div>

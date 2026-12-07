@@ -117,10 +117,10 @@ function RecoveryDrawer({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex" onClick={onClose}>
+    <div className="fixed inset-0 z-[70] flex bg-black/35" onClick={onClose}>
       <div className="flex-1" />
       <div
-        className="w-full max-w-md bg-background border-l border-border h-full overflow-y-auto p-6 shadow-2xl"
+        className="w-full max-w-md bg-background border-l border-border h-[100dvh] overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] sm:p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between mb-5">
@@ -503,7 +503,7 @@ export default function DefaultersPage() {
             <div className="mt-3">
               <div className="text-xs font-semibold text-muted-foreground mb-2">Dry Run Preview — {bulkDryRun.count} case{bulkDryRun.count !== 1 ? "s" : ""} would be escalated</div>
               {bulkDryRun.escalated.length > 0 && (
-                <div className="rounded-xl border border-border overflow-hidden text-xs">
+                <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto text-xs">
                   <table className="w-full">
                     <thead className="bg-muted/40 text-muted-foreground">
                       <tr>

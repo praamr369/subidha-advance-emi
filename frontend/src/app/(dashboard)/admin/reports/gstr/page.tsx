@@ -381,7 +381,7 @@ export default function GstrReportPage() {
             ) : null}
 
             {tab === "b2cs" ? (
-              <div className="rounded-xl border border-border overflow-hidden max-w-lg">
+              <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto sm:max-w-lg">
                 <table className="min-w-full text-sm">
                   <thead className="bg-muted/50">
                     <tr className="text-left text-xs uppercase tracking-wider text-muted-foreground">

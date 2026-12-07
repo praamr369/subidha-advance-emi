@@ -97,16 +97,21 @@ export default function QuickCreateInventoryDrawer({ open, itemType, onClose, on
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-end" role="dialog" aria-modal="true">
+    <div
+      className="fixed inset-0 z-[70] flex items-start justify-end"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="quick-create-inventory-title"
+    >
       {/* Backdrop */}
       <div
         className="absolute inset-0 bg-black/40 backdrop-blur-sm"
         onClick={onClose}
       />
       {/* Panel */}
-      <div className="relative z-10 h-full w-full max-w-md overflow-y-auto bg-background shadow-2xl border-l border-border flex flex-col">
-        <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-4">
-          <h2 className="text-base font-semibold text-foreground">{TITLES[itemType]}</h2>
+      <div className="relative z-10 h-[100dvh] w-full max-w-md overflow-y-auto overscroll-contain bg-background pb-[env(safe-area-inset-bottom,0px)] shadow-2xl border-l border-border flex flex-col">
+        <div className="flex items-center justify-between gap-4 border-b border-border px-4 py-3.5 sm:px-5 sm:py-4">
+          <h2 id="quick-create-inventory-title" className="text-base font-semibold text-foreground">{TITLES[itemType]}</h2>
           <button
             type="button"
             onClick={onClose}
@@ -120,14 +125,14 @@ export default function QuickCreateInventoryDrawer({ open, itemType, onClose, on
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 gap-0">
-          <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
             {error && (
               <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
                 {error}
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Field label="Item Code *" htmlFor="qc-code">
                 <input
                   id="qc-code"
@@ -174,7 +179,7 @@ export default function QuickCreateInventoryDrawer({ open, itemType, onClose, on
               </Field>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Base Price (₹) *" htmlFor="qc-price">
                 <input
                   id="qc-price"
@@ -202,7 +207,7 @@ export default function QuickCreateInventoryDrawer({ open, itemType, onClose, on
               </Field>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="Category" htmlFor="qc-cat">
                 <input
                   id="qc-cat"
@@ -225,7 +230,7 @@ export default function QuickCreateInventoryDrawer({ open, itemType, onClose, on
               </Field>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="SKU" htmlFor="qc-sku">
                 <input
                   id="qc-sku"

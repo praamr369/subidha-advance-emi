@@ -180,26 +180,28 @@ export default function UpiPayDialog({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200"
+      aria-labelledby="upi-pay-dialog-title"
+      className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
     >
       <div
-        className="relative w-full max-w-md overflow-hidden rounded-3xl border border-border bg-card shadow-2xl animate-in zoom-in-95 duration-200"
+        className="relative flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-border bg-card shadow-2xl animate-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-border/80 bg-muted/40 px-5 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-border/80 bg-muted/40 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary">
               <Smartphone className="h-5 w-5" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-foreground">
+              <h3 id="upi-pay-dialog-title" className="text-base font-semibold text-foreground">
                 Pay via UPI / Autopay
               </h3>
               <p className="text-xs text-muted-foreground">{resolvedMerchantName}</p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="rounded-full p-1.5 text-muted-foreground transition hover:bg-muted hover:text-foreground"
             aria-label="Close"
@@ -209,7 +211,7 @@ export default function UpiPayDialog({
         </div>
 
         {/* Content Body */}
-        <div className="max-h-[80vh] overflow-y-auto p-5 space-y-4">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 space-y-4">
           {/* Amount Card */}
           <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 text-center">
             <span className="text-xs font-semibold uppercase tracking-wider text-primary">
@@ -264,7 +266,7 @@ export default function UpiPayDialog({
                 onClick={() => setViewMode("online")}
                 className={`flex items-center justify-center gap-1.5 rounded-lg py-2 transition ${
                   viewMode === "online"
-                    ? "bg-card text-foreground shadow-sm font-semibold text-primary"
+                    ? "bg-card shadow-sm font-semibold text-primary"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
@@ -277,18 +279,24 @@ export default function UpiPayDialog({
           {/* Mode 1: 1-Click UPI Intent */}
           {viewMode === "intent" ? (
             <div className="space-y-3 pt-1">
-              <a
-                href={numAmount > 0 ? upiUri : undefined}
-                onClick={(e) => {
-                  if (numAmount <= 0) e.preventDefault();
-                }}
-                className={`flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.99] ${
-                  numAmount <= 0 ? "opacity-50 cursor-not-allowed pointer-events-none" : ""
-                }`}
-              >
-                <span>Open in UPI App (GPay / PhonePe / Paytm)</span>
-                <ExternalLink className="h-4 w-4" />
-              </a>
+              {numAmount > 0 ? (
+                <a
+                  href={upiUri}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 active:scale-[0.99]"
+                >
+                  <span>Open in UPI App (GPay / PhonePe / Paytm)</span>
+                  <ExternalLink className="h-4 w-4" />
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm opacity-50 cursor-not-allowed"
+                >
+                  <span>Open in UPI App (GPay / PhonePe / Paytm)</span>
+                  <ExternalLink className="h-4 w-4" />
+                </button>
+              )}
 
               <p className="text-center text-[11px] text-muted-foreground">
                 Tapping opens your installed UPI apps with merchant details pre-filled.
@@ -391,7 +399,7 @@ export default function UpiPayDialog({
               </div>
             ) : (
               <form onSubmit={handleUtrSubmit} className="space-y-2">
-                <label className="block text-xs font-medium text-foreground">
+                <label htmlFor="upi-utr-number" className="block text-xs font-medium text-foreground">
                   Already paid? Enter 12-digit UPI Ref / UTR:
                 </label>
                 {utrError ? (
@@ -399,6 +407,7 @@ export default function UpiPayDialog({
                 ) : null}
                 <div className="flex gap-2">
                   <input
+                    id="upi-utr-number"
                     type="text"
                     value={utrNumber}
                     onChange={(e) => setUtrNumber(e.target.value)}
@@ -420,6 +429,7 @@ export default function UpiPayDialog({
                 <div className="pt-1">
                   <input
                     type="text"
+                    aria-label="Your UPI ID (optional)"
                     value={payerUpiId}
                     onChange={(e) => setPayerUpiId(e.target.value)}
                     placeholder="Your UPI ID (optional, e.g. you@upi)"

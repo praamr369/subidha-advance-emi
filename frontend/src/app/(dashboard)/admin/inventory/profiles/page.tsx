@@ -248,7 +248,7 @@ export default function InventoryProfilesPage() {
         {/* Search & Filters Bar */}
         <div className="space-y-4 p-4 border rounded-lg bg-muted/20">
           <div className="flex flex-wrap gap-4 items-end">
-            <div className="flex-1 min-w-[240px]">
+            <div className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[240px]">
               <label htmlFor="f-search" className="text-sm font-medium text-foreground">Search</label>
               <input id="f-search"
                 type="text"
@@ -262,7 +262,7 @@ export default function InventoryProfilesPage() {
               />
             </div>
 
-            <div className="min-w-[180px]">
+            <div className="w-full min-w-0 sm:w-auto sm:min-w-[180px]">
               <label htmlFor="f-stock-tracking" className="text-sm font-medium text-foreground">Stock Tracking</label>
               <select id="f-stock-tracking"
                 value={filters.stock_tracking_enabled}
@@ -385,8 +385,8 @@ export default function InventoryProfilesPage() {
 
         {/* Bulk Prepare Dialog */}
         {showBulkPrepareDialog && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-            <div className="rounded-lg border border-border bg-background p-6 shadow-lg w-96">
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-3">
+            <div className="rounded-lg border border-border bg-background p-4 sm:p-6 shadow-lg w-full max-w-sm">
               <h3 className="text-lg font-semibold mb-4">
                 Prepare {selectedIds.length} Profiles
               </h3>

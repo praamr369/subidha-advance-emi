@@ -231,6 +231,7 @@ export default function AdminSubscriptionDetailPage() {
             {subscriptionEmis.length === 0 ? (
               <p>No EMI schedule found for this subscription.</p>
             ) : (
+              <div className="ops-table-scroll max-w-full overflow-x-auto">
               <table border={1} cellPadding={8} cellSpacing={0} style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
                   <tr>
@@ -254,6 +255,7 @@ export default function AdminSubscriptionDetailPage() {
                     ))}
                 </tbody>
               </table>
+              </div>
             )}
           </section>
 
@@ -266,6 +268,7 @@ export default function AdminSubscriptionDetailPage() {
             {subscriptionPayments.length === 0 ? (
               <p>No payments recorded yet.</p>
             ) : (
+              <div className="ops-table-scroll max-w-full overflow-x-auto">
               <table border={1} cellPadding={8} cellSpacing={0} style={{ width: "100%", borderCollapse: "collapse" }}>
                 <thead>
                   <tr>
@@ -290,6 +293,7 @@ export default function AdminSubscriptionDetailPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </section>
         </>

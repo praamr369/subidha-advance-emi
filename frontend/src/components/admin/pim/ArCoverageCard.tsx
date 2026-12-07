@@ -76,7 +76,7 @@ export default function ArCoverageCard() {
         </button>
       </div>
 
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {stats.map((s) => (
           <div key={s.label} className="rounded-md border bg-background px-3 py-2">
             <div className="text-lg font-semibold tabular-nums text-foreground">{s.value}</div>

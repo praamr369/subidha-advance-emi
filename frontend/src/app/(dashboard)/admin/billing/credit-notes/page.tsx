@@ -93,8 +93,8 @@ function ApplyCreditNoteDialog({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-      <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-xl">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4">
+      <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-xl">
         <h3 className="text-lg font-semibold text-foreground">
           Apply Credit Note {creditNote.note_no || `#${creditNote.id}`}
         </h3>

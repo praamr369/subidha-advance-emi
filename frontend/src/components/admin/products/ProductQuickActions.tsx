@@ -58,8 +58,8 @@ function Drawer({ title, children, onClose }: { title: string; children: ReactNo
   if (!mounted) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
-      <div className="h-full w-full max-w-xl overflow-y-auto border-l border-border bg-background p-5 shadow-2xl" onClick={(event) => event.stopPropagation()}>
+    <div className="fixed inset-0 z-[70] flex justify-end bg-black/30" onClick={onClose}>
+      <div className="h-[100dvh] w-full max-w-xl overflow-y-auto overscroll-contain border-l border-border bg-background p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] shadow-2xl sm:p-5" onClick={(event) => event.stopPropagation()}>
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold text-foreground">{title}</h2>

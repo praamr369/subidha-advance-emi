@@ -120,7 +120,7 @@ export default function BatchAlertsPage() {
       {/* Thresholds */}
       <div className="rounded-xl border border-border bg-card p-5 mb-5">
         <div className="text-xs font-semibold text-muted-foreground uppercase mb-3">Alert Thresholds</div>
-        <div className="grid grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
           {[
             { label: "Fill Rate (%)", value: fillThreshold, setter: setFillThreshold },
             { label: "Payment Discipline (%)", value: paymentThreshold, setter: setPaymentThreshold },
@@ -151,7 +151,7 @@ export default function BatchAlertsPage() {
       {/* Email alert config */}
       <div className="rounded-xl border border-border bg-card p-5 mb-5">
         <div className="text-xs font-semibold text-muted-foreground uppercase mb-3">Send Email Alert</div>
-        <div className="flex gap-3 items-center mb-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-3">
           <input
             type="email"
             value={notifyEmail}
@@ -186,7 +186,7 @@ export default function BatchAlertsPage() {
       {/* Check results */}
       {checkResult && (
         <>
-          <div className="grid grid-cols-3 gap-3 mb-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
             {[
               { label: "Active Batches", value: checkResult.total_active_batches },
               { label: "Batches with Alerts", value: checkResult.batches_with_alerts, warn: checkResult.batches_with_alerts > 0 },
@@ -202,6 +202,7 @@ export default function BatchAlertsPage() {
           {checkResult.alerts.length > 0 && (
             <div className="rounded-xl border border-orange-200 overflow-hidden mb-4">
               <div className="bg-orange-50 px-4 py-2 text-xs font-semibold text-orange-700 uppercase">Batches with Alerts</div>
+              <div className="ops-table-scroll max-w-full overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-muted/40 text-xs text-muted-foreground">
                   <tr>
@@ -239,12 +240,14 @@ export default function BatchAlertsPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
 
           {checkResult.healthy.length > 0 && (
             <details className="rounded-xl border border-green-200 overflow-hidden">
               <summary className="bg-green-50 px-4 py-2 text-xs font-semibold text-green-700 uppercase cursor-pointer">Healthy Batches ({checkResult.healthy.length})</summary>
+              <div className="ops-table-scroll max-w-full overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-muted/40 text-xs text-muted-foreground">
                   <tr>
@@ -265,6 +268,7 @@ export default function BatchAlertsPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </details>
           )}
         </>

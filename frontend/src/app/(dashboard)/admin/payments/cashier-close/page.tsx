@@ -108,7 +108,7 @@ export default function AdminCashierClosePage() {
         </div>
 
         {/* KPI tiles */}
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           {[
             { label: "Pending approval", count: pending.length, color: "yellow" },
             { label: "Approved today", count: approved.length, color: "green" },
@@ -149,7 +149,7 @@ export default function AdminCashierClosePage() {
                         <span className="text-xs text-gray-400">· {c.cash_counter_name}</span>
                       )}
                     </div>
-                    <div className="grid grid-cols-3 gap-4 text-sm mt-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 text-sm mt-2">
                       <div>
                         <div className="text-xs text-gray-500">System total</div>
                         <div className="font-medium">{rupee(c.system_cash_total)}</div>

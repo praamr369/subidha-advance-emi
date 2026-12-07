@@ -98,7 +98,7 @@ function CreateRequestForm({ vendors, items, onSaved, onCancel }: CreateRequestF
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label htmlFor="f-request-date" className="mb-1 block text-xs font-medium text-muted-foreground">Request Date *</label>
           <input id="f-request-date" type="date" value={requestDate} onChange={(e) => setRequestDate(e.target.value)} className={inputCls} />
@@ -111,7 +111,7 @@ function CreateRequestForm({ vendors, items, onSaved, onCancel }: CreateRequestF
             {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
           </select>
         </div>
-        <div className="col-span-2">
+        <div className="sm:col-span-2">
           <label htmlFor="f-notes" className="mb-1 block text-xs font-medium text-muted-foreground">Notes</label>
           <input id="f-notes" type="text" value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} placeholder="Reason for request (optional)" />
         </div>
@@ -125,7 +125,7 @@ function CreateRequestForm({ vendors, items, onSaved, onCancel }: CreateRequestF
         {errors.lines ? <p className="mb-1 text-[10px] text-red-600">{errors.lines}</p> : null}
         <div className="space-y-2">
           {lines.map((line, i) => (
-            <div key={i} className="grid grid-cols-[1fr_100px_32px] gap-2 items-center">
+            <div key={i} className="grid grid-cols-1 gap-2 items-center sm:grid-cols-[1fr_100px_32px]">
               <SearchableItemSelect
                 value={line.inventory_item}
                 allItems={items}
@@ -211,9 +211,9 @@ function RequestDetailDrawer({ req: initialReq, onUpdated, onClose }: DetailDraw
   const canConvert = (req.status === "DRAFT" || req.status === "APPROVED") && !!req.vendor;
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end">
+    <div className="fixed inset-0 z-[70] flex justify-end">
       <div className="absolute inset-0 bg-black/30" onClick={onClose} />
-      <aside className="relative z-50 flex h-full w-full max-w-lg flex-col bg-card shadow-2xl">
+      <aside className="relative z-10 flex h-[100dvh] w-full max-w-lg flex-col bg-card pb-[env(safe-area-inset-bottom,0px)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <p className="text-xs text-muted-foreground">Purchase Request</p>
@@ -221,18 +221,19 @@ function RequestDetailDrawer({ req: initialReq, onUpdated, onClose }: DetailDraw
           </div>
           <button onClick={onClose} className="h-8 w-8 rounded-lg border border-border hover:bg-muted">✕</button>
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          <div className="grid grid-cols-2 gap-3 text-sm">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+          <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <div><p className="text-[10px] text-muted-foreground">Status</p>{statusBadge(req.status)}</div>
             <div><p className="text-[10px] text-muted-foreground">Request Date</p><p>{fmt(req.request_date)}</p></div>
             {req.vendor_name ? <div><p className="text-[10px] text-muted-foreground">Vendor</p><p>{req.vendor_name}</p></div> : null}
             {req.requested_by_username ? <div><p className="text-[10px] text-muted-foreground">Requested By</p><p>{req.requested_by_username}</p></div> : null}
-            {req.notes ? <div className="col-span-2"><p className="text-[10px] text-muted-foreground">Notes</p><p className="whitespace-pre-wrap">{req.notes}</p></div> : null}
+            {req.notes ? <div className="sm:col-span-2"><p className="text-[10px] text-muted-foreground">Notes</p><p className="whitespace-pre-wrap">{req.notes}</p></div> : null}
           </div>
 
           <div>
             <p className="mb-2 text-xs font-semibold text-foreground">Requested Items</p>
             {!req.lines?.length ? <p className="text-xs text-muted-foreground">No lines.</p> : (
+              <div className="ops-table-scroll max-w-full overflow-x-auto">
               <table className="min-w-full text-xs">
                 <thead className="text-left text-muted-foreground">
                   <tr><th className="py-1 pr-3">Item</th><th className="py-1">Qty Requested</th></tr>
@@ -246,6 +247,7 @@ function RequestDetailDrawer({ req: initialReq, onUpdated, onClose }: DetailDraw
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </div>
 

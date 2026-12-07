@@ -178,11 +178,11 @@ export function PwaInstallPrompt() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="ios-install-title"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4 backdrop-blur-xs animate-in fade-in"
+          className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/60 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4 backdrop-blur-xs animate-in fade-in"
           onClick={() => setShowIOSModal(false)}
         >
           <div
-            className="w-full max-w-md rounded-3xl border border-border bg-card p-6 shadow-2xl animate-in slide-in-from-bottom-6"
+            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-border bg-card p-4 sm:p-6 shadow-2xl animate-in slide-in-from-bottom-6"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-border">
@@ -333,17 +333,19 @@ export function InstallAppMenuItem({ onComplete }: { onComplete?: () => void }) 
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          aria-labelledby="pwa-install-app-title"
+          className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/60 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4 backdrop-blur-xs"
           onClick={() => setShowIOSModal(false)}
         >
           <div
-            className="w-full max-w-md rounded-3xl border border-border bg-card p-6 shadow-2xl"
+            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-border bg-card p-4 sm:p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-border">
-              <h4 className="text-base font-bold text-foreground">Install App on Phone</h4>
+              <h4 id="pwa-install-app-title" className="text-base font-bold text-foreground">Install App on Phone</h4>
               <button
                 type="button"
+                aria-label="Close install instructions"
                 onClick={() => setShowIOSModal(false)}
                 className="inline-flex size-8 items-center justify-center rounded-full bg-muted text-muted-foreground"
               >

@@ -457,7 +457,7 @@ export default function PimPurchaseStockPanel() {
       <div className="rounded-xl border border-border bg-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Search box */}
-          <div className="relative flex-1 min-w-[240px]">
+          <div className="relative flex-1 min-w-[180px] sm:min-w-[240px]">
             <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <input
               type="text"
@@ -519,10 +519,10 @@ export default function PimPurchaseStockPanel() {
                 key={f.id}
                 type="button"
                 onClick={() => setStockFilter(f.id)}
-                className={`px-2.5 py-1 rounded-full text-xs font-medium transition ${
+                className={`px-2.5 py-1 rounded-full text-xs transition ${
                   stockFilter === f.id
                     ? "bg-primary text-primary-foreground font-semibold shadow-xs"
-                    : "bg-muted/70 text-muted-foreground hover:text-foreground hover:bg-muted"
+                    : "bg-muted/70 font-medium text-muted-foreground hover:text-foreground hover:bg-muted"
                 }`}
               >
                 {f.label}
@@ -547,10 +547,10 @@ export default function PimPurchaseStockPanel() {
                 key={t.id}
                 type="button"
                 onClick={() => setItemTypeFilter(t.id)}
-                className={`px-2.5 py-1 rounded-full text-xs font-medium transition ${
+                className={`px-2.5 py-1 rounded-full text-xs transition ${
                   itemTypeFilter === t.id
                     ? "bg-slate-800 text-white dark:bg-slate-100 dark:text-slate-900 font-semibold shadow-xs"
-                    : "bg-muted/70 text-muted-foreground hover:text-foreground hover:bg-muted"
+                    : "bg-muted/70 font-medium text-muted-foreground hover:text-foreground hover:bg-muted"
                 }`}
               >
                 {t.label}
@@ -574,10 +574,10 @@ export default function PimPurchaseStockPanel() {
                 key={c.id}
                 type="button"
                 onClick={() => setCostFilter(c.id)}
-                className={`px-2.5 py-1 rounded-full text-xs font-medium transition ${
+                className={`px-2.5 py-1 rounded-full text-xs transition ${
                   costFilter === c.id
                     ? "bg-violet-700 text-white font-semibold shadow-xs"
-                    : "bg-muted/70 text-muted-foreground hover:text-foreground hover:bg-muted"
+                    : "bg-muted/70 font-medium text-muted-foreground hover:text-foreground hover:bg-muted"
                 }`}
               >
                 {c.label}
@@ -851,10 +851,10 @@ export default function PimPurchaseStockPanel() {
 
       {/* Finished Goods Accessories & Add-On Tracking Inspector Modal */}
       {selectedFG && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-          <div className="relative w-full max-w-3xl max-h-[90vh] flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-xs p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4 animate-in fade-in duration-200">
+          <div className="relative w-full max-w-3xl max-h-[90dvh] flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden">
             {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-muted/40">
+            <div className="flex items-center justify-between gap-2 px-4 py-3 sm:px-6 sm:py-4 border-b border-border bg-muted/40">
               <div>
                 <div className="flex items-center gap-2">
                   <span className="font-semibold text-base text-foreground">
@@ -1008,7 +1008,7 @@ export default function PimPurchaseStockPanel() {
 
                   {/* Accessories Table */}
                   {fgDetail && fgDetail.accessories.length > 0 ? (
-                    <div className="rounded-xl border border-border overflow-hidden">
+                    <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto">
                       <table className="w-full text-xs">
                         <thead className="bg-muted/50 border-b border-border text-muted-foreground font-semibold">
                           <tr>
@@ -1160,9 +1160,9 @@ export default function PimPurchaseStockPanel() {
 
       {/* Quick Cost & Reorder Level Edit Modal */}
       {editingItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-          <div className="relative w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-muted/40">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-xs p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4 animate-in fade-in duration-200">
+          <div className="relative w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-border bg-card shadow-2xl">
+            <div className="flex items-center justify-between gap-2 px-4 py-3 sm:px-6 sm:py-4 border-b border-border bg-muted/40">
               <div>
                 <h3 className="font-semibold text-sm text-foreground">
                   Update Cost &amp; Reorder Level: {editingItem.product_name || editingItem.name}
@@ -1178,8 +1178,8 @@ export default function PimPurchaseStockPanel() {
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+            <div className="p-4 sm:p-6 space-y-4 text-xs">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-[11px] font-semibold text-foreground mb-1">
                     Purchase Unit Cost (INR)
@@ -1248,7 +1248,7 @@ export default function PimPurchaseStockPanel() {
                 </label>
 
                 {costEditForm.manufacturing_cost_enabled && (
-                  <div className="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-muted/40 border border-border mt-2">
+                  <div className="grid grid-cols-1 gap-2.5 p-3 rounded-xl bg-muted/40 border border-border mt-2 sm:grid-cols-3">
                     <div>
                       <label className="block text-[10px] text-muted-foreground mb-0.5">Raw Material (₹)</label>
                       <input

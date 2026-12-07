@@ -689,7 +689,7 @@ export default function AdminProductDetailPage() {
 
               {/* Summary row */}
               {subscriptions.length > 0 && (
-                <div className="grid grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                   {[
                     { label: "Total Contracts", value: String(subscriptions.length) },
                     { label: "Active Now", value: String(activeSubscriptions), tone: "success" as const },

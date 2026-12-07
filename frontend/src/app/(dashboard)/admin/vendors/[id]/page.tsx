@@ -594,7 +594,7 @@ export default function AdminVendorDetailPage() {
                     onChange={(e) => setUserId(e.target.value)}
                   />
                   <input
-                    className="h-10 min-w-[260px] flex-1 rounded-xl border border-border bg-background px-3 text-sm"
+                    className="h-10 w-full min-w-0 flex-1 rounded-xl border border-border bg-background px-3 text-sm sm:min-w-[260px]"
                     placeholder="Reason (required)"
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}

@@ -831,7 +831,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
               <button
                 type="button"
                 onClick={() => setSignatureModalSaleId(row.id)}
-                className={`text-[11px] font-semibold underline-offset-4 hover:underline ${
+                className={`text-[11px] underline-offset-4 hover:underline ${
                   row.authorized_signature || row.customer_signature
                     ? "text-emerald-700 font-bold"
                     : "text-amber-700 font-medium"
@@ -2021,10 +2021,10 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     <>
       {/* Accessory / Variant / Service selection & inline setup modal */}
       {accessoryPanel && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4">
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setAccessoryPanel(null)} />
-          <div className="relative z-10 w-full max-w-2xl rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-4">
+          <div className="relative z-10 w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between gap-4 border-b border-border px-4 py-3 sm:px-5 sm:py-4">
               <h2 className="text-base font-semibold text-foreground">Direct Sale Variants, Accessories &amp; Services</h2>
               <button
                 type="button"
@@ -2036,7 +2036,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                 </svg>
               </button>
             </div>
-            <div className="max-h-[75vh] overflow-y-auto p-5">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
               <AccessorySelectionPanel
                 key={`acc-${accessoryPanel.productId}-${accessoryPanel.lineId}-${accessoryPanel.defaultOpenSetup ? "setup" : "select"}`}
                 productId={accessoryPanel.productId}
@@ -3590,7 +3590,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                     </span>
                   )}
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 text-xs">
+                <div className="grid grid-cols-1 gap-1.5 text-xs sm:grid-cols-3">
                   <button
                     type="button"
                     onClick={() => {
@@ -3598,10 +3598,10 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                       setInstallmentTermsApplied(false);
                     }}
                     disabled={submitting || totals.grand <= 0}
-                    className={`rounded-lg border px-2 py-1.5 text-center font-medium transition ${
+                    className={`rounded-lg border px-2 py-1.5 text-center transition ${
                       totals.balance === 0 && totals.grand > 0
                         ? "border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 font-semibold"
-                        : "border-border bg-background hover:bg-muted text-foreground"
+                        : "border-border bg-background hover:bg-muted font-medium text-foreground"
                     }`}
                   >
                     100% Cash
@@ -3613,10 +3613,10 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                       setInstallmentTermsApplied(false);
                     }}
                     disabled={submitting || totals.grand <= 0}
-                    className={`rounded-lg border px-2 py-1.5 text-center font-medium transition ${
+                    className={`rounded-lg border px-2 py-1.5 text-center transition ${
                       totals.received === recommendedCogsDownPayment
                         ? "border-primary bg-primary/10 text-primary font-semibold"
-                        : "border-border bg-background hover:bg-muted text-foreground"
+                        : "border-border bg-background hover:bg-muted font-medium text-foreground"
                     }`}
                     title="60% down payment covers wholesale purchase cost (COGS) to secure your capital"
                   >
@@ -3629,10 +3629,10 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                       setInstallmentTermsApplied(false);
                     }}
                     disabled={submitting || totals.grand <= 0}
-                    className={`rounded-lg border px-2 py-1.5 text-center font-medium transition ${
+                    className={`rounded-lg border px-2 py-1.5 text-center transition ${
                       totals.received === safeHandoverDownPayment
                         ? "border-primary bg-primary/10 text-primary font-semibold"
-                        : "border-border bg-background hover:bg-muted text-foreground"
+                        : "border-border bg-background hover:bg-muted font-medium text-foreground"
                     }`}
                     title="70% down payment authorizes same-day physical handover"
                   >
@@ -3773,7 +3773,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-4 gap-1">
+                  <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
                     {[
                       { label: "1 Mo", count: 1 },
                       { label: "3 Mo", count: 3 },
@@ -3798,7 +3798,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                     ))}
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1.5 text-xs">
+                  <div className="grid grid-cols-1 gap-1.5 text-xs sm:grid-cols-3">
                     <label className="grid gap-0.5">
                       <span className="text-[10px] font-medium text-muted-foreground">Times (z)</span>
                       <input
@@ -3810,7 +3810,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                           setTenureMonths(Math.max(1, Math.min(60, Number(e.target.value || 1))));
                           setInstallmentTermsApplied(false);
                         }}
-                        className="h-7 rounded border border-border bg-background px-2 text-xs"
+                        className="h-9 rounded border border-border bg-background px-2 text-xs sm:h-7"
                       />
                     </label>
                     <label className="grid gap-0.5">
@@ -3824,7 +3824,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                           setCollectionIntervalValue(Math.max(1, Number(e.target.value || 30)));
                           setInstallmentTermsApplied(false);
                         }}
-                        className="h-7 rounded border border-border bg-background px-2 text-xs"
+                        className="h-9 rounded border border-border bg-background px-2 text-xs sm:h-7"
                       />
                     </label>
                     <label className="grid gap-0.5">
@@ -3841,7 +3841,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                           }
                           setInstallmentTermsApplied(false);
                         }}
-                        className="h-7 rounded border border-border bg-background px-1.5 text-xs"
+                        className="h-9 rounded border border-border bg-background px-1.5 text-xs sm:h-7"
                       >
                         <option value="DAYS">Days (30d)</option>
                         <option value="MONTHS">Months</option>
@@ -3959,10 +3959,10 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                     <button
                       type="button"
                       onClick={applyInstallmentTerms}
-                      className={`mt-1.5 w-full rounded-md border py-1.5 text-center text-xs font-medium transition ${
+                      className={`mt-1.5 w-full rounded-md border py-1.5 text-center text-xs transition ${
                         installmentTermsApplied
                           ? "border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 font-semibold"
-                          : "border-primary/40 bg-primary/10 text-primary hover:bg-primary/20"
+                          : "border-primary/40 bg-primary/10 text-primary font-medium hover:bg-primary/20"
                       }`}
                     >
                       {installmentTermsApplied ? "✓ Agreement & Terms Embedded" : "Embed Installment Agreement in Terms"}
@@ -4155,7 +4155,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
               <p>Default stock {returnEligibility.default_stock_destination || "INSPECTION"}</p>
             </div>
           </div>
-          <div className="mt-3 overflow-hidden rounded-lg border border-border">
+          <div className="ops-table-scroll mt-3 max-w-full overflow-x-auto rounded-lg border border-border">
             <table className="min-w-full text-sm">
               <thead className="bg-muted/40 text-left">
                 <tr>

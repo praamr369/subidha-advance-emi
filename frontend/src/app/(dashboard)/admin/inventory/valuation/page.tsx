@@ -189,7 +189,7 @@ export default function InventoryValuationPage() {
           <AccountingPeriodFilters asOf={asOfDate} onAsOfChange={setAsOfDate} />
 
           <div className="flex flex-wrap items-center gap-4 p-4 border rounded-md bg-muted/20">
-            <div className="flex flex-col gap-1.5 min-w-[240px] flex-1">
+            <div className="flex w-full min-w-0 flex-col gap-1.5 flex-1 sm:w-auto sm:min-w-[240px]">
               <label htmlFor="f-search-products" className="text-sm font-medium text-foreground">Search Products</label>
               <input id="f-search-products"
                 type="text"
@@ -200,7 +200,7 @@ export default function InventoryValuationPage() {
               />
             </div>
 
-            <div className="flex flex-col gap-1.5 min-w-[180px]">
+            <div className="flex w-full min-w-0 flex-col gap-1.5 sm:w-auto sm:min-w-[180px]">
               <label htmlFor="f-category" className="text-sm font-medium text-foreground">Category</label>
               <select id="f-category"
                 disabled={categoriesLoading}

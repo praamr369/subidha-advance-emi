@@ -991,11 +991,11 @@ export default function AdminCrmLeadDetailPage() {
       {/* ── Stage transition modal ───────────────────────────── */}
       {pendingStage ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4"
           onClick={() => !stageBusy && setPendingStage(null)}
         >
           <div
-            className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-xl"
+            className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="text-base font-semibold text-foreground">

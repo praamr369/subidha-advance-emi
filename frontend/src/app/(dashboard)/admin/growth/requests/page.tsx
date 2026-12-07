@@ -217,12 +217,13 @@ export default function GrowthRequestsPage() {
 
       {modal ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
+          aria-labelledby="growth-request-dialog-title"
         >
-          <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl">
-            <h2 className="text-base font-semibold text-foreground">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-border bg-card p-4 shadow-xl sm:p-6">
+            <h2 id="growth-request-dialog-title" className="text-base font-semibold text-foreground">
               {modal.action === "approve" ? "Approve" : "Reject"} Growth Request
             </h2>
             <p className="mt-1 text-sm text-muted-foreground">

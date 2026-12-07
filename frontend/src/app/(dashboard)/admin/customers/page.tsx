@@ -838,25 +838,25 @@ export default function AdminCustomersPage() {
           label: "Total Customers",
           value: loading ? "—" : (summary?.total_customers ?? count),
           tone: "info",
-          hint: summary ? `${summary.active_users} active user account(s)` : undefined,
+          hint: summary && summary.active_users !== undefined ? `${summary.active_users} active user account(s)` : undefined,
         },
         {
           label: "KYC Action Required",
-          value: loading ? "—" : (summary ? summary.kyc.not_approved_count : pendingKyc),
-          tone: !loading && (summary ? summary.kyc.not_approved_count > 0 : pendingKyc > 0) ? "warning" : "success",
-          hint: summary ? `${summary.kyc.pending_count} pending · ${summary.kyc.rejected_count} rejected` : "Not verified/approved",
+          value: loading ? "—" : (summary?.kyc ? summary.kyc.not_approved_count : pendingKyc),
+          tone: !loading && (summary?.kyc ? summary.kyc.not_approved_count > 0 : pendingKyc > 0) ? "warning" : "success",
+          hint: summary?.kyc ? `${summary.kyc.pending_count ?? 0} pending · ${summary.kyc.rejected_count ?? 0} rejected` : "Not verified/approved",
         },
         {
           label: "Active Contracts",
-          value: loading ? "—" : (summary ? summary.contracts.total_active : activeSubscriptions),
+          value: loading ? "—" : (summary?.contracts ? summary.contracts.total_active : activeSubscriptions),
           tone: "default",
-          hint: summary ? `EMI: ${summary.contracts.emi} · Rent: ${summary.contracts.rent} · Lease: ${summary.contracts.lease}` : undefined,
+          hint: summary?.contracts ? `EMI: ${summary.contracts.emi ?? 0} · Rent: ${summary.contracts.rent ?? 0} · Lease: ${summary.contracts.lease ?? 0}` : undefined,
         },
         {
           label: "Outstandings (All Modules)",
-          value: loading ? "—" : (summary ? formatRupee(summary.outstandings.total_due) : "—"),
-          tone: !loading && summary && Number(summary.outstandings.total_due) > 0 ? "warning" : "success",
-          hint: summary ? `EMI: ${formatRupee(summary.outstandings.emi_due)} · Direct: ${formatRupee(summary.outstandings.direct_sales_due)}` : undefined,
+          value: loading ? "—" : (summary?.outstandings ? formatRupee(summary.outstandings.total_due) : "—"),
+          tone: !loading && summary?.outstandings && Number(summary.outstandings.total_due) > 0 ? "warning" : "success",
+          hint: summary?.outstandings ? `EMI: ${formatRupee(summary.outstandings.emi_due)} · Direct: ${formatRupee(summary.outstandings.direct_sales_due)}` : undefined,
         },
       ]}
     >
@@ -870,12 +870,12 @@ export default function AdminCustomersPage() {
                   {": "}
                   {count} matching customer(s) · page {page} of {Math.max(Math.ceil(count / CUSTOMERS_PAGE_SIZE), 1)} · {rows.length} row(s) on this page
                 </div>
-                {summary && (
+                {summary && summary.total_customers !== undefined && (
                   <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
                     <span className="inline-flex items-center gap-1 rounded bg-info/10 px-2 py-0.5 text-info border border-info/20">
                       👥 {summary.total_customers} Global Customers
                     </span>
-                    {summary.kyc.not_approved_count > 0 ? (
+                    {(summary.kyc?.not_approved_count ?? 0) > 0 ? (
                       <button
                         type="button"
                         onClick={() => {
@@ -885,7 +885,7 @@ export default function AdminCustomersPage() {
                         }}
                         className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-0.5 text-amber-700 hover:bg-amber-500/25 border border-amber-500/30 transition-colors cursor-pointer font-semibold"
                       >
-                        ⚠️ {summary.kyc.not_approved_count} KYC Unapproved (Click to filter)
+                        ⚠️ {summary.kyc?.not_approved_count ?? 0} KYC Unapproved (Click to filter)
                       </button>
                     ) : (
                       <span className="inline-flex items-center gap-1 rounded bg-emerald-500/10 px-2 py-0.5 text-emerald-700 border border-emerald-500/20">

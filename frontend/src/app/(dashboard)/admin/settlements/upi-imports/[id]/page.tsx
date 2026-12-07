@@ -208,7 +208,8 @@ export default function UpiImportDetail({ params }: { params: Promise<{ id: stri
           {lines.length === 0 ? (
             <ERPEmptyState title="No lines found" description="This import has no parsed settlement lines." />
           ) : (
-            <table className="min-w-full overflow-hidden rounded-[1.2rem] border border-border bg-card">
+            <div className="ops-table-scroll max-w-full overflow-x-auto rounded-[1.2rem] border border-border bg-card">
+            <table className="min-w-full bg-card">
               <thead className="bg-muted/50/60">
                 <tr>
                   <th className="p-3 text-left text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
@@ -250,6 +251,7 @@ export default function UpiImportDetail({ params }: { params: Promise<{ id: stri
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </ERPSectionShell>
 
@@ -421,7 +423,8 @@ export default function UpiImportDetail({ params }: { params: Promise<{ id: stri
               />
             ) : null}
             {!allocationsLoading && !allocationsError && allocations.length > 0 ? (
-              <table className="min-w-full overflow-hidden rounded-[1.2rem] border border-border bg-card">
+              <div className="ops-table-scroll max-w-full overflow-x-auto rounded-[1.2rem] border border-border bg-card">
+              <table className="min-w-full bg-card">
                 <thead className="bg-muted/50/60">
                   <tr>
                     <th className="p-3 text-left text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
@@ -486,6 +489,7 @@ export default function UpiImportDetail({ params }: { params: Promise<{ id: stri
                   })}
                 </tbody>
               </table>
+              </div>
             ) : null}
           </div>
         </ERPSectionShell>

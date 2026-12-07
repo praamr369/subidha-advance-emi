@@ -184,7 +184,8 @@ export default function UpiImportsList() {
           />
         ) : null}
         {!loading && !error && imports.length > 0 ? (
-          <table className="min-w-full overflow-hidden rounded-[1.2rem] border border-border bg-card">
+          <div className="ops-table-scroll max-w-full overflow-x-auto rounded-[1.2rem] border border-border bg-card">
+          <table className="min-w-full bg-card">
             <thead className="bg-muted/50/60">
               <tr>
                 <th className="p-3 text-left text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
@@ -238,6 +239,7 @@ export default function UpiImportsList() {
               ))}
             </tbody>
           </table>
+          </div>
         ) : null}
       </ERPSectionShell>
     </ERPPageShell>

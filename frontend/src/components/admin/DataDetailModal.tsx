@@ -93,13 +93,13 @@ export const DataDetailModal: React.FC<DataDetailModalProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 animate-in fade-in">
-      <div className="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col animate-in slide-in-from-bottom-4">
+    <div className="fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4 animate-in fade-in">
+      <div className="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90dvh] overflow-hidden flex flex-col animate-in slide-in-from-bottom-4">
         {/* Header */}
-        <div className="border-b border-slate-200 p-6 flex items-start justify-between">
-          <div className="flex-1">
+        <div className="border-b border-slate-200 p-4 sm:p-6 flex flex-wrap items-start justify-between gap-3">
+          <div className="flex-1 min-w-0">
             <div className="flex items-center gap-3">
-              <h2 className="text-2xl font-bold text-slate-900">{title}</h2>
+              <h2 className="text-lg sm:text-2xl font-bold text-slate-900 break-words">{title}</h2>
             </div>
             {subtitle && <p className="text-sm text-slate-600 mt-1">{subtitle}</p>}
           </div>

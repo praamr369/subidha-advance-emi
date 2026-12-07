@@ -89,7 +89,7 @@ export default function MSMEPage() {
     >
       <div className="max-w-2xl mx-auto space-y-6">
         <WorkspaceSection title="MSME Classification">
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {ENTERPRISE_LIMITS.map((e) => (
               <div key={e.type} className={`p-3 rounded-lg border text-center ${info?.enterprise_type === e.type ? "border-blue-500 bg-blue-50 dark:bg-blue-900/20" : ""}`}>
                 <div className="font-bold text-sm">{e.type}</div>

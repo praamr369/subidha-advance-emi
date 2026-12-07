@@ -860,11 +860,11 @@ function ProductRowMediaModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/65 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] backdrop-blur-xs sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+        className="flex max-h-[min(92dvh,calc(100vh-1rem))] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <input
@@ -891,9 +891,9 @@ function ProductRowMediaModal({
         />
 
         {/* Modal Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border px-4 py-3 sm:px-5 sm:py-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="font-mono text-xs font-semibold text-primary">{product.code}</span>
               <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
                 {product.parent_id ? "Variant SKU Media" : "Base Product Media"}
@@ -903,7 +903,7 @@ function ProductRowMediaModal({
               {product.full_name || product.name}
             </h3>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               disabled={uploadingState !== null}

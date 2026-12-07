@@ -367,7 +367,7 @@ export default function AdminServiceDeskTicketsPage() {
                 </div>
 
                 {/* Quick stats */}
-                <div className="grid grid-cols-4 gap-2 mt-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
                   <div className="text-center p-1.5 rounded-lg bg-background">
                     <div className="text-sm font-bold text-foreground">{lookupResult.direct_sales.length}</div>
                     <div className="text-[10px] text-muted-foreground">Sales</div>

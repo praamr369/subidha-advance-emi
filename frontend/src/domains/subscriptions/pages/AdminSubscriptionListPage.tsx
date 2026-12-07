@@ -74,7 +74,7 @@ export default function AdminSubscriptionListPage() {
 
   return (
     <ERPPageShell title="Subscriptions" subtitle="Operational contract list with customer, batch and financial status context.">
-      <section style={{ display: "grid", gap: 8, gridTemplateColumns: "2fr 1fr 1fr auto", marginBottom: 16 }}>
+      <section className="mb-4 grid grid-cols-1 gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]">
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by customer, phone, product or lucky ID" />
 
         <select value={status} onChange={(event) => setStatus(event.target.value)}>

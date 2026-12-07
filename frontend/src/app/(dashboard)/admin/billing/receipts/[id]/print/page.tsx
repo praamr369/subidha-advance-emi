@@ -154,7 +154,7 @@ export default function BillingReceiptPrintPage() {
         }}
       />
       {printFormat === "THERMAL_80MM" ? (
-        <main className="document-screen fixed inset-0 z-[1000] min-h-screen overflow-y-auto bg-stone-200 px-4 pb-12 pt-20 font-mono text-black print:static print:z-auto print:overflow-visible print:bg-white print:p-0">
+        <main className="document-screen fixed inset-0 z-[120] min-h-[100dvh] overflow-y-auto bg-stone-200 px-3 pb-[max(2.5rem,env(safe-area-inset-bottom,0px))] pt-48 font-mono text-black sm:px-4 sm:pb-12 sm:pt-20 print:static print:z-auto print:overflow-visible print:bg-white print:p-0">
           <style jsx global>{`
             @media print {
               @page {

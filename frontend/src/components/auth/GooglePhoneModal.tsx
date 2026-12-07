@@ -54,9 +54,9 @@ export default function GooglePhoneModal({
   const displayError = error || localError;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm animate-in fade-in">
+    <div className="fixed inset-0 z-[70] flex items-end justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4 bg-background/80 backdrop-blur-sm animate-in fade-in">
       <div
-        className="relative w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-xl transition-all"
+        className="relative max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-xl transition-all"
         role="dialog"
         aria-modal="true"
         aria-labelledby="google-phone-title"

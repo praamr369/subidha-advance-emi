@@ -190,7 +190,7 @@ function CreateBillForm({ vendors, receipts, items, locations, onSaved, onCancel
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label htmlFor="f-vendor" className="mb-1 block text-xs font-medium text-muted-foreground">Vendor *</label>
           <select id="f-vendor" value={vendorId} onChange={(e) => setVendorId(e.target.value)} className={inputCls}>
@@ -217,7 +217,7 @@ function CreateBillForm({ vendors, receipts, items, locations, onSaved, onCancel
             ))}
           </select>
         </div>
-        <div className="col-span-2">
+        <div className="sm:col-span-2">
           <label htmlFor="f-notes" className="mb-1 block text-xs font-medium text-muted-foreground">Notes</label>
           <input id="f-notes" type="text" value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} placeholder="Optional" />
         </div>
@@ -249,7 +249,7 @@ function CreateBillForm({ vendors, receipts, items, locations, onSaved, onCancel
             const isService = (line.line_type || "GOODS") === "SERVICE";
             return (
             <div key={i} className="space-y-1.5">
-              <div className="grid grid-cols-[1fr_80px_90px_80px_32px] gap-2 items-center">
+              <div className="grid grid-cols-1 gap-2 items-center sm:grid-cols-[1fr_80px_90px_80px_32px]">
                 {isService ? (
                   <div className="flex items-center gap-1.5">
                     <span className="shrink-0 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300">VAN/SVC</span>
@@ -403,9 +403,9 @@ function BillDetailDrawer({ bill, onPosted, onClose }: DetailDrawerProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end">
+    <div className="fixed inset-0 z-[70] flex justify-end">
       <div className="absolute inset-0 bg-black/30" onClick={onClose} />
-      <aside className="relative z-50 flex h-full w-full max-w-lg flex-col bg-card shadow-2xl">
+      <aside className="relative z-10 flex h-[100dvh] w-full max-w-lg flex-col bg-card pb-[env(safe-area-inset-bottom,0px)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <p className="text-xs text-muted-foreground">Vendor Bill</p>
@@ -413,8 +413,8 @@ function BillDetailDrawer({ bill, onPosted, onClose }: DetailDrawerProps) {
           </div>
           <button onClick={onClose} className="h-8 w-8 rounded-lg border border-border hover:bg-muted">✕</button>
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          <div className="grid grid-cols-2 gap-3 text-sm">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+          <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <div><p className="text-[10px] text-muted-foreground">Status</p>{statusBadge(bill.status)}</div>
             <div><p className="text-[10px] text-muted-foreground">Vendor</p><p className="font-medium">{bill.vendor_name ?? "—"}</p></div>
             <div><p className="text-[10px] text-muted-foreground">Bill Date</p><p>{fmt(bill.bill_date)}</p></div>
@@ -423,8 +423,8 @@ function BillDetailDrawer({ bill, onPosted, onClose }: DetailDrawerProps) {
             <div><p className="text-[10px] text-muted-foreground">Tax Total</p><p>{rupees(bill.tax_total)}</p></div>
             {bill.goods_receipt_no ? <div><p className="text-[10px] text-muted-foreground">Goods Receipt</p><p>{bill.goods_receipt_no}</p></div> : null}
             {bill.purchase_order_no ? <div><p className="text-[10px] text-muted-foreground">PO No</p><p>{bill.purchase_order_no}</p></div> : null}
-            {bill.posted_journal_entry_no ? <div className="col-span-2"><p className="text-[10px] text-muted-foreground">Journal Entry</p><p>{bill.posted_journal_entry_no}</p></div> : null}
-            {bill.notes ? <div className="col-span-2"><p className="text-[10px] text-muted-foreground">Notes</p><p className="whitespace-pre-wrap">{bill.notes}</p></div> : null}
+            {bill.posted_journal_entry_no ? <div className="sm:col-span-2"><p className="text-[10px] text-muted-foreground">Journal Entry</p><p>{bill.posted_journal_entry_no}</p></div> : null}
+            {bill.notes ? <div className="sm:col-span-2"><p className="text-[10px] text-muted-foreground">Notes</p><p className="whitespace-pre-wrap">{bill.notes}</p></div> : null}
           </div>
 
           {/* The vendor's overall position — billed, paid, what we owe — so a
@@ -434,6 +434,7 @@ function BillDetailDrawer({ bill, onPosted, onClose }: DetailDrawerProps) {
           <div>
             <p className="mb-2 text-xs font-semibold text-foreground">Bill Lines</p>
             {!bill.lines?.length ? <p className="text-xs text-muted-foreground">No lines.</p> : (
+              <div className="ops-table-scroll max-w-full overflow-x-auto">
               <table className="min-w-full text-xs">
                 <thead className="text-left text-muted-foreground">
                   <tr><th className="py-1 pr-3">Item</th><th className="py-1 pr-3">Qty</th><th className="py-1 pr-3">Unit Cost</th><th className="py-1">Tax</th></tr>
@@ -453,6 +454,7 @@ function BillDetailDrawer({ bill, onPosted, onClose }: DetailDrawerProps) {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </div>
 

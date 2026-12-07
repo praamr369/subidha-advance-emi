@@ -138,10 +138,10 @@ const LeadStageTransitionWizard: React.FC<LeadStageTransitionWizardProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4">
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4">
+      <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white shadow-xl">
         {/* Header */}
-        <div className="border-b p-6 flex items-center justify-between">
+        <div className="border-b p-4 sm:p-6 flex items-center justify-between">
           <div>
             <h2 className="text-xl font-bold text-gray-900">Stage Transition</h2>
             <p className="text-sm text-gray-600 mt-1">

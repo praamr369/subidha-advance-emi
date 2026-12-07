@@ -208,7 +208,7 @@ export default function DirectSaleInvoicePrintPage() {
 
       {/* 80mm Thermal POS Slip Mode */}
       {printFormat === "THERMAL_80MM" ? (
-        <main className="document-screen fixed inset-0 z-[1000] min-h-screen overflow-y-auto bg-stone-200 px-4 pb-12 pt-20 font-mono text-black print:static print:z-auto print:overflow-visible print:bg-white print:p-0">
+        <main className="document-screen fixed inset-0 z-[120] min-h-[100dvh] overflow-y-auto bg-stone-200 px-3 pb-[max(2.5rem,env(safe-area-inset-bottom,0px))] pt-48 font-mono text-black sm:px-4 sm:pb-12 sm:pt-20 print:static print:z-auto print:overflow-visible print:bg-white print:p-0">
           <style jsx global>{`
             @media print {
               @page {
@@ -473,7 +473,7 @@ export default function DirectSaleInvoicePrintPage() {
         </DocumentPage>
       ) : (
         /* Optimized Single-Page A4 Layout (Fits Exactly on 1 Page) */
-        <main className="document-screen fixed inset-0 z-[1000] min-h-screen overflow-y-auto bg-[#f4eadb] px-4 pb-12 pt-28 print:static print:z-auto print:overflow-visible print:bg-white print:p-0">
+        <main className="document-screen fixed inset-0 z-[120] min-h-[100dvh] overflow-y-auto bg-[#f4eadb] px-2 pb-[max(2.5rem,env(safe-area-inset-bottom,0px))] pt-48 sm:px-4 sm:pb-12 sm:pt-28 print:static print:z-auto print:overflow-visible print:bg-white print:p-0">
           <style jsx global>{`
             @page {
               size: A4 portrait;
@@ -663,7 +663,7 @@ export default function DirectSaleInvoicePrintPage() {
               </div>
 
               {/* Line Items Table */}
-              <div className="overflow-hidden rounded-lg border border-[#e6d6bd] bg-white shadow-2xs">
+              <div className="ops-table-scroll max-w-full overflow-x-auto print:overflow-visible rounded-lg border border-[#e6d6bd] bg-white shadow-2xs">
                 <table className="w-full border-collapse text-xs">
                   <thead>
                     <tr className="bg-[#f0dfbd] text-left text-[10px] uppercase tracking-wider text-[#5e3818]">
@@ -695,9 +695,9 @@ export default function DirectSaleInvoicePrintPage() {
               </div>
 
               {/* Bottom Section: Words, Terms, Signatures (Left) & Summary (Right) */}
-              <div className="grid grid-cols-12 gap-2.5 pt-0.5">
+              <div className="grid grid-cols-1 gap-2.5 pt-0.5 md:grid-cols-12 print:grid-cols-12">
                 {/* Left 7 Columns: Words, Terms, Signatures */}
-                <div className="col-span-7 flex flex-col justify-between space-y-2">
+                <div className="flex flex-col justify-between space-y-2 md:col-span-7 print:col-span-7">
                   <div className="space-y-1.5">
                     {/* Amount in words */}
                     <div className="rounded border border-[#e6d6bd] bg-white px-2.5 py-1.5 text-[10px] shadow-2xs">
@@ -736,7 +736,7 @@ export default function DirectSaleInvoicePrintPage() {
                   </div>
 
                   {/* Dual Signatures */}
-                  <div className="grid grid-cols-2 gap-3 pt-2.5 border-t border-[#d9c39c]">
+                  <div className="grid grid-cols-1 gap-3 pt-2.5 border-t border-[#d9c39c] sm:grid-cols-2 print:grid-cols-2">
                     <div className="text-center">
                       <button
                         type="button"
@@ -803,7 +803,7 @@ export default function DirectSaleInvoicePrintPage() {
                 </div>
 
                 {/* Right 5 Columns: Amount Summary Box */}
-                <div className="col-span-5 rounded-lg border border-[#e6d6bd] bg-white p-2.5 text-xs flex flex-col justify-between shadow-2xs">
+                <div className="rounded-lg border border-[#e6d6bd] bg-white p-2.5 text-xs flex flex-col justify-between shadow-2xs md:col-span-5 print:col-span-5">
                   <div className="space-y-1">
                     <div className="flex justify-between text-[#6f5c46] text-[11px]">
                       <span>Subtotal</span>

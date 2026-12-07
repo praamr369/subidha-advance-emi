@@ -54,13 +54,13 @@ export default function AccountingPurchaseBillDetailDrawer({
   const { lineCount, totalQty } = summarizePurchaseBillItems(bill);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[1px]" onClick={onClose}>
+    <div className="fixed inset-0 z-[70] flex justify-end bg-black/50 backdrop-blur-[1px]" onClick={onClose}>
       <aside
-        className="flex h-full w-full max-w-3xl flex-col border-l border-border bg-card text-foreground shadow-2xl"
+        className="flex h-[100dvh] w-full max-w-3xl flex-col border-l border-border bg-card pb-[env(safe-area-inset-bottom,0px)] text-foreground shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-border px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-border px-4 sm:px-6 py-3.5 sm:py-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <FileText className="h-5 w-5 text-primary shrink-0" />

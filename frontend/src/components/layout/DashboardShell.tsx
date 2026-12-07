@@ -1019,6 +1019,8 @@ function SidebarContent({
 
         <SidebarLiveStatusWidget isMobile={isMobile} collapsed={false} />
 
+        {isMobile ? <GlobalBranchSelector mobile /> : null}
+
         <div className="flex gap-1.5">
           <Link
             href={getProfileHref(role)}
@@ -1572,7 +1574,7 @@ function AdminChromePinButton() {
   );
 }
 
-function GlobalBranchSelector() {
+function GlobalBranchSelector({ mobile = false }: { mobile?: boolean }) {
   const activeBranchId = useActiveBranchId();
   const queryClient = useQueryClient();
   const { data } = useQuery({
@@ -1587,19 +1589,27 @@ function GlobalBranchSelector() {
 
   return (
     <label
-      className="hidden h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] px-2 text-xs text-foreground shadow-xs lg:inline-flex"
+      className={cn(
+        "items-center gap-1.5 rounded-lg border text-xs shadow-xs",
+        mobile
+          ? "flex w-full border-white/[0.12] bg-white/[0.06] px-2.5 py-2 text-[var(--sidebar-foreground)]"
+          : "hidden h-8 shrink-0 border-[var(--topbar-border)] bg-[var(--topbar-control)] px-2 text-foreground lg:inline-flex"
+      )}
       title="Filter ERP workspace by branch"
     >
-      <Building2 className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
+      <Building2 className={cn("h-3.5 w-3.5 shrink-0", mobile ? "text-[var(--sidebar-primary)]" : "text-primary")} aria-hidden />
       <select
         aria-label="Global Active Branch"
-        data-testid="global-branch-selector"
+        data-testid={mobile ? "mobile-global-branch-selector" : "global-branch-selector"}
         value={activeBranchId}
         onChange={(event) => {
           setActiveBranchId(event.target.value);
           void queryClient.invalidateQueries();
         }}
-        className="max-w-[110px] cursor-pointer bg-transparent text-xs font-medium text-foreground outline-none"
+        className={cn(
+          "cursor-pointer bg-transparent text-xs font-medium outline-none",
+          mobile ? "w-full text-[var(--sidebar-foreground)] [&>option]:text-foreground" : "max-w-[110px] text-foreground"
+        )}
       >
         <option value="">All Branches</option>
         {branches.map((b) => (
@@ -1640,13 +1650,13 @@ function Topbar({
     const crumbs = buildBreadcrumb(pathname);
     return (
       <PortalHeader>
-        <div className="flex h-12 items-center justify-between gap-2 px-3 sm:px-4">
+        <div className="flex h-12 items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-4">
           {/* Left: mobile hamburger + breadcrumb */}
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
               type="button"
               onClick={onOpenSidebar}
-              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] text-foreground transition hover:bg-muted/50 md:hidden"
+              className="inline-flex h-9 w-9 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] text-foreground transition hover:bg-muted/50 md:hidden"
               aria-label="Open menu"
               aria-expanded={mobileOpen}
               aria-controls="mobile-sidebar-nav"
@@ -1976,7 +1986,7 @@ export default function DashboardShell({ children }: DashboardShellProps) {
           <PortalShell
             mainClassName={
               role === "ADMIN"
-                ? "pb-14 md:pb-12"
+                ? "pb-[calc(4rem+env(safe-area-inset-bottom,0px))] md:pb-12"
                 : role === "PARTNER" || role === "CUSTOMER"
                 ? "pb-16 md:pb-0"
                 : undefined
@@ -2031,12 +2041,12 @@ export default function DashboardShell({ children }: DashboardShellProps) {
                       "transition-all duration-300 ease-out",
                       isAutoHideChrome
                         ? cn(
-                            "absolute top-0 inset-x-0 z-[135]",
+                            "absolute top-0 inset-x-0 z-[41]",
                             isTopBarVisible
                               ? "translate-y-0 opacity-100 shadow-xl"
                               : "-translate-y-full opacity-0 pointer-events-none"
                           )
-                        : "relative z-30 translate-y-0 opacity-100 pointer-events-auto shadow-none"
+                        : "relative z-[25] translate-y-0 opacity-100 pointer-events-auto shadow-none"
                     )}
                   >
                     <Topbar
@@ -2096,7 +2106,7 @@ export default function DashboardShell({ children }: DashboardShellProps) {
           ) : null}
 
           <RoleSidebar mobile mobileOpen={mobileOpen} onOverlayClick={closeMobileMenu}>
-            <div id="mobile-sidebar-nav">
+            <div id="mobile-sidebar-nav" className="flex h-full min-h-0 flex-col">
             <SidebarContent
               key={`sidebar-mobile:${role}:${sessionId ?? "anon"}`}
               role={role}

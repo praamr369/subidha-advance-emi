@@ -88,7 +88,7 @@ export default function AdminVendorProductsHubPage() {
             </label>
             <select
               id="vendor-select"
-              className="h-10 min-w-[220px] rounded-xl border border-border bg-background px-3 text-sm"
+              className="h-10 w-full min-w-0 rounded-xl border border-border bg-background px-3 text-sm sm:w-auto sm:min-w-[220px]"
               value={vendorId === "" ? "" : String(vendorId)}
               disabled={loadingList}
               onChange={(e) => {

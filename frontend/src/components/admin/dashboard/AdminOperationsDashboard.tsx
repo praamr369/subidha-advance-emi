@@ -1040,7 +1040,7 @@ export default function AdminOperationsDashboard() {
         posture={
           <>
         <div className="surface-panel-elevated flex flex-wrap items-end justify-between gap-3 rounded-[1.5rem] border border-border bg-card p-4 shadow-sm">
-          <label className="min-w-[240px] flex-1 text-sm text-muted-foreground md:max-w-sm">
+          <label className="w-full min-w-0 flex-1 text-sm text-muted-foreground sm:min-w-[240px] md:max-w-sm">
             <span className="enterprise-eyebrow mb-2 block">Branch scope</span>
             <select
               value={selectedBranchId}

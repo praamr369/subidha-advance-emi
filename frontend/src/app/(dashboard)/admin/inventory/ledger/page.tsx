@@ -226,7 +226,7 @@ export default function StockLedgerPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="f-from-date" className="block text-sm font-medium text-foreground mb-2">From Date</label>
               <input id="f-from-date"

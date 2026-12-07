@@ -216,7 +216,7 @@ export default function AdminFinanceRefundsPage() {
         ) : null}
 
         {!loading && !error && activeTab === "deposits" && depositRows.length > 0 ? (
-          <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+          <div className="ops-table-scroll max-w-full overflow-x-auto rounded-xl border border-border bg-card shadow-sm">
             <table className="min-w-full divide-y divide-border text-sm">
               <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>
@@ -293,7 +293,7 @@ export default function AdminFinanceRefundsPage() {
         ) : null}
 
         {!loading && !error && activeTab === "reversals" && refundRows.length > 0 ? (
-          <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+          <div className="ops-table-scroll max-w-full overflow-x-auto rounded-xl border border-border bg-card shadow-sm">
             <table className="min-w-full divide-y divide-border text-sm">
               <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>

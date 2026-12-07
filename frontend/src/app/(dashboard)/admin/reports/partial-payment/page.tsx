@@ -137,7 +137,7 @@ export default function PartialPaymentPage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-border overflow-hidden">
+          <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-muted/40 text-xs text-muted-foreground">
                 <tr>
@@ -192,7 +192,7 @@ export default function PartialPaymentPage() {
         <div className="rounded-xl border border-border bg-card p-5 space-y-4">
           <h2 className="font-semibold">Waterfall Split — ₹{split.payment_amount_input}</h2>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="rounded-xl bg-green-50 border border-green-200 p-3 text-center">
               <div className="text-2xl font-bold text-green-700">{split.emis_covered}</div>
               <div className="text-xs text-green-600 mt-1">EMIs Addressed</div>
@@ -207,7 +207,7 @@ export default function PartialPaymentPage() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-border overflow-hidden">
+          <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-muted/40 text-xs text-muted-foreground">
                 <tr>

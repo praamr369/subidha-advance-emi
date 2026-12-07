@@ -62,11 +62,11 @@ export function DocumentPage({
   const theme = useLiveDocumentTheme(themeOverride);
 
   const resolvedWatermark = theme.showWatermark ? watermark : null;
-  const padding = theme.layoutDensity === "COMPACT" ? "p-6 print:p-0" : "p-8 print:p-0";
+  const padding = theme.layoutDensity === "COMPACT" ? "p-3.5 sm:p-6 print:p-0" : "p-4 sm:p-8 print:p-0";
 
   return (
     <ThemeContext.Provider value={theme}>
-      <main className="document-screen fixed inset-0 z-[1000] min-h-screen overflow-y-auto bg-[#f4eadb] px-4 pb-8 pt-24 print:static print:z-auto print:overflow-visible print:bg-card print:p-0">
+      <main className="document-screen fixed inset-0 z-[120] min-h-[100dvh] overflow-y-auto bg-[#f4eadb] px-2 pb-[max(2.5rem,env(safe-area-inset-bottom,0px))] pt-48 sm:px-4 sm:pb-8 sm:pt-24 print:static print:z-auto print:overflow-visible print:bg-card print:p-0">
         <style jsx global>{`
           @page { size: A4; margin: 12mm; }
           .document-screen, .document-screen * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -87,7 +87,7 @@ export function DocumentPage({
             .document-watermark { color: rgba(185, 28, 28, 0.12) !important; border-color: rgba(254, 202, 202, 0.35) !important; }
           }
         `}</style>
-        <section className="print-document relative mx-auto w-full max-w-[210mm] overflow-hidden rounded-[18px] border border-[#e6d6bd] bg-[#fffaf0] text-[#2f2418] shadow-2xl print:max-w-none print:rounded-none print:border-0 print:bg-card print:shadow-none">
+        <section className="print-document relative mx-auto w-full max-w-[210mm] overflow-x-auto sm:overflow-hidden rounded-[18px] border border-[#e6d6bd] bg-[#fffaf0] text-[#2f2418] shadow-2xl print:max-w-none print:rounded-none print:border-0 print:bg-card print:shadow-none">
           {resolvedWatermark ? (
             <div className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden" aria-hidden="true">
               <div className="document-watermark rotate-[-28deg] select-none border-[6px] border-red-200 px-12 py-5 text-7xl font-black uppercase tracking-[0.22em] text-red-200/40 print:text-red-200/30">{resolvedWatermark}</div>
@@ -104,8 +104,8 @@ export function DocumentHeader({ copyLabel, documentNo, documentDate }: { copyLa
   const theme = useDocumentTheme();
   return (
     <header className="document-header document-no-break border-b-4 border-[#8a5a22] pb-5">
-      <div className="flex items-start justify-between gap-6">
-        <div className="flex items-start gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4 sm:gap-6">
+        <div className="flex flex-wrap sm:flex-nowrap items-start gap-3 sm:gap-4 min-w-0">
           {theme.showLogo ? (
             <div className="relative flex h-16 w-16 items-center justify-center overflow-hidden rounded-xl border border-border bg-card text-xl font-black text-[#7b4c1f]">
               {theme.logoPath ? (
@@ -182,7 +182,7 @@ export function DocumentPartyPanel({ parties }: { parties: PartyPanel[] }) {
 }
 
 export function DocumentLineItemsTable({ items }: { items: DocumentLineItem[] }) {
-  return <section className="document-card my-4 overflow-hidden rounded-xl border border-border bg-card"><table className="w-full border-collapse text-sm"><thead><tr className="bg-[#f0dfbd] text-left text-[11px] uppercase tracking-[0.1em] text-[#5e3818]"><th className="px-3 py-3">Item</th><th className="px-3 py-3 text-right">Qty</th><th className="px-3 py-3 text-right">Rate</th><th className="px-3 py-3 text-right">Discount</th><th className="px-3 py-3 text-right">Tax</th><th className="px-3 py-3 text-right">Total</th></tr></thead><tbody>{items.map((item) => <tr key={item.key} className="border-t border-[#eadcc6] align-top"><td className="px-3 py-3"><div className="font-semibold text-[#2f2418]">{item.description}</div>{item.code ? <div className="mt-1 text-xs text-[#7c6a56]">{item.code}</div> : null}</td><td className="px-3 py-3 text-right">{item.quantity || "—"}</td><td className="px-3 py-3 text-right">{item.rate || "—"}</td><td className="px-3 py-3 text-right">{item.discount || "—"}</td><td className="px-3 py-3 text-right">{item.tax || "—"}</td><td className="px-3 py-3 text-right font-bold">{item.total || "—"}</td></tr>)}</tbody></table></section>;
+  return <section className="document-card ops-table-scroll my-4 max-w-full overflow-x-auto print:overflow-visible rounded-xl border border-border bg-card"><table className="w-full border-collapse text-sm"><thead><tr className="bg-[#f0dfbd] text-left text-[11px] uppercase tracking-[0.1em] text-[#5e3818]"><th className="px-3 py-3">Item</th><th className="px-3 py-3 text-right">Qty</th><th className="px-3 py-3 text-right">Rate</th><th className="px-3 py-3 text-right">Discount</th><th className="px-3 py-3 text-right">Tax</th><th className="px-3 py-3 text-right">Total</th></tr></thead><tbody>{items.map((item) => <tr key={item.key} className="border-t border-[#eadcc6] align-top"><td className="px-3 py-3"><div className="font-semibold text-[#2f2418]">{item.description}</div>{item.code ? <div className="mt-1 text-xs text-[#7c6a56]">{item.code}</div> : null}</td><td className="px-3 py-3 text-right">{item.quantity || "—"}</td><td className="px-3 py-3 text-right">{item.rate || "—"}</td><td className="px-3 py-3 text-right">{item.discount || "—"}</td><td className="px-3 py-3 text-right">{item.tax || "—"}</td><td className="px-3 py-3 text-right font-bold">{item.total || "—"}</td></tr>)}</tbody></table></section>;
 }
 
 export function DocumentAmountSummary({ rows }: { rows: AmountRow[] }) {

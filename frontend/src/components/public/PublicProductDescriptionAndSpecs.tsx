@@ -50,7 +50,7 @@ export default function PublicProductDescriptionAndSpecs({
                 Specifications
               </h2>
             </div>
-            <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-none">
+            <div className="ops-table-scroll max-w-full overflow-x-auto rounded-2xl border border-border bg-card shadow-[0_8px_30px_rgb(0,0,0,0.04)] dark:shadow-none">
               <table className="w-full text-left text-sm">
                 <tbody className="divide-y divide-border">
                   {product.pim_attributes!.map((attr, idx) => (

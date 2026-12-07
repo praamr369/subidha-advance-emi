@@ -72,13 +72,13 @@ export default function CustomerDetailsHover({
           <>
             {/* Backdrop */}
             <div
-              className="fixed inset-0 z-40 bg-black/50 transition-opacity"
+              className="fixed inset-0 z-[70] bg-black/50 transition-opacity"
               onClick={() => setIsOpen(false)}
             />
 
             {/* Bottom Sheet */}
-            <div className="fixed inset-x-0 bottom-0 z-50 animate-in slide-in-from-bottom-5">
-              <div className="rounded-t-3xl border-t border-border bg-background p-4 shadow-2xl max-h-[80vh] overflow-y-auto">
+            <div className="fixed inset-x-0 bottom-0 z-[75] animate-in slide-in-from-bottom-5">
+              <div className="rounded-t-3xl border-t border-border bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] shadow-2xl max-h-[85dvh] overflow-y-auto">
                 <div className="mx-auto flex w-12 h-1 rounded-full bg-muted mb-4" />
                 <div className="px-2">
                   <CustomerDetailsCard

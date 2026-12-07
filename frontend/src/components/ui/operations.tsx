@@ -9,7 +9,7 @@ type CommonProps = {
 };
 
 export function DataTableShell({ className, children }: CommonProps) {
-  return <div className={cn("table-surface-frame p-4", className)}>{children}</div>;
+  return <div className={cn("table-surface-frame ops-table-scroll max-w-full overflow-x-auto p-4", className)}>{children}</div>;
 }
 
 export function MobileSafeTable({ className, children }: CommonProps) {

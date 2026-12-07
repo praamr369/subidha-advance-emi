@@ -134,7 +134,7 @@ export default function FinanceAccountMappingPanel({
                         <select
                           value={selectedChartAccountId || ""}
                           onChange={(event) => onChartAccountChange(event.target.value)}
-                          className="h-10 min-w-[260px] rounded-xl border border-border bg-background px-3 text-xs text-foreground"
+                          className="h-10 w-full min-w-[200px] sm:min-w-[260px] rounded-xl border border-border bg-background px-3 text-xs text-foreground"
                         >
                           <option value="">Choose posting-enabled leaf ASSET account</option>
                           {postingChartAccounts.map((chart) => (

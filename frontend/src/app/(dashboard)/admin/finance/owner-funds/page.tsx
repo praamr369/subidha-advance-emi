@@ -404,9 +404,9 @@ function InjectModal({ financeAccounts, onClose, onCreated }: {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-      <div className="w-full max-w-2xl rounded-3xl border border-border bg-background shadow-2xl max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-border px-6 py-4 sticky top-0 bg-background z-10">
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 backdrop-blur-sm p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4">
+      <div className="w-full max-w-2xl rounded-2xl sm:rounded-3xl border border-border bg-background shadow-2xl max-h-[90dvh] overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-border px-4 sm:px-6 py-3.5 sm:py-4 sticky top-0 bg-background z-10">
           <div>
             <h2 className="text-base font-semibold">Record Owner Fund Injection</h2>
             <p className="text-xs text-muted-foreground mt-0.5">Posts a real double-entry journal immediately</p>
@@ -414,11 +414,11 @@ function InjectModal({ financeAccounts, onClose, onCreated }: {
           <button aria-label="Close" type="button" onClick={onClose}><X className="h-5 w-5 text-muted-foreground hover:text-foreground" /></button>
         </div>
 
-        <div className="p-6 space-y-5">
+        <div className="p-4 sm:p-6 space-y-5">
           {/* Type */}
           <div>
             <label htmlFor="f-injection-type-capital-loan-as-injection" className="block text-xs font-medium text-muted-foreground mb-2">Injection Type</label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {(["CAPITAL", "LOAN"] as InjectionType[]).map((t) => (
                 <button key={t} type="button"
                   onClick={() => setForm((f) => ({ ...f, injection_type: t }))}
@@ -440,7 +440,7 @@ function InjectModal({ financeAccounts, onClose, onCreated }: {
           </div>
 
           {/* Amount + Date */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-muted-foreground mb-1">Amount (₹) *</label>
               <input id="f-injection-type-capital-loan-as-injection" type="number" step="0.01" min="1" value={form.amount}

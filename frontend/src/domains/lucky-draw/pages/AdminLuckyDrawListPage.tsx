@@ -66,7 +66,7 @@ export default function AdminLuckyDrawListPage({ historyOnly = false }: { histor
       subtitle="Track commitments, reveals, and promotional benefit outcomes with explicit actions."
       actions={[{ href: "/admin/lucky-draws/create", label: "Create Benefit Commitment" }]}
     >
-      <section style={{ display: "grid", gap: 8, gridTemplateColumns: "1fr 1fr auto", marginBottom: 12 }}>
+      <section className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]">
         <select value={batch} onChange={(event) => setBatch(event.target.value)}>
           <option value="">All batches</option>
           {batches.map((item) => (

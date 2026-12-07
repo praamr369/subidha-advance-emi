@@ -1047,7 +1047,7 @@ export default function AdminDashboardPage() {
         <div className="lg:col-span-3 space-y-6">
         <div className="flex flex-col gap-6 md:flex-row">
           <div className="flex-1 surface-panel-elevated flex flex-wrap items-end justify-between gap-3 rounded-[1.5rem] border border-border bg-card p-4 shadow-sm">
-          <label htmlFor="dashboard-branch-scope" className="min-w-[240px] flex-1 text-sm text-muted-foreground md:max-w-sm">
+          <label htmlFor="dashboard-branch-scope" className="min-w-0 w-full flex-1 text-sm text-muted-foreground sm:min-w-[220px] md:max-w-sm">
             <span className="enterprise-eyebrow mb-2 block">
               Branch scope
             </span>

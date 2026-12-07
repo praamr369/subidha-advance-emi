@@ -486,7 +486,7 @@ export function BridgeReadinessPanel() {
                 <button key={item} type="button" onClick={() => setFilter(item)} className={cx("rounded-full border px-3 py-1.5 text-xs font-semibold", filter === item ? "border-foreground bg-foreground text-background" : "border-border bg-background text-foreground hover:bg-muted")}>{item}</button>
               ))}
             </div>
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search event, source, status, profile key, account" className="min-w-[18rem] rounded-xl border border-border bg-background px-3 py-2 text-sm" />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search event, source, status, profile key, account" className="w-full sm:w-auto sm:min-w-[18rem] rounded-xl border border-border bg-background px-3 py-2 text-sm" />
           </div>
           {filter === "Action required" && !search.trim() && visibleEvents.length === 0 ? (
             <div className="rounded-xl border border-dashed p-6 text-sm text-muted-foreground">

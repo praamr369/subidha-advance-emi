@@ -52,8 +52,8 @@ export default function ProcurementConfirmDialog({
       : "bg-primary text-primary-foreground hover:opacity-90 border-primary";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="w-full max-w-sm rounded-xl border border-border bg-card p-6 shadow-xl">
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4">
+      <div className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-xl border border-border bg-card p-4 shadow-xl sm:p-6">
         <h3 className="text-base font-semibold text-foreground">{title}</h3>
         <p className="mt-1.5 text-sm text-muted-foreground">{description}</p>
         {errorInfo ? (

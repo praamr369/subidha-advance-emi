@@ -12,7 +12,6 @@ import {
   LayoutGrid,
   Package,
   Plus,
-  QrCode,
   Save,
   Table2,
   Trash2,
@@ -44,7 +43,6 @@ import {
   type AccessoryRow,
   type AccessoryVariantGroup,
   type FinishedGoodRow,
-  type AccessoryLinkedFG,
   type StockOnHandFacets,
   type StockOnHandFilteredSummary,
 } from "@/services/inventory";
@@ -528,7 +526,7 @@ export default function AccessoriesPage() {
 
               {/* Variant Group Selection */}
               <div>
-                <label htmlFor="f-variant-group-select" className="mb-1 block text-xs font-medium text-primary flex items-center gap-1">
+                <label htmlFor="f-variant-group-select" className="mb-1 flex items-center gap-1 text-xs font-medium text-primary">
                   <Layers className="h-3 w-3" /> Accessory Variant Group
                 </label>
                 <select
@@ -854,6 +852,7 @@ export default function AccessoriesPage() {
                           </button>
                           <button
                             type="button"
+                            aria-label="Edit accessory"
                             onClick={() => {
                               setEditId(row.id);
                               setEf(rowToEditForm(row));
@@ -867,6 +866,7 @@ export default function AccessoriesPage() {
                           </button>
                           <button
                             type="button"
+                            aria-label="Delete accessory"
                             onClick={() => { setDeleteId(row.id); setDeleteErr(null); setEditId(null); setViewMode("cards"); }}
                             className={BTN_DANGER}
                           >
@@ -1117,14 +1117,19 @@ export default function AccessoriesPage() {
 
         {/* ── Full Profile & Links Workbench Drawer (Like Finished Goods Profile) ── */}
         {activeProfileAcc && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
-            <div className="relative w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="acc-profile-drawer-title"
+            className="fixed inset-0 z-[70] flex items-end justify-center px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4 bg-black/60 backdrop-blur-xs"
+          >
+            <div className="relative w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
               {/* Drawer Header */}
-              <div className="flex items-center justify-between border-b border-border px-6 py-4 bg-muted/20">
+              <div className="flex items-center justify-between gap-2 border-b border-border px-4 sm:px-6 py-3.5 sm:py-4 bg-muted/20">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <Wrench className="h-5 w-5 text-amber-500" />
-                    <h2 className="text-lg font-bold text-foreground truncate">
+                    <h2 id="acc-profile-drawer-title" className="text-lg font-bold text-foreground truncate">
                       {activeProfileAcc.product_name || activeProfileAcc.name}
                     </h2>
                     {activeProfileAcc.is_active === false && (
@@ -1140,6 +1145,7 @@ export default function AccessoriesPage() {
 
                 <button
                   type="button"
+                  aria-label="Close profile drawer"
                   onClick={closeProfile}
                   className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
                 >
@@ -1148,7 +1154,7 @@ export default function AccessoriesPage() {
               </div>
 
               {/* Tab Navigation */}
-              <div className="flex border-b border-border bg-muted/10 px-6">
+              <div className="flex overflow-x-auto whitespace-nowrap border-b border-border bg-muted/10 px-4 sm:px-6">
                 <button
                   type="button"
                   onClick={() => setProfileTab("overview")}
@@ -1173,7 +1179,7 @@ export default function AccessoriesPage() {
               </div>
 
               {/* Tab Content Body */}
-              <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
                 {profileLoading ? (
                   <ERPLoadingState label="Loading accessory profile…" />
                 ) : profileTab === "overview" ? (
@@ -1439,7 +1445,7 @@ export default function AccessoriesPage() {
                           This accessory is not attached to any Finished Goods yet. Select a finished good above to link it.
                         </div>
                       ) : (
-                        <div className="rounded-xl border border-border overflow-hidden">
+                        <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto">
                           <table className="w-full text-xs">
                             <thead>
                               <tr className="border-b border-border bg-muted/40 text-muted-foreground font-semibold">

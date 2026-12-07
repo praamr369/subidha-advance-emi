@@ -106,7 +106,7 @@ export default function AMLScreeningPage() {
   };
 
   const CheckRow = ({ label, field }: { label: string; field: keyof typeof screenForm }) => (
-    <label htmlFor="f-setscreenform-f-f-field-e-target-checked" className="flex items-center gap-2 text-sm cursor-pointer">
+    <label className="flex items-center gap-2 text-sm cursor-pointer">
       <input
         type="checkbox"
         checked={screenForm[field] as boolean}
@@ -155,7 +155,7 @@ export default function AMLScreeningPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
         {/* List */}
-        <div className="lg:col-span-3 rounded-xl border border-border overflow-hidden">
+        <div className="lg:col-span-3 ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto">
           {loading && <div className="text-sm text-muted-foreground py-10 text-center">Loading…</div>}
           {!loading && screenings.length === 0 && (
             <div className="text-sm text-muted-foreground text-center py-12">No screening records found.</div>
@@ -168,7 +168,7 @@ export default function AMLScreeningPage() {
                   <th className="px-4 py-3 text-left">Date</th>
                   <th className="px-4 py-3 text-left">Result</th>
                   <th className="px-4 py-3 text-left">PEP</th>
-                  <th className="px-4 py-3"></th>
+                  <th className="px-4 py-3"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -275,13 +275,13 @@ export default function AMLScreeningPage() {
 
       {/* New Screening Modal */}
       {showScreeningForm && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-background rounded-xl p-6 w-full max-w-md shadow-xl max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4">
+          <div className="bg-background rounded-xl p-4 sm:p-6 w-full max-w-md shadow-xl max-h-[90dvh] overflow-y-auto">
             <div className="font-semibold mb-4">New AML Screening</div>
             <div className="space-y-3">
               <div>
-                <label className="text-xs text-muted-foreground">Customer ID</label>
-                <input id="f-setscreenform-f-f-field-e-target-checked" type="number" value={screenCustomerId} onChange={e => setScreenCustomerId(e.target.value)}
+                <label htmlFor="aml-customer-id" className="text-xs text-muted-foreground">Customer ID</label>
+                <input id="aml-customer-id" type="number" value={screenCustomerId} onChange={e => setScreenCustomerId(e.target.value)}
                   className="w-full h-9 rounded-xl border border-border bg-background px-3 text-sm mt-1" />
               </div>
               <div>

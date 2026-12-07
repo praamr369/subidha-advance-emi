@@ -87,16 +87,16 @@ export default function ImageCropperModal({ imageSrc, onCropComplete, onCancel }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
-      <div className="relative flex h-[80vh] w-[90vw] max-w-2xl flex-col rounded-2xl bg-background shadow-2xl">
-        <div className="flex items-center justify-between border-b p-4">
-          <h2 className="text-lg font-semibold">Crop Image</h2>
-          <button aria-label="Close" type="button" onClick={onCancel} className="rounded-full p-1 hover:bg-muted">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] backdrop-blur-sm sm:p-4">
+      <div className="relative flex h-[86dvh] w-[96vw] max-w-2xl flex-col overflow-hidden rounded-2xl bg-background shadow-2xl sm:h-[80dvh] sm:w-[90vw]">
+        <div className="flex items-center justify-between gap-2 border-b px-4 py-3 sm:p-4">
+          <h2 className="text-base font-semibold sm:text-lg">Crop Image</h2>
+          <button aria-label="Close" type="button" onClick={onCancel} className="inline-flex h-9 w-9 items-center justify-center rounded-full hover:bg-muted">
             <X className="h-5 w-5" />
           </button>
         </div>
         
-        <div className="relative flex-1 bg-black overflow-hidden">
+        <div className="relative flex-1 bg-black overflow-hidden touch-none">
           <Cropper
             image={imageSrc}
             crop={crop}
@@ -108,9 +108,9 @@ export default function ImageCropperModal({ imageSrc, onCropComplete, onCancel }
           />
         </div>
 
-        <div className="flex items-center justify-between border-t p-4">
-          <div className="flex w-full max-w-xs items-center gap-3">
-            <span className="text-sm">Zoom</span>
+        <div className="flex flex-col gap-3 border-t p-3 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+          <div className="flex w-full sm:max-w-xs items-center gap-3">
+            <span className="text-sm shrink-0">Zoom</span>
             <input
               type="range"
               value={zoom}
@@ -122,7 +122,7 @@ export default function ImageCropperModal({ imageSrc, onCropComplete, onCancel }
               className="w-full accent-primary"
             />
           </div>
-          <div className="flex gap-2">
+          <div className="flex justify-end gap-2">
             <button
               type="button"
               onClick={onCancel}

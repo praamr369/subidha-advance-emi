@@ -245,7 +245,7 @@ export default function DisputesPage() {
       )}
 
       {rows.length > 0 && (
-        <div className="rounded-xl border border-border overflow-hidden mb-6">
+        <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto mb-6">
           <table className="w-full text-sm">
             <thead className="bg-muted/40 text-xs text-muted-foreground">
               <tr>
@@ -257,7 +257,7 @@ export default function DisputesPage() {
                 <th className="px-4 py-3 text-left">Stage</th>
                 <th className="px-4 py-3 text-left">SLA Status</th>
                 <th className="px-4 py-3 text-left">Age (days)</th>
-                <th className="px-4 py-3"></th>
+                <th className="px-4 py-3"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -305,8 +305,8 @@ export default function DisputesPage() {
 
       {/* Create Dispute Modal */}
       {showCreate && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50">
-          <div className="bg-card rounded-xl border border-border p-6 w-full max-w-lg shadow-xl">
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4 z-[70]">
+          <div className="bg-card rounded-xl border border-border p-4 sm:p-6 w-full max-w-lg max-h-[90dvh] overflow-y-auto shadow-xl">
             <h2 className="text-lg font-bold mb-4">New Dispute</h2>
             {formErr && <div className="text-sm text-red-600 mb-3">{formErr}</div>}
             <div className="space-y-3">
@@ -335,8 +335,8 @@ export default function DisputesPage() {
 
       {/* Manage Dispute Panel */}
       {selected && (
-        <div className="fixed inset-0 bg-black/40 flex items-end sm:items-center justify-center z-50">
-          <div className="bg-card rounded-t-2xl sm:rounded-xl border border-border p-6 w-full max-w-lg shadow-xl max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4 z-[70]">
+          <div className="bg-card rounded-t-2xl sm:rounded-xl border border-border p-4 pb-[max(1rem,env(safe-area-inset-bottom,0px))] sm:p-6 w-full max-w-lg shadow-xl max-h-[90dvh] overflow-y-auto">
             <div className="flex items-start justify-between mb-4">
               <div>
                 <div className="text-xs text-muted-foreground font-mono">{selected.dispute_ref}</div>

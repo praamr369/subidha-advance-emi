@@ -175,8 +175,8 @@ function RepairDialog({
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(10,14,28,0.74)" }} role="dialog" aria-modal="true" aria-labelledby="repair-mapping-title">
-      <div className="w-full max-w-3xl rounded-xl border border-border bg-card p-5 shadow-2xl">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4" style={{ background: "rgba(10,14,28,0.74)" }} role="dialog" aria-modal="true" aria-labelledby="repair-mapping-title">
+      <div className="w-full max-w-3xl max-h-[90dvh] overflow-y-auto rounded-xl border border-border bg-card p-4 sm:p-5 shadow-2xl">
         <div id="repair-mapping-title" className="text-lg font-semibold text-foreground">Repair blocked collection mappings?</div>
         <p className="mt-2 text-sm text-muted-foreground">Repair creates or reuses a posting leaf ASSET account and remaps selected finance accounts only.</p>
         <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-medium text-amber-950">{HISTORICAL_REPAIR_NOTE}</div>
@@ -489,8 +489,8 @@ export function AccountingMappingsPanel() {
       <RepairDialog open={repairDialogOpen} targets={repairTargets} preview={repairPreview} repairing={repairing} onClose={() => { if (repairing) return; setRepairDialogOpen(false); setRepairTargets([]); }} onConfirm={() => void confirmRepair()} />
 
       {applyDialogOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(10,14,28,0.74)" }} role="dialog" aria-modal="true" aria-labelledby="apply-defaults-title">
-          <div className="w-full max-w-2xl rounded-2xl border border-border bg-card p-6 shadow-2xl">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4" style={{ background: "rgba(10,14,28,0.74)" }} role="dialog" aria-modal="true" aria-labelledby="apply-defaults-title">
+          <div className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-2xl">
             <div id="apply-defaults-title" className="text-base font-semibold text-foreground">Apply suggested accounting defaults?</div>
             <p className="mt-1 text-sm text-muted-foreground">This creates or claims canonical Chart of Accounts, seeds default Finance Accounts, and updates setup defaults only.</p>
             <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{HISTORICAL_REPAIR_NOTE}</div>

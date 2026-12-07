@@ -166,7 +166,7 @@ export function CollectSecurityDepositModal({
       </div>
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Deposit KPI Summary */}
-        <div className="grid grid-cols-3 gap-2 rounded-lg border border-border bg-muted/40 p-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-lg border border-border bg-muted/40 p-3">
           <div>
             <div className="text-[10px] uppercase font-bold text-muted-foreground">
               Total Deposit
@@ -247,7 +247,7 @@ export function CollectSecurityDepositModal({
         </div>
 
         {/* Finance Account & Payment Method */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className="text-xs font-medium text-foreground">
               Receiving Account <span className="text-rose-500">*</span>
@@ -311,7 +311,7 @@ export function CollectSecurityDepositModal({
         </div>
 
         {/* Payment Date & Reference No */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div>
             <label className="text-xs font-medium text-foreground">
               Payment Date <span className="text-rose-500">*</span>

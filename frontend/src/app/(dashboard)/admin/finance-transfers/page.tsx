@@ -716,7 +716,7 @@ export default function FinanceTransfersPage() {
                   </div>
 
                   {Array.isArray(previewData.lines) && (
-                    <div className="rounded-lg border border-border/80 bg-background overflow-hidden">
+                    <div className="ops-table-scroll max-w-full rounded-lg border border-border/80 bg-background overflow-x-auto">
                       <table className="w-full text-left text-xs">
                         <thead className="bg-muted/40 text-muted-foreground uppercase tracking-wider font-semibold">
                           <tr>

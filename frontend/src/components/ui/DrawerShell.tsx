@@ -70,8 +70,9 @@ export default function DrawerShell({
       <div className="relative flex h-full w-full justify-end">
         <div
           className="pointer-events-auto flex-1"
-          onMouseDown={(event) => {
+          onPointerDown={(event) => {
             if (!closeOnOverlayClick || disableClose) return;
+            if (event.pointerType === "mouse" && event.button !== 0) return;
             if (event.target !== event.currentTarget) return;
             onClose();
           }}
@@ -85,7 +86,7 @@ export default function DrawerShell({
           aria-labelledby={titleId}
           aria-describedby={description ? descriptionId : undefined}
           className={cn(
-            "workflow-drawer-panel pointer-events-auto relative flex h-full w-full min-h-0 flex-col outline-none animate-in slide-in-from-right duration-200",
+            "workflow-drawer-panel pointer-events-auto relative flex h-full w-full max-w-[100vw] min-h-0 flex-col outline-none animate-in slide-in-from-right duration-200",
             sizeClassNames[size],
             panelClassName
           )}
@@ -117,12 +118,12 @@ export default function DrawerShell({
             </div>
           </div>
 
-          <div className={cn("workflow-panel-body workflow-scroll-area min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5", bodyClassName)}>
+          <div className={cn("workflow-panel-body workflow-scroll-area min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5", bodyClassName)}>
             <div className={cn("route-content-fade min-h-full", contentClassName)}>{children}</div>
           </div>
 
           {footer ? (
-            <div className={cn("workflow-panel-footer px-4 py-4 sm:px-6", footerClassName)}>
+            <div className={cn("workflow-panel-footer px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom,0px))] sm:px-6 sm:py-4", footerClassName)}>
               {footer}
             </div>
           ) : null}

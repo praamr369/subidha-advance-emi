@@ -100,7 +100,7 @@ function SheetLines({ lines }: { lines: HrSalarySheetLine[] }) {
   return (
     <div className="mt-3 rounded-xl border border-border bg-muted/10 p-3 text-xs space-y-2">
       {earnings.length > 0 && (
-        <div>
+        <div className="ops-table-scroll max-w-full overflow-x-auto">
           <p className="mb-1.5 font-bold uppercase tracking-wider text-emerald-700">Earnings</p>
           <table className="w-full">
             <thead><tr className="text-muted-foreground"><th className="pb-1 pr-4 text-left font-semibold">Component</th><th className="pb-1 pr-4 text-right font-semibold">Qty</th><th className="pb-1 pr-4 text-right font-semibold">Rate</th><th className="pb-1 text-right font-semibold">Amount</th></tr></thead>
@@ -118,7 +118,7 @@ function SheetLines({ lines }: { lines: HrSalarySheetLine[] }) {
         </div>
       )}
       {deductions.length > 0 && (
-        <div>
+        <div className="ops-table-scroll max-w-full overflow-x-auto">
           <p className="mb-1.5 font-bold uppercase tracking-wider text-red-700">Deductions</p>
           <table className="w-full">
             <thead><tr className="text-muted-foreground"><th className="pb-1 pr-4 text-left font-semibold">Component</th><th className="pb-1 pr-4 text-right font-semibold">Qty</th><th className="pb-1 pr-4 text-right font-semibold">Rate</th><th className="pb-1 text-right font-semibold">Amount</th></tr></thead>
@@ -370,8 +370,8 @@ function GenerateModal({ staff, year, month, onClose, onCreated }: {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-16">
-      <div className="w-full max-w-2xl rounded-xl border border-border bg-card p-6 shadow-xl space-y-4">
+    <div className="fixed inset-0 z-[70] flex items-end justify-center overflow-y-auto bg-black/40 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-start sm:p-4 sm:pt-16">
+      <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-xl border border-border bg-card p-4 shadow-xl space-y-4 sm:p-6">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-foreground">Generate salary sheets</h2>
@@ -748,7 +748,7 @@ export default function AdminHrPayrollPage() {
 
               {/* Per-staff breakdown */}
               {sheets.length > 0 && (
-                <div className="rounded-xl border border-border overflow-hidden">
+                <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto">
                   <div className="border-b border-border bg-muted/30 px-4 py-2.5">
                     <h4 className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Per-staff breakdown</h4>
                   </div>

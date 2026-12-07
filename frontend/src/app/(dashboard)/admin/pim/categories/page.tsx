@@ -204,7 +204,7 @@ export default function PimCategoriesPage() {
         </label>
       </div>
 
-      <div className="grid grid-cols-3 gap-4 mt-2 mb-6">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mt-2 mb-6">
         {[
           { label: "Categories", value: categories.length, icon: <Tag className="h-4 w-4" /> },
           { label: "Subcategories", value: totalSubs, icon: <Layers className="h-4 w-4" /> },

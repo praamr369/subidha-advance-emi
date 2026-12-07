@@ -271,7 +271,7 @@ export default function InventoryMovementsPage() {
           />
 
           <div className="flex flex-wrap items-center gap-4 p-4 border rounded-md bg-muted/20">
-            <div className="flex flex-col gap-1.5 min-w-[240px] flex-1">
+            <div className="flex w-full min-w-0 flex-col gap-1.5 flex-1 sm:w-auto sm:min-w-[240px]">
               <label htmlFor="f-product-search" className="text-sm font-medium text-foreground">Product Search</label>
               <input id="f-product-search"
                 type="text"
@@ -285,7 +285,7 @@ export default function InventoryMovementsPage() {
               />
             </div>
 
-            <div className="flex flex-col gap-1.5 min-w-[240px] flex-1">
+            <div className="flex w-full min-w-0 flex-col gap-1.5 flex-1 sm:w-auto sm:min-w-[240px]">
               <label htmlFor="f-reference-search" className="text-sm font-medium text-foreground">Reference Search</label>
               <input id="f-reference-search"
                 type="text"
@@ -299,7 +299,7 @@ export default function InventoryMovementsPage() {
               />
             </div>
 
-            <div className="flex flex-col gap-1.5 min-w-[180px]">
+            <div className="flex w-full min-w-0 flex-col gap-1.5 sm:w-auto sm:min-w-[180px]">
               <label htmlFor="f-location" className="text-sm font-medium text-foreground">Location</label>
               <select id="f-location"
                 disabled={locationsLoading}

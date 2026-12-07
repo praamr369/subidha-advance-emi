@@ -487,7 +487,7 @@ export default function PortalPage({
                             key={`${action.href}-${action.label}-${idx}`}
                             href={action.href}
                             className={cn(
-                              "inline-flex h-10 items-center rounded-xl border px-4 text-sm font-semibold tracking-[0.01em] transition duration-200",
+                              "inline-flex min-h-10 items-center rounded-xl border px-3.5 py-2 text-xs font-semibold tracking-[0.01em] transition duration-200 sm:h-10 sm:px-4 sm:text-sm",
                               getActionClassName(action.variant)
                             )}
                           >
@@ -499,7 +499,7 @@ export default function PortalPage({
                             type="button"
                             onClick={action.onClick}
                             className={cn(
-                              "inline-flex h-10 items-center rounded-xl border px-4 text-sm font-semibold tracking-[0.01em] transition duration-200 cursor-pointer",
+                              "inline-flex min-h-10 items-center rounded-xl border px-3.5 py-2 text-xs font-semibold tracking-[0.01em] transition duration-200 cursor-pointer sm:h-10 sm:px-4 sm:text-sm",
                               getActionClassName(action.variant)
                             )}
                           >

@@ -434,8 +434,8 @@ export function PublicAnnouncementsManager() {
 
       {/* Create / Edit Drawer Modal */}
       {formOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="relative w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-2xl animate-in fade-in zoom-in-95">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4 backdrop-blur-xs">
+          <div className="relative w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-2xl animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <h3 className="text-base font-semibold text-foreground flex items-center gap-2">
                 <ImageIcon className="h-4 w-4 text-primary" />

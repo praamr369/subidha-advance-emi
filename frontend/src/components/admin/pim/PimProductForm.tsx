@@ -351,13 +351,13 @@ function PimInventoryPanel({
         <div className="space-y-5">
           <div className="divide-y divide-border rounded-xl border overflow-hidden">
             {/* Header row */}
-            <div className="grid grid-cols-[1fr_120px_1fr] gap-3 px-4 py-2 bg-muted/30 text-xs font-semibold text-muted-foreground">
+            <div className="hidden sm:grid grid-cols-[1fr_120px_1fr] gap-3 px-4 py-2 bg-muted/30 text-xs font-semibold text-muted-foreground">
               <span>SKU / Variant</span>
               <span className="text-right">On Hand</span>
               <span className="text-right">Actions</span>
             </div>
             {variants.map((v) => (
-              <div key={v.id} className="grid grid-cols-[1fr_120px_1fr] gap-3 px-4 py-3 items-center hover:bg-muted/20 transition-colors">
+              <div key={v.id} className="grid grid-cols-1 gap-2.5 px-4 py-3 sm:grid-cols-[1fr_120px_1fr] sm:gap-3 sm:items-center hover:bg-muted/20 transition-colors">
                 <div>
                   <span className="font-mono text-sm font-semibold">{v.sku}</span>
                   {v.variant_label && v.variant_label !== v.sku && (
@@ -1589,9 +1589,9 @@ export default function PimProductForm({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {activeProductId && product && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span className="font-mono text-xs font-bold bg-muted px-2 py-0.5 rounded border text-foreground">
                 {product.code}
               </span>
@@ -2975,7 +2975,7 @@ export default function PimProductForm({
                         <p className="text-xs text-muted-foreground">No options yet — click &quot;Add Option&quot;.</p>
                       )}
                       {newAttrOptions.map((opt, idx) => (
-                        <div key={idx} className="grid grid-cols-[1fr_1fr_80px_28px] gap-2 items-center">
+                        <div key={idx} className="grid grid-cols-1 gap-2 items-center rounded-lg border border-border/60 p-2 sm:border-0 sm:p-0 sm:grid-cols-[1fr_1fr_80px_28px]">
                           <input
                             className="rounded border px-2 py-1 text-xs bg-background"
                             placeholder="Value (stored)"
@@ -3267,9 +3267,9 @@ export default function PimProductForm({
 
       {/* Global Category & Attribute Management Modal */}
       {manageWorkbenchOpen && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 sm:p-6 overflow-y-auto">
-          <div className="relative w-full max-w-5xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden max-h-[92vh] flex flex-col my-auto animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between border-b px-6 py-4 bg-muted/40 shrink-0">
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-6 overflow-y-auto">
+          <div className="relative w-full max-w-5xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden max-h-[min(92dvh,calc(100vh-1rem))] flex flex-col my-auto animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between gap-2 border-b px-4 py-3 sm:px-6 sm:py-4 bg-muted/40 shrink-0">
               <div className="flex items-center gap-2.5">
                 <div className="rounded-lg bg-primary/10 p-2 text-primary">
                   <FolderCog className="h-5 w-5" />

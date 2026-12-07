@@ -34,14 +34,14 @@ export default function ERPPageHeader({
   return (
     <div
       className={cn(
-        "workspace-header-panel flex flex-col gap-4 rounded-[1.6rem] border border-border/70 bg-[linear-gradient(180deg,color-mix(in_oklab,var(--surface-card-elevated)_92%,white_8%),color-mix(in_oklab,var(--surface-card-soft)_78%,var(--surface-muted)_22%))] dark:bg-card dark:bg-none p-5 shadow-[0_22px_55px_-46px_rgba(15,23,42,0.38)] md:flex-row md:items-start md:justify-between",
+        "workspace-header-panel flex flex-col gap-3 rounded-2xl border border-border/70 bg-[linear-gradient(180deg,color-mix(in_oklab,var(--surface-card-elevated)_92%,white_8%),color-mix(in_oklab,var(--surface-card-soft)_78%,var(--surface-muted)_22%))] dark:bg-card dark:bg-none p-3.5 shadow-[0_22px_55px_-46px_rgba(15,23,42,0.38)] sm:gap-4 sm:rounded-[1.6rem] sm:p-5 md:flex-row md:items-start md:justify-between",
         className
       )}
     >
       <div className="min-w-0">
         {eyebrow ? <p className="enterprise-eyebrow">{eyebrow}</p> : null}
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="enterprise-title text-2xl">{title}</h1>
+          <h1 className="enterprise-title min-w-0 break-words text-xl sm:text-2xl">{title}</h1>
           {status ? <div className="mt-0.5">{status}</div> : null}
           {isAdminRoute ? (
             <button

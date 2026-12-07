@@ -214,7 +214,7 @@ export default function LeadRegisterPage() {
                       <div className="font-semibold">{sub.subscription_number || `EMI #${sub.id}`}</div>
                       <StatusBadge status={sub.status} />
                     </div>
-                    <div className="grid grid-cols-3 gap-4 text-sm">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 text-sm">
                       <div>
                         <div className="text-muted-foreground">Amount</div>
                         <div className="font-mono">₹{sub.amount}</div>
@@ -244,7 +244,7 @@ export default function LeadRegisterPage() {
                       <div className="font-semibold">{sub.subscription_number || `Rent #${sub.id}`}</div>
                       <StatusBadge status={sub.status} />
                     </div>
-                    <div className="grid grid-cols-3 gap-4 text-sm">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 text-sm">
                       <div>
                         <div className="text-muted-foreground">Amount</div>
                         <div className="font-mono">₹{sub.amount}</div>
@@ -274,7 +274,7 @@ export default function LeadRegisterPage() {
                       <div className="font-semibold">{sub.subscription_number || `Lease #${sub.id}`}</div>
                       <StatusBadge status={sub.status} />
                     </div>
-                    <div className="grid grid-cols-3 gap-4 text-sm">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 text-sm">
                       <div>
                         <div className="text-muted-foreground">Amount</div>
                         <div className="font-mono">₹{sub.amount}</div>

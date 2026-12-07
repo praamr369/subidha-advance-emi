@@ -592,7 +592,7 @@ export function VendorPaymentDeskPanel({ vendorId, onChanged }: { vendorId: numb
                 />
               </label>
 
-              <label className="grid min-w-[200px] flex-1 gap-1 text-xs">
+              <label className="grid w-full min-w-0 flex-1 gap-1 text-xs sm:min-w-[200px]">
                 <span className="font-medium">Purpose / note</span>
                 <input
                   className={input}
@@ -706,7 +706,7 @@ export function VendorPaymentDeskPanel({ vendorId, onChanged }: { vendorId: numb
                 required={isOnlinePaymentMethod(undefined, advanceKind)}
               />
             </label>
-            <label className="grid min-w-[200px] flex-1 gap-1 text-xs">
+            <label className="grid w-full min-w-0 flex-1 gap-1 text-xs sm:min-w-[200px]">
               <span className="font-medium">Purpose / note</span>
               <input
                 className={input}

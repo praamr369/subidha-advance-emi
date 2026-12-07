@@ -747,7 +747,7 @@ export default function AdminHelpDrawer() {
         </div>
 
         {/* Footer */}
-        <div className="shrink-0 border-t border-border bg-muted/40 px-4 py-3 flex items-center justify-between text-xs text-muted-foreground">
+        <div className="shrink-0 border-t border-border bg-muted/40 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <div className="flex items-center gap-2">
             <kbd className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] font-mono">
               F1

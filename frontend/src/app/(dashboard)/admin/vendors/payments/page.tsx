@@ -128,7 +128,7 @@ function CreatePaymentForm({ vendors, bills, financeAccounts, onSaved, onCancel 
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {/* Vendor */}
         <div>
           <label htmlFor="f-vendor" className="mb-1 block text-xs font-medium text-muted-foreground">Vendor *</label>
@@ -148,7 +148,7 @@ function CreatePaymentForm({ vendors, bills, financeAccounts, onSaved, onCancel 
         {/* The chosen vendor's balance, so the payment is made with what we owe
             in view. Keyed by vendor so switching never shows stale figures. */}
         {vendorId ? (
-          <div className="col-span-2">
+          <div className="sm:col-span-2">
             <VendorPayablesToggle key={vendorId} vendorId={Number(vendorId)} />
           </div>
         ) : null}
@@ -222,7 +222,7 @@ function CreatePaymentForm({ vendors, bills, financeAccounts, onSaved, onCancel 
         </div>
 
         {/* Notes */}
-        <div className="col-span-2">
+        <div className="sm:col-span-2">
           <label htmlFor="f-notes" className="mb-1 block text-xs font-medium text-muted-foreground">Notes</label>
           <input id="f-notes" type="text" value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} placeholder="Optional" />
         </div>
@@ -271,9 +271,9 @@ function PaymentDetailDrawer({ payment, onPosted, onClose }: DetailDrawerProps) 
   const canPost = payment.status === "DRAFT" && !isSettlement;
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end">
+    <div className="fixed inset-0 z-[70] flex justify-end">
       <div className="absolute inset-0 bg-black/30" onClick={onClose} />
-      <aside className="relative z-50 flex h-full w-full max-w-lg flex-col bg-card shadow-2xl">
+      <aside className="relative z-10 flex h-[100dvh] w-full max-w-lg flex-col bg-card pb-[env(safe-area-inset-bottom,0px)] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
@@ -284,8 +284,8 @@ function PaymentDetailDrawer({ payment, onPosted, onClose }: DetailDrawerProps) 
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          <div className="grid grid-cols-2 gap-3 text-sm">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+          <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <div><p className="text-[10px] text-muted-foreground">Status</p>{statusBadge(payment.status)}</div>
             <div><p className="text-[10px] text-muted-foreground">Vendor</p><p className="font-medium">{payment.vendor_name ?? `#${payment.vendor}`}</p></div>
             <div><p className="text-[10px] text-muted-foreground">Payment Date</p><p>{fmt(payment.payment_date)}</p></div>
@@ -298,13 +298,13 @@ function PaymentDetailDrawer({ payment, onPosted, onClose }: DetailDrawerProps) 
               <div><p className="text-[10px] text-muted-foreground">Reference No</p><p className="font-mono text-xs">{payment.reference_no}</p></div>
             )}
             {payment.posted_journal_entry_no && (
-              <div className="col-span-2">
+              <div className="sm:col-span-2">
                 <p className="text-[10px] text-muted-foreground">Journal Entry</p>
                 <p>{payment.posted_journal_entry_no}</p>
               </div>
             )}
             {payment.notes && (
-              <div className="col-span-2">
+              <div className="sm:col-span-2">
                 <p className="text-[10px] text-muted-foreground">Notes</p>
                 <p className="whitespace-pre-wrap">{payment.notes}</p>
               </div>

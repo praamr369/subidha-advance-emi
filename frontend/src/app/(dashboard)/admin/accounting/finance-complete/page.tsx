@@ -333,7 +333,7 @@ export default function FinanceCompletePage() {
               <div className="text-sm text-muted-foreground text-center py-8">No lease contracts. Create one above.</div>
             )}
             {leaseContracts.length > 0 && (
-              <div className="rounded-xl border border-border overflow-hidden">
+              <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-muted/40 text-xs text-muted-foreground">
                     <tr>
@@ -439,7 +439,7 @@ export default function FinanceCompletePage() {
             {loading && <div className="text-sm text-muted-foreground text-center py-4">Loading assets…</div>}
             {!loading && fixedAssets.length === 0 && <div className="text-sm text-muted-foreground text-center py-8">No fixed assets recorded yet.</div>}
             {fixedAssets.length > 0 && (
-              <div className="overflow-hidden rounded-xl border border-border">
+              <div className="ops-table-scroll max-w-full overflow-x-auto rounded-xl border border-border">
                 <table className="w-full text-sm">
                   <thead className="bg-muted/40 text-xs text-muted-foreground">
                     <tr>
@@ -449,7 +449,7 @@ export default function FinanceCompletePage() {
                       <th className="px-4 py-2 text-right">Cost</th>
                       <th className="px-4 py-2 text-left">Method</th>
                       <th className="px-4 py-2 text-left">Life</th>
-                      <th className="px-4 py-2"></th>
+                      <th className="px-4 py-2"><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -515,7 +515,7 @@ export default function FinanceCompletePage() {
             {ccPL && (
               <div className="space-y-2">
                 <h3 className="text-sm font-bold">P&L by Cost Centre</h3>
-                <div className="rounded-lg border border-border overflow-hidden">
+                <div className="ops-table-scroll max-w-full rounded-lg border border-border overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead className="bg-muted/40">
                       <tr>
@@ -673,7 +673,7 @@ export default function FinanceCompletePage() {
                 </div>
               </div>
               {deferredTax.results.length > 0 && (
-                <div className="rounded-lg border border-border overflow-hidden">
+                <div className="ops-table-scroll max-w-full rounded-lg border border-border overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead className="bg-muted/40">
                       <tr>

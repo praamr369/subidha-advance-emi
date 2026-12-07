@@ -216,6 +216,19 @@ function calculateDefaultPosition(index: number): DockWindowPosition {
   const screenW = window.innerWidth;
   const screenH = window.innerHeight;
 
+  if (screenW < 640) {
+    const margin = 6;
+    const width = Math.max(280, screenW - margin * 2);
+    const height = Math.min(Math.floor(screenH * 0.72), Math.max(300, screenH - 120));
+    const offset = (index % 3) * 6;
+    return {
+      x: margin,
+      y: 54 + offset,
+      width,
+      height,
+    };
+  }
+
   const width = Math.min(1060, Math.max(480, Math.floor(screenW * 0.78)));
   const height = Math.min(760, Math.max(420, Math.floor(screenH * 0.76)));
 
@@ -250,7 +263,7 @@ function loadInitialSession(): { windows: DockWindow[]; activeWindowId: string |
         const valid = parsed.windows.slice(0, MAX_DOCK_WINDOWS).map((w, idx) => ({
           ...w,
           state: "minimized" as DockWindowState,
-          zIndex: 100 + idx,
+          zIndex: 10 + idx,
         }));
         return { windows: valid, activeWindowId: null };
       }
@@ -283,7 +296,7 @@ export function AdminWorkspaceDockProvider({
     title: string;
     icon?: string;
   } | null>(null);
-  const maxZRef = useRef(100 + initialSession.windows.length);
+  const maxZRef = useRef(10 + initialSession.windows.length);
 
   // Distraction-Free Auto-Hide Chrome State
   const [isAutoHideChrome, setIsAutoHideChromeState] = useState<boolean>(() => {
@@ -315,8 +328,29 @@ export function AdminWorkspaceDockProvider({
     setIsAutoHideChrome((prev) => !prev);
   }, [setIsAutoHideChrome]);
 
-  const [isTopBarVisible, setIsTopBarVisible] = useState(!isAutoHideChrome);
-  const [isBottomDockVisible, setIsBottomDockVisible] = useState(!isAutoHideChrome);
+  const [isCoarseOrNarrowViewport, setIsCoarseOrNarrowViewport] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = typeof window.matchMedia === "function" ? window.matchMedia("(pointer: coarse)") : null;
+    const syncViewportMode = () => {
+      const narrow = window.innerWidth < 768;
+      const coarse = Boolean(mq?.matches);
+      setIsCoarseOrNarrowViewport(narrow || coarse);
+    };
+    syncViewportMode();
+    window.addEventListener("resize", syncViewportMode);
+    mq?.addEventListener?.("change", syncViewportMode);
+    return () => {
+      window.removeEventListener("resize", syncViewportMode);
+      mq?.removeEventListener?.("change", syncViewportMode);
+    };
+  }, []);
+
+  const effectiveAutoHideChrome = isAutoHideChrome && !isCoarseOrNarrowViewport;
+
+  const [isTopBarVisible, setIsTopBarVisible] = useState(true);
+  const [isBottomDockVisible, setIsBottomDockVisible] = useState(true);
   const topBarLockedRef = useRef(false);
   const bottomDockLockedRef = useRef(false);
 
@@ -330,9 +364,9 @@ export function AdminWorkspaceDockProvider({
     if (locked) setIsBottomDockVisible(true);
   }, []);
 
-  // Global Pointer tracking for reveal on hover
+  // Global Pointer tracking for reveal on hover (disabled on touch/mobile viewports so bars stay reachable)
   useEffect(() => {
-    if (!isAutoHideChrome) {
+    if (!effectiveAutoHideChrome) {
       setIsTopBarVisible(true);
       setIsBottomDockVisible(true);
       return;
@@ -388,7 +422,7 @@ export function AdminWorkspaceDockProvider({
       if (topHideTimer) clearTimeout(topHideTimer);
       if (bottomHideTimer) clearTimeout(bottomHideTimer);
     };
-  }, [isAutoHideChrome]);
+  }, [effectiveAutoHideChrome]);
 
   // Alt + Z keyboard shortcut to toggle distraction-free auto-hide
   useEffect(() => {
@@ -716,7 +750,7 @@ export function AdminWorkspaceDockProvider({
       isDockSupported: effectiveDockSupported,
       lastClosedWindow,
       reopenLastClosed,
-      isAutoHideChrome,
+      isAutoHideChrome: effectiveAutoHideChrome,
       setIsAutoHideChrome,
       toggleAutoHideChrome,
       isTopBarVisible,
@@ -747,7 +781,7 @@ export function AdminWorkspaceDockProvider({
       effectiveDockSupported,
       lastClosedWindow,
       reopenLastClosed,
-      isAutoHideChrome,
+      effectiveAutoHideChrome,
       setIsAutoHideChrome,
       toggleAutoHideChrome,
       isTopBarVisible,

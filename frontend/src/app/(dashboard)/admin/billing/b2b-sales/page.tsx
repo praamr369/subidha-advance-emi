@@ -778,7 +778,7 @@ export default function AdminB2bVendorSalesPage() {
                       </>
                     ) : null}
                     <th className="px-3 py-2 text-right">Line Total</th>
-                    <th className="px-3 py-2"></th>
+                    <th className="px-3 py-2"><span className="sr-only">Remove line</span></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -1171,7 +1171,7 @@ export default function AdminB2bVendorSalesPage() {
         }
       >
         <div className="mb-4 flex flex-wrap gap-2">
-          <div className="relative flex-1 min-w-[220px]">
+          <div className="relative w-full min-w-0 flex-1 sm:min-w-[220px]">
             <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
@@ -1390,7 +1390,7 @@ export default function AdminB2bVendorSalesPage() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="block text-xs font-medium mb-1">Payment Date</label>
                 <input
@@ -1418,7 +1418,7 @@ export default function AdminB2bVendorSalesPage() {
 
             {drawerPayKind === "RECEIPT" ? (
               <>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="block text-xs font-medium mb-1">Finance Account</label>
                     <select

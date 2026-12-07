@@ -257,14 +257,14 @@ function CopyVariantModal({
 
   return (
     <div
-      className="fixed inset-0 z-[85] flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[85] flex items-center justify-center bg-black/65 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4 backdrop-blur-xs"
       onClick={(e) => {
         e.stopPropagation();
         onClose();
       }}
     >
       <div
-        className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-150"
+        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-2xl space-y-4 sm:space-y-5 animate-in fade-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between pb-3 border-b">
@@ -777,7 +777,7 @@ function VariantEditModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-5 bg-black/65 backdrop-blur-xs overflow-y-auto"
+      className="fixed inset-0 z-[75] flex items-center justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-5 bg-black/65 backdrop-blur-xs overflow-y-auto"
       onClick={(e) => {
         e.stopPropagation();
         if (e.target === e.currentTarget && !saving) handleClose?.();
@@ -787,11 +787,11 @@ function VariantEditModal({
       aria-labelledby="modal-variant-title"
     >
       <div
-        className="relative w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl border-2 border-primary/20 bg-card shadow-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden my-auto ring-1 ring-black/10"
+        className="relative w-full max-w-5xl max-h-[min(92dvh,calc(100vh-1rem))] flex flex-col rounded-2xl border-2 border-primary/20 bg-card shadow-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden my-auto ring-1 ring-black/10"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Sticky Header */}
-        <div className="flex items-center justify-between border-b border-border px-6 py-4 bg-muted/40 shrink-0 flex-wrap gap-2">
+        <div className="flex items-center justify-between border-b border-border px-4 py-3 sm:px-6 sm:py-4 bg-muted/40 shrink-0 flex-wrap gap-2">
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0 shadow-2xs">
               <Pencil className="h-5 w-5" />
@@ -2529,7 +2529,7 @@ export default function VariantManager({
                       <td className="px-3 py-2">
                         <div className="relative group w-8 h-8 rounded border bg-muted flex items-center justify-center overflow-hidden">
                           {v.image ? <img src={v.image} alt="Variant" className="w-full h-full object-cover" /> : <ImageIcon className="h-4 w-4 text-muted-foreground/50" />}
-                          <label className={`absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 group-hover:opacity-100 cursor-pointer transition-opacity ${uploadingImage === v.id ? "opacity-100 bg-black/20" : ""}`}>
+                          <label className={`absolute inset-0 flex items-center justify-center cursor-pointer transition-opacity ${uploadingImage === v.id ? "opacity-100 bg-black/20" : "bg-black/50 opacity-0 group-hover:opacity-100"}`}>
                             {uploadingImage === v.id ? <RefreshCw className="h-3 w-3 text-white animate-spin" /> : <Upload className="h-3 w-3 text-white" />}
                             <input type="file" accept="image/*" className="hidden" disabled={uploadingImage === v.id}
                               onChange={(e) => { const file = e.target.files?.[0]; if (file) handleImageUpload(v.id, file); e.target.value = ""; }} />

@@ -103,7 +103,7 @@ export default function BadDebtPage() {
         <>
           {aging && (
             <WorkspaceSection title="Aging bucket summary">
-              <div className="grid grid-cols-5 gap-3 text-sm">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-sm">
                 {Object.entries(aging.buckets).map(([bucket, data]) => (
                   <div key={bucket} className="rounded-lg border p-3 text-center">
                     <div className="text-xs text-muted-foreground">{bucket} days</div>

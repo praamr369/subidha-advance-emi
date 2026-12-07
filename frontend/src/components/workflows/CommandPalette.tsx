@@ -352,13 +352,13 @@ export default function CommandPalette({ open, onClose, role, sessionId, current
     const RowIcon = item.kind === "workflow" ? CommandIcon : Search;
     const rowContent = (
       <>
-        <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-background text-foreground">
+        <span className="mt-0.5 hidden h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-background text-foreground sm:inline-flex">
           <RowIcon className="h-4 w-4" />
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center justify-between gap-3">
+        <span className="min-w-0 flex-1 overflow-hidden">
+          <span className="flex min-w-0 items-center justify-between gap-2 sm:gap-3">
             <span className="truncate text-sm font-semibold text-foreground">{item.label}</span>
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground">
+            <span className="hidden shrink-0 items-center gap-1 text-xs font-semibold text-muted-foreground sm:inline-flex">
               <CornerDownLeft className="h-3.5 w-3.5" />
               Enter
             </span>
@@ -380,7 +380,7 @@ export default function CommandPalette({ open, onClose, role, sessionId, current
     );
 
     const rowActionClassName = cn(
-      "group flex min-w-0 flex-1 items-start gap-3 rounded-xl border border-border bg-[var(--surface-card-elevated)] px-4 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.76)] transition hover:border-border hover:bg-muted/50"
+      "group flex min-w-0 flex-1 items-start gap-2.5 overflow-hidden rounded-xl border border-border bg-[var(--surface-card-elevated)] px-3 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.76)] transition hover:border-border hover:bg-muted/50 sm:gap-3 sm:px-4 sm:py-3"
     );
 
     if (item.kind === "workflow") {
@@ -403,14 +403,14 @@ export default function CommandPalette({ open, onClose, role, sessionId, current
         trigger: workflowTrigger,
       });
       return (
-        <div key={`${item.kind}:${item.id}`} className="flex items-start gap-2">
+        <div key={`${item.kind}:${item.id}`} className="flex w-full min-w-0 items-start gap-1.5 sm:gap-2">
           {workflowRow}
           {sessionId ? (
             <button
               type="button"
               onClick={() => handleToggleFavorite(item.href)}
               className={cn(
-                "mt-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-[var(--surface-card-elevated)] text-muted-foreground transition hover:border-border hover:bg-muted/50",
+                "mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-[var(--surface-card-elevated)] text-muted-foreground transition hover:border-border hover:bg-muted/50 sm:h-11 sm:w-11",
                 isFavorite ? "text-amber-700" : ""
               )}
               aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
@@ -440,7 +440,7 @@ export default function CommandPalette({ open, onClose, role, sessionId, current
       trigger: linkTrigger,
     });
     return (
-      <div key={`${item.kind}:${item.href}:${item.label}`} className="flex items-start gap-2">
+      <div key={`${item.kind}:${item.href}:${item.label}`} className="flex w-full min-w-0 items-start gap-1.5 sm:gap-2">
         {linkRow}
         {role === "ADMIN" && item.href?.startsWith("/admin") ? (
           <button
@@ -449,7 +449,7 @@ export default function CommandPalette({ open, onClose, role, sessionId, current
               onClose();
               openInDock(item.href, item.label);
             }}
-            className="mt-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-[var(--surface-card-elevated)] text-muted-foreground transition hover:border-primary/50 hover:bg-primary/10 hover:text-primary"
+            className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-[var(--surface-card-elevated)] text-muted-foreground transition hover:border-primary/50 hover:bg-primary/10 hover:text-primary sm:h-11 sm:w-11"
             title="Open in Workspace Dock (Alt+Click)"
             aria-label="Open in Workspace Dock"
           >
@@ -461,7 +461,7 @@ export default function CommandPalette({ open, onClose, role, sessionId, current
             type="button"
             onClick={() => handleToggleFavorite(item.href)}
             className={cn(
-              "mt-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-[var(--surface-card-elevated)] text-muted-foreground transition hover:border-border hover:bg-muted/50",
+              "mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-[var(--surface-card-elevated)] text-muted-foreground transition hover:border-border hover:bg-muted/50 sm:h-11 sm:w-11",
               isFavorite ? "text-amber-700" : ""
             )}
             aria-label={isFavorite ? "Remove from favorites" : "Add to favorites"}
@@ -478,8 +478,8 @@ export default function CommandPalette({ open, onClose, role, sessionId, current
 
   return (
     <ModalShell open={open} onClose={onClose} title="Command palette" align="center" panelClassName="max-w-3xl">
-      <div className="flex max-h-[calc(100dvh-1.5rem)] min-h-0 flex-col sm:max-h-[calc(100dvh-3rem)]">
-        <div className="workflow-panel-header flex items-center gap-3 px-5 py-4">
+      <div className="flex max-h-[calc(100dvh-1.5rem)] min-h-0 flex-col overflow-x-hidden sm:max-h-[calc(100dvh-3rem)]">
+        <div className="workflow-panel-header flex items-center gap-3 px-3.5 py-3 sm:px-5 sm:py-4">
           <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-background">
             <CommandIcon className="h-5 w-5" />
           </span>
@@ -497,9 +497,9 @@ export default function CommandPalette({ open, onClose, role, sessionId, current
           </button>
         </div>
 
-        <div className="workflow-panel-header border-t-0 px-5 py-4">
+        <div className="workflow-panel-header border-t-0 px-4 py-3 sm:px-5 sm:py-4">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[280px] flex-1">
+            <div className="relative min-w-0 w-full flex-1 sm:min-w-[280px]">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <input
                 ref={inputRef}
@@ -510,7 +510,7 @@ export default function CommandPalette({ open, onClose, role, sessionId, current
                 }}
                 placeholder="Search operations, registers, workflows…"
                 aria-describedby="command-palette-search-hint"
-                className="h-11 w-full rounded-xl border border-border bg-[var(--surface-card-elevated)] pl-10 pr-[7.25rem] text-sm font-medium text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.76)] outline-none transition focus:border-border focus:ring-2 focus:ring-[var(--ring)]/35"
+                className="h-11 w-full rounded-xl border border-border bg-[var(--surface-card-elevated)] pl-10 pr-3 sm:pr-[7.25rem] text-sm font-medium text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.76)] outline-none transition focus:border-border focus:ring-2 focus:ring-[var(--ring)]/35"
               />
               <span
                 id="command-palette-search-hint"
@@ -521,7 +521,7 @@ export default function CommandPalette({ open, onClose, role, sessionId, current
                   : "Typing filters this palette list."}
               </span>
             </div>
-            <div className="popup-control inline-flex flex-wrap items-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-semibold text-muted-foreground">
+            <div className="popup-control hidden sm:inline-flex flex-wrap items-center gap-1.5 rounded-2xl px-3 py-2 text-xs font-semibold text-muted-foreground">
               <CommandIcon className="h-4 w-4 shrink-0" />
               <span className="inline-flex items-center gap-1">
                 <Kbd>Ctrl</Kbd>

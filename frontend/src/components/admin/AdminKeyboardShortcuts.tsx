@@ -111,13 +111,13 @@ const KeyboardShortcutsHelpModal: React.FC<{
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 animate-in fade-in">
-      <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[80vh] overflow-hidden flex flex-col animate-in slide-in-from-bottom-4">
+    <div className="fixed inset-0 z-[70] bg-black/50 flex items-center justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4 animate-in fade-in">
+      <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[85dvh] overflow-hidden flex flex-col animate-in slide-in-from-bottom-4">
         {/* Header */}
-        <div className="border-b border-slate-200 p-6 flex items-center justify-between">
+        <div className="border-b border-slate-200 p-4 sm:p-6 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Keyboard className="w-6 h-6 text-slate-700" />
-            <h2 className="text-2xl font-bold text-slate-900">Keyboard Shortcuts</h2>
+            <Keyboard className="w-5 h-5 sm:w-6 sm:h-6 text-slate-700" />
+            <h2 className="text-lg sm:text-2xl font-bold text-slate-900">Keyboard Shortcuts</h2>
           </div>
           <button aria-label="Close" onClick={onClose} className="p-2 hover:bg-slate-100 rounded transition">
             <X className="w-5 h-5" />

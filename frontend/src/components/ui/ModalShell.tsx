@@ -54,7 +54,7 @@ export default function ModalShell({
   return createPortal(
     <div
       className={cn(
-        "dashboard-app pointer-events-none fixed inset-0 z-[180] flex px-3 py-3 sm:px-6 sm:py-6 lg:px-8",
+        "dashboard-app pointer-events-none fixed inset-0 z-[180] flex px-2.5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-6 sm:py-6 lg:px-8",
         alignmentClassName
       )}
       style={{ background: "transparent" }}
@@ -62,8 +62,9 @@ export default function ModalShell({
     >
       <div
         className={cn("workflow-overlay pointer-events-auto absolute inset-0", overlayClassName)}
-        onMouseDown={(event) => {
+        onPointerDown={(event) => {
           if (!closeOnOverlayClick) return;
+          if (event.pointerType === "mouse" && event.button !== 0) return;
           if (event.target !== event.currentTarget) return;
           onClose();
         }}
@@ -76,7 +77,7 @@ export default function ModalShell({
         aria-labelledby={titleId}
         aria-describedby={descriptionId}
         className={cn(
-          "workflow-modal-panel pointer-events-auto relative flex w-full min-h-0 max-h-[min(calc(100dvh-2rem),calc(100vh-2rem))] flex-col overflow-y-auto overflow-x-hidden rounded-[1.85rem] focus:outline-none sm:max-h-[min(calc(100dvh-3rem),calc(100vh-3rem))]",
+          "workflow-modal-panel pointer-events-auto relative flex w-full min-h-0 max-h-[min(calc(100dvh-1.5rem),calc(100vh-1.5rem))] flex-col overflow-y-auto overflow-x-hidden overscroll-contain rounded-2xl focus:outline-none sm:max-h-[min(calc(100dvh-3rem),calc(100vh-3rem))] sm:rounded-[1.85rem]",
           panelClassName
         )}
       >

@@ -1259,16 +1259,16 @@ export default function WhatsAppDirectSenderModal({
       open={isOpen}
       onClose={handleClose}
       title="Universal Party WhatsApp Communicator"
-      panelClassName="w-full max-w-5xl xl:max-w-6xl max-h-[94vh] flex flex-col p-0 overflow-hidden bg-background border border-border shadow-2xl rounded-2xl"
+      panelClassName="w-full max-w-5xl xl:max-w-6xl max-h-[92dvh] flex flex-col p-0 overflow-hidden bg-background border border-border shadow-2xl rounded-2xl"
     >
       {/* Modal Header */}
-      <div className="flex items-center justify-between border-b border-border bg-[linear-gradient(180deg,color-mix(in_oklab,var(--surface-muted)_95%,#25D366_5%),var(--surface-card))] px-5 py-3">
-        <div className="flex items-center gap-2.5">
-          <div className="flex size-9 items-center justify-center rounded-xl bg-[#25D366]/15 text-[#25D366]">
+      <div className="flex items-center justify-between gap-2 border-b border-border bg-[linear-gradient(180deg,color-mix(in_oklab,var(--surface-muted)_95%,#25D366_5%),var(--surface-card))] px-3.5 sm:px-5 py-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#25D366]/15 text-[#25D366]">
             <MessageCircle className="size-5" />
           </div>
-          <div>
-            <h2 className="text-base font-semibold text-foreground flex items-center gap-2">
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-semibold text-foreground flex flex-wrap items-center gap-2">
               WhatsApp Direct Connect · Party Hub
               <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
                 100% Free · No API Fees
@@ -1292,7 +1292,7 @@ export default function WhatsAppDirectSenderModal({
       {/* Main Content Layout: Two-Column Workbench */}
       <div className="grid grid-cols-1 md:grid-cols-12 flex-1 overflow-y-auto divide-y md:divide-y-0 md:divide-x divide-border">
         {/* Left Column: Party Selector, Directory Search & Template Form (7 cols) */}
-        <div className="md:col-span-7 p-4 sm:p-5 space-y-4 overflow-y-auto max-h-[82vh]">
+        <div className="md:col-span-7 p-4 sm:p-5 space-y-4 md:overflow-y-auto md:max-h-[82dvh]">
           {/* Party Category Tabs */}
           <div>
             <label className="block text-xs font-semibold text-foreground uppercase tracking-wider mb-1.5">

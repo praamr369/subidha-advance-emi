@@ -126,6 +126,7 @@ export default function AdminFinanceAccountStatementPrintPage() {
           <div className="border-b border-[#eadcc6] px-3 py-3 text-xs font-black uppercase tracking-[0.12em] text-[#6f4e27]">
             Finance Account Transactions
           </div>
+          <div className="ops-table-scroll max-w-full overflow-x-auto print:overflow-visible">
           <table className="w-full border-collapse text-sm">
             <thead>
               <tr className="bg-[#f0dfbd] text-left text-[11px] uppercase tracking-[0.1em] text-[#5e3818]">
@@ -156,6 +157,7 @@ export default function AdminFinanceAccountStatementPrintPage() {
               ))}
             </tbody>
           </table>
+          </div>
           {report.rows.length === 0 ? <div className="border-t border-[#eadcc6] px-3 py-6 text-center text-sm text-[#7c6a56]">No backend statement rows were returned for this finance account and period.</div> : null}
         </section>
         <DocumentAmountSummary rows={[{ label: "Closing Balance", value: formatDocumentMoney(report.closing_balance), strong: true }]} />

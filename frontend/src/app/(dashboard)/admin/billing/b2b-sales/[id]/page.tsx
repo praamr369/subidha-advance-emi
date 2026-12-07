@@ -368,7 +368,7 @@ export default function AdminB2bVendorSaleDetailPage() {
                       Offset vs Vendor Payable
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label className="block text-xs font-medium mb-1">Date</label>
                       <input
@@ -394,7 +394,7 @@ export default function AdminB2bVendorSaleDetailPage() {
                     </div>
                   </div>
                   {payKind === "RECEIPT" ? (
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                       <div>
                         <label className="block text-xs font-medium mb-1">Account</label>
                         <select

@@ -142,7 +142,7 @@ export default function AdminInventoryReservationsPage() {
         {/* Search & Filters Bar */}
         <div className="space-y-4 p-4 border rounded-lg bg-muted/20">
           <div className="flex flex-wrap gap-4 items-end">
-            <div className="flex-1 min-w-[240px]">
+            <div className="w-full min-w-0 flex-1 sm:w-auto sm:min-w-[240px]">
               <label htmlFor="f-search" className="text-sm font-medium text-foreground">Search</label>
               <input id="f-search"
                 type="text"
@@ -156,7 +156,7 @@ export default function AdminInventoryReservationsPage() {
               />
             </div>
 
-            <div className="min-w-[180px]">
+            <div className="w-full min-w-0 sm:w-auto sm:min-w-[180px]">
               <label htmlFor="f-status" className="text-sm font-medium text-foreground">Status</label>
               <select id="f-status"
                 value={filters.status}

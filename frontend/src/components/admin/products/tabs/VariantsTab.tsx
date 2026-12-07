@@ -105,7 +105,7 @@ export default function VariantsTab() {
                     <div className="flex items-start justify-between">
                       <div className="flex-1">
                         <p className="text-sm font-semibold mb-3">Variant {idx + 1}</p>
-                        <div className="grid grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                           {/* Variant Code */}
                           <div>
                             <label className="block text-xs font-medium mb-1">Code</label>

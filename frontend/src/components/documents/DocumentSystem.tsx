@@ -423,7 +423,7 @@ export function AmountSummary({
 
   return (
     <SummaryBlock title={title} className={className}>
-      <div className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="ops-table-scroll max-w-full overflow-x-auto print:overflow-visible rounded-lg border border-border bg-card">
         <table className="w-full border-collapse text-[12px] leading-5">
           <tbody>
             {visibleRows.map((row, index) => (

@@ -187,7 +187,7 @@ export default function TCSPage() {
       </div>
 
       {/* Totals */}
-      <div className="grid grid-cols-3 gap-3 mb-5">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
         {[
           { label: "Total Records", value: count },
           { label: "Sale Amount", value: `₹${totals.sale}` },
@@ -211,7 +211,7 @@ export default function TCSPage() {
       )}
 
       {rows.length > 0 && (
-        <div className="rounded-xl border border-border overflow-hidden">
+        <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-muted/40 text-xs text-muted-foreground">
               <tr>
@@ -224,7 +224,7 @@ export default function TCSPage() {
                 <th className="px-4 py-3 text-right">TCS</th>
                 <th className="px-4 py-3 text-left">FY / Q</th>
                 <th className="px-4 py-3 text-left">Status</th>
-                <th className="px-4 py-3"></th>
+                <th className="px-4 py-3"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -260,8 +260,8 @@ export default function TCSPage() {
 
       {/* Create Form Modal */}
       {showForm && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-background rounded-xl p-6 w-full max-w-md shadow-xl">
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4">
+          <div className="bg-background rounded-xl p-4 sm:p-6 w-full max-w-md max-h-[90dvh] overflow-y-auto shadow-xl">
             <div className="font-semibold mb-4">Record TCS Collection</div>
             <div className="space-y-3">
               <div>
@@ -323,8 +323,8 @@ export default function TCSPage() {
 
       {/* Deposit Modal */}
       {depositModal && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-background rounded-xl p-6 w-full max-w-sm shadow-xl">
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40 px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4">
+          <div className="bg-background rounded-xl p-4 sm:p-6 w-full max-w-sm max-h-[90dvh] overflow-y-auto shadow-xl">
             <div className="font-semibold mb-1">Mark TCS Deposited</div>
             <div className="text-sm text-muted-foreground mb-4">TCS Amount: ₹{depositModal.tcs_amount}</div>
             <div className="space-y-3">

@@ -271,7 +271,7 @@ export default function DocumentCenterPage() {
                 </button>
               </div>
             ) : (
-              <div className="bg-card rounded-xl border border-border overflow-hidden">
+              <div className="ops-table-scroll max-w-full bg-card rounded-xl border border-border overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead className="bg-muted/50 text-muted-foreground text-xs uppercase">
                     <tr>
@@ -506,11 +506,11 @@ export default function DocumentCenterPage() {
         {/* Preview Modal */}
         {previewDoc && (
           <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+            className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4"
             onClick={() => setPreviewDoc(null)}
           >
             <div
-              className="bg-card text-foreground rounded-xl shadow-2xl max-w-3xl w-full max-h-[90vh] overflow-hidden flex flex-col border border-border"
+              className="bg-card text-foreground rounded-xl shadow-2xl max-w-3xl w-full max-h-[90dvh] overflow-hidden flex flex-col border border-border"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between px-4 py-3 border-b border-border">
@@ -559,8 +559,8 @@ export default function DocumentCenterPage() {
 
         {/* Delete Confirm Modal */}
         {deleteTarget && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-            <div className="bg-card text-foreground rounded-xl shadow-2xl max-w-sm w-full p-6 border border-border">
+          <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4">
+            <div className="bg-card text-foreground rounded-xl shadow-2xl max-w-sm w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-6 border border-border">
               <h3 className="font-semibold text-foreground mb-2">Delete Document?</h3>
               <p className="text-sm text-muted-foreground mb-4">
                 &ldquo;{deleteTarget.title || deleteTarget.original_filename}&rdquo; will be

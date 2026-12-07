@@ -90,7 +90,7 @@ function AgreementForm({ vendors, initial, onSaved, onCancel }: AgreementFormPro
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label htmlFor="f-vendor" className="mb-1 block text-xs font-medium text-muted-foreground">Vendor *</label>
           <select id="f-vendor" value={vendorId} onChange={(e) => setVendorId(e.target.value)} className={inputCls} disabled={isEdit}>
@@ -122,7 +122,7 @@ function AgreementForm({ vendors, initial, onSaved, onCancel }: AgreementFormPro
           <label htmlFor="f-payment-terms" className="mb-1 block text-xs font-medium text-muted-foreground">Payment Terms</label>
           <input id="f-payment-terms" type="text" value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)} placeholder="e.g. Net 30" className={inputCls} />
         </div>
-        <div className="col-span-2">
+        <div className="sm:col-span-2">
           <label htmlFor="f-notes" className="mb-1 block text-xs font-medium text-muted-foreground">Notes</label>
           <input id="f-notes" type="text" value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} placeholder="Optional" />
         </div>
@@ -156,9 +156,9 @@ function AgreementDetailDrawer({ agreement, vendors, onUpdated, onClose }: Detai
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end">
+    <div className="fixed inset-0 z-[70] flex justify-end">
       <div className="absolute inset-0 bg-black/30" onClick={onClose} />
-      <aside className="relative z-50 flex h-full w-full max-w-lg flex-col bg-card shadow-2xl">
+      <aside className="relative z-10 flex h-[100dvh] w-full max-w-lg flex-col bg-card pb-[env(safe-area-inset-bottom,0px)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <p className="text-xs text-muted-foreground">Vendor Agreement</p>
@@ -173,14 +173,14 @@ function AgreementDetailDrawer({ agreement, vendors, onUpdated, onClose }: Detai
               <AgreementForm vendors={vendors} initial={agreement} onSaved={handleSaved} onCancel={() => setEditing(false)} />
             </>
           ) : (
-            <div className="grid grid-cols-2 gap-3 text-sm">
+            <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
               <div><p className="text-[10px] text-muted-foreground">Status</p>{statusBadge(agreement.status)}</div>
               <div><p className="text-[10px] text-muted-foreground">Vendor</p><p className="font-medium">{agreement.vendor_name ?? "—"}</p></div>
               <div><p className="text-[10px] text-muted-foreground">Effective From</p><p>{fmt(agreement.effective_from)}</p></div>
               <div><p className="text-[10px] text-muted-foreground">Effective To</p><p>{fmt(agreement.effective_to)}</p></div>
               <div><p className="text-[10px] text-muted-foreground">Credit Period</p><p>{agreement.credit_period_days} days</p></div>
               {agreement.payment_terms ? <div><p className="text-[10px] text-muted-foreground">Payment Terms</p><p>{agreement.payment_terms}</p></div> : null}
-              {agreement.notes ? <div className="col-span-2"><p className="text-[10px] text-muted-foreground">Notes</p><p className="whitespace-pre-wrap">{agreement.notes}</p></div> : null}
+              {agreement.notes ? <div className="sm:col-span-2"><p className="text-[10px] text-muted-foreground">Notes</p><p className="whitespace-pre-wrap">{agreement.notes}</p></div> : null}
             </div>
           )}
         </div>

@@ -6,6 +6,7 @@ import { ChevronDown } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
 import type { NavigationRole } from "@/config/navigation";
+import { cn } from "@/lib/utils";
 import { businessSetupKeys } from "@/lib/query-keys";
 import { ROUTES } from "@/lib/routes";
 import {
@@ -80,6 +81,7 @@ export default function BusinessSetupWorkflowBanner({
   pathname: string;
 }) {
   const [minimized, setMinimized] = useState(false);
+  const [mobileExpanded, setMobileExpanded] = useState(false);
   const adminScope = role === "ADMIN" ? resolveAdminScope(pathname) : null;
   const showCashierBanner = role === "CASHIER" && isCashierSensitivePath(pathname);
   const shouldFetchChecklist = Boolean(adminScope);
@@ -95,14 +97,14 @@ export default function BusinessSetupWorkflowBanner({
   const error = checklistQuery.error ? toErrorMessage(checklistQuery.error) : null;
 
   const missingRequiredItems = useMemo(() => {
-    if (!checklist) return [];
+    if (!checklist || !Array.isArray(checklist.items)) return [];
     return checklist.items.filter(isMissingRequiredItem);
   }, [checklist]);
 
   if (showCashierBanner) {
     return (
       <section
-        className="pointer-events-none fixed bottom-4 right-4 z-50 w-[calc(100%-2rem)] max-w-sm rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 shadow-xl [&>*]:pointer-events-auto"
+        className="pointer-events-none fixed bottom-[calc(3.25rem+env(safe-area-inset-bottom,0px))] left-2 right-2 z-50 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 shadow-xl sm:bottom-12 sm:left-auto sm:right-4 sm:w-[calc(100%-2rem)] sm:max-w-sm [&>*]:pointer-events-auto"
         data-testid="business-setup-readiness-banner"
       >
         <div className="text-sm font-semibold">Counter pre-flight reminder</div>
@@ -125,7 +127,7 @@ export default function BusinessSetupWorkflowBanner({
   if (error) {
     return (
       <section
-        className="pointer-events-none fixed bottom-4 right-4 z-50 w-[calc(100%-2rem)] max-w-sm rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 shadow-xl [&>*]:pointer-events-auto"
+        className="pointer-events-none fixed bottom-[calc(3.25rem+env(safe-area-inset-bottom,0px))] left-2 right-2 z-50 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 shadow-xl sm:bottom-12 sm:left-auto sm:right-4 sm:w-[calc(100%-2rem)] sm:max-w-sm [&>*]:pointer-events-auto"
         data-testid="business-setup-readiness-banner"
       >
         <div className="text-sm font-semibold">Setup readiness could not be verified</div>
@@ -155,7 +157,7 @@ export default function BusinessSetupWorkflowBanner({
       <button
         type="button"
         onClick={() => setMinimized(false)}
-        className="fixed bottom-4 right-4 z-50 inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 shadow-lg transition hover:bg-amber-100"
+        className="fixed bottom-[calc(3.25rem+env(safe-area-inset-bottom,0px))] right-2 z-[35] inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 shadow-lg transition hover:bg-amber-100 sm:bottom-12 sm:right-4"
         title="Setup incomplete for live operations. Click to expand."
       >
         <span className="size-2 rounded-full bg-amber-500 animate-pulse" />
@@ -168,48 +170,67 @@ export default function BusinessSetupWorkflowBanner({
   const primaryActionHref = topMissingItems[0]?.route || ROUTES.admin.settingsBusinessSetupChecklist;
 
   return (
-    <section
-      className="pointer-events-none fixed bottom-4 right-4 z-50 w-[calc(100%-2rem)] max-w-md rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 shadow-xl [&>*]:pointer-events-auto"
-      data-testid="business-setup-readiness-banner"
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="text-sm font-semibold">Setup incomplete for live operations</div>
+    <>
+      {!mobileExpanded && (
         <button
           type="button"
-          onClick={() => setMinimized(true)}
-          className="rounded p-1 text-amber-800/70 hover:bg-amber-200/60 hover:text-amber-950 transition"
-          title="Minimize notification"
+          onClick={() => setMobileExpanded(true)}
+          className="fixed bottom-[calc(3.25rem+env(safe-area-inset-bottom,0px))] right-2 z-[35] inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50/95 px-3 py-1.5 text-xs font-semibold text-amber-900 shadow-lg backdrop-blur-xs transition hover:bg-amber-100 sm:hidden"
+          title="Setup incomplete for live operations. Tap for details."
         >
-          <ChevronDown className="size-4" />
+          <span className="size-2 rounded-full bg-amber-500 animate-pulse" />
+          Setup Notice
         </button>
-      </div>
-      <div className="mt-1 flex flex-col gap-1 text-sm leading-6">
-        <p>{adminScope.label} is available, but required first-run setup is still incomplete.</p>
-        <p>Proceed carefully for review, and complete blockers before live financial posting.</p>
-      </div>
+      )}
+      <section
+        className={cn(
+          "pointer-events-none fixed bottom-[calc(3.25rem+env(safe-area-inset-bottom,0px))] left-2 right-2 z-[36] max-h-[60dvh] overflow-y-auto rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 shadow-xl sm:bottom-12 sm:left-auto sm:right-4 sm:block sm:w-[calc(100%-2rem)] sm:max-w-md [&>*]:pointer-events-auto",
+          mobileExpanded ? "block" : "hidden sm:block"
+        )}
+        data-testid="business-setup-readiness-banner"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-sm font-semibold">Setup incomplete for live operations</div>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileExpanded(false);
+              setMinimized(true);
+            }}
+            className="rounded p-1 text-amber-800/70 hover:bg-amber-200/60 hover:text-amber-950 transition"
+            title="Minimize notification"
+          >
+            <ChevronDown className="size-4" />
+          </button>
+        </div>
+        <div className="mt-1 flex flex-col gap-1 text-sm leading-6">
+          <p>{adminScope.label} is available, but required first-run setup is still incomplete.</p>
+          <p>Proceed carefully for review, and complete blockers before live financial posting.</p>
+        </div>
 
-      {topMissingItems.length > 0 ? (
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
-          {topMissingItems.map((item) => (
-            <li key={item.key}>{item.label}</li>
-          ))}
-        </ul>
-      ) : null}
+        {topMissingItems.length > 0 ? (
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+            {topMissingItems.map((item) => (
+              <li key={item.key}>{item.label}</li>
+            ))}
+          </ul>
+        ) : null}
 
-      <div className="mt-3 flex flex-wrap gap-3">
-        <Link
-          href={primaryActionHref}
-          className="inline-flex items-center rounded-lg border border-amber-400 bg-card px-3 py-1.5 text-sm font-medium text-amber-900 hover:bg-amber-100"
-        >
-          Resolve top blocker
-        </Link>
-        <Link
-          href={ROUTES.admin.settingsBusinessSetupChecklist}
-          className="inline-flex items-center rounded-lg border border-amber-400 bg-card px-3 py-1.5 text-sm font-medium text-amber-900 hover:bg-amber-100"
-        >
-          Open setup checklist
-        </Link>
-      </div>
-    </section>
+        <div className="mt-3 flex flex-wrap gap-3">
+          <Link
+            href={primaryActionHref}
+            className="inline-flex items-center rounded-lg border border-amber-400 bg-card px-3 py-1.5 text-sm font-medium text-amber-900 hover:bg-amber-100"
+          >
+            Resolve top blocker
+          </Link>
+          <Link
+            href={ROUTES.admin.settingsBusinessSetupChecklist}
+            className="inline-flex items-center rounded-lg border border-amber-400 bg-card px-3 py-1.5 text-sm font-medium text-amber-900 hover:bg-amber-100"
+          >
+            Open setup checklist
+          </Link>
+        </div>
+      </section>
+    </>
   );
 }

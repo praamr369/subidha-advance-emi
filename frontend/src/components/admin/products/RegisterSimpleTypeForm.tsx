@@ -645,7 +645,7 @@ export default function RegisterSimpleTypeForm({ productType, productId }: Props
             </p>
             <div className="space-y-3">
               {serviceTiers.map((tier, i) => (
-                <div key={i} className="grid grid-cols-3 gap-3 items-end">
+                <div key={i} className="grid grid-cols-1 gap-3 items-end sm:grid-cols-3">
                   <div>
                     <label htmlFor="f-tier-name" className="block text-xs font-medium mb-1">Tier Name</label>
                     <input id="f-tier-name"

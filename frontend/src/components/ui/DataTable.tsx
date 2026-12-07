@@ -330,7 +330,7 @@ export default function DataTable<T extends { id?: number | string }>({
       </div>
 
       {totalPages > 1 && (
-        <div className="workspace-filter-bar m-3 flex flex-col gap-3 border-t-0 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+        <div className="workspace-filter-bar m-2.5 flex flex-col gap-2.5 border-t-0 px-3 py-2.5 text-sm sm:m-3 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3">
           <div className="text-muted-foreground">
             Showing page{" "}
             <span className="font-semibold text-foreground">{clampedPage}</span> of{" "}
@@ -340,14 +340,14 @@ export default function DataTable<T extends { id?: number | string }>({
             <button
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               disabled={clampedPage === 1}
-              className="rounded-lg border border-border bg-[var(--surface-card-elevated)] px-3 py-1.5 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.76)] transition hover:-translate-y-0.5 hover:border-border hover:bg-muted/50 disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:bg-[var(--surface-card-elevated)]"
+              className="min-h-9 flex-1 rounded-lg border border-border bg-[var(--surface-card-elevated)] px-3 py-1.5 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.76)] transition hover:-translate-y-0.5 hover:border-border hover:bg-muted/50 disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:bg-[var(--surface-card-elevated)] sm:min-h-0 sm:flex-none"
             >
               Previous
             </button>
             <button
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               disabled={clampedPage === totalPages}
-              className="rounded-lg border border-border bg-[var(--surface-card-elevated)] px-3 py-1.5 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.76)] transition hover:-translate-y-0.5 hover:border-border hover:bg-muted/50 disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:bg-[var(--surface-card-elevated)]"
+              className="min-h-9 flex-1 rounded-lg border border-border bg-[var(--surface-card-elevated)] px-3 py-1.5 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.76)] transition hover:-translate-y-0.5 hover:border-border hover:bg-muted/50 disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:bg-[var(--surface-card-elevated)] sm:min-h-0 sm:flex-none"
             >
               Next
             </button>

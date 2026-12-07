@@ -811,7 +811,7 @@ export default function UnifiedBusinessProfilePage() {
                   <a href="/admin/settings/business-setup/document-numbering" className="font-semibold text-primary hover:underline">Set up Document Numbering →</a>
                 </div>
               ) : (
-                <div className="mt-3 overflow-hidden rounded-xl border border-input">
+                <div className="ops-table-scroll mt-3 max-w-full overflow-x-auto rounded-xl border border-input">
                   <table className="w-full text-xs">
                     <thead className="bg-muted/50">
                       <tr>

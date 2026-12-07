@@ -141,7 +141,7 @@ export default function StockCalculationDrawer({
                 )}
 
                 {/* Price & Valuation Summary */}
-                <div className="grid grid-cols-4 gap-2 pt-2 border-t border-border text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-border text-xs">
                   <div>
                     <span className="text-muted-foreground text-[10px] block uppercase">Standard Cost</span>
                     <strong className="font-mono text-foreground font-semibold">

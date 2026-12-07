@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -52,6 +53,11 @@ export default function AdminOfflineControlCenter() {
   const [preCacheMessage, setPreCacheMessage] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"outbox" | "journal">("outbox");
   const [inspectedItem, setInspectedItem] = useState<OutboxItem | null>(null);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   // Initialize network & outbox subscribers
   useEffect(() => {
@@ -195,12 +201,12 @@ export default function AdminOfflineControlCenter() {
         )}
       </button>
 
-      {/* Slide-over Control Center Modal / Drawer */}
-      {isOpen && (
-        <div className="fixed inset-0 z-[100] flex justify-end bg-black/60 backdrop-blur-xs transition-opacity">
-          <div className="flex h-full w-full max-w-2xl flex-col bg-background border-l border-border shadow-2xl animate-in slide-in-from-right duration-200">
+      {/* Slide-over Control Center Modal / Drawer (portaled so header stacking never clips it) */}
+      {isOpen && mounted && createPortal(
+        <div className="fixed inset-0 z-[170] flex justify-end bg-black/60 backdrop-blur-xs transition-opacity">
+          <div className="flex h-[100dvh] w-full max-w-[100vw] sm:max-w-2xl flex-col bg-background border-l border-border pb-[env(safe-area-inset-bottom,0px)] shadow-2xl animate-in slide-in-from-right duration-200">
             {/* Drawer Header */}
-            <div className="flex items-center justify-between border-b border-border px-6 py-4">
+            <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3 sm:px-6 sm:py-4">
               <div className="flex items-center gap-2.5">
                 <Database className="h-5 w-5 text-primary" />
                 <div>
@@ -213,14 +219,14 @@ export default function AdminOfflineControlCenter() {
               <button
                 type="button"
                 onClick={() => setIsOpen(false)}
-                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             {/* Quick Status Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/40 px-6 py-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-3 text-xs sm:px-6">
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-foreground">Connection:</span>
                 {isOnline ? (
@@ -484,8 +490,8 @@ export default function AdminOfflineControlCenter() {
 
             {/* Payload Inspector Modal */}
             {inspectedItem && (
-              <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 p-4">
-                <div className="max-h-[85vh] w-full max-w-lg rounded-xl border border-border bg-background p-5 shadow-2xl flex flex-col gap-3">
+              <div className="fixed inset-0 z-[180] flex items-center justify-center bg-black/70 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4">
+                <div className="max-h-[85dvh] w-full max-w-lg rounded-xl border border-border bg-background p-4 sm:p-5 shadow-2xl flex flex-col gap-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-bold text-foreground">
                       Outbox Payload: {inspectedItem.client_memo_no}
@@ -514,7 +520,8 @@ export default function AdminOfflineControlCenter() {
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

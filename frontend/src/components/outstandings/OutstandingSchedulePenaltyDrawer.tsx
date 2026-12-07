@@ -323,10 +323,10 @@ export default function OutstandingSchedulePenaltyDrawer({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[1px]">
-      <div className="flex h-full w-full max-w-2xl flex-col bg-background shadow-2xl border-l border-border">
+    <div className="fixed inset-0 z-[70] flex justify-end bg-black/50 backdrop-blur-[1px]">
+      <div className="flex h-[100dvh] w-full max-w-2xl flex-col bg-background pb-[env(safe-area-inset-bottom,0px)] shadow-2xl border-l border-border">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4 bg-muted/30">
+        <div className="flex items-start justify-between gap-4 border-b border-border px-4 sm:px-5 py-3.5 sm:py-4 bg-muted/30">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-primary">
               <CalendarClock className="h-4 w-4" />

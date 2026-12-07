@@ -1239,7 +1239,7 @@ export default function ServiceWarrantyWorkbench() {
 
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <input
-                          className={`${INP} flex-1 min-w-[200px]`}
+                          className={`${INP} w-full flex-1 min-w-0 sm:min-w-[200px]`}
                           placeholder="Verification note (e.g. Verified Invoice #104, within 12-month warranty)"
                           value={verifyNotes}
                           onChange={(e) => setVerifyNotes(e.target.value)}
@@ -2213,7 +2213,7 @@ export default function ServiceWarrantyWorkbench() {
 
                       <div className="flex flex-wrap items-center gap-2">
                         <input
-                          className={`${INP} flex-1 min-w-[220px]`}
+                          className={`${INP} w-full flex-1 min-w-0 sm:min-w-[220px]`}
                           placeholder="Reason for over-estimate or under-estimate (e.g. extra polish coat, overtime labour)…"
                           value={estimateForm.estimate_variance_reason}
                           onChange={(e) =>
@@ -3010,8 +3010,8 @@ export default function ServiceWarrantyWorkbench() {
 
       {/* REGISTER SERVICE REQUEST MODAL (REGISTERED OR WALK-IN WITHOUT USER ACCOUNT) */}
       {showCreateModal ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto">
-          <div className="w-full max-w-2xl rounded-2xl border border-border bg-card p-5 shadow-xl space-y-4 my-8">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-xl space-y-4 my-auto">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <div>
                 <h2 className="text-base font-bold text-foreground">Register Service / Warranty Request</h2>

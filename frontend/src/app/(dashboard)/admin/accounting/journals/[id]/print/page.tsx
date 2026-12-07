@@ -109,6 +109,7 @@ export default function AdminJournalEntryPrintPage() {
           <div className="border-b border-[#eadcc6] px-3 py-3 text-xs font-black uppercase tracking-[0.12em] text-[#6f4e27]">
             Debit / Credit Lines
           </div>
+          <div className="ops-table-scroll max-w-full overflow-x-auto print:overflow-visible">
           <table className="w-full border-collapse text-sm">
             <thead>
               <tr className="bg-[#f0dfbd] text-left text-[11px] uppercase tracking-[0.1em] text-[#5e3818]">
@@ -131,6 +132,7 @@ export default function AdminJournalEntryPrintPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </section>
         <DocumentTermsBlock terms={["This voucher is generated from the existing backend journal entry payload only.", "Debit and credit line amounts are backend-provided. This print page does not calculate debit/credit totals, imbalance, posting state, or reconciliation state.", "Draft, voided, reversed, cancelled, failed, or backend-marked unbalanced entries must not be treated as normal posted journal vouchers."]} />
         <DocumentSignatureBlock labels={["Prepared By Signature", "Approved By Signature"]} />

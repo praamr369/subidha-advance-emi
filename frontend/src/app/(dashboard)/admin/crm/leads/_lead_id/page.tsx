@@ -234,7 +234,7 @@ export default function LeadDetailPage() {
       {/* LEAD JOURNEY */}
       {lead.customer && (
         <ERPSectionShell title="Lead-to-Customer Journey" description="Conversion pipeline progress">
-          <div className="grid grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
             <div className={`p-4 rounded-lg border-2 ${lead.journey.online_request ? "border-green-500 bg-green-50 dark:bg-green-950/20" : "border-gray-300 bg-gray-50 dark:bg-gray-900/20"}`}>
               <div className="text-2xl mb-2">{lead.journey.online_request ? "✓" : "○"}</div>
               <div className="text-xs font-semibold">Online Enquiry</div>

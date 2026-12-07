@@ -604,7 +604,7 @@ export default function AdminSidebarNav({
             onChange={(event) => onNavQueryChange(event.target.value)}
             placeholder="Search modules"
             aria-label="Search modules"
-            className="h-9 w-full rounded-xl border border-white/[0.1] !bg-white/[0.06] pl-8.5 pr-14 text-[12.5px] !text-[var(--sidebar-foreground)] !shadow-none ring-0 placeholder:!text-[var(--sidebar-item-muted)]/75 focus:outline-none focus:border-[var(--sidebar-ring)]/60 focus:!bg-white/[0.09] focus:ring-2 focus:ring-[var(--sidebar-ring)]/35"
+            className="h-10 sm:h-9 w-full rounded-xl border border-white/[0.1] !bg-white/[0.06] pl-8.5 pr-14 text-base md:text-[12.5px] !text-[var(--sidebar-foreground)] !shadow-none ring-0 placeholder:!text-[var(--sidebar-item-muted)]/75 focus:outline-none focus:border-[var(--sidebar-ring)]/60 focus:!bg-white/[0.09] focus:ring-2 focus:ring-[var(--sidebar-ring)]/35"
           />
           {searching ? (
             <button

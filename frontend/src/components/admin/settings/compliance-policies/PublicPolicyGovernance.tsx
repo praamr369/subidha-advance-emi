@@ -419,7 +419,7 @@ export function PublicPolicyGovernance() {
               </button>
             ))}
           </div>
-          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search slug, title, group, category, readiness" className="min-w-[18rem] rounded-xl border border-input bg-background px-3 py-2 text-sm" />
+          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search slug, title, group, category, readiness" className="w-full sm:w-auto sm:min-w-[18rem] rounded-xl border border-input bg-background px-3 py-2 text-sm" />
         </div>
       </section>
 

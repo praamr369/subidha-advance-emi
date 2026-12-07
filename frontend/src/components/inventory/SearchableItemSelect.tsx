@@ -327,7 +327,7 @@ export default function SearchableItemSelect({
 
       {/* Dropdown results popup */}
       {isOpen ? (
-        <div className="absolute left-0 top-full z-50 mt-1 max-h-72 w-full min-w-[340px] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl">
+        <div className="absolute left-0 top-full z-50 mt-1 max-h-72 w-full sm:min-w-[340px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl">
           {/* Status bar when searching backend */}
           {isLoading ? (
             <div className="flex items-center gap-2 border-b border-border/50 bg-muted/40 px-3 py-1.5 text-[11px] font-medium text-muted-foreground">

@@ -83,7 +83,7 @@ export default function PimQuickEditModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-xs overflow-y-auto"
+      className="fixed inset-0 z-[70] flex items-center justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-5 bg-black/60 backdrop-blur-xs overflow-y-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
@@ -94,11 +94,11 @@ export default function PimQuickEditModal({
       aria-labelledby="modal-quick-edit-title"
     >
       <div
-        className="relative w-full max-w-6xl max-h-[92vh] flex flex-col rounded-2xl border border-border bg-card shadow-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden my-auto"
+        className="relative w-full max-w-6xl max-h-[min(92dvh,calc(100vh-1rem))] flex flex-col rounded-2xl border border-border bg-card shadow-2xl animate-in fade-in zoom-in-95 duration-150 overflow-hidden my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Sticky Header */}
-        <div className="flex items-center justify-between border-b border-border px-6 py-3.5 bg-muted/40 shrink-0 flex-wrap gap-3">
+        <div className="flex items-center justify-between border-b border-border px-4 py-3 sm:px-6 sm:py-3.5 bg-muted/40 shrink-0 flex-wrap gap-2.5">
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary shrink-0 shadow-2xs">
               <Layers className="h-5 w-5" />
@@ -183,7 +183,7 @@ export default function PimQuickEditModal({
         </div>
 
         {/* Scrollable Form Body */}
-        <div className="overflow-y-auto flex-1 p-5 sm:p-6">
+        <div className="overflow-y-auto overscroll-contain flex-1 p-4 sm:p-6">
           {loading ? (
             <ERPLoadingState label="Loading product blueprint details…" />
           ) : (

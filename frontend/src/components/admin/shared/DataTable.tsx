@@ -7,7 +7,7 @@ type DataTableProps = {
 
 export default function DataTable({ headers, rows }: DataTableProps) {
   return (
-    <div className="table-surface-frame">
+    <div className="table-surface-frame ops-table-scroll overflow-x-auto max-w-full">
       <table className="min-w-full border-collapse bg-card text-sm">
         <thead className="border-b border-border bg-[color-mix(in_oklab,var(--surface-muted)_86%,white_14%)] dark:bg-muted/70">
         <tr>

@@ -157,7 +157,7 @@ export default function PimProductAccessoriesPanel({ productId }: Props) {
 
       {/* List */}
       {accessories.length > 0 ? (
-        <div className="rounded-xl border bg-card overflow-hidden">
+        <div className="ops-table-scroll max-w-full rounded-xl border bg-card overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="bg-muted/50 border-b">
               <tr>

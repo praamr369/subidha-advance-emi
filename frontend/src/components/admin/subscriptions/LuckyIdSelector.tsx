@@ -46,7 +46,7 @@ export default function LuckyIdSelector({ batchId, value = null, disabled, onSel
 
   return (
     <div className="grid gap-2">
-      <div className="grid grid-cols-6 gap-2">
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
         {visibleSlots.map((slot) => {
           const isActive = slot.id === value;
           return (

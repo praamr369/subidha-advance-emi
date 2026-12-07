@@ -135,7 +135,7 @@ export default function ReversalCaseControlPanel() {
       ) : null}
 
       {!loading && !error && rows.length > 0 ? (
-        <div className="overflow-hidden rounded border">
+        <div className="ops-table-scroll max-w-full overflow-x-auto rounded border">
           <table className="min-w-full text-sm">
             <thead className="bg-muted/40 text-left">
               <tr>

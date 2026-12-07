@@ -116,17 +116,17 @@ export default function LeadDetailModal({
     <>
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/50 z-40"
+        className="fixed inset-0 bg-black/50 z-[70]"
         onClick={onClose}
       />
 
       {/* Modal */}
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div className="bg-background rounded-lg border border-border shadow-lg max-w-2xl w-full max-h-96 overflow-y-auto">
+      <div className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4">
+        <div className="bg-background rounded-lg border border-border shadow-lg max-w-2xl w-full max-h-[90dvh] overflow-y-auto">
           {/* Header */}
-          <div className="sticky top-0 flex items-center justify-between p-6 border-b border-border bg-muted/50">
+          <div className="sticky top-0 flex items-center justify-between p-4 sm:p-6 border-b border-border bg-muted/50">
             <div>
-              <h2 className="text-2xl font-bold text-foreground">
+              <h2 className="text-xl sm:text-2xl font-bold text-foreground">
                 {lead.lead.customer_name}
               </h2>
               <p className="text-sm text-muted-foreground mt-1">
@@ -141,9 +141,9 @@ export default function LeadDetailModal({
             </button>
           </div>
 
-          <div className="p-6 space-y-6">
+          <div className="p-4 sm:p-6 space-y-6">
             {/* Contact Information */}
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="text-xs font-medium text-muted-foreground uppercase">
                   Phone

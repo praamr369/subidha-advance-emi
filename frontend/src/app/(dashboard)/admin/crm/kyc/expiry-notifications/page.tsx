@@ -135,7 +135,7 @@ export default function KycExpiryNotificationsPage() {
           <div className="flex items-center justify-between">
             <h2 className="font-semibold">Preview — {previewData.total} document(s) expiring within {previewData.window_days} days</h2>
           </div>
-          <div className="grid grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-center">
               <div className="text-2xl font-bold text-red-700">{previewData.overdue_count}</div>
               <div className="text-xs text-red-600 mt-1">Already Expired</div>

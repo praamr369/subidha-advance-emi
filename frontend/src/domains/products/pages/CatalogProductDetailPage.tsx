@@ -179,7 +179,7 @@ export default function CatalogProductDetailPage({
           {Object.keys(specs).length > 0 && (
             <div className="space-y-4">
               <h3 className="text-lg font-bold text-foreground">Specifications</h3>
-              <div className="rounded-2xl border border-border bg-card overflow-hidden">
+              <div className="ops-table-scroll max-w-full rounded-2xl border border-border bg-card overflow-x-auto">
                 <table className="w-full text-sm">
                   <tbody className="divide-y divide-border">
                     {Object.entries(specs).map(([key, value]) => (

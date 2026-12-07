@@ -145,7 +145,7 @@ function CreatePOForm({ vendors, items, onSaved, onCancel }: CreatePOFormProps) 
 
   return (
     <form onSubmit={(e) => void rhfHandleSubmit(onSubmit)(e)} className="space-y-4">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label htmlFor="f-vendor" className="mb-1 block text-xs font-medium text-muted-foreground">Vendor *</label>
           <select id="f-vendor" {...register("vendorId")} className={inputCls}>
@@ -196,7 +196,7 @@ function CreatePOForm({ vendors, items, onSaved, onCancel }: CreatePOFormProps) 
             const resolvedItem = lineItemsMap[line.inventory_item] || items.find((it) => it.id === line.inventory_item);
             return (
               <div key={i} className="space-y-1.5">
-                <div className="grid grid-cols-[1fr_80px_90px_80px_32px] gap-2 items-center">
+                <div className="grid grid-cols-1 gap-2 items-center sm:grid-cols-[1fr_80px_90px_80px_32px]">
                   <SearchableItemSelect
                     value={line.inventory_item}
                     allItems={items}
@@ -345,9 +345,9 @@ function PODetailDrawer({ po, onCancelled, onClose }: DetailDrawerProps) {
   const lineTotal = po.lines.reduce((sum: number, l: PurchaseOrderLine) => sum + parseFloat(l.unit_cost) * parseFloat(l.quantity), 0);
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end">
+    <div className="fixed inset-0 z-[70] flex justify-end">
       <div className="absolute inset-0 bg-black/30" onClick={onClose} />
-      <aside className="relative z-50 flex h-full w-full max-w-lg flex-col bg-card shadow-2xl">
+      <aside className="relative z-10 flex h-[100dvh] w-full max-w-lg flex-col bg-card pb-[env(safe-area-inset-bottom,0px)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <p className="text-xs text-muted-foreground">Purchase Order</p>
@@ -355,14 +355,14 @@ function PODetailDrawer({ po, onCancelled, onClose }: DetailDrawerProps) {
           </div>
           <button onClick={onClose} className="h-8 w-8 rounded-lg border border-border hover:bg-muted">✕</button>
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          <div className="grid grid-cols-2 gap-3 text-sm">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+          <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <div><p className="text-[10px] text-muted-foreground">Status</p>{statusBadge(po.status)}</div>
             <div><p className="text-[10px] text-muted-foreground">Vendor</p><p className="font-medium">{po.vendor_name ?? `#${po.vendor}`}</p></div>
             <div><p className="text-[10px] text-muted-foreground">PO Date</p><p>{fmt(po.po_date)}</p></div>
             <div><p className="text-[10px] text-muted-foreground">Expected</p><p>{fmt(po.expected_date)}</p></div>
             {po.stock_location_name ? <div><p className="text-[10px] text-muted-foreground">Stock Location</p><p>{po.stock_location_name}</p></div> : null}
-            {po.notes ? <div className="col-span-2"><p className="text-[10px] text-muted-foreground">Notes</p><p className="whitespace-pre-wrap">{po.notes}</p></div> : null}
+            {po.notes ? <div className="sm:col-span-2"><p className="text-[10px] text-muted-foreground">Notes</p><p className="whitespace-pre-wrap">{po.notes}</p></div> : null}
           </div>
 
           <div>
@@ -370,6 +370,7 @@ function PODetailDrawer({ po, onCancelled, onClose }: DetailDrawerProps) {
             {po.lines.length === 0 ? (
               <p className="text-xs text-muted-foreground">No lines recorded.</p>
             ) : (
+              <div className="ops-table-scroll max-w-full overflow-x-auto">
               <table className="min-w-full text-xs">
                 <thead className="text-left text-muted-foreground">
                   <tr><th className="py-1 pr-3">Item</th><th className="py-1 pr-3">Qty</th><th className="py-1 pr-3">Unit Cost</th><th className="py-1">Tax</th></tr>
@@ -385,6 +386,7 @@ function PODetailDrawer({ po, onCancelled, onClose }: DetailDrawerProps) {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
             <p className="mt-2 text-right text-xs font-semibold text-foreground">Subtotal: ₹{lineTotal.toFixed(2)}</p>
           </div>

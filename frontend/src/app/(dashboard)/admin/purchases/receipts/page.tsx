@@ -121,7 +121,7 @@ function CreateGRForm({ purchaseOrders, items, onSaved, onCancel }: CreateGRForm
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label htmlFor="f-purchase-order" className="mb-1 block text-xs font-medium text-muted-foreground">Purchase Order *</label>
           <select id="f-purchase-order" value={poId} onChange={(e) => setPoId(e.target.value)} className={inputCls}>
@@ -136,7 +136,7 @@ function CreateGRForm({ purchaseOrders, items, onSaved, onCancel }: CreateGRForm
           <label htmlFor="f-receipt-date" className="mb-1 block text-xs font-medium text-muted-foreground">Receipt Date *</label>
           <input id="f-receipt-date" type="date" value={receiptDate} onChange={(e) => setReceiptDate(e.target.value)} className={inputCls} />
         </div>
-        <div className="col-span-2">
+        <div className="sm:col-span-2">
           <label htmlFor="f-notes" className="mb-1 block text-xs font-medium text-muted-foreground">Notes</label>
           <input id="f-notes" type="text" value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} placeholder="Optional" />
         </div>
@@ -153,7 +153,7 @@ function CreateGRForm({ purchaseOrders, items, onSaved, onCancel }: CreateGRForm
             const resolvedItem = lineItemsMap[line.inventory_item] || items.find((it) => it.id === line.inventory_item);
             return (
               <div key={i} className="space-y-1.5">
-                <div className="grid grid-cols-[1fr_100px_90px_32px] gap-2 items-center">
+                <div className="grid grid-cols-1 gap-2 items-center sm:grid-cols-[1fr_100px_90px_32px]">
                   <SearchableItemSelect
                     value={line.inventory_item}
                     initialLabel={line.inventory_item_product_name}
@@ -297,9 +297,9 @@ function GRDetailDrawer({ gr, onPosted, onClose }: DetailDrawerProps) {
   const canPost = gr.status === "DRAFT";
 
   return (
-    <div className="fixed inset-0 z-40 flex justify-end">
+    <div className="fixed inset-0 z-[70] flex justify-end">
       <div className="absolute inset-0 bg-black/30" onClick={onClose} />
-      <aside className="relative z-50 flex h-full w-full max-w-lg flex-col bg-card shadow-2xl">
+      <aside className="relative z-10 flex h-[100dvh] w-full max-w-lg flex-col bg-card pb-[env(safe-area-inset-bottom,0px)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <p className="text-xs text-muted-foreground">Goods Receipt</p>
@@ -307,19 +307,20 @@ function GRDetailDrawer({ gr, onPosted, onClose }: DetailDrawerProps) {
           </div>
           <button onClick={onClose} className="h-8 w-8 rounded-lg border border-border hover:bg-muted">✕</button>
         </div>
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-          <div className="grid grid-cols-2 gap-3 text-sm">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-4">
+          <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <div><p className="text-[10px] text-muted-foreground">Status</p>{statusBadge(gr.status)}</div>
             <div><p className="text-[10px] text-muted-foreground">Vendor</p><p className="font-medium">{gr.vendor_name ?? "—"}</p></div>
             <div><p className="text-[10px] text-muted-foreground">PO No</p><p>{gr.purchase_order_no ?? `#${gr.purchase_order}`}</p></div>
             <div><p className="text-[10px] text-muted-foreground">Receipt Date</p><p>{fmt(gr.receipt_date)}</p></div>
             {gr.posted_at ? <div><p className="text-[10px] text-muted-foreground">Posted</p><p>{fmt(gr.posted_at)} by {gr.posted_by_username}</p></div> : null}
-            {gr.notes ? <div className="col-span-2"><p className="text-[10px] text-muted-foreground">Notes</p><p className="whitespace-pre-wrap">{gr.notes}</p></div> : null}
+            {gr.notes ? <div className="sm:col-span-2"><p className="text-[10px] text-muted-foreground">Notes</p><p className="whitespace-pre-wrap">{gr.notes}</p></div> : null}
           </div>
 
           <div>
             <p className="mb-2 text-xs font-semibold text-foreground">Lines Received</p>
             {!gr.lines?.length ? <p className="text-xs text-muted-foreground">No lines.</p> : (
+              <div className="ops-table-scroll max-w-full overflow-x-auto">
               <table className="min-w-full text-xs">
                 <thead className="text-left text-muted-foreground">
                   <tr><th className="py-1 pr-3">Item</th><th className="py-1 pr-3">Qty Received</th><th className="py-1">Unit Cost</th></tr>
@@ -334,6 +335,7 @@ function GRDetailDrawer({ gr, onPosted, onClose }: DetailDrawerProps) {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </div>
 

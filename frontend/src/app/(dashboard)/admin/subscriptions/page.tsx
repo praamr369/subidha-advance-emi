@@ -1333,7 +1333,7 @@ export default function AdminSubscriptionsPage() {
                     <th className="px-3 py-2 text-right font-semibold">Contract value</th>
                     <th className="px-3 py-2 text-right font-semibold">Collected</th>
                     <th className="px-3 py-2 text-right font-semibold">Outstanding</th>
-                    <th className="px-3 py-2" />
+                    <th className="px-3 py-2"><span className="sr-only">Filter batch</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1626,7 +1626,7 @@ export default function AdminSubscriptionsPage() {
                               </HoverCard>
                             )}
                           </div>
-                          <div className="grid grid-cols-2 gap-2 text-sm">
+                          <div className="grid grid-cols-1 gap-2 text-sm min-[360px]:grid-cols-2">
                             <div className="rounded-lg border border-border bg-muted/20 px-3 py-2 transition-colors hover:bg-muted/40 cursor-default">
                               <div className="text-xs text-muted-foreground">Paid</div>
                               <div className="font-semibold text-foreground">
@@ -1652,7 +1652,7 @@ export default function AdminSubscriptionsPage() {
                               <span>Contract settled / closed</span>
                             </div>
                           ) : row.status === "DRAFT" || row.status === "REQUESTED" || row.status === "PENDING_APPROVAL" ? (
-                            <div className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-2 text-xs flex items-center justify-between text-muted-foreground">
+                            <div className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
                               <div className="flex items-center gap-1.5">
                                 <CalendarClock className="h-3.5 w-3.5 text-muted-foreground" />
                                 <span>First payment due on activation:</span>
@@ -1663,7 +1663,7 @@ export default function AdminSubscriptionsPage() {
                             </div>
                           ) : row.next_payment_date ? (
                             <div className={cn(
-                              "rounded-lg border px-3 py-2 text-xs flex items-center justify-between",
+                              "rounded-lg border px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2",
                               row.next_payment_is_overdue
                                 ? "border-destructive/40 bg-destructive/5 text-destructive"
                                 : "border-border bg-muted/30 text-foreground"
@@ -1683,7 +1683,7 @@ export default function AdminSubscriptionsPage() {
                               </span>
                             </div>
                           ) : (
-                            <div className="rounded-lg border border-border/50 bg-muted/10 px-3 py-1.5 text-xs text-muted-foreground flex items-center justify-between">
+                            <div className="rounded-lg border border-border/50 bg-muted/10 px-3 py-1.5 text-xs text-muted-foreground flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center gap-1.5">
                                 <CalendarClock className="h-3.5 w-3.5 text-muted-foreground" />
                                 <span>Next due:</span>
@@ -1694,7 +1694,7 @@ export default function AdminSubscriptionsPage() {
 
                           {/* For Rent/Lease contracts: Security deposit details strip */}
                           {(row.plan_type === "RENT" || row.plan_type === "LEASE") && Number(row.security_deposit_amount || 0) > 0 && (
-                            <div className="flex items-center justify-between rounded-lg border border-border/60 bg-muted/10 px-3 py-1.5 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/10 px-3 py-1.5 text-xs">
                               <span className="text-muted-foreground">
                                 Security Deposit {row.security_deposit_percent ? `(${row.security_deposit_percent}%)` : ""}:
                               </span>

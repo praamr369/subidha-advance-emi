@@ -125,8 +125,8 @@ export default function CustomerSignatureLinkModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl">
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] backdrop-blur-sm sm:items-center sm:p-4">
+      <div className="relative max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-border bg-card p-4 shadow-2xl sm:p-6">
         {/* Header */}
         <div className="flex items-start justify-between border-b border-border pb-3">
           <div>
@@ -187,7 +187,7 @@ export default function CustomerSignatureLinkModal({
             )}
 
             {/* Recipient Details */}
-            <div className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-muted/40 p-3 text-xs">
+            <div className="grid grid-cols-1 gap-2 rounded-xl border border-border bg-muted/40 p-3 text-xs sm:grid-cols-2">
               <div>
                 <span className="text-muted-foreground">Customer:</span>
                 <div className="font-semibold text-foreground">{data.customer_name}</div>
@@ -229,7 +229,7 @@ export default function CustomerSignatureLinkModal({
             {/* Direct Send Action Buttons */}
             <div>
               <div className="text-xs font-semibold text-muted-foreground mb-2">Send Directly:</div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-3">
                 <a
                   href={whatsappHref}
                   target="_blank"

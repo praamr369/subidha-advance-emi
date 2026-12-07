@@ -48,14 +48,14 @@ export default function ApprovalConfirmDialog({
     <>
       {/* Backdrop */}
       <div
-        className="fixed inset-0 z-40 bg-black/50 transition-opacity"
+        className="fixed inset-0 z-[70] bg-black/50 transition-opacity"
         onClick={() => !isLoading && onClose()}
       />
 
       {/* Dialog */}
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-2xl bg-background shadow-2xl animate-in fade-in zoom-in-95">
-          <div className="px-6 py-6">
+      <div className="fixed inset-0 z-[75] flex items-end justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4">
+        <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-background shadow-2xl animate-in fade-in zoom-in-95">
+          <div className="px-4 py-4 sm:px-6 sm:py-6">
             {/* Title */}
             <h2 className="text-xl font-bold text-foreground">{title}</h2>
             <p className="mt-2 text-sm text-muted-foreground">{description}</p>

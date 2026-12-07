@@ -31,7 +31,7 @@ export default function PortalShell({ sidebar, header, footer, children, classNa
             className={cn("portal-scroll-area min-w-0 flex-1 overflow-y-auto overflow-x-clip overscroll-behavior-x-contain", mainClassName)}
           >
             <div className="workspace-shell-stage workspace-content-cap w-full min-w-0 px-3 py-4 sm:px-4 sm:py-5 lg:px-6 lg:py-6 xl:px-8">
-              <div className="route-content-fade relative z-[1] min-w-0">{children}</div>
+              <div className="route-content-fade min-w-0">{children}</div>
             </div>
           </main>
           {footer}

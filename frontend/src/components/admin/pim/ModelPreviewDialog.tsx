@@ -47,13 +47,13 @@ export default function ModelPreviewDialog({ item, onClose }: { item: PimMediaIt
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="3D model preview"
       onClick={onClose}
     >
-      <div className="w-full max-w-2xl rounded-xl border border-border bg-background shadow-xl" onClick={(e) => e.stopPropagation()}>
+      <div className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-xl border border-border bg-background shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div>
             <h3 className="text-sm font-semibold text-foreground">3D model preview</h3>

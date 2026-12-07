@@ -61,7 +61,7 @@ export default function BasicIdentityTab() {
         title="Product Identity"
         description="Name, code, and classification that uniquely identify this product in the system."
       >
-        <div className="grid grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
           {/* Product Code */}
           <div>
             <label className="block text-sm font-medium mb-2">
@@ -249,7 +249,7 @@ export default function BasicIdentityTab() {
         title="Product Classification"
         description="Type and inventory classification determine availability for different fulfillment modes."
       >
-        <div className="grid grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2">
           {/* Item Type */}
           <div>
             <label className="block text-sm font-medium mb-2">

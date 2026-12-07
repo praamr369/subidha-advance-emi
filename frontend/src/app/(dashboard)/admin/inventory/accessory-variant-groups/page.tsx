@@ -314,7 +314,7 @@ export default function AccessoryVariantGroupsPage() {
           No variant groups yet. Create one to group accessory variants (e.g. all Side Rail types).
         </div>
       ) : (
-        <div className="rounded-xl border border-border overflow-hidden">
+        <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border bg-muted/30">
@@ -415,10 +415,10 @@ export default function AccessoryVariantGroupsPage() {
 
       {/* Create / Edit master group modal */}
       {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3">
+        <div className="fixed inset-0 z-[70] flex items-end justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-3">
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setShowForm(false)} />
-          <div className="relative z-10 w-full max-w-lg rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-4">
+          <div className="relative z-10 flex max-h-[90dvh] w-full max-w-lg flex-col rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between gap-4 border-b border-border px-4 sm:px-5 py-3.5 sm:py-4">
               <h2 className="text-base font-semibold text-foreground">
                 {editing ? "Edit Variant Group" : "New Variant Group"}
               </h2>
@@ -426,11 +426,11 @@ export default function AccessoryVariantGroupsPage() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="p-5 space-y-3">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3">
               {formError && (
                 <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{formError}</div>
               )}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <F label="Code *" id="vg-code">
                   <input id="vg-code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} disabled={!!editing} placeholder="SIDE-RAIL" maxLength={40} className={IN} />
                 </F>
@@ -441,7 +441,7 @@ export default function AccessoryVariantGroupsPage() {
               <F label="Name *" id="vg-name">
                 <input id="vg-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Side Rail" maxLength={160} className={IN} />
               </F>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <F label="Category" id="vg-cat">
                   <input id="vg-cat" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="Wood Parts" maxLength={80} className={IN} />
                 </F>
@@ -452,7 +452,7 @@ export default function AccessoryVariantGroupsPage() {
               <F label="Description" id="vg-desc">
                 <textarea id="vg-desc" rows={2} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={`${IN} resize-none`} />
               </F>
-              <div className="flex items-center gap-6 pt-1">
+              <div className="flex flex-wrap items-center gap-4 pt-1 sm:gap-6">
                 <label className="flex items-center gap-2 cursor-pointer text-sm text-foreground">
                   <input type="checkbox" checked={form.is_required} onChange={(e) => setForm({ ...form, is_required: e.target.checked })} className="h-4 w-4 rounded accent-primary" />
                   Required (must select one variant in billing)
@@ -475,10 +475,10 @@ export default function AccessoryVariantGroupsPage() {
 
       {/* ── Group Details & Links Drawer ── */}
       {inspectGroup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
-          <div className="relative w-full max-w-4xl max-h-[92vh] flex flex-col rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-[70] flex items-end justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4 bg-black/60 backdrop-blur-xs">
+          <div className="relative w-full max-w-4xl max-h-[90dvh] flex flex-col rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
             {/* Drawer Header */}
-            <div className="flex items-center justify-between border-b border-border px-6 py-4 bg-muted/20">
+            <div className="flex items-center justify-between gap-2 border-b border-border px-4 sm:px-6 py-3.5 sm:py-4 bg-muted/20">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <Layers className="h-5 w-5 text-primary" />
@@ -510,7 +510,7 @@ export default function AccessoryVariantGroupsPage() {
             </div>
 
             {/* Tab Navigation */}
-            <div className="flex border-b border-border bg-muted/10 px-6">
+            <div className="flex overflow-x-auto whitespace-nowrap border-b border-border bg-muted/10 px-4 sm:px-6">
               <button
                 type="button"
                 onClick={() => setInspectTab("variants")}
@@ -528,7 +528,7 @@ export default function AccessoryVariantGroupsPage() {
             </div>
 
             {/* Tab Body */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
               {inspectLoading ? (
                 <ERPLoadingState label="Loading group details…" />
               ) : inspectTab === "variants" ? (
@@ -592,7 +592,7 @@ export default function AccessoryVariantGroupsPage() {
                         No accessory variants assigned yet. Select an accessory above to attach it as a variant.
                       </div>
                     ) : (
-                      <div className="rounded-xl border border-border overflow-hidden">
+                      <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto">
                         <table className="w-full text-xs">
                           <thead>
                             <tr className="border-b border-border bg-muted/40 text-muted-foreground font-semibold">
@@ -735,7 +735,7 @@ export default function AccessoryVariantGroupsPage() {
                         No Finished Goods linked to this group yet. Select a finished good above to link it.
                       </div>
                     ) : (
-                      <div className="rounded-xl border border-border overflow-hidden">
+                      <div className="ops-table-scroll max-w-full rounded-xl border border-border overflow-x-auto">
                         <table className="w-full text-xs">
                           <thead>
                             <tr className="border-b border-border bg-muted/40 text-muted-foreground font-semibold">

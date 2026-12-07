@@ -122,7 +122,7 @@ export default function PimEditProductPage() {
           </div>
 
           {/* Quick price/stock read-only card */}
-          <div className="rounded-xl border bg-card px-5 py-4 grid grid-cols-2 gap-4 text-sm">
+          <div className="rounded-xl border bg-card px-4 sm:px-5 py-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
             <div>
               <div className="text-xs text-muted-foreground mb-0.5">Current Price</div>
               <div className="font-semibold text-lg">₹{Number(product.base_price).toLocaleString("en-IN")}</div>

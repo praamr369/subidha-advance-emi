@@ -321,7 +321,7 @@ export default function AdminBillingReversalsPage() {
                 <option value="ADJUST_AGAINST_DUE">ADJUST_AGAINST_DUE</option>
               </select>
             </div>
-            <div className="mb-2 rounded border p-2 text-xs">
+            <div className="ops-table-scroll mb-2 max-w-full overflow-x-auto rounded border p-2 text-xs">
               {(eligibility?.return_lines || []).length === 0 ? "No returnable lines." : (
                 <table className="min-w-full">
                   <thead>
@@ -548,7 +548,7 @@ export default function AdminBillingReversalsPage() {
         ) : null}
 
         {!loading && !error && rows.length > 0 ? (
-          <div className="overflow-hidden rounded border">
+          <div className="ops-table-scroll max-w-full overflow-x-auto rounded border">
             <table className="min-w-full text-sm">
               <thead className="bg-muted/40 text-left">
                 <tr>

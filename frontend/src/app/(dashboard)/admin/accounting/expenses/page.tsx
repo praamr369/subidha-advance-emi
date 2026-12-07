@@ -1031,10 +1031,10 @@ export default function AccountingExpensesPage() {
               <button
                 type="button"
                 onClick={() => setRegisterFilter("ALL")}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                className={`rounded-lg px-3 py-1.5 text-xs transition cursor-pointer ${
                   registerFilter === "ALL"
                     ? "bg-foreground text-background font-bold shadow-sm"
-                    : "bg-muted text-muted-foreground hover:bg-muted/80"
+                    : "bg-muted font-semibold text-muted-foreground hover:bg-muted/80"
                 }`}
               >
                 All Expenses ({expenses.length})
@@ -1042,10 +1042,10 @@ export default function AccountingExpensesPage() {
               <button
                 type="button"
                 onClick={() => setRegisterFilter("ONE_TIME")}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
+                className={`rounded-lg px-3 py-1.5 text-xs transition flex items-center gap-1.5 cursor-pointer ${
                   registerFilter === "ONE_TIME"
                     ? "bg-foreground text-background font-bold shadow-sm"
-                    : "bg-muted text-muted-foreground hover:bg-muted/80"
+                    : "bg-muted font-semibold text-muted-foreground hover:bg-muted/80"
                 }`}
               >
                 <Zap className="h-3 w-3" />
@@ -1054,10 +1054,10 @@ export default function AccountingExpensesPage() {
               <button
                 type="button"
                 onClick={() => setRegisterFilter("MONTHLY_RECURRING")}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
+                className={`rounded-lg px-3 py-1.5 text-xs transition flex items-center gap-1.5 cursor-pointer ${
                   registerFilter === "MONTHLY_RECURRING"
                     ? "bg-foreground text-background font-bold shadow-sm"
-                    : "bg-muted text-muted-foreground hover:bg-muted/80"
+                    : "bg-muted font-semibold text-muted-foreground hover:bg-muted/80"
                 }`}
               >
                 <Repeat className="h-3 w-3" />
@@ -1336,8 +1336,8 @@ export default function AccountingExpensesPage() {
 
         {/* Modal: Create New Monthly Recurring Setup */}
         {showCreateRecurringModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4 overflow-y-auto">
-            <div className="w-full max-w-xl rounded-2xl border border-border bg-card p-6 shadow-xl animate-in fade-in zoom-in-95 duration-150">
+          <div className="fixed inset-0 z-[70] flex items-end justify-center bg-background/80 backdrop-blur-sm p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:items-center sm:p-4 overflow-y-auto">
+            <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-border bg-card p-4 sm:p-6 shadow-xl animate-in fade-in zoom-in-95 duration-150">
               <div className="flex items-center justify-between pb-4 border-b border-border">
                 <div className="flex items-center gap-2">
                   <div className="rounded-lg bg-primary/10 p-2 text-primary">

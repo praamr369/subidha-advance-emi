@@ -1918,7 +1918,7 @@ export default function ProductCatalogShareModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto print-modal-overlay">
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-xs p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4 overflow-y-auto print-modal-overlay">
       <style>{`
         @media print {
           .no-print {
@@ -1927,9 +1927,9 @@ export default function ProductCatalogShareModal({
         }
       `}</style>
 
-      <div className="relative w-full max-w-7xl max-h-[96vh] flex flex-col rounded-2xl bg-card border border-border shadow-2xl overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200 print-modal-card">
+      <div className="relative w-full max-w-7xl max-h-[min(94dvh,calc(100vh-1rem))] flex flex-col rounded-2xl bg-card border border-border shadow-2xl overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200 print-modal-card">
         {/* Modal Header */}
-        <div className="no-print flex items-center justify-between border-b border-border px-5 py-3.5 bg-muted/30">
+        <div className="no-print flex flex-wrap items-center justify-between gap-2.5 border-b border-border px-4 py-3 sm:px-5 sm:py-3.5 bg-muted/30">
           <div className="flex items-center gap-3">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary border border-primary/20">
               <Share2 className="h-5 w-5" />
@@ -2024,7 +2024,7 @@ export default function ProductCatalogShareModal({
           {/* Row 2: Filters Bar (Unpriced Filter, Category Filter, Stock Filter, Type Filter) */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-border/40 text-xs">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-bold text-foreground flex items-center gap-1 uppercase text-[10px] tracking-wider text-muted-foreground">
+              <span className="font-bold flex items-center gap-1 uppercase text-[10px] tracking-wider text-muted-foreground">
                 <Filter className="h-3 w-3" /> Filters:
               </span>
 
@@ -2084,10 +2084,10 @@ export default function ProductCatalogShareModal({
               <button
                 type="button"
                 onClick={() => setSelectedCategory("all")}
-                className={`px-2 py-0.5 rounded text-[11px] font-medium transition cursor-pointer ${
+                className={`px-2 py-0.5 rounded text-[11px] transition cursor-pointer ${
                   selectedCategory === "all"
                     ? "bg-primary text-primary-foreground font-bold"
-                    : "bg-muted text-muted-foreground hover:text-foreground"
+                    : "bg-muted font-medium text-muted-foreground hover:text-foreground"
                 }`}
               >
                 All
@@ -2097,10 +2097,10 @@ export default function ProductCatalogShareModal({
                   key={cat}
                   type="button"
                   onClick={() => setSelectedCategory(cat)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium transition cursor-pointer truncate max-w-[140px] ${
+                  className={`px-2 py-0.5 rounded text-[11px] transition cursor-pointer truncate max-w-[140px] ${
                     selectedCategory === cat
                       ? "bg-primary text-primary-foreground font-bold"
-                      : "bg-muted text-muted-foreground hover:text-foreground"
+                      : "bg-muted font-medium text-muted-foreground hover:text-foreground"
                   }`}
                   title={`${cat} (${count})`}
                 >
@@ -2114,7 +2114,7 @@ export default function ProductCatalogShareModal({
           {/* Row 3: Schemes & Tenure Selectors */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border/40 text-xs">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-bold text-foreground uppercase text-[10px] tracking-wider text-muted-foreground">
+              <span className="font-bold uppercase text-[10px] tracking-wider text-muted-foreground">
                 Schemes:
               </span>
               <label className="flex items-center gap-1 cursor-pointer bg-muted/40 hover:bg-muted px-2 py-0.5 rounded border border-border">
@@ -2792,10 +2792,10 @@ export default function ProductCatalogShareModal({
                     <button
                       type="button"
                       onClick={() => setPrintLayout("matrix")}
-                      className={`px-3 py-1 text-xs font-medium rounded-md transition cursor-pointer ${
+                      className={`px-3 py-1 text-xs rounded-md transition cursor-pointer ${
                         printLayout === "matrix"
                           ? "bg-card text-foreground shadow-xs font-semibold"
-                          : "text-muted-foreground hover:text-foreground"
+                          : "font-medium text-muted-foreground hover:text-foreground"
                       }`}
                     >
                       Table Matrix (Catalog Photos &amp; Specs)
@@ -2803,10 +2803,10 @@ export default function ProductCatalogShareModal({
                     <button
                       type="button"
                       onClick={() => setPrintLayout("cards")}
-                      className={`px-3 py-1 text-xs font-medium rounded-md transition cursor-pointer ${
+                      className={`px-3 py-1 text-xs rounded-md transition cursor-pointer ${
                         printLayout === "cards"
                           ? "bg-card text-foreground shadow-xs font-semibold"
-                          : "text-muted-foreground hover:text-foreground"
+                          : "font-medium text-muted-foreground hover:text-foreground"
                       }`}
                     >
                       🖼️ Full Image Catalog Tiles (Offline Flyer)
@@ -2814,10 +2814,10 @@ export default function ProductCatalogShareModal({
                     <button
                       type="button"
                       onClick={() => setPrintLayout("showcase")}
-                      className={`px-3 py-1 text-xs font-medium rounded-md transition cursor-pointer ${
+                      className={`px-3 py-1 text-xs rounded-md transition cursor-pointer ${
                         printLayout === "showcase"
                           ? "bg-card text-foreground shadow-xs font-semibold"
-                          : "text-muted-foreground hover:text-foreground"
+                          : "font-medium text-muted-foreground hover:text-foreground"
                       }`}
                     >
                       ⭐ Executive Brand Lookbook (Luxury Showcase)
@@ -3222,8 +3222,8 @@ export default function ProductCatalogShareModal({
                     </p>
                   </div>
 
-                  <div className="max-w-xl mx-auto rounded-xl border-2 border-black bg-zinc-50 p-6 space-y-3 shadow-2xs">
-                    <div className="grid grid-cols-2 gap-4 text-xs">
+                  <div className="max-w-xl mx-auto rounded-xl border-2 border-black bg-zinc-50 p-4 sm:p-6 space-y-3 shadow-2xs">
+                    <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 sm:gap-4 print:grid-cols-2">
                       <div>
                         <span className="text-[10px] font-bold uppercase text-gray-500 block">Quotation Reference:</span>
                         <span className="font-mono font-black text-sm text-black">{quotationNumber}</span>
@@ -3664,7 +3664,7 @@ export default function ProductCatalogShareModal({
             {/* Matrix Table Section (Always present in DOM so SVGs and table can be printed) */}
             <div
               id="print-matrix-section"
-              className="overflow-visible"
+              className="ops-table-scroll max-w-full overflow-x-auto print:overflow-visible"
               style={{ display: printLayout === "matrix" ? "block" : "none" }}
             >
               <table className="w-full text-left text-xs border-collapse">
@@ -4465,7 +4465,7 @@ export default function ProductCatalogShareModal({
                       <div className="text-[9px] font-bold uppercase tracking-wider text-gray-500 mb-1">
                         Flexible Store Acquisition Schemes (Choose Direct Sale, Rent, Lease, or SFEMI)
                       </div>
-                      <div className="grid grid-cols-4 gap-2 text-center divide-x divide-gray-300">
+                      <div className="grid grid-cols-1 divide-y divide-gray-300 gap-2 text-center sm:grid-cols-4 sm:divide-y-0 sm:divide-x print:grid-cols-4 print:divide-y-0 print:divide-x">
                         <div className="px-1">
                           <span className="text-[8px] font-bold text-gray-600 uppercase block">Direct Sale MRP</span>
                           <span className="text-sm font-black text-black">
@@ -4570,7 +4570,7 @@ export default function ProductCatalogShareModal({
 
               {/* Dual Authorized Signatory & Seal Block */}
               {showSignatoryBlock && (
-                <div className="pt-2 border-t border-gray-300 grid grid-cols-2 gap-6 break-inside-avoid">
+                <div className="pt-2 border-t border-gray-300 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 print:grid-cols-2 break-inside-avoid">
                   <div className="p-2.5 rounded-lg border border-gray-400 bg-gray-50/50 text-center">
                     <div className="h-8 border-b border-dashed border-gray-400 mb-1"></div>
                     <div className="text-[9px] font-bold uppercase text-gray-800">Customer Acceptance &amp; Signature</div>
@@ -4592,7 +4592,7 @@ export default function ProductCatalogShareModal({
         </div>
 
         {/* Modal Footer */}
-        <div className="no-print flex items-center justify-between border-t border-border px-5 py-3 bg-muted/20">
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 border-t border-border px-3.5 sm:px-5 py-3 bg-muted/20">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span>
               Selected <strong>{activeItems.length}</strong> items for price list generation

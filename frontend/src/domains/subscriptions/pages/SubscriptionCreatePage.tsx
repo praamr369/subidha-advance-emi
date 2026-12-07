@@ -3512,7 +3512,7 @@ export default function SubscriptionCreatePage({
                   Choose the subscription plan. Each type has different payment and contract structure.
                 </p>
               </div>
-              <div className="mt-3 grid grid-cols-3 gap-2">
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {(["EMI", "RENT", "LEASE"] as const).map((pt) => {
                   const labels: Record<typeof pt, { title: string; desc: string }> = {
                     EMI: { title: "Advance EMI", desc: "Batch + SFEMI ID benefit system" },
@@ -5021,10 +5021,10 @@ export default function SubscriptionCreatePage({
 
       {/* Contract Variant & Accessory Selection Modal (Rent / Lease) */}
       {contractAccPanel && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-4">
           <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setContractAccPanel(null)} />
-          <div className="relative z-10 w-full max-w-xl rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between gap-4 border-b border-border px-5 py-4">
+          <div className="relative z-10 w-full max-w-xl max-h-[90dvh] flex flex-col rounded-2xl border border-border bg-background shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between gap-4 border-b border-border px-4 py-3 sm:px-5 sm:py-4">
               <h2 className="text-base font-semibold text-foreground">Contract Variants &amp; Accessories</h2>
               <button
                 type="button"
@@ -5034,7 +5034,7 @@ export default function SubscriptionCreatePage({
                 ✕
               </button>
             </div>
-            <div className="max-h-[70vh] overflow-y-auto p-5">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
               <AccessorySelectionPanel
                 key={`contract-acc-${contractAccPanel.productId}-${contractAccPanel.basketItemId}-${contractAccPanel.defaultOpenSetup ? "setup" : "select"}`}
                 productId={contractAccPanel.productId}
