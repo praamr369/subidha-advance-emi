@@ -13,6 +13,8 @@ from deliveries.services.delivery_service import (
 from contracts.services.contract_number_service import (
     get_or_assign_subscription_number,
 )
+from contracts.services.contract_pdf_service import resolve_contract_identity_attachments
+from crm.services.party_service import build_media_url
 from subscriptions.services.subscription_financial_service import (
     attach_subscription_financial_snapshot,
     build_subscription_financial_snapshot,
@@ -123,6 +125,8 @@ class BaseSubscriptionSerializer(serializers.ModelSerializer):
     has_customer_signature = serializers.SerializerMethodField()
     customer_signature_signed_at = serializers.SerializerMethodField()
     customer_signature_url = serializers.SerializerMethodField()
+    customer_profile_photo_url = serializers.SerializerMethodField()
+    customer_photo_id_proof = serializers.SerializerMethodField()
     signing_path = serializers.SerializerMethodField()
     is_bundle = serializers.SerializerMethodField()
     bundle_items_count = serializers.SerializerMethodField()
@@ -190,6 +194,8 @@ class BaseSubscriptionSerializer(serializers.ModelSerializer):
             "has_customer_signature",
             "customer_signature_signed_at",
             "customer_signature_url",
+            "customer_profile_photo_url",
+            "customer_photo_id_proof",
             "signing_path",
         )
         read_only_fields = fields
@@ -437,30 +443,66 @@ class BaseSubscriptionSerializer(serializers.ModelSerializer):
         )
         return getattr(emis[0], "due_date", None) if emis else None
 
+    def _get_attachments(self, obj):
+        cached = getattr(obj, "_resolved_identity_attachments", None)
+        if cached is None:
+            cached = resolve_contract_identity_attachments(obj)
+            setattr(obj, "_resolved_identity_attachments", cached)
+        return cached
+
     def _get_customer_signature_doc(self, obj):
-        prefetched = getattr(obj, "_prefetched_objects_cache", {})
-        if "documents" in prefetched:
-            for d in prefetched["documents"]:
-                if getattr(d, "document_type", None) == "CUSTOMER_SIGNATURE" and getattr(d, "file", None):
-                    return d
-            return None
-        return obj.documents.filter(document_type="CUSTOMER_SIGNATURE", file__isnull=False).order_by("-id").first()
+        return self._get_attachments(obj).get("sig_doc")
 
     def get_has_customer_signature(self, obj) -> bool:
-        return self._get_customer_signature_doc(obj) is not None
+        return bool(self._get_attachments(obj).get("sig_field"))
 
     def get_customer_signature_signed_at(self, obj):
-        doc = self._get_customer_signature_doc(obj)
-        return doc.created_at.isoformat() if doc and getattr(doc, "created_at", None) else None
+        ts = self._get_attachments(obj).get("sig_timestamp")
+        return ts.isoformat() if ts else None
 
     def get_customer_signature_url(self, obj):
-        doc = self._get_customer_signature_doc(obj)
-        if doc and getattr(doc, "file", None):
-            request = self.context.get("request")
-            if request:
-                return request.build_absolute_uri(doc.file.url)
-            return doc.file.url
-        return None
+        field = self._get_attachments(obj).get("sig_field")
+        return build_media_url(field, self.context.get("request"))
+
+    def get_customer_profile_photo_url(self, obj):
+        field = self._get_attachments(obj).get("photo_field")
+        return build_media_url(field, self.context.get("request"))
+
+    def get_customer_photo_id_proof(self, obj):
+        attachments = self._get_attachments(obj)
+        doc = attachments.get("id_proof_doc")
+        if doc is None:
+            return None
+        source = attachments.get("id_proof_source")
+        request = self.context.get("request")
+        filename = (
+            getattr(doc, "original_filename", None)
+            or (doc.file.name.split("/")[-1] if getattr(doc, "file", None) else "")
+        )
+        download_path = (
+            f"/api/v1/customer/kyc/documents/{doc.id}/download/?inline=1"
+            if source == "CUSTOMER_KYC"
+            else build_media_url(getattr(doc, "file", None), request)
+        )
+        if source == "CUSTOMER_KYC" and request is not None:
+            try:
+                download_path = request.build_absolute_uri(download_path)
+            except Exception:
+                pass
+        return {
+            "id": doc.id,
+            "source": source,
+            "document_type": getattr(doc, "document_type", ""),
+            "document_type_label": (
+                doc.get_document_type_display()
+                if hasattr(doc, "get_document_type_display")
+                else str(getattr(doc, "document_type", ""))
+            ),
+            "category": getattr(doc, "category", "ID_PROOF"),
+            "status": getattr(doc, "status", getattr(doc, "verification_status", "")),
+            "original_filename": filename,
+            "download_url": download_path,
+        }
 
     def get_signing_path(self, obj):
         try:

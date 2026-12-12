@@ -1,3 +1,4 @@
+import { apiFetch } from "@/lib/api";
 import { request } from "@/services/api";
 
 export type StaffUser = {
@@ -9,6 +10,9 @@ export type StaffUser = {
   display_name?: string;
   staff_profile_id?: number;
   login_enabled?: boolean;
+  profile_photo_url?: string | null;
+  signature_url?: string | null;
+  signature_updated_at?: string | null;
 };
 
 export type StaffProfile = {
@@ -23,6 +27,9 @@ export type StaffProfile = {
   employment_type?: string;
   branch_name?: string;
   is_active?: boolean;
+  profile_photo_url?: string | null;
+  signature_url?: string | null;
+  signature_updated_at?: string | null;
 };
 
 export type StaffProfilePayload = {
@@ -138,6 +145,13 @@ export function getStaffDashboard() {
 
 export function getStaffProfile() {
   return request<StaffProfilePayload>("/staff/profile/");
+}
+
+export function updateStaffProfile(payload: { name?: string; phone?: string; email?: string }) {
+  return apiFetch<StaffProfilePayload>("/staff/profile/", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function getStaffAttendance(params?: { year?: number; month?: number }) {

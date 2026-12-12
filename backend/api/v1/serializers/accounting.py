@@ -71,7 +71,11 @@ from accounting.services.workforce_service import (
     upsert_leave_request_draft,
     upsert_salary_sheet_draft,
 )
-from crm.services.party_service import sync_party_for_employee, sync_party_for_vendor
+from crm.services.party_service import (
+    build_media_url,
+    sync_party_for_employee,
+    sync_party_for_vendor,
+)
 
 
 class EmptyActionSerializer(serializers.Serializer):
@@ -603,6 +607,16 @@ class JournalEntrySerializer(serializers.ModelSerializer):
 
 
 class VendorSerializer(serializers.ModelSerializer):
+    profile_photo_url = serializers.SerializerMethodField()
+    signature_url = serializers.SerializerMethodField()
+    signature_updated_at = serializers.DateTimeField(read_only=True)
+
+    def get_profile_photo_url(self, obj):
+        return build_media_url(getattr(obj, "profile_photo", None), self.context.get("request"))
+
+    def get_signature_url(self, obj):
+        return build_media_url(getattr(obj, "signature", None), self.context.get("request"))
+
     def create(self, validated_data):
         vendor = super().create(validated_data)
         request = self.context.get("request")
@@ -627,10 +641,20 @@ class VendorSerializer(serializers.ModelSerializer):
             "state_code",
             "state_name",
             "is_active",
+            "profile_photo_url",
+            "signature_url",
+            "signature_updated_at",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = [
+            "id",
+            "profile_photo_url",
+            "signature_url",
+            "signature_updated_at",
+            "created_at",
+            "updated_at",
+        ]
 
 
 class RecurringExpenseSetupSerializer(serializers.ModelSerializer):
@@ -792,6 +816,15 @@ class EmployeeProfileSerializer(serializers.ModelSerializer):
     login_created = serializers.SerializerMethodField()
     readiness_warnings = serializers.SerializerMethodField()
     pay_basis = serializers.SerializerMethodField()
+    profile_photo_url = serializers.SerializerMethodField()
+    signature_url = serializers.SerializerMethodField()
+    signature_updated_at = serializers.DateTimeField(read_only=True)
+
+    def get_profile_photo_url(self, employee):
+        return build_media_url(getattr(employee, "profile_photo", None), self.context.get("request"))
+
+    def get_signature_url(self, employee):
+        return build_media_url(getattr(employee, "signature", None), self.context.get("request"))
 
     def _has_pay_setup(self, employee):
         if employee.employment_type == EmploymentType.PERMANENT_MONTHLY:
@@ -1006,6 +1039,9 @@ class EmployeeProfileSerializer(serializers.ModelSerializer):
             "readiness_warnings",
             "pay_basis",
             "salary_type",
+            "profile_photo_url",
+            "signature_url",
+            "signature_updated_at",
             "created_at",
             "updated_at",
         ]
@@ -1023,6 +1059,9 @@ class EmployeeProfileSerializer(serializers.ModelSerializer):
             "login_created",
             "readiness_warnings",
             "pay_basis",
+            "profile_photo_url",
+            "signature_url",
+            "signature_updated_at",
             "created_at",
             "updated_at",
         ]

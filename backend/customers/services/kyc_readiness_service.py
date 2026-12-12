@@ -229,6 +229,8 @@ def _customer_doc_category_status(customer) -> dict[str, str]:
             if existing == STATUS_VERIFIED:
                 continue
             result[category] = STATUS_VERIFIED if approved else STATUS_PENDING
+    if getattr(customer, "profile_photo", None) and result.get(DocCode.CUSTOMER_PHOTO) != STATUS_EXPIRED:
+        result[DocCode.CUSTOMER_PHOTO] = STATUS_VERIFIED
     return result
 
 
@@ -459,10 +461,18 @@ def get_contract_kyc_readiness(
         }
 
     resolved_deposit = _deposit_required_for(subscription, plan, deposit_required)
+    customer_cat_status = _customer_doc_category_status(customer)
+    subscription_doc_types = _subscription_doc_types(subscription)
+    if (
+        SubscriptionDocumentType.CUSTOMER_PHOTO in subscription_doc_types
+        and customer_cat_status.get(DocCode.CUSTOMER_PHOTO) != STATUS_EXPIRED
+    ):
+        customer_cat_status[DocCode.CUSTOMER_PHOTO] = STATUS_VERIFIED
+
     requirements = _build_requirements(
         plan_type=plan,
-        customer_cat_status=_customer_doc_category_status(customer),
-        subscription_doc_types=_subscription_doc_types(subscription),
+        customer_cat_status=customer_cat_status,
+        subscription_doc_types=subscription_doc_types,
         deposit_required=resolved_deposit,
         delivery_address_differs=bool(delivery_address_differs),
         has_subscription=subscription is not None and bool(getattr(subscription, "pk", None)),
@@ -517,6 +527,12 @@ def get_contract_kyc_readiness(
 
     expired_categories = expired_cats
 
+    has_customer_photo = customer_cat_status.get(DocCode.CUSTOMER_PHOTO) == STATUS_VERIFIED
+    has_customer_signature = (
+        SubscriptionDocumentType.CUSTOMER_SIGNATURE in subscription_doc_types
+        or bool(getattr(customer, "signature", None))
+    )
+
     return {
         "plan_type": plan,
         "is_direct_sale": False,
@@ -531,6 +547,8 @@ def get_contract_kyc_readiness(
         "can_activate": activate_ok,
         "can_generate_final_contract": generate_ok,
         "can_deliver": deliver_ok,
+        "has_customer_photo": has_customer_photo,
+        "has_customer_signature": has_customer_signature,
         "required_documents": requirements,
         "missing_documents": missing_documents,
         "present_documents": present_documents,

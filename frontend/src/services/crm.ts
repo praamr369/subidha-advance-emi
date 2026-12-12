@@ -38,6 +38,9 @@ export type PartyListRow = {
   city?: string;
   is_active: boolean;
   notes_summary?: string;
+  profile_photo_url?: string | null;
+  signature_url?: string | null;
+  signature_updated_at?: string | null;
   role_types: PartyRoleType[];
   next_follow_up_at?: string | null;
   follow_up_state: PartyFollowUpState;
@@ -241,6 +244,25 @@ export function getCrmParty(id: number | string) {
 
 export function getCrmPartyArchiveUrl(id: number | string) {
   return `/api/v1/crm/parties/${id}/archive/`;
+}
+
+export function uploadCrmPartyMedia(
+  id: number | string,
+  payload: { photoFile?: File | null; signatureFile?: File | null; signatureData?: string | null }
+) {
+  const form = new FormData();
+  if (payload.photoFile) form.append("photo", payload.photoFile);
+  if (payload.signatureFile) form.append("signature", payload.signatureFile);
+  if (payload.signatureData && !payload.signatureFile) form.append("signature_data", payload.signatureData);
+  return apiFetch<{
+    profile_photo_url?: string | null;
+    signature_url?: string | null;
+    signature_updated_at?: string | null;
+    party_id?: number | null;
+  }>(`/crm/parties/${id}/media/`, {
+    method: "POST",
+    body: form,
+  });
 }
 
 export function updateCrmParty(

@@ -21,6 +21,12 @@ export function customerLeaseContractPdfUrl(subscriptionId: number | string): st
   return token ? `${base}?token=${encodeURIComponent(token)}` : base
 }
 
+export function customerSubscriptionContractPdfUrl(subscriptionId: number | string): string {
+  const token = typeof window !== 'undefined' ? getAccessToken() : null
+  const base = `/api/v1/customer/subscriptions/${subscriptionId}/contract-pdf/`
+  return token ? `${base}?token=${encodeURIComponent(token)}` : base
+}
+
 // ── Receipts ──
 
 export function customerReceiptPdfUrl(receiptId: number | string): string {

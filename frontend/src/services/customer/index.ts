@@ -137,6 +137,15 @@ export type CustomerSubscription = {
   has_customer_signature?: boolean;
   customer_signature_signed_at?: string | null;
   customer_signature_url?: string | null;
+  customer_profile_photo_url?: string | null;
+  customer_photo_id_proof?: {
+    id: number;
+    document_type?: string | null;
+    document_type_label?: string | null;
+    status?: string | null;
+    original_filename?: string | null;
+    download_url?: string | null;
+  } | null;
   signing_path?: string | null;
 };
 
@@ -187,8 +196,16 @@ export type CustomerProfileResponse = {
   email: string;
   address: string;
   city: string;
+  district?: string;
+  state?: string;
+  pincode?: string;
   kyc_status: string;
   username: string;
+  profile_photo_url?: string | null;
+  signature_url?: string | null;
+  signature_updated_at?: string | null;
+  party_id?: number | null;
+  party_no?: string | null;
   summary: {
     total_subscriptions: number;
     active_subscriptions: number;
@@ -219,6 +236,9 @@ export type UpdateCustomerProfilePayload = {
   email?: string;
   address?: string;
   city?: string;
+  district?: string;
+  state?: string;
+  pincode?: string;
 };
 
 export type SelfUsernameChangePayload = {
@@ -644,7 +664,12 @@ export function normalizeCustomerSubscription(item: unknown): CustomerSubscripti
 
     has_customer_signature: Boolean(row.has_customer_signature),
     customer_signature_signed_at: toStringOrUndefined(row.customer_signature_signed_at) ?? null,
-    customer_signature_url: toStringOrUndefined(row.customer_signature_url) ?? null,
+    customer_signature_url: resolveApiMediaUrl(toStringOrUndefined(row.customer_signature_url) ?? null),
+    customer_profile_photo_url: resolveApiMediaUrl(toStringOrUndefined(row.customer_profile_photo_url) ?? null),
+    customer_photo_id_proof:
+      row.customer_photo_id_proof && typeof row.customer_photo_id_proof === "object"
+        ? (row.customer_photo_id_proof as CustomerSubscription["customer_photo_id_proof"])
+        : null,
     signing_path: toStringOrUndefined(row.signing_path) ?? null,
   };
 }
@@ -861,8 +886,16 @@ function normalizeProfileResponse(payload: unknown): CustomerProfileResponse {
     email: toStringOrUndefined(root.email) ?? "",
     address: toStringOrUndefined(root.address) ?? "",
     city: toStringOrUndefined(root.city) ?? "",
+    district: toStringOrUndefined(root.district) ?? "",
+    state: toStringOrUndefined(root.state) ?? "",
+    pincode: toStringOrUndefined(root.pincode) ?? "",
     kyc_status: toStringOrUndefined(root.kyc_status) ?? "",
     username: toStringOrUndefined(root.username) ?? "",
+    profile_photo_url: resolveApiMediaUrl(toStringOrUndefined(root.profile_photo_url) ?? null),
+    signature_url: resolveApiMediaUrl(toStringOrUndefined(root.signature_url) ?? null),
+    signature_updated_at: toStringOrUndefined(root.signature_updated_at) ?? null,
+    party_id: root.party_id != null ? toNumber(root.party_id) : null,
+    party_no: toStringOrUndefined(root.party_no) ?? null,
     summary: {
       total_subscriptions: toNumber(rawSummary.total_subscriptions, 0),
       active_subscriptions: toNumber(rawSummary.active_subscriptions, 0),
@@ -1411,7 +1444,33 @@ export async function uploadCustomerPhoto(photoFile: File): Promise<{
   const root = (response ?? {}) as Record<string, unknown>;
   return {
     detail: typeof root.detail === "string" ? root.detail : "",
-    photo_url: typeof root.photo_url === "string" ? root.photo_url : null,
+    photo_url: resolveApiMediaUrl(typeof root.photo_url === "string" ? root.photo_url : null),
+  };
+}
+
+export async function uploadCustomerSignature(payload: {
+  file?: File | null;
+  signatureData?: string | null;
+}): Promise<{
+  detail: string;
+  signature_url: string | null;
+  signature_updated_at: string | null;
+}> {
+  const form = new FormData();
+  if (payload.file) form.append("signature", payload.file);
+  if (payload.signatureData && !payload.file) form.append("signature_data", payload.signatureData);
+  const response = await apiFetch<unknown>("/customer/profile/signature/", {
+    method: "POST",
+    body: form,
+  });
+  const root = (response ?? {}) as Record<string, unknown>;
+  return {
+    detail: typeof root.detail === "string" ? root.detail : "",
+    signature_url: resolveApiMediaUrl(
+      typeof root.signature_url === "string" ? root.signature_url : null
+    ),
+    signature_updated_at:
+      typeof root.signature_updated_at === "string" ? root.signature_updated_at : null,
   };
 }
 

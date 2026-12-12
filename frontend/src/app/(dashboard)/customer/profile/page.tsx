@@ -2,14 +2,14 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { formatRupee } from "@/lib/utils/currency";
-import { Camera, FileText, GitBranch, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { FileText, GitBranch, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import ERPErrorState from "@/components/erp/ERPErrorState";
 import CustomerPageShell, { CPageCard, CPageSection, CPageStats, CPageStat } from "@/components/layout/CustomerPageShell";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import StatusBadge from "@/components/ui/status-badge";
 import {
   getCustomerProfile,
@@ -18,14 +18,12 @@ import {
   type CustomerProfileResponse,
 } from "@/services/customer";
 import {
-  uploadCustomerPhoto,
   listCustomerKycDocuments,
   submitCustomerKycDocument,
   listCustomerReferrals,
   type CustomerKycDocumentRecord,
   type CustomerReferralRecord,
 } from "@/services/customer/index";
-import { initialsFromDisplayName } from "@/lib/display-name";
 import { useLogout } from "@/hooks/useLogout";
 
 function toErrorMessage(error: unknown): string {
@@ -67,10 +65,9 @@ export default function CustomerProfilePage() {
   const [kycError, setKycError] = useState<string | null>(null);
   const [kycSuccess, setKycSuccess] = useState(false);
 
-  const photoInputRef = useRef<HTMLInputElement>(null);
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
-  const [photoUploading, setPhotoUploading] = useState(false);
-  const [photoMsg, setPhotoMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [signatureUrl, setSignatureUrl] = useState<string | null>(null);
+  const [signatureUpdatedAt, setSignatureUpdatedAt] = useState<string | null>(null);
 
   const [referrals, setReferrals] = useState<CustomerReferralRecord[]>([]);
 
@@ -88,6 +85,8 @@ export default function CustomerProfilePage() {
     setCity(payload.city || "");
     const raw = payload as unknown as Record<string, unknown>;
     if (raw["profile_photo_url"]) setPhotoUrl(String(raw["profile_photo_url"]));
+    if (raw["signature_url"]) setSignatureUrl(String(raw["signature_url"]));
+    if (raw["signature_updated_at"]) setSignatureUpdatedAt(String(raw["signature_updated_at"]));
     if (payload.kyc_status) setKycStatus(payload.kyc_status);
   }
 
@@ -124,20 +123,6 @@ export default function CustomerProfilePage() {
       }
     }
   }, [query.data]);
-
-  async function handlePhotoUpload(file: File) {
-    setPhotoUploading(true);
-    setPhotoMsg(null);
-    try {
-      const result = await uploadCustomerPhoto(file);
-      setPhotoUrl(result.photo_url);
-      setPhotoMsg({ type: "success", text: "Profile photo updated." });
-    } catch (err) {
-      setPhotoMsg({ type: "error", text: toErrorMessage(err) });
-    } finally {
-      setPhotoUploading(false);
-    }
-  }
 
   async function handleKycSubmit() {
     if (!kycFile) { setKycError("Please select a document file."); return; }
@@ -248,39 +233,24 @@ export default function CustomerProfilePage() {
             </div>
           </CPageSection>
 
-          {/* Profile photo */}
-          <CPageSection title="Profile Photo">
-            <CPageCard>
-              <div className="flex items-center gap-4">
-                <Avatar className="size-16 rounded-full border border-border">
-                  {photoUrl ? <AvatarImage src={photoUrl} alt="Profile" className="rounded-full object-cover" /> : null}
-                  <AvatarFallback className="rounded-full">{initialsFromDisplayName(name || data.name || "?")}</AvatarFallback>
-                </Avatar>
-                <div className="flex-1">
-                  <p className="text-sm text-foreground font-semibold">{data.name}</p>
-                  <p className="text-xs text-muted-foreground">{data.username}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => photoInputRef.current?.click()}
-                  disabled={photoUploading}
-                  className="flex items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
-                >
-                  <Camera className="size-3.5" />
-                  {photoUploading ? "…" : "Change"}
-                </button>
-              </div>
-              <input
-                ref={photoInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                className="hidden"
-                onChange={(e) => { const f = e.target.files?.[0]; if (f) void handlePhotoUpload(f); }}
-              />
-              {photoMsg ? (
-                <p className={`mt-2 text-xs ${photoMsg.type === "success" ? "text-emerald-600" : "text-red-600"}`}>{photoMsg.text}</p>
-              ) : null}
-            </CPageCard>
+          {/* Profile Photo & Signature */}
+          <CPageSection title="Passport Photo & Registered Signature">
+            <PartyMediaPanel
+              entityLabel="Customer"
+              description="Saved directly to your customer and party profile for SFEMI, Rent, and Lease contracts."
+              photoUrl={photoUrl}
+              signatureUrl={signatureUrl}
+              signatureUpdatedAt={signatureUpdatedAt}
+              photoUploadPath="/customer/profile/photo/"
+              signatureUploadPath="/customer/profile/signature/"
+              onUpdated={(res) => {
+                if (res.profile_photo_url ?? res.photo_url) {
+                  setPhotoUrl(res.profile_photo_url ?? res.photo_url ?? null);
+                }
+                if (res.signature_url) setSignatureUrl(res.signature_url);
+                if (res.signature_updated_at) setSignatureUpdatedAt(res.signature_updated_at);
+              }}
+            />
           </CPageSection>
 
           {/* Contact details form */}

@@ -47,6 +47,8 @@ type CustomerOption = {
   phone: string;
   kyc_status?: string;
   profile_photo_url?: string | null;
+  signature_url?: string | null;
+  signature_updated_at?: string | null;
 };
 
 export function isCustomerKycApproved(status?: string | null): boolean {
@@ -229,6 +231,8 @@ function normalizeCustomer(raw: Record<string, unknown>): CustomerOption {
     phone: String(raw.phone ?? ""),
     kyc_status: toOptionalString(raw.kyc_status),
     profile_photo_url: toOptionalString(raw.profile_photo_url ?? raw.profile_photo),
+    signature_url: toOptionalString(raw.signature_url ?? raw.signature),
+    signature_updated_at: toOptionalString(raw.signature_updated_at),
   };
 }
 
@@ -1205,7 +1209,9 @@ export default function SubscriptionCreatePage({
     if (!startDate) blockers.push("Set a start date.");
     if (!tenureMonths || tenureMonths <= 0) blockers.push("Tenure must be at least 1 month.");
     if (!photoFile && !customer?.profile_photo_url) blockers.push("Customer photo is required.");
-    if (!signatureFile) blockers.push("Customer signature is required (draw on screen or upload).");
+    if (!signatureFile && !customer?.signature_url) {
+      blockers.push("Customer signature is required (draw on screen, upload, or use stored party signature).");
+    }
 
     if ((isRentPlan || isLeasePlan) && customer) {
       const isApprovedKyc =
@@ -2427,10 +2433,10 @@ export default function SubscriptionCreatePage({
 
       let finalSuccess = created;
 
-      // 1. Direct customer KYC document upload (if provided for Rent/Lease):
-      if ((isRentPlan || isLeasePlan) && idDocFile && customer) {
+      // 1. Direct customer KYC ID document upload (supported across EMI / SFEMI, Rent, and Lease):
+      if (idDocFile && customer) {
         try {
-          setGlobalLoadingLabel("Uploading customer KYC document...");
+          setGlobalLoadingLabel("Uploading customer Photo ID document...");
           const kycForm = new FormData();
           kycForm.append("document_type", idDocType);
           kycForm.append("category", "IDENTITY");
@@ -2440,15 +2446,17 @@ export default function SubscriptionCreatePage({
             method: "POST",
             body: kycForm,
           });
-          // Formally set customer KYC profile to VERIFIED
-          await apiFetch(`/admin/customers/${customer.id}/kyc-decision/`, {
-            method: "POST",
-            body: JSON.stringify({
-              status: "VERIFIED",
-              reason: `Walk-in physical ID verified during ${planType} contract creation`,
-            }),
-          });
-          setCustomer((prev) => (prev ? { ...prev, kyc_status: "VERIFIED" } : prev));
+          // Formally set customer KYC profile to VERIFIED when verified walk-in during creation
+          if (!isCustomerKycApproved(customer.kyc_status)) {
+            await apiFetch(`/admin/customers/${customer.id}/kyc-decision/`, {
+              method: "POST",
+              body: JSON.stringify({
+                status: "VERIFIED",
+                reason: `Walk-in physical ID verified during ${planType} contract creation`,
+              }),
+            });
+            setCustomer((prev) => (prev ? { ...prev, kyc_status: "VERIFIED" } : prev));
+          }
         } catch (kycErr) {
           console.warn("KYC upload warning:", kycErr);
           setDocUploadError(`KYC document upload notice: ${toErrorMessage(kycErr)}`);
@@ -2559,13 +2567,8 @@ export default function SubscriptionCreatePage({
     if (!success?.id) return;
     setDocUploadError(null);
 
-    if (!photoFile) {
-      setDocUploadError("Select at least one KYC document file.");
-      return;
-    }
-
-    if (!signatureFile) {
-      setDocUploadError("Select a customer signature file.");
+    if (!photoFile && !signatureFile) {
+      setDocUploadError("Select a customer photo or signature file.");
       return;
     }
 
@@ -4653,16 +4656,20 @@ export default function SubscriptionCreatePage({
               title="Step 3 · Identity & Supporting Documents"
               description="Upload customer identity proof, photo, signature, and tenancy documents to complete contract onboarding."
             >
-              {/* If Rent or Lease plan, render the dedicated KYC & Supporting Documents Workfield */}
-              {(isRentPlan || isLeasePlan) && customer ? (
+              {/* Customer Photo ID Proof & KYC Workfield (all plan types; Tenancy Proof shown for Rent/Lease) */}
+              {customer ? (
                 <div className="mb-5 rounded-xl border border-primary/20 bg-primary/5 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/10 pb-3">
                     <div>
                       <div className="text-sm font-semibold text-foreground">
-                        Rent & Lease Document Verification Workfield
+                        {isRentPlan || isLeasePlan
+                          ? "Rent & Lease KYC & Supporting Documents Workfield"
+                          : "Photo ID Proof & KYC Verification (Attached to Contract PDF)"}
                       </div>
                       <div className="text-xs text-muted-foreground">
-                        Rent and Lease contracts require verified KYC (ID + address proof) and a supporting Rent Agreement where the furniture is placed.
+                        {isRentPlan || isLeasePlan
+                          ? "Rent and Lease contracts require verified KYC (ID + address proof) and a supporting Rent Agreement where the furniture is placed."
+                          : "Attach Aadhaar, Voter ID, PAN, or other official Photo ID proof so it prints directly on the contract PDF/paper."}
                       </div>
                     </div>
                     <div>
@@ -4671,28 +4678,32 @@ export default function SubscriptionCreatePage({
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950/40 px-3 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
                             ✓ KYC Approved ({customer.kyc_status || "APPROVED"})
                           </span>
-                          {rentAgreementFile ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950/40 px-3 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-                              ✓ Tenancy Proof Attached
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-100 dark:bg-blue-950/40 px-3 py-1 text-xs font-medium text-blue-800 dark:text-blue-300">
-                              Tenancy Proof Ready to Upload
-                            </span>
-                          )}
+                          {(isRentPlan || isLeasePlan) ? (
+                            rentAgreementFile ? (
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950/40 px-3 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                                ✓ Tenancy Proof Attached
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-100 dark:bg-blue-950/40 px-3 py-1 text-xs font-medium text-blue-800 dark:text-blue-300">
+                                Tenancy Proof Ready to Upload
+                              </span>
+                            )
+                          ) : null}
                         </div>
                       ) : (
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 dark:bg-amber-950/40 px-3 py-1 text-xs font-medium text-amber-800 dark:text-amber-300">
-                          ⚠ KYC Action Required for Activation
+                          {isRentPlan || isLeasePlan
+                            ? "⚠ KYC Action Required for Activation"
+                            : "Optional here · Attach Photo ID Proof"}
                         </span>
                       )}
                     </div>
                   </div>
 
-                  <div className="mt-4 grid gap-4 md:grid-cols-2">
+                  <div className={`mt-4 grid gap-4 ${isRentPlan || isLeasePlan ? "md:grid-cols-2" : ""}`}>
                     <div>
                       <label htmlFor="id-doc-type" className="text-xs font-medium text-muted-foreground">
-                        Customer ID Document Type
+                        Customer Photo ID Document Type
                       </label>
                       <select
                         id="id-doc-type"
@@ -4709,7 +4720,7 @@ export default function SubscriptionCreatePage({
                       </select>
 
                       <label htmlFor="id-doc-file" className="mt-3 block text-xs font-medium text-muted-foreground">
-                        Upload ID Proof (PDF or Image)
+                        Upload Photo ID Proof (PDF or Image)
                       </label>
                       <input
                         id="id-doc-file"
@@ -4732,41 +4743,43 @@ export default function SubscriptionCreatePage({
                             ✓ Existing verified KYC on file ({customer.kyc_status || "APPROVED"})
                           </span>
                         ) : (
-                          <span className="text-muted-foreground">Upload to verify customer KYC automatically</span>
+                          <span className="text-muted-foreground">Upload to verify customer KYC & attach to contract PDF</span>
                         )}
                       </div>
                     </div>
 
-                    <div>
-                      <label htmlFor="rent-agreement-file" className="text-xs font-medium text-muted-foreground">
-                        Supporting Document: Rent Agreement / Tenancy Proof (Required for Rent/Lease)
-                      </label>
-                      <input
-                        id="rent-agreement-file"
-                        type="file"
-                        accept="image/*,application/pdf"
-                        onChange={(event) => {
-                          const file = (event.target.files ?? [])[0] ?? null;
-                          setRentAgreementFile(file);
-                          setDocUploadError(null);
-                        }}
-                        className="mt-1 block w-full text-sm"
-                      />
-                      <div className="mt-1 text-xs">
-                        {rentAgreementFile ? (
-                          <span className="text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                            ✓ Attached: {rentAgreementFile.name} ({(rentAgreementFile.size / 1024).toFixed(1)} KB)
-                          </span>
-                        ) : (
-                          <span className="text-muted-foreground">
-                            Required residential proof of physical premises where rented/leased items are deployed.
-                          </span>
-                        )}
+                    {(isRentPlan || isLeasePlan) ? (
+                      <div>
+                        <label htmlFor="rent-agreement-file" className="text-xs font-medium text-muted-foreground">
+                          Supporting Document: Rent Agreement / Tenancy Proof (Required for Rent/Lease)
+                        </label>
+                        <input
+                          id="rent-agreement-file"
+                          type="file"
+                          accept="image/*,application/pdf"
+                          onChange={(event) => {
+                            const file = (event.target.files ?? [])[0] ?? null;
+                            setRentAgreementFile(file);
+                            setDocUploadError(null);
+                          }}
+                          className="mt-1 block w-full text-sm"
+                        />
+                        <div className="mt-1 text-xs">
+                          {rentAgreementFile ? (
+                            <span className="text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1">
+                              ✓ Attached: {rentAgreementFile.name} ({(rentAgreementFile.size / 1024).toFixed(1)} KB)
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">
+                              Required residential proof of physical premises where rented/leased items are deployed.
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                          Provides legal proof of physical premises where rented/leased items are deployed.
+                        </p>
                       </div>
-                      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                        Provides legal proof of physical premises where rented/leased items are deployed.
-                      </p>
-                    </div>
+                    ) : null}
                   </div>
                 </div>
               ) : null}
@@ -4900,6 +4913,20 @@ export default function SubscriptionCreatePage({
                         >
                           ✕
                         </button>
+                      </div>
+                    </div>
+                  ) : customer?.signature_url ? (
+                    <div className="mt-3">
+                      <div className="text-[11px] font-medium text-emerald-700">
+                        ✓ Registered party signature on file (will be used on contract unless overridden above)
+                      </div>
+                      <div className="relative mt-1 flex h-20 w-56 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50/50 p-2 shadow-sm">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={customer.signature_url}
+                          alt="Registered party signature"
+                          className="max-h-16 max-w-full object-contain"
+                        />
                       </div>
                     </div>
                   ) : (

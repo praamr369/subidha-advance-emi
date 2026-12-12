@@ -10,6 +10,7 @@ import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
 import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
+import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import { Party360Embed, UniversalQuickWidgetsEmbed } from "@/components/profile/Profile360";
 import ActionButton from "@/components/ui/ActionButton";
 import {
@@ -1553,7 +1554,20 @@ export default function AdminHrStaffProfilePage() {
       )}
 
       {/* ══════════════════════════════════════════ KYC */}
-      {activeTab === "KYC" && <KycDocumentPanel mode="admin" owner="staff" ownerId={staff.id} />}
+      {activeTab === "KYC" && (
+        <div className="space-y-6">
+          <PartyMediaPanel
+            entityLabel="Staff"
+            photoUrl={staff.profile_photo_url}
+            signatureUrl={staff.signature_url}
+            signatureUpdatedAt={staff.signature_updated_at}
+            photoUploadPath={`/admin/hr/staff/${staff.id}/media/`}
+            signatureUploadPath={`/admin/hr/staff/${staff.id}/media/`}
+            onUpdated={() => void load()}
+          />
+          <KycDocumentPanel mode="admin" owner="staff" ownerId={staff.id} />
+        </div>
+      )}
 
       {/* ══════════════════════════════════════════ ACCESS */}
       {activeTab === "Access" && (

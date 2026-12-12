@@ -46,6 +46,7 @@ import {
   type DeliveryRecord,
 } from "@/services/deliveries";
 import { listPayments, type PaymentRecord } from "@/services/payments";
+import { openAuthenticatedFile } from "@/lib/export/auth-download";
 import { CreditCard } from "lucide-react";
 
 // Mirrors backend SubscriptionStatus (subscriptions/enums.py). Omitting the
@@ -302,6 +303,18 @@ type SubscriptionDetailRecord = {
   documents: ContractDocument[];
   activation_readiness: ActivationReadiness | null;
   rent_lease_kpis: RentLeaseKpis | null;
+  customer_profile_photo_url?: string | null;
+  customer_signature_url?: string | null;
+  customer_signature_signed_at?: string | null;
+  has_customer_signature?: boolean;
+  customer_kyc_status?: string | null;
+  customer_photo_id_proof?: {
+    document_type?: string | null;
+    document_number?: string | null;
+    verification_status?: string | null;
+    file_url?: string | null;
+    is_image?: boolean;
+  } | null;
 };
 
 type RentLeaseKpis = {
@@ -772,6 +785,23 @@ function normalizeSubscriptionDetail(
     lease_profile: normalizeLeaseProfile(raw.lease_profile),
     documents: toArray<Record<string, unknown>>(raw.documents).map(normalizeContractDocument),
     activation_readiness: normalizeActivationReadiness(raw.activation_readiness),
+    customer_profile_photo_url: toNullableString(raw.customer_profile_photo_url),
+    customer_signature_url: toNullableString(raw.customer_signature_url),
+    customer_signature_signed_at: toNullableString(raw.customer_signature_signed_at),
+    has_customer_signature: Boolean(raw.has_customer_signature),
+    customer_kyc_status: toNullableString(raw.customer_kyc_status),
+    customer_photo_id_proof:
+      raw.customer_photo_id_proof &&
+      typeof raw.customer_photo_id_proof === "object" &&
+      !Array.isArray(raw.customer_photo_id_proof)
+        ? {
+            document_type: toNullableString((raw.customer_photo_id_proof as Record<string, unknown>).document_type),
+            document_number: toNullableString((raw.customer_photo_id_proof as Record<string, unknown>).document_number),
+            verification_status: toNullableString((raw.customer_photo_id_proof as Record<string, unknown>).verification_status),
+            file_url: toNullableString((raw.customer_photo_id_proof as Record<string, unknown>).file_url),
+            is_image: Boolean((raw.customer_photo_id_proof as Record<string, unknown>).is_image),
+          }
+        : null,
     rent_lease_kpis: raw.rent_lease_kpis && typeof raw.rent_lease_kpis === "object" ? {
       ...(raw.rent_lease_kpis as RentLeaseKpis),
       demand_count: toNumber((raw.rent_lease_kpis as Record<string, unknown>).demand_count),
@@ -1044,7 +1074,11 @@ export default function AdminSubscriptionDetailPage() {
       ) ?? null,
     [contractDocuments]
   );
-  const hasCustomerSignature = Boolean(customerSignatureDoc);
+  const hasCustomerSignature = Boolean(
+    customerSignatureDoc ||
+      subscription?.has_customer_signature ||
+      subscription?.customer_signature_url
+  );
 
   return (
     <ERPPageShell
@@ -1094,6 +1128,15 @@ export default function AdminSubscriptionDetailPage() {
                     ? `/admin/rent-lease/contracts/${subscription.id}/contract/print`
                     : `/admin/subscriptions/${subscription.id}/contract/print`,
                 label: "🖨 Print Contract",
+                variant: "secondary" as const,
+              },
+              {
+                onClick: () =>
+                  void openAuthenticatedFile(
+                    `/api/v1/admin/subscriptions/${subscription.id}/contract-pdf/`,
+                    `contract-${subscription.subscription_number || subscription.id}.pdf`
+                  ),
+                label: "📄 Official PDF",
                 variant: "secondary" as const,
               },
               {
@@ -1809,6 +1852,59 @@ export default function AdminSubscriptionDetailPage() {
                           >
                             <span>🖨 Print Contract</span>
                           </Link>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void openAuthenticatedFile(
+                                `/api/v1/admin/subscriptions/${subscription.id}/contract-pdf/`,
+                                `contract-${subscription.subscription_number || subscription.id}.pdf`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm transition hover:bg-slate-50"
+                          >
+                            <span>📄 Official PDF</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mb-4 grid gap-3 rounded-xl border border-border bg-muted/20 p-3 sm:grid-cols-3">
+                      <div className="flex items-center gap-2.5 text-xs">
+                        {subscription.customer_profile_photo_url ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={subscription.customer_profile_photo_url}
+                            alt="Customer photo"
+                            className="h-10 w-10 rounded-lg border border-border object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-dashed border-border text-[10px] text-muted-foreground">
+                            No Photo
+                          </div>
+                        )}
+                        <div>
+                          <div className="font-semibold text-foreground">Passport / Profile Photo</div>
+                          <div className="text-muted-foreground">
+                            {subscription.customer_profile_photo_url ? "Attached on contract PDF" : "Upload below or in KYC"}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-xs">
+                        <div className="font-semibold text-foreground">Photo ID Proof (Contract Annexure)</div>
+                        <div className="text-muted-foreground">
+                          {subscription.customer_photo_id_proof?.document_type
+                            ? `${subscription.customer_photo_id_proof.document_type.replace(/_/g, " ")}${
+                                subscription.customer_photo_id_proof.document_number
+                                  ? ` · ${subscription.customer_photo_id_proof.document_number}`
+                                  : ""
+                              } (${subscription.customer_photo_id_proof.verification_status || "ON FILE"})`
+                            : "Upload Aadhaar / Voter ID / PAN below"}
+                        </div>
+                      </div>
+                      <div className="text-xs">
+                        <div className="font-semibold text-foreground">Customer Signature</div>
+                        <div className="text-muted-foreground">
+                          {hasCustomerSignature ? "Stored & attached to PDF" : "Pending capture / upload"}
                         </div>
                       </div>
                     </div>
@@ -1851,12 +1947,13 @@ export default function AdminSubscriptionDetailPage() {
                     <SubscriptionDocumentUploadPanel 
                       subscriptionId={subscription.id} 
                       allowedDocTypes={[
+                        "CUSTOMER_PHOTO",
                         "CUSTOMER_SIGNATURE", 
                         "CUSTOMER_KYC_ID",
                         "ADVANCE_EMI_CONTRACT_PDF",
                         "PAYMENT_RECEIPT_PDF"
                       ]} 
-                      description="Upload signed contract or scheme consent to clear readiness blockers."
+                      description="Upload or update customer photo, signature, Photo ID proof (Aadhaar/Voter/PAN), or signed contract at any time — including after activation or KYC approval."
                     />
                   </div>
                 </DetailPanel>
@@ -1987,6 +2084,18 @@ export default function AdminSubscriptionDetailPage() {
                               >
                                 <span>🖨 Print Contract</span>
                               </Link>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void openAuthenticatedFile(
+                                    `/api/v1/admin/subscriptions/${subscription.id}/contract-pdf/`,
+                                    `contract-${subscription.subscription_number || subscription.id}.pdf`
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm transition hover:bg-slate-50"
+                              >
+                                <span>📄 Official PDF</span>
+                              </button>
                             </div>
                           </div>
                         </div>
@@ -2035,13 +2144,15 @@ export default function AdminSubscriptionDetailPage() {
                       <SubscriptionDocumentUploadPanel 
                         subscriptionId={subscription.id} 
                         allowedDocTypes={[
+                          "CUSTOMER_PHOTO",
                           "CUSTOMER_SIGNATURE",
+                          "CUSTOMER_KYC_ID",
                           "RENT_CONTRACT_PDF",
                           "LEASE_CONTRACT_PDF",
                           "SECURITY_DEPOSIT_RECEIPT_PDF",
                           "ASSET_HANDOVER_ACKNOWLEDGEMENT",
                         ]}
-                        description="Upload essential documents for this active contract to complete the handover and security deposit workflows."
+                        description="Upload or update customer photo, signature, Photo ID proof, or contract documents for this contract (even after activation)."
                       />
 
                       <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-border pt-5">

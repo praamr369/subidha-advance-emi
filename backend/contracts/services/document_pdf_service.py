@@ -181,23 +181,18 @@ def _render_contract_pdf(*, subscription, profile, contract_kind: str) -> bytes:
     line("Date: _______________", size=10)
     rule()
 
-    try:
-        from reportlab.lib.utils import ImageReader
+    from contracts.services.contract_pdf_service import draw_contract_signatures_and_annexure
 
-        photo_doc = subscription.documents.filter(document_type="CUSTOMER_PHOTO").order_by("-id").first()
-        if photo_doc and photo_doc.file:
-            c.drawImage(ImageReader(photo_doc.file.path), 140 * mm, sig_y_start - 30 * mm, width=35 * mm, height=35 * mm, preserveAspectRatio=True)
-
-        sig_doc = subscription.documents.filter(document_type="CUSTOMER_SIGNATURE").order_by("-id").first()
-        if sig_doc and sig_doc.file:
-            c.drawImage(ImageReader(sig_doc.file.path), 60 * mm, sig_y_start - 10 * mm, width=40 * mm, height=15 * mm, preserveAspectRatio=True)
-            if getattr(sig_doc, "created_at", None):
-                c.setFont("Helvetica", 7)
-                c.drawString(60 * mm, sig_y_start - 14 * mm, f"Signed on {sig_doc.created_at.strftime('%d %b %Y, %I:%M %p')}")
-    except Exception:
-        pass
-
-    c.showPage()
+    draw_contract_signatures_and_annexure(
+        canvas=c,
+        subscription=subscription,
+        width=width,
+        height=height,
+        margin_x=mx,
+        sig_y_start=sig_y_start,
+        contract_no=document_no,
+        doc_label=f"{subscription.plan_type} Contract KYC Annexure",
+    )
     c.save()
     data = buf.getvalue()
     buf.close()

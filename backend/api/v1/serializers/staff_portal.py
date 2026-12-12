@@ -10,7 +10,7 @@ from accounts.models import StaffIdentity, UserRole
 from accounting.models import EmployeeAttendance, EmployeeProfile, SalaryPayment, SalarySheet
 from api.v1.serializers.accounting import EmployeeAttendanceSerializer, EmployeeProfileSerializer, SalarySheetSerializer
 from crm.models import PartyLink, PartyLinkRole
-from crm.services.party_service import sync_party_for_employee
+from crm.services.party_service import serialize_party_media, sync_party_for_employee
 
 User = get_user_model()
 
@@ -145,9 +145,10 @@ class StaffProfilePayloadSerializer(serializers.Serializer):
     crm_party = serializers.DictField(required=False, allow_null=True)
 
 
-def staff_profile_payload(identity: StaffIdentity) -> dict:
+def staff_profile_payload(identity: StaffIdentity, *, request=None) -> dict:
     user = identity.user
     employee = identity.employee
+    media = serialize_party_media(employee, request=request)
     party_link = PartyLink.objects.select_related("party").filter(
         role_type=PartyLinkRole.STAFF,
         source_app_label="accounting",
@@ -164,8 +165,9 @@ def staff_profile_payload(identity: StaffIdentity) -> dict:
             "display_name": employee.name,
             "staff_profile_id": employee.id,
             "login_enabled": identity.login_enabled and user.is_active,
+            **media,
         },
-        "profile": EmployeeProfileSerializer(employee).data,
+        "profile": EmployeeProfileSerializer(employee, context={"request": request}).data,
         "crm_party": {
             "party_id": party_link.party_id,
             "party_no": party_link.party.party_no,

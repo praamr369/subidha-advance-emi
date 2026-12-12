@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from crm.services.party_service import save_party_media_from_request, sync_party_for_vendor
 
 from accounting.models import CustomerOpeningOutstanding, Vendor, VendorLedgerEntry, VendorProduct, VendorQuote, VendorQuoteRequest
 from accounts.models import User
@@ -61,6 +66,21 @@ class AdminVendorViewSet(viewsets.ModelViewSet):
     ordering_fields = ["name", "vendor_code", "status", "created_at", "updated_at"]
     ordering = ["name", "id"]
     http_method_names = ["get", "post", "patch", "head", "options"]
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="media",
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
+    def media(self, request, pk=None):
+        vendor = self.get_object()
+        try:
+            payload = save_party_media_from_request(request, vendor, performed_by=request.user)
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class AdminVendorCategoryViewSet(viewsets.ModelViewSet):
@@ -489,11 +509,98 @@ class VendorSelfDashboardView(APIView):
 class VendorSelfProfileView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsVendor]
 
+    _EDITABLE_FIELDS = (
+        "name",
+        "display_name",
+        "legal_name",
+        "contact_person",
+        "phone",
+        "whatsapp",
+        "email",
+        "address",
+        "gstin",
+        "pan",
+        "state_code",
+        "state_name",
+    )
+
     def get(self, request):
         vendor = Vendor.objects.filter(linked_user=request.user).first()
         if vendor is None:
             return Response({"detail": "No vendor profile linked."}, status=status.HTTP_404_NOT_FOUND)
-        return Response(VendorOpsSerializer(vendor).data)
+        return Response(VendorOpsSerializer(vendor, context={"request": request}).data)
+
+    def patch(self, request):
+        vendor = Vendor.objects.filter(linked_user=request.user).first()
+        if vendor is None:
+            return Response({"detail": "No vendor profile linked."}, status=status.HTTP_404_NOT_FOUND)
+
+        filtered = {k: request.data[k] for k in self._EDITABLE_FIELDS if k in request.data}
+        if not filtered:
+            return Response(VendorOpsSerializer(vendor, context={"request": request}).data)
+
+        serializer = VendorOpsSerializer(
+            vendor,
+            data=filtered,
+            partial=True,
+            context={"request": request},
+        )
+        serializer.is_valid(raise_exception=True)
+        updated = serializer.save()
+        sync_party_for_vendor(updated, performed_by=request.user)
+        log_audit(
+            action_type=AuditLog.ActionType.USER_UPDATED,
+            instance=updated,
+            performed_by=request.user,
+            metadata={
+                "origin": "VENDOR_SELF_SERVICE",
+                "vendor_id": updated.id,
+                "updated_fields": sorted(filtered.keys()),
+            },
+        )
+        return Response(VendorOpsSerializer(updated, context={"request": request}).data)
+
+
+class VendorSelfPhotoUploadView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsVendor]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        vendor = Vendor.objects.filter(linked_user=request.user).first()
+        if vendor is None:
+            return Response({"detail": "No vendor profile linked."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            payload = save_party_media_from_request(
+                request,
+                vendor,
+                require_photo=True,
+                performed_by=request.user,
+            )
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"detail": "Vendor profile photo updated.", **payload})
+
+
+class VendorSelfSignatureUploadView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsVendor]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request):
+        vendor = Vendor.objects.filter(linked_user=request.user).first()
+        if vendor is None:
+            return Response({"detail": "No vendor profile linked."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            payload = save_party_media_from_request(
+                request,
+                vendor,
+                require_signature=True,
+                performed_by=request.user,
+            )
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"detail": "Vendor signature saved to party profile.", **payload})
 
 
 class VendorSelfLedgerView(APIView):

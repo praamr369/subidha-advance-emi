@@ -15,6 +15,10 @@ import {
   DocumentTermsBlock,
   DocumentTitleStrip,
 } from "@/components/documents/document-shell";
+import {
+  ContractIdentityAnnexure,
+  type AttachedPhotoIdProof,
+} from "@/components/documents/ContractIdentityAnnexure";
 import { PrintToolbar } from "@/components/documents/print-toolbar";
 import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
@@ -98,6 +102,11 @@ type SubscriptionContractRecord = {
   branch_code?: string | null;
   delivery_status?: string | null;
   fulfillment_status?: string | null;
+  customer_kyc_status?: string | null;
+  customer_profile_photo_url?: string | null;
+  customer_signature_url?: string | null;
+  customer_signature_signed_at?: string | null;
+  customer_photo_id_proof?: AttachedPhotoIdProof | null;
   financial_summary?: FinancialSummary | null;
   rent_profile?: RentLeaseProfile | null;
   lease_profile?: RentLeaseProfile | null;
@@ -118,6 +127,10 @@ type CustomerRecord = {
   address?: string | null;
   city?: string | null;
   email?: string | null;
+  kyc_status?: string | null;
+  profile_photo_url?: string | null;
+  signature_url?: string | null;
+  signature_updated_at?: string | null;
 };
 
 type ProductPossessionRecord = {
@@ -311,11 +324,22 @@ export default function AdminRentLeaseContractPrintPage() {
     subscription.financial_summary?.pending_amount;
   const watermark = documentStatusWatermark(status);
 
-  const customerSignatureUrl = customerSignatureDoc?.file_url ?? null;
-  const customerPhotoUrl = customerPhotoDoc?.file_url ?? null;
-  const customerSignatureTimestamp = customerSignatureDoc?.created_at
-    ? formatDocumentDateTime(customerSignatureDoc.created_at)
-    : null;
+  const customerSignatureUrl =
+    customerSignatureDoc?.file_url ??
+    subscription.customer_signature_url ??
+    customer?.signature_url ??
+    null;
+  const customerPhotoUrl =
+    customerPhotoDoc?.file_url ??
+    subscription.customer_profile_photo_url ??
+    customer?.profile_photo_url ??
+    null;
+  const rawSigTs =
+    customerSignatureDoc?.created_at ??
+    subscription.customer_signature_signed_at ??
+    customer?.signature_updated_at ??
+    null;
+  const customerSignatureTimestamp = rawSigTs ? formatDocumentDateTime(rawSigTs) : null;
 
   const resolvedUpiId = (docTheme.upiId || "").trim() || "subidha@upi";
   const resolvedMerchantName = (docTheme.businessName || "").trim() || "Subidha Furniture";
@@ -626,6 +650,16 @@ export default function AdminRentLeaseContractPrintPage() {
           ]}
           customerSignatureUrl={customerSignatureUrl}
           customerSignatureTimestamp={customerSignatureTimestamp}
+        />
+
+        <ContractIdentityAnnexure
+          customerName={subscription.customer_name || customer?.name}
+          customerPhone={subscription.customer_phone || customer?.phone}
+          kycStatus={subscription.customer_kyc_status || customer?.kyc_status}
+          photoUrl={customerPhotoUrl}
+          signatureUrl={customerSignatureUrl}
+          signatureTimestamp={customerSignatureTimestamp}
+          photoIdProof={subscription.customer_photo_id_proof}
         />
 
         <div className="document-screen-only mt-5 flex justify-between gap-4 text-xs text-[#7c6a56]">

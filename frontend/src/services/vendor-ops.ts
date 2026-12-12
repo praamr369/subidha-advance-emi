@@ -508,6 +508,13 @@ export async function getVendorProfile(): Promise<ApiObject> {
   return apiFetch("/vendor/profile/");
 }
 
+export async function updateVendorProfile(payload: Record<string, unknown>): Promise<ApiObject> {
+  return apiFetch("/vendor/profile/", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function listVendorQuotes(): Promise<ApiListResponse> {
   return apiFetch("/vendor/quote-requests/");
 }

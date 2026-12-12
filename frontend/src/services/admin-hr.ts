@@ -131,6 +131,9 @@ export type HrStaff = {
   pay_basis?: string;
   salary_type?: string;
   notes?: string;
+  profile_photo_url?: string | null;
+  signature_url?: string | null;
+  signature_updated_at?: string | null;
   joining_date: string;
   base_salary?: string | null;
   standard_daily_hours?: string | null;

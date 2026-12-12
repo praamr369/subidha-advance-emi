@@ -12,7 +12,15 @@ from accounts.models import User, UserRole
 from accounting.models import FinanceAccount
 from api.v1.serializers.delivery import AdminSubscriptionDeliveryReadSerializer
 from api.v1.serializers.media import serialize_media_url
-from crm.services.party_service import sync_party_for_customer
+from contracts.services.contract_pdf_service import resolve_contract_identity_attachments
+from crm.models import PartyLink, PartyLinkRole
+from crm.services.party_service import (
+    build_media_url,
+    ensure_partner_profile,
+    save_party_media,
+    sync_party_for_customer,
+    sync_party_for_partner,
+)
 from inventory.models import StockLocation
 from products_core.models import ProductVariant
 from subscriptions.models import (
@@ -230,7 +238,14 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
     # Phase 1 – additive read-only fields
     customer_source = serializers.CharField(read_only=True)
     customer_code = serializers.CharField(read_only=True)
+    profile_photo = serializers.FileField(write_only=True, required=False, allow_null=True)
+    signature = serializers.FileField(write_only=True, required=False, allow_null=True)
+    signature_data = serializers.CharField(write_only=True, required=False, allow_blank=True)
     profile_photo_url = serializers.SerializerMethodField()
+    signature_url = serializers.SerializerMethodField()
+    signature_updated_at = serializers.DateTimeField(read_only=True)
+    party_id = serializers.SerializerMethodField()
+    party_no = serializers.SerializerMethodField()
     gstin = serializers.SerializerMethodField()
 
     class Meta:
@@ -256,6 +271,9 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
             "password",
             "email",
             "status",
+            "profile_photo",
+            "signature",
+            "signature_data",
             "active_subscription_count",
             "historical_subscription_count",
             "cancelled_subscription_count",
@@ -290,6 +308,10 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
             "customer_source",
             "customer_code",
             "profile_photo_url",
+            "signature_url",
+            "signature_updated_at",
+            "party_id",
+            "party_no",
             "gstin",
         )
         read_only_fields = (
@@ -311,20 +333,43 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
             "customer_source",
             "customer_code",
             "profile_photo_url",
+            "signature_url",
+            "signature_updated_at",
+            "party_id",
+            "party_no",
             "gstin",
         )
         extra_kwargs = {"user": {"required": False}}
 
     def get_profile_photo_url(self, obj):
-        request = self.context.get("request")
-        if not obj.profile_photo:
-            return None
-        try:
-            if request:
-                return request.build_absolute_uri(obj.profile_photo.url)
-            return obj.profile_photo.url
-        except Exception:
-            return None
+        return build_media_url(getattr(obj, "profile_photo", None), self.context.get("request"))
+
+    def get_signature_url(self, obj):
+        return build_media_url(getattr(obj, "signature", None), self.context.get("request"))
+
+    def _get_party(self, obj):
+        cached = getattr(obj, "_cached_crm_party", None)
+        if cached is not None:
+            return cached
+        link = (
+            PartyLink.objects.select_related("party")
+            .filter(
+                role_type=PartyLinkRole.CUSTOMER,
+                source_app_label=Customer._meta.app_label,
+                source_model="Customer",
+                source_pk=obj.id,
+            )
+            .first()
+        )
+        party = getattr(link, "party", None)
+        setattr(obj, "_cached_crm_party", party)
+        return party
+
+    def get_party_id(self, obj):
+        return getattr(self._get_party(obj), "id", None)
+
+    def get_party_no(self, obj):
+        return getattr(self._get_party(obj), "party_no", None)
 
     def get_status(self, obj):
         return "ACTIVE" if obj.user.is_active else "INACTIVE"
@@ -443,6 +488,9 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
         username = validated_data.pop("_new_username", None)
         password = validated_data.pop("_new_password", None)
         email = (validated_data.pop("_new_email", None) or "").strip()
+        photo_file = validated_data.pop("profile_photo", None)
+        sig_file = validated_data.pop("signature", None)
+        sig_data = validated_data.pop("signature_data", None)
         request = self.context.get("request")
 
         user = validated_data.get("user")
@@ -484,10 +532,22 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
                 "user_id": customer.user_id,
             },
         )
-        sync_party_for_customer(
-            customer,
-            performed_by=getattr(request, "user", None),
-        )
+        if photo_file is not None or sig_file is not None or (sig_data and str(sig_data).strip()):
+            try:
+                save_party_media(
+                    customer,
+                    photo_file=photo_file,
+                    signature_file=sig_file,
+                    signature_data=sig_data,
+                    performed_by=getattr(request, "user", None),
+                )
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(exc.messages[0] if getattr(exc, "messages", None) else str(exc)) from exc
+        else:
+            sync_party_for_customer(
+                customer,
+                performed_by=getattr(request, "user", None),
+            )
         return customer
 
     @transaction.atomic
@@ -495,6 +555,9 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
         username = validated_data.pop("_new_username", None)
         password = validated_data.pop("_new_password", None)
         email = validated_data.pop("_new_email", None)
+        photo_file = validated_data.pop("profile_photo", None)
+        sig_file = validated_data.pop("signature", None)
+        sig_data = validated_data.pop("signature_data", None)
         request = self.context.get("request")
 
         user = validated_data.get("user") or instance.user
@@ -532,10 +595,22 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
                 "user_id": instance.user_id,
             },
         )
-        sync_party_for_customer(
-            instance,
-            performed_by=getattr(request, "user", None),
-        )
+        if photo_file is not None or sig_file is not None or (sig_data and str(sig_data).strip()):
+            try:
+                save_party_media(
+                    instance,
+                    photo_file=photo_file,
+                    signature_file=sig_file,
+                    signature_data=sig_data,
+                    performed_by=getattr(request, "user", None),
+                )
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(exc.messages[0] if getattr(exc, "messages", None) else str(exc)) from exc
+        else:
+            sync_party_for_customer(
+                instance,
+                performed_by=getattr(request, "user", None),
+            )
 
         return instance
 
@@ -2863,6 +2938,12 @@ class SubscriptionAdminDetailSerializer(SubscriptionAdminSerializer):
     rent_lease_collections = serializers.SerializerMethodField()
     activation_readiness = serializers.SerializerMethodField()
     rent_lease_kpis = serializers.SerializerMethodField()
+    customer_kyc_status = serializers.CharField(source="customer.kyc_status", read_only=True)
+    customer_profile_photo_url = serializers.SerializerMethodField()
+    customer_signature_url = serializers.SerializerMethodField()
+    customer_signature_signed_at = serializers.SerializerMethodField()
+    has_customer_signature = serializers.SerializerMethodField()
+    customer_photo_id_proof = serializers.SerializerMethodField()
 
     class Meta(SubscriptionAdminSerializer.Meta):
         fields = SubscriptionAdminSerializer.Meta.fields + (
@@ -2881,8 +2962,70 @@ class SubscriptionAdminDetailSerializer(SubscriptionAdminSerializer):
             "rent_lease_collections",
             "activation_readiness",
             "rent_lease_kpis",
+            "customer_kyc_status",
+            "customer_profile_photo_url",
+            "customer_signature_url",
+            "customer_signature_signed_at",
+            "has_customer_signature",
+            "customer_photo_id_proof",
         )
         read_only_fields = fields
+
+    def _get_attachments(self, obj):
+        cached = getattr(obj, "_resolved_identity_attachments", None)
+        if cached is None:
+            cached = resolve_contract_identity_attachments(obj)
+            setattr(obj, "_resolved_identity_attachments", cached)
+        return cached
+
+    def get_customer_profile_photo_url(self, obj):
+        return build_media_url(self._get_attachments(obj).get("photo_field"), self.context.get("request"))
+
+    def get_customer_signature_url(self, obj):
+        return build_media_url(self._get_attachments(obj).get("sig_field"), self.context.get("request"))
+
+    def get_customer_signature_signed_at(self, obj):
+        ts = self._get_attachments(obj).get("sig_timestamp")
+        return ts.isoformat() if ts else None
+
+    def get_has_customer_signature(self, obj) -> bool:
+        return bool(self._get_attachments(obj).get("sig_field"))
+
+    def get_customer_photo_id_proof(self, obj):
+        attachments = self._get_attachments(obj)
+        doc = attachments.get("id_proof_doc")
+        if doc is None:
+            return None
+        source = attachments.get("id_proof_source")
+        request = self.context.get("request")
+        filename = (
+            getattr(doc, "original_filename", None)
+            or (doc.file.name.split("/")[-1] if getattr(doc, "file", None) else "")
+        )
+        download_url = (
+            f"/api/v1/admin/customers/{obj.customer_id}/kyc-documents/{doc.id}/download/?inline=1"
+            if source == "CUSTOMER_KYC" and obj.customer_id
+            else build_media_url(getattr(doc, "file", None), request)
+        )
+        if source == "CUSTOMER_KYC" and request is not None:
+            try:
+                download_url = request.build_absolute_uri(download_url)
+            except Exception:
+                pass
+        return {
+            "id": doc.id,
+            "source": source,
+            "document_type": getattr(doc, "document_type", ""),
+            "document_type_label": (
+                doc.get_document_type_display()
+                if hasattr(doc, "get_document_type_display")
+                else str(getattr(doc, "document_type", ""))
+            ),
+            "category": getattr(doc, "category", "ID_PROOF"),
+            "status": getattr(doc, "status", getattr(doc, "verification_status", "")),
+            "original_filename": filename,
+            "download_url": download_url,
+        }
 
     def get_contract_items(self, obj):
         if obj.plan_type not in (PlanType.RENT, PlanType.LEASE):
@@ -3271,19 +3414,71 @@ class PartnerAdminSerializer(serializers.ModelSerializer):
     referred_customers = serializers.SerializerMethodField()
     active_subscriptions = serializers.SerializerMethodField()
     total_commission = serializers.SerializerMethodField()
+    name = serializers.SerializerMethodField()
+    address = serializers.SerializerMethodField()
+    gstin = serializers.SerializerMethodField()
+    pan = serializers.SerializerMethodField()
+    profile_photo_url = serializers.SerializerMethodField()
+    signature_url = serializers.SerializerMethodField()
+    signature_updated_at = serializers.SerializerMethodField()
+    party_id = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = (
             "id",
             "username",
+            "name",
             "email",
             "phone",
+            "address",
+            "gstin",
+            "pan",
             "is_active",
+            "profile_photo_url",
+            "signature_url",
+            "signature_updated_at",
+            "party_id",
             "referred_customers",
             "active_subscriptions",
             "total_commission",
         )
+
+    def _partner_profile(self, obj):
+        return ensure_partner_profile(obj)
+
+    def get_name(self, obj):
+        profile = self._partner_profile(obj)
+        return (getattr(profile, "name", "") or "").strip() or (obj.get_full_name() or "").strip() or obj.username
+
+    def get_address(self, obj):
+        profile = self._partner_profile(obj)
+        return getattr(profile, "address", "") or ""
+
+    def get_gstin(self, obj):
+        profile = self._partner_profile(obj)
+        return getattr(profile, "gstin", "") or ""
+
+    def get_pan(self, obj):
+        profile = self._partner_profile(obj)
+        return getattr(profile, "pan", "") or ""
+
+    def get_profile_photo_url(self, obj):
+        profile = self._partner_profile(obj)
+        return build_media_url(getattr(profile, "profile_photo", None), self.context.get("request"))
+
+    def get_signature_url(self, obj):
+        profile = self._partner_profile(obj)
+        return build_media_url(getattr(profile, "signature", None), self.context.get("request"))
+
+    def get_signature_updated_at(self, obj):
+        profile = self._partner_profile(obj)
+        ts = getattr(profile, "signature_updated_at", None)
+        return ts.isoformat() if ts else None
+
+    def get_party_id(self, obj):
+        party = sync_party_for_partner(obj)
+        return getattr(party, "id", None)
 
     def get_referred_customers(self, obj):
         return (

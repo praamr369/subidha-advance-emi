@@ -8,6 +8,7 @@ from api.v1.views.vendor_ops import (
     VendorSelfDashboardView,
     VendorSelfLedgerView,
     VendorSelfOutstandingView,
+    VendorSelfPhotoUploadView,
     VendorSelfPurchaseOrdersView,
     VendorSelfPurchaseReturnsView,
     VendorSelfProductsView,
@@ -15,6 +16,7 @@ from api.v1.views.vendor_ops import (
     VendorSelfQuoteRequestDetailView,
     VendorSelfQuoteRequestsView,
     VendorSelfQuoteSubmitView,
+    VendorSelfSignatureUploadView,
 )
 from api.v1.views.notifications import (
     VendorNotificationListView,
@@ -32,6 +34,8 @@ urlpatterns = [
     path("notifications/", VendorNotificationListView.as_view()),
     path("notifications/summary/", VendorNotificationSummaryView.as_view()),
     path("profile/", VendorSelfProfileView.as_view()),
+    path("profile/photo/", VendorSelfPhotoUploadView.as_view()),
+    path("profile/signature/", VendorSelfSignatureUploadView.as_view()),
     path("ledger/", VendorSelfLedgerView.as_view()),
     path("outstanding/", VendorSelfOutstandingView.as_view()),
     path("quote-requests/", VendorSelfQuoteRequestsView.as_view()),

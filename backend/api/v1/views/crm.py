@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, Min, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import permissions, serializers
+from rest_framework import permissions, serializers, status
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -26,7 +28,7 @@ from crm.services.interaction_service import (
     create_party_interaction,
     update_party_interaction_status,
 )
-from crm.services.party_service import seed_missing_party_links
+from crm.services.party_service import save_party_media_from_request, seed_missing_party_links
 from crm.services.timeline_service import build_party_detail_payload
 from subscriptions.models import PublicLead, PublicLeadStatus
 
@@ -183,7 +185,7 @@ class PartyDirectoryListView(APIView):
         seed_missing_party_links()
         queryset = _apply_party_filters(_party_queryset(), request)
         results = list(queryset[:200])
-        serializer = PartyMasterListSerializer(results, many=True)
+        serializer = PartyMasterListSerializer(results, many=True, context={"request": request})
         return Response(
             {
                 "count": queryset.count(),
@@ -215,6 +217,22 @@ class PartyDirectoryDetailView(APIView):
             setattr(party, field, value)
         party.save(update_fields=[*updates.keys(), "updated_at"])
         return Response(build_party_detail_payload(party))
+
+
+class PartyMediaUploadView(APIView):
+    """POST /api/v1/crm/parties/<id>/media/ — upload photo & signature onto PartyMaster + linked roles."""
+
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request, pk):
+        party = get_object_or_404(PartyMaster.objects.prefetch_related("links"), pk=pk)
+        try:
+            payload = save_party_media_from_request(request, party, performed_by=request.user)
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class PartyResolveView(APIView):

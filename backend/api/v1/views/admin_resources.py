@@ -640,6 +640,13 @@ class BatchAdminViewSet(AdminOnlyModelViewSet):
 # CUSTOMER
 # =====================================================
 
+from crm.services.party_service import (
+    ensure_partner_profile,
+    save_party_media_from_request,
+    serialize_party_media,
+    sync_party_for_partner,
+)
+from core.upload_security import IMAGE_KINDS, IMAGE_PDF_KINDS, UploadValidationError, validate_upload
 from core.services.operational_visibility import (  # noqa: E402
     LIVE_RENT_LEASE_SUBSCRIPTION_STATUSES as LIVE_RENT_LEASE_STATUSES,
 )
@@ -656,6 +663,7 @@ class CustomerAdminViewSet(AdminOnlyModelViewSet):
     )
     serializer_class = CustomerAdminSerializer
     pagination_class = AdminListPagination
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_queryset(self):
         zero_money = Value(
@@ -1304,7 +1312,63 @@ class CustomerAdminViewSet(AdminOnlyModelViewSet):
             },
         )
         filename = (document.original_filename or os.path.basename(document.file.name) or f"kyc-{document.id}").strip()
-        return FileResponse(document.file.open("rb"), as_attachment=True, filename=filename)
+        inline = str(request.query_params.get("inline") or "").strip().lower() in ("1", "true", "yes")
+        return FileResponse(document.file.open("rb"), as_attachment=not inline, filename=filename)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="media",
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
+    def media(self, request, pk=None):
+        customer = self.get_object()
+        try:
+            payload = save_party_media_from_request(request, customer, performed_by=request.user)
+        except ValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(payload, status=status.HTTP_200_OK)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="photo",
+        parser_classes=[MultiPartParser, FormParser],
+    )
+    def photo(self, request, pk=None):
+        customer = self.get_object()
+        try:
+            payload = save_party_media_from_request(
+                request,
+                customer,
+                require_photo=True,
+                performed_by=request.user,
+            )
+        except ValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"detail": "Customer profile photo updated.", **payload}, status=status.HTTP_200_OK)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="signature",
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
+    def signature(self, request, pk=None):
+        customer = self.get_object()
+        try:
+            payload = save_party_media_from_request(
+                request,
+                customer,
+                require_signature=True,
+                performed_by=request.user,
+            )
+        except ValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"detail": "Customer signature updated.", **payload}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=["get"], url_path="contract-readiness")
     def contract_readiness(self, request, pk=None):
@@ -3036,12 +3100,22 @@ class PartnerAdminListViewSet(viewsets.ReadOnlyModelViewSet):
         return queryset
 
     def _serialize_partner(self, partner):
+        profile = ensure_partner_profile(partner)
+        media = serialize_party_media(profile, request=self.request)
+        party = sync_party_for_partner(partner)
         return {
             "id": partner.id,
+            "partner_profile_id": getattr(profile, "id", None),
+            "party_id": getattr(party, "id", None),
             "username": partner.username,
-            "email": getattr(partner, "email", "") or "",
-            "phone": getattr(partner, "phone", "") or "",
+            "name": (getattr(profile, "name", "") or "").strip() or (partner.get_full_name() or "").strip() or partner.username,
+            "email": getattr(partner, "email", "") or getattr(profile, "email", "") or "",
+            "phone": getattr(partner, "phone", "") or getattr(profile, "phone", "") or "",
+            "address": getattr(profile, "address", "") or "",
+            "gstin": getattr(profile, "gstin", "") or "",
+            "pan": getattr(profile, "pan", "") or "",
             "is_active": partner.is_active,
+            **media,
             "referred_customers": int(
                 getattr(partner, "referred_customers_count", 0) or 0
             ),
@@ -3059,6 +3133,42 @@ class PartnerAdminListViewSet(viewsets.ReadOnlyModelViewSet):
             ),
         }
 
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="media",
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
+    def media(self, request, pk=None):
+        partner = self.get_object()
+        try:
+            payload = save_party_media_from_request(request, partner, performed_by=request.user)
+        except ValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(payload, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["patch"], url_path="profile")
+    def update_profile(self, request, pk=None):
+        partner = self.get_object()
+        profile = ensure_partner_profile(partner)
+        updates = []
+        for field in ("name", "phone", "email", "address", "gstin", "pan", "notes"):
+            if field in request.data and profile is not None:
+                val = request.data.get(field)
+                if field == "gstin":
+                    val = (str(val or "").strip().upper() or None)
+                elif field == "pan":
+                    val = str(val or "").strip().upper()
+                else:
+                    val = str(val or "").strip()
+                setattr(profile, field, val)
+                updates.append(field)
+        if updates and profile is not None:
+            profile.save(update_fields=[*updates, "updated_at"])
+        sync_party_for_partner(partner, performed_by=request.user)
+        return Response(self._serialize_partner(partner), status=status.HTTP_200_OK)
+
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
 
@@ -3069,6 +3179,10 @@ class PartnerAdminListViewSet(viewsets.ReadOnlyModelViewSet):
 
         results = [self._serialize_partner(p) for p in queryset]
         return Response({"count": len(results), "results": results})
+
+    def retrieve(self, request, *args, **kwargs):
+        partner = self.get_object()
+        return Response(self._serialize_partner(partner), status=status.HTTP_200_OK)
 
 
 # =====================================================
@@ -4557,10 +4671,26 @@ class SubscriptionAdminViewSet(AdminOnlyModelViewSet):
         )
         serializer.is_valid(raise_exception=True)
 
+        uploaded_file = serializer.validated_data["file"]
+        doc_type = serializer.validated_data["document_type"]
+        try:
+            validate_upload(
+                uploaded_file,
+                allowed_kinds=(
+                    IMAGE_KINDS
+                    if doc_type in ("CUSTOMER_PHOTO", "CUSTOMER_SIGNATURE")
+                    else IMAGE_PDF_KINDS
+                ),
+                max_bytes=5 * 1024 * 1024,
+                label=doc_type.replace("_", " ").lower(),
+            )
+        except UploadValidationError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
         doc = SubscriptionDocument.objects.create(
             subscription=subscription,
-            document_type=serializer.validated_data["document_type"],
-            file=serializer.validated_data["file"],
+            document_type=doc_type,
+            file=uploaded_file,
             notes=(serializer.validated_data.get("notes") or ""),
             verification_status=serializer.validated_data.get("verification_status"),
             uploaded_by=request.user,
@@ -4578,21 +4708,37 @@ class SubscriptionAdminViewSet(AdminOnlyModelViewSet):
             },
         )
         
+        if doc.document_type in ("CUSTOMER_PHOTO", "CUSTOMER_SIGNATURE") and subscription.customer:
+            try:
+                from crm.services.party_service import sync_subscription_media_to_customer
+
+                sync_subscription_media_to_customer(
+                    subscription=subscription,
+                    doc=doc,
+                    performed_by=request.user,
+                )
+            except Exception:
+                pass
+
         if doc.document_type == "CUSTOMER_KYC_ID" and subscription.customer:
             customer = subscription.customer
-            from subscriptions.models import CustomerKycDocument
-            
-            # The frontend can send category via notes for now if we don't want to change serializer
-            # But wait, request.data is available.
+            from subscriptions.models import CustomerKycDocument, CustomerKycDocumentType
+
             category = request.data.get("category", "ID_PROOF")
-            if category not in ["ID_PROOF", "ADDRESS_PROOF"]:
+            if category not in ["ID_PROOF", "ADDRESS_PROOF", "CUSTOMER_PHOTO"]:
                 category = "ID_PROOF"
+            kyc_doc_type = (request.data.get("kyc_document_type") or "").strip().upper()
+            if kyc_doc_type not in set(CustomerKycDocumentType.values):
+                kyc_doc_type = CustomerKycDocumentType.OTHER
+            doc_ref = (request.data.get("document_no") or request.data.get("document_reference") or "").strip()
+            kyc_notes = (f"ID No: {doc_ref}" if doc_ref else doc.notes or "").strip()
 
             CustomerKycDocument.objects.create(
                 customer=customer,
-                document_type="OTHER",
+                document_type=kyc_doc_type,
                 category=category,
                 file=doc.file,
+                notes=kyc_notes,
                 status="PENDING",
                 uploaded_by=request.user,
             )

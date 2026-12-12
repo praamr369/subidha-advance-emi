@@ -10,6 +10,14 @@ from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 
+from subscriptions.base_models import (
+    partner_photo_upload_to,
+    partner_signature_upload_to,
+    staff_photo_upload_to,
+    staff_signature_upload_to,
+    vendor_photo_upload_to,
+    vendor_signature_upload_to,
+)
 from subscriptions.enums import PaymentMethod
 
 MONEY_ZERO = Decimal("0.00")
@@ -1569,6 +1577,17 @@ class Vendor(AccountingTimeStampedModel):
     price_score = models.DecimalField(max_digits=5, decimal_places=2, default=MONEY_ZERO)
     rating = models.DecimalField(max_digits=5, decimal_places=2, default=MONEY_ZERO)
     notes = models.TextField(blank=True, default="")
+    profile_photo = models.ImageField(
+        upload_to=vendor_photo_upload_to,
+        null=True,
+        blank=True,
+    )
+    signature = models.ImageField(
+        upload_to=vendor_signature_upload_to,
+        null=True,
+        blank=True,
+    )
+    signature_updated_at = models.DateTimeField(null=True, blank=True)
     linked_user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -2449,6 +2468,17 @@ class EmployeeProfile(AccountingTimeStampedModel):
     )
     reporting_manager = models.CharField(max_length=120, blank=True, default="")
     work_location = models.CharField(max_length=120, blank=True, default="")
+    profile_photo = models.ImageField(
+        upload_to=staff_photo_upload_to,
+        null=True,
+        blank=True,
+    )
+    signature = models.ImageField(
+        upload_to=staff_signature_upload_to,
+        null=True,
+        blank=True,
+    )
+    signature_updated_at = models.DateTimeField(null=True, blank=True)
     probation_end_date = models.DateField(null=True, blank=True)
     attendance_policy = models.CharField(max_length=120, blank=True, default="")
     shift_name = models.CharField(max_length=120, blank=True, default="")
@@ -5335,6 +5365,17 @@ class PartnerProfile(AccountingTimeStampedModel):
     pan = models.CharField(max_length=20, blank=True, default="")
     is_active = models.BooleanField(default=True)
     notes = models.TextField(blank=True, default="")
+    profile_photo = models.ImageField(
+        upload_to=partner_photo_upload_to,
+        null=True,
+        blank=True,
+    )
+    signature = models.ImageField(
+        upload_to=partner_signature_upload_to,
+        null=True,
+        blank=True,
+    )
+    signature_updated_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "accounting_partner_profiles"

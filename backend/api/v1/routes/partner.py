@@ -56,7 +56,11 @@ from api.v1.views.notifications import (
     PartnerNotificationSummaryView,
 )
 from api.v1.views.username_change import PartnerSelfUsernameChangeView
-from api.v1.views.partner_profile import PartnerSelfPasswordChangeView
+from api.v1.views.partner_profile import (
+    PartnerSelfPasswordChangeView,
+    PartnerSelfPhotoUploadView,
+    PartnerSelfSignatureUploadView,
+)
 from api.v1.views.partner_customer_kyc_requests import (
     PartnerCustomerKycRequestListCreateView,
     PartnerCustomerSearchView,
@@ -71,6 +75,8 @@ urlpatterns = [
     path("support/tickets/", partner_support_tickets_view),
     path("profile/username/", PartnerSelfUsernameChangeView.as_view()),
     path("profile/change-password/", PartnerSelfPasswordChangeView.as_view()),
+    path("profile/photo/", PartnerSelfPhotoUploadView.as_view()),
+    path("profile/signature/", PartnerSelfSignatureUploadView.as_view()),
     path("subscriptions/", PaginatedPartnerSubscriptionListView.as_view()),
     path("subscriptions/<int:pk>/", PartnerSubscriptionDetailView.as_view()),
     path("subscription-request-options/", PartnerSubscriptionRequestOptionsView.as_view()),

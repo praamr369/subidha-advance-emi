@@ -121,7 +121,11 @@ class PublicContractSignApiTests(APITestCase):
         token = link_resp.data["token"]
         self.client.logout()
 
-        sig_file = SimpleUploadedFile("sig.png", b"fake_png_binary_data", content_type="image/png")
+        sig_file = SimpleUploadedFile(
+            "sig.png",
+            b"\x89PNG\r\n\x1a\n" + b"\x00" * 16,
+            content_type="image/png",
+        )
         post_resp = self.client.post(
             f"/api/v1/public/contracts/sign/{token}/",
             data={

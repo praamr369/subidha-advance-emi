@@ -14,6 +14,7 @@ from api.v1.views.customer import (
     CustomerDeliveryDetailView,
     CustomerDeliveryListView,
     CustomerDeliveryPdfView,
+    CustomerKycDocumentDownloadView,
     CustomerKycDocumentView,
     CustomerKycDocumentListView,
     CustomerKycUpdateRequestView,
@@ -23,6 +24,7 @@ from api.v1.views.customer import (
     CustomerProfileView,
     CustomerReferralCreateView,
     CustomerReferralListView,
+    CustomerSignatureUploadView,
     CustomerSupportRequestDetailView,
     CustomerSupportRequestListCreateView,
     CustomerSubscriptionDetailView,
@@ -45,6 +47,7 @@ from api.v1.views.customer_finance import (
     CustomerReceiptListView,
     CustomerReceiptPdfView,
     CustomerReturnInspectionPdfView,
+    CustomerSubscriptionContractPdfView,
 )
 from api.v1.views.phase4_finance import CustomerRentLeaseReceiptPdfView
 from api.v1.views.paginated_registers import PaginatedCustomerSubscriptionListView
@@ -89,7 +92,9 @@ urlpatterns = [
     path("profile/", CustomerProfileView.as_view()),
     path("profile/username/", CustomerSelfUsernameChangeView.as_view()),
     path("profile/photo/", CustomerPhotoUploadView.as_view()),
+    path("profile/signature/", CustomerSignatureUploadView.as_view()),
     path("kyc/documents/", CustomerKycDocumentListView.as_view()),
+    path("kyc/documents/<int:doc_id>/download/", CustomerKycDocumentDownloadView.as_view()),
     path("kyc/request-update/", CustomerKycUpdateRequestView.as_view()),
     path("kyc-documents/", CustomerKycDocumentView.as_view()),
     path("referrals/", CustomerReferralListView.as_view()),
@@ -99,6 +104,7 @@ urlpatterns = [
     path("lucky-draws/<int:pk>/certificate/", CustomerLuckyDrawCertificateView.as_view()),
     path("subscriptions/", PaginatedCustomerSubscriptionListView.as_view()),
     path("subscriptions/<int:pk>/", CustomerSubscriptionDetailView.as_view()),
+    path("subscriptions/<int:pk>/contract-pdf/", CustomerSubscriptionContractPdfView.as_view()),
     path("subscription-request-options/", CustomerSubscriptionRequestOptionsView.as_view()),
     path("subscription-requests/", CustomerSubscriptionRequestListCreateView.as_view()),
     path("subscription-requests/<int:pk>/", CustomerSubscriptionRequestDetailView.as_view()),

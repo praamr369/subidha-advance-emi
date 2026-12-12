@@ -10,6 +10,7 @@ import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
 import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
+import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import { Party360Embed, UniversalQuickWidgetsEmbed } from "@/components/profile/Profile360";
 import { WorkbenchFilterChips } from "@/components/workbench/WorkbenchFilterChips";
 import {
@@ -623,7 +624,22 @@ export default function AdminVendorDetailPage() {
                 </div>
               </SectionCard>
 
-              <KycDocumentPanel mode="admin" owner="vendor" ownerId={id} />
+              <div className="space-y-6">
+                {vendor ? (
+                  <PartyMediaPanel
+                    entityLabel="Vendor"
+                    photoUrl={vendor.profile_photo_url}
+                    signatureUrl={vendor.signature_url}
+                    signatureUpdatedAt={vendor.signature_updated_at}
+                    photoUploadPath={`/admin/vendors/${id}/media/`}
+                    signatureUploadPath={`/admin/vendors/${id}/media/`}
+                    onUpdated={() => {
+                      void getVendor(id).then(setVendor).catch(() => undefined);
+                    }}
+                  />
+                ) : null}
+                <KycDocumentPanel mode="admin" owner="vendor" ownerId={id} />
+              </div>
             </div>
           ) : null}
 

@@ -5,8 +5,11 @@ from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from crm.services.party_service import save_party_media_from_request
 
 logger = logging.getLogger(__name__)
 
@@ -430,6 +433,21 @@ class VendorViewSet(AdminAccountingModelViewSet):
             status=status.HTTP_200_OK,
         )
 
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="media",
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
+    def media(self, request, pk=None):
+        vendor = self.get_object()
+        try:
+            payload = save_party_media_from_request(request, vendor, performed_by=request.user)
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            raise ValidationError({"detail": msg}) from exc
+        return Response(payload, status=status.HTTP_200_OK)
+
 
 class RecurringExpenseSetupViewSet(AdminAccountingModelViewSet):
     queryset = RecurringExpenseSetup.objects.select_related(
@@ -597,6 +615,21 @@ class EmployeeProfileViewSet(AdminAccountingModelViewSet):
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="media",
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
+    def media(self, request, pk=None):
+        employee = self.get_object()
+        try:
+            payload = save_party_media_from_request(request, employee, performed_by=request.user)
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            raise ValidationError({"detail": msg}) from exc
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class EmployeeAttendanceViewSet(viewsets.ModelViewSet):
@@ -844,6 +877,21 @@ class SalaryPaymentViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="media",
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
+    def media(self, request, pk=None):
+        employee = self.get_object()
+        try:
+            payload = save_party_media_from_request(request, employee, performed_by=request.user)
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            raise ValidationError({"detail": msg}) from exc
+        return Response(payload, status=status.HTTP_200_OK)
+
 
 class StaffAdvanceViewSet(AdminAccountingModelViewSet):
     queryset = StaffAdvance.objects.select_related("employee", "finance_account", "posted_journal_entry", "approved_by").prefetch_related("recoveries", "recoveries__finance_account", "recoveries__posted_journal_entry", "recoveries__salary_sheet").all()
@@ -926,6 +974,21 @@ class EmployeeExpenseClaimViewSet(AdminAccountingModelViewSet):
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
 
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="media",
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
+    def media(self, request, pk=None):
+        employee = self.get_object()
+        try:
+            payload = save_party_media_from_request(request, employee, performed_by=request.user)
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            raise ValidationError({"detail": msg}) from exc
+        return Response(payload, status=status.HTTP_200_OK)
+
     def get_serializer_class(self):
         if self.action in {"approve", "reject", "post_claim"}:
             return EmployeeExpenseClaimActionSerializer
@@ -1002,6 +1065,21 @@ class EmployeeExpenseClaimPaymentViewSet(viewsets.ModelViewSet):
         if branch_id:
             queryset = queryset.filter(branch_id=branch_id)
         return queryset
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="media",
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
+    def media(self, request, pk=None):
+        employee = self.get_object()
+        try:
+            payload = save_party_media_from_request(request, employee, performed_by=request.user)
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            raise ValidationError({"detail": msg}) from exc
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class AttendanceCalendarView(APIView):

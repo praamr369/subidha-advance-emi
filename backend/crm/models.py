@@ -115,6 +115,17 @@ class PartyMaster(CrmTimeStampedModel):
     city = models.CharField(max_length=100, blank=True, default="", db_index=True)
     is_active = models.BooleanField(default=True, db_index=True)
     notes_summary = models.TextField(blank=True, default="")
+    profile_photo = models.ImageField(
+        upload_to=party_photo_upload_to,
+        null=True,
+        blank=True,
+    )
+    signature = models.ImageField(
+        upload_to=party_signature_upload_to,
+        null=True,
+        blank=True,
+    )
+    signature_updated_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "crm_parties"

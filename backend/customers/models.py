@@ -13,7 +13,7 @@ from django.apps import apps
 
 from subscriptions.base_models import (
     TimeStampedModel, MONEY_ZERO, q2,
-    customer_photo_upload_to, customer_kyc_doc_upload_to
+    customer_photo_upload_to, customer_signature_upload_to, customer_kyc_doc_upload_to
 )
 from subscriptions.enums import (
     KycStatus, CustomerSource, SupportRequestCategory, SupportRequestStatus
@@ -136,6 +136,12 @@ class Customer(TimeStampedModel):
         null=True,
         blank=True,
     )
+    signature = models.ImageField(
+        upload_to=customer_signature_upload_to,
+        null=True,
+        blank=True,
+    )
+    signature_updated_at = models.DateTimeField(null=True, blank=True)
     customer_code = models.CharField(
         max_length=40,
         blank=True,

@@ -477,6 +477,40 @@ def approve_kyc(
             reviewed_by=performed_by,
             reviewed_at=timezone.now(),
         )
+        approved_doc = CustomerKycDocument.objects.filter(
+            customer=customer, pk=document_id
+        ).first()
+        if approved_doc is not None:
+            try:
+                from crm.services.party_service import sync_kyc_photo_to_customer_profile
+                sync_kyc_photo_to_customer_profile(
+                    customer=customer,
+                    kyc_doc=approved_doc,
+                    performed_by=performed_by,
+                    overwrite=True,
+                )
+            except Exception:
+                pass
+    else:
+        latest_photo_doc = (
+            CustomerKycDocument.objects.filter(
+                customer=customer,
+                status=CustomerKycDocumentStatus.APPROVED,
+            )
+            .order_by("-id")
+            .first()
+        )
+        if latest_photo_doc is not None:
+            try:
+                from crm.services.party_service import sync_kyc_photo_to_customer_profile
+                sync_kyc_photo_to_customer_profile(
+                    customer=customer,
+                    kyc_doc=latest_photo_doc,
+                    performed_by=performed_by,
+                    overwrite=False,
+                )
+            except Exception:
+                pass
 
     AuditLog.objects.create(
         action_type=AuditLog.ActionType.CUSTOMER_KYC_APPROVED,

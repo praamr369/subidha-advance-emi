@@ -9,6 +9,7 @@ import EmptyState from "@/components/feedback/EmptyState";
 import ErrorState from "@/components/feedback/ErrorState";
 import LoadingBlock from "@/components/feedback/LoadingBlock";
 import PartyKycPanel from "@/components/kyc/PartyKycPanel";
+import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import { DetailItem, WorkspaceSection } from "@/components/ui/workspace";
 import {
@@ -375,7 +376,18 @@ export default function AdminCrmPartyDetailPage() {
               title="KYC"
               description="KYC routes to the party's linked canonical owner (customer, partner, vendor, or staff). Unconverted leads show a conversion-required state — no separate party KYC store is created."
             >
-              <PartyKycPanel partyId={payload.party.id} />
+              <div className="space-y-6">
+                <PartyMediaPanel
+                  entityLabel="Party"
+                  photoUrl={payload.party.profile_photo_url}
+                  signatureUrl={payload.party.signature_url}
+                  signatureUpdatedAt={payload.party.signature_updated_at}
+                  photoUploadPath={`/crm/parties/${payload.party.id}/media/`}
+                  signatureUploadPath={`/crm/parties/${payload.party.id}/media/`}
+                  onUpdated={() => void loadPage()}
+                />
+                <PartyKycPanel partyId={payload.party.id} />
+              </div>
             </WorkspaceSection>
 
             {/* All cross-module identity + operational data tables (shared 360) */}

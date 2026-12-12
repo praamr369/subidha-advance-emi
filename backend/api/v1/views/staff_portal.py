@@ -2,13 +2,19 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 from django.utils.crypto import get_random_string
 from rest_framework import permissions, serializers, status
 from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from crm.services.party_service import save_party_media_from_request, sync_party_for_employee
 
 from accounts.models import StaffIdentity
 from accounting.models import EmployeeAttendance, LeaveRequest, LeaveRequestStatus, LeaveType, SalaryPayment, SalarySheet
@@ -112,7 +118,110 @@ class StaffProfileView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsStaff]
 
     def get(self, request):
-        return Response(staff_profile_payload(staff_identity_for_user(request.user)), status=status.HTTP_200_OK)
+        return Response(
+            staff_profile_payload(staff_identity_for_user(request.user), request=request),
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request):
+        identity = staff_identity_for_user(request.user)
+        employee = identity.employee
+        user = identity.user
+
+        User = get_user_model()
+        name = request.data.get("name")
+        phone = request.data.get("phone")
+        email = request.data.get("email")
+        address = request.data.get("address")
+
+        errors = {}
+        if name is not None and not str(name).strip():
+            errors["name"] = "Name is required."
+        if phone is not None:
+            cleaned_phone = str(phone).strip()
+            if not cleaned_phone:
+                errors["phone"] = "Phone is required."
+            elif User.objects.filter(phone=cleaned_phone).exclude(pk=user.pk).exists():
+                errors["phone"] = "Phone already exists."
+        if email is not None:
+            cleaned_email = str(email).strip().lower()
+            if cleaned_email and User.objects.filter(email__iexact=cleaned_email).exclude(pk=user.pk).exists():
+                errors["email"] = "Email already exists."
+        if errors:
+            return Response(errors, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            emp_updates: list[str] = []
+            user_updates: list[str] = []
+            if name is not None:
+                employee.name = str(name).strip()
+                emp_updates.append("name")
+                user.first_name = employee.name
+                user_updates.append("first_name")
+            if phone is not None:
+                cleaned_phone = str(phone).strip()
+                employee.phone = cleaned_phone
+                emp_updates.append("phone")
+                user.phone = cleaned_phone
+                user_updates.append("phone")
+            if email is not None:
+                user.email = str(email).strip().lower()
+                user_updates.append("email")
+            if address is not None and hasattr(employee, "address"):
+                employee.address = str(address).strip()
+                emp_updates.append("address")
+            if emp_updates:
+                employee.save(update_fields=[*emp_updates, "updated_at"])
+            if user_updates:
+                user.save(update_fields=user_updates)
+            sync_party_for_employee(employee, performed_by=request.user)
+            AuditLog.objects.create(
+                action_type=AuditLog.ActionType.USER_UPDATED,
+                model_name="EmployeeProfile",
+                object_id=employee.pk,
+                performed_by=request.user,
+                metadata={"origin": "STAFF_SELF_SERVICE", "employee_id": employee.pk},
+            )
+
+        return Response(staff_profile_payload(identity, request=request), status=status.HTTP_200_OK)
+
+
+class StaffSelfPhotoUploadView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsStaff]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        identity = staff_identity_for_user(request.user)
+        try:
+            payload = save_party_media_from_request(
+                request,
+                identity.employee,
+                require_photo=True,
+                performed_by=request.user,
+            )
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"detail": "Staff profile photo updated.", **payload})
+
+
+class StaffSelfSignatureUploadView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsStaff]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request):
+        identity = staff_identity_for_user(request.user)
+        try:
+            payload = save_party_media_from_request(
+                request,
+                identity.employee,
+                require_signature=True,
+                performed_by=request.user,
+            )
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"detail": "Staff signature saved to party profile.", **payload})
 
 
 class StaffDashboardView(APIView):
@@ -125,7 +234,7 @@ class StaffDashboardView(APIView):
         latest_sheet = employee.salary_sheets.order_by("-year", "-month", "-id").first()
         return Response(
             {
-                "profile": staff_profile_payload(identity),
+                "profile": staff_profile_payload(identity, request=request),
                 "today_attendance": attendance_payload(employee, year=today.year, month=today.month)["today"],
                 "salary_summary": salary_summary_payload(employee),
                 "reports": {

@@ -9,6 +9,7 @@ from crm.models import (
     PartyKind,
     PartyMaster,
 )
+from crm.services.party_service import build_media_url
 from reminders.models import ReminderChannel
 
 
@@ -27,6 +28,9 @@ class PartyMasterListSerializer(serializers.ModelSerializer):
     next_follow_up_at = serializers.DateTimeField(read_only=True)
     follow_up_state = serializers.SerializerMethodField()
     open_follow_up_count = serializers.IntegerField(read_only=True)
+    profile_photo_url = serializers.SerializerMethodField()
+    signature_url = serializers.SerializerMethodField()
+    signature_updated_at = serializers.DateTimeField(read_only=True)
 
     class Meta:
         model = PartyMaster
@@ -40,6 +44,9 @@ class PartyMasterListSerializer(serializers.ModelSerializer):
             "city",
             "is_active",
             "notes_summary",
+            "profile_photo_url",
+            "signature_url",
+            "signature_updated_at",
             "role_types",
             "next_follow_up_at",
             "follow_up_state",
@@ -47,6 +54,12 @@ class PartyMasterListSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def get_profile_photo_url(self, obj):
+        return build_media_url(getattr(obj, "profile_photo", None), self.context.get("request"))
+
+    def get_signature_url(self, obj):
+        return build_media_url(getattr(obj, "signature", None), self.context.get("request"))
 
     def get_role_types(self, obj):
         links = getattr(obj, "_prefetched_objects_cache", {}).get("links")

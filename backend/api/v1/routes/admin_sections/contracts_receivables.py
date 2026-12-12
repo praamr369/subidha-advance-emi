@@ -4,6 +4,7 @@ from api.v1.views.admin_contracts import AdminLeaseContractPdfView
 from api.v1.views.admin_contracts import AdminRentContractCreateView
 from api.v1.views.admin_contracts import AdminRentContractPdfView
 from api.v1.views.admin_contracts import AdminReturnInspectionPdfView
+from api.v1.views.admin_contracts import AdminSubscriptionContractPdfView
 from api.v1.views.admin_contracts import ContractActivateView
 from api.v1.views.admin_contracts import ContractPreActivationModifyView
 from api.v1.views.admin_contracts import ContractAmendmentApplyView
@@ -40,6 +41,7 @@ urlpatterns = [
     path("contracts/lease/", AdminLeaseContractCreateView.as_view()),
     path("rent-contracts/<int:pk>/pdf/", AdminRentContractPdfView.as_view()),
     path("lease-contracts/<int:pk>/pdf/", AdminLeaseContractPdfView.as_view()),
+    path("subscriptions/<int:pk>/contract-pdf/", AdminSubscriptionContractPdfView.as_view()),
     # Phase 3: contract lifecycle transitions
     path("contracts/<int:pk>/modify/", ContractPreActivationModifyView.as_view()),
     path("contracts/<int:pk>/approve/", ContractApproveView.as_view()),

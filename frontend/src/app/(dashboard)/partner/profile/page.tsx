@@ -23,6 +23,7 @@ import {
 import Link from "next/link";
 
 import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
+import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import { changePartnerPassword, changePartnerUsername } from "@/services/partner";
 import { useLogout } from "@/hooks/useLogout";
 
@@ -35,6 +36,11 @@ type PartnerProfileInfo = {
   phone?: string;
   email?: string;
   address?: string;
+  gstin?: string;
+  pan?: string;
+  profile_photo_url?: string | null;
+  signature_url?: string | null;
+  signature_updated_at?: string | null;
   kyc_status?: string;
   admin_name?: string;
   admin_phone?: string;
@@ -166,12 +172,62 @@ export default function PartnerProfilePage() {
   const [profileInfo, setProfileInfo] = useState<PartnerProfileInfo | null>(null);
   const [profileLoading, setProfileLoading] = useState(true);
 
+  const [editName, setEditName] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editAddress, setEditAddress] = useState("");
+  const [editGstin, setEditGstin] = useState("");
+  const [editPan, setEditPan] = useState("");
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileNotice, setProfileNotice] = useState<{ tone: NoticeTone; msg: string } | null>(null);
+
+  const hydrateProfile = useCallback((data: PartnerProfileInfo) => {
+    setProfileInfo(data);
+    setEditName(data.name || "");
+    setEditPhone(data.phone || "");
+    setEditEmail(data.email || "");
+    setEditAddress(data.address || "");
+    setEditGstin(data.gstin || "");
+    setEditPan(data.pan || "");
+  }, []);
+
   useEffect(() => {
     fetchPartnerProfileInfo()
-      .then((data) => setProfileInfo(data))
-      .catch(() => setProfileInfo({}))
+      .then((data) => hydrateProfile(data))
+      .catch(() => hydrateProfile({}))
       .finally(() => setProfileLoading(false));
-  }, []);
+  }, [hydrateProfile]);
+
+  const handleProfileDetailsSave = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      setProfileSaving(true);
+      setProfileNotice(null);
+      try {
+        const updated = await apiFetch<PartnerProfileInfo>(apiPaths.partner.profileInfo, {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: editName.trim(),
+            phone: editPhone.trim(),
+            email: editEmail.trim(),
+            address: editAddress.trim(),
+            gstin: editGstin.trim(),
+            pan: editPan.trim(),
+          }),
+        });
+        hydrateProfile(updated);
+        setProfileNotice({ tone: "success", msg: "Profile details updated and synced to your party profile." });
+      } catch (err) {
+        setProfileNotice({
+          tone: "error",
+          msg: err instanceof Error ? err.message : "Could not update profile details.",
+        });
+      } finally {
+        setProfileSaving(false);
+      }
+    },
+    [editAddress, editEmail, editGstin, editName, editPan, editPhone, hydrateProfile]
+  );
 
   // password change
   const [currentPassword, setCurrentPassword] = useState("");
@@ -435,31 +491,68 @@ export default function PartnerProfilePage() {
           </div>
         </SectionCard>
 
-        {/* ── My Profile Info (read-only) ── */}
-        <SectionCard id="profile-info" icon={<BadgeCheck className="size-5" />} title="My Profile Info">
+        {/* ── Photo & Registered Signature ── */}
+        <SectionCard id="media" icon={<User className="size-5" />} title="My Profile Photo &amp; Signature">
           <p className="mb-4 text-sm text-muted-foreground">
-            Your registered details on file with admin. Contact admin to update any of this.
+            Upload your photo and save your signature to your party profile.
+          </p>
+          <PartyMediaPanel
+            entityLabel="Partner"
+            photoUrl={profileInfo?.profile_photo_url}
+            signatureUrl={profileInfo?.signature_url}
+            signatureUpdatedAt={profileInfo?.signature_updated_at}
+            photoUploadPath="/partner/profile/photo/"
+            signatureUploadPath="/partner/profile/signature/"
+            onUpdated={() => {
+              void fetchPartnerProfileInfo().then((data) => hydrateProfile(data));
+            }}
+          />
+        </SectionCard>
+
+        {/* ── My Profile Info (editable contact details) ── */}
+        <SectionCard id="profile-info" icon={<BadgeCheck className="size-5" />} title="My Profile Info &amp; Details">
+          <p className="mb-4 text-sm text-muted-foreground">
+            Update your personal/business contact details. Commercial commission terms remain admin-controlled.
           </p>
           {profileLoading ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
               <Loader2 className="size-4 animate-spin" /> Loading your profile…
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <ReadonlyField label="Partner Name" value={profileInfo?.name} icon={User} />
-              <ReadonlyField label="Partner Code" value={profileInfo?.code} icon={BadgeCheck} />
-              <ReadonlyField label="Phone Number" value={profileInfo?.phone} icon={Phone} />
-              <ReadonlyField label="Email" value={profileInfo?.email} icon={Mail} />
-              <ReadonlyField label="KYC Status" value={profileInfo?.kyc_status} icon={Shield} />
-              <ReadonlyField label="Address" value={profileInfo?.address} icon={MapPin} />
+            <div className="space-y-4">
+              {profileNotice ? <Alert tone={profileNotice.tone}>{profileNotice.msg}</Alert> : null}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <ReadonlyField label="Partner Code" value={profileInfo?.code} icon={BadgeCheck} />
+                <ReadonlyField label="KYC Status" value={profileInfo?.kyc_status} icon={Shield} />
+              </div>
+              <form onSubmit={(e) => void handleProfileDetailsSave(e)} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <InputField id="partner-name" label="Full / Business Name" value={editName} onChange={setEditName} required />
+                <InputField id="partner-phone" label="Phone Number" value={editPhone} onChange={setEditPhone} type="tel" />
+                <InputField id="partner-email" label="Email Address" value={editEmail} onChange={setEditEmail} type="email" />
+                <InputField id="partner-pan" label="PAN" value={editPan} onChange={setEditPan} />
+                <InputField id="partner-gstin" label="GSTIN" value={editGstin} onChange={setEditGstin} />
+                <div className="sm:col-span-2 flex flex-col gap-2">
+                  <label htmlFor="partner-address" className="text-sm font-semibold text-foreground">Address</label>
+                  <textarea
+                    id="partner-address"
+                    rows={2}
+                    value={editAddress}
+                    onChange={(e) => setEditAddress(e.target.value)}
+                    className="w-full rounded-2xl border border-border bg-background px-4 py-3 text-base outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <button
+                    type="submit"
+                    disabled={profileSaving || !editName.trim()}
+                    className="flex h-12 w-full items-center justify-center rounded-2xl bg-primary text-base font-semibold text-primary-foreground transition hover:opacity-95 active:scale-[0.98] disabled:opacity-60"
+                  >
+                    {profileSaving ? "Saving Profile…" : "Save My Profile Details"}
+                  </button>
+                </div>
+              </form>
             </div>
           )}
-          <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 dark:border-blue-900 dark:bg-blue-950/20">
-            <p className="text-xs text-blue-800 dark:text-blue-300">
-              To update your details or upgrade your KYC, contact your admin or use{" "}
-              <Link href="/partner/service-desk" className="font-semibold underline">Help &amp; Service Desk</Link>.
-            </p>
-          </div>
         </SectionCard>
 
         {/* ── My Contract Details (read-only) ── */}

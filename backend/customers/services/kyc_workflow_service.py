@@ -173,6 +173,16 @@ def admin_upload_customer_kyc(
             document_model="CustomerKycDocument",
             document_id=doc.pk,
         )
+        try:
+            from crm.services.party_service import sync_kyc_photo_to_customer_profile
+            sync_kyc_photo_to_customer_profile(
+                customer=customer,
+                kyc_doc=doc,
+                performed_by=performed_by,
+                overwrite=True,
+            )
+        except Exception:
+            pass
     elif customer.kyc_status not in (
         KycStatus.APPROVED,
         KycStatus.VERIFIED,
@@ -244,6 +254,16 @@ def admin_approve_customer_kyc_document(*, customer, document, performed_by):
     old_status = document.status
     approve_kyc(customer, performed_by=performed_by, document_id=document.pk)
     document.refresh_from_db()
+    try:
+        from crm.services.party_service import sync_kyc_photo_to_customer_profile
+        sync_kyc_photo_to_customer_profile(
+            customer=customer,
+            kyc_doc=document,
+            performed_by=performed_by,
+            overwrite=True,
+        )
+    except Exception:
+        pass
     _record_action(
         owner_type=KycOwnerType.CUSTOMER,
         owner_id=customer.pk,

@@ -189,30 +189,23 @@ def generate_contract_pdf_for_subscription(*, subscription: Subscription, perfor
             draw_line(line.strip()[:110], size=9, leading=12.5)
         draw_rule()
 
-    # Signatures
+    # Signatures + attached photo & ID proof summary
     draw_line("Signatures", size=11, leading=14.5)
     sig_y_start = cursor_y
     draw_line("Customer Signature: ____________________________", size=10)
     cursor_y -= 6
     draw_line("Authorized Signature: __________________________", size=10)
-    
-    try:
-        from reportlab.lib.utils import ImageReader
-        
-        photo_doc = subscription.documents.filter(document_type="CUSTOMER_PHOTO").order_by("-id").first()
-        if photo_doc and photo_doc.file:
-            c.drawImage(ImageReader(photo_doc.file.path), 140 * mm, sig_y_start - 30 * mm, width=35*mm, height=35*mm, preserveAspectRatio=True)
-            
-        sig_doc = subscription.documents.filter(document_type="CUSTOMER_SIGNATURE").order_by("-id").first()
-        if sig_doc and sig_doc.file:
-            c.drawImage(ImageReader(sig_doc.file.path), 60 * mm, sig_y_start - 10 * mm, width=40*mm, height=15*mm, preserveAspectRatio=True)
-            if getattr(sig_doc, "created_at", None):
-                c.setFont("Helvetica", 7)
-                c.drawString(60 * mm, sig_y_start - 14 * mm, f"Signed on {sig_doc.created_at.strftime('%d %b %Y, %I:%M %p')}")
-    except Exception:
-        pass
 
-    c.showPage()
+    draw_contract_signatures_and_annexure(
+        canvas=c,
+        subscription=subscription,
+        width=width,
+        height=height,
+        margin_x=margin_x,
+        sig_y_start=sig_y_start,
+        contract_no=contract_no,
+        doc_label=f"{subscription.plan_type} Contract Annexure",
+    )
     c.save()
 
     pdf_bytes = buffer.getvalue()
@@ -314,7 +307,7 @@ def generate_advance_emi_contract_pdf(
     )
 
     rule()
-    line("ADVANCE EMI CONTRACT — LUCKY PLAN", size=13, lead=17)
+    line("ADVANCE EMI CONTRACT — SUBIDHA EMI (SFEMI)", size=13, lead=17)
     line(f"Contract No: {contract_no}", size=10)
     line(f"Version: {new_version}   Generated: {generated_date}", size=9, lead=13)
     rule()
@@ -379,20 +372,20 @@ def generate_advance_emi_contract_pdf(
     rule()
 
     line("CONTRACT TERMS", size=11, lead=15)
-    line(f"Plan Type: Advance EMI (Lucky Plan)", size=10)
+    line(f"Plan Type: Subidha EMI (SFEMI Advance EMI)", size=10)
     line(f"Tenure: {subscription.tenure_months} months", size=10)
     line(f"Monthly EMI: INR {subscription.monthly_amount:.2f}", size=10)
     line(f"Start Date: {subscription.start_date}", size=10)
     if batch:
-        line(f"Batch: {batch.batch_name if hasattr(batch, 'batch_name') else batch.pk}", size=10)
+        line(f"Batch: {batch.batch_code if hasattr(batch, 'batch_code') else (batch.batch_name if hasattr(batch, 'batch_name') else batch.pk)}", size=10)
     if lucky:
-        line(f"Lucky ID: {lucky.lucky_number if hasattr(lucky, 'lucky_number') else lucky.pk}", size=10)
+        line(f"SFEMI ID: {lucky.lucky_number if hasattr(lucky, 'lucky_number') else lucky.pk}", size=10)
     rule()
 
-    line("LUCKY DRAW", size=11, lead=15)
-    line("Lucky draw is conducted via a transparent commit/hash mechanism.", size=9, lead=13)
-    line("Winner receives future EMI waiver for remaining months.", size=9, lead=13)
-    line("One winner per batch. Draw is final and auditable.", size=9, lead=13)
+    line("SFEMI MONTHLY PROMOTIONAL BENEFIT", size=11, lead=15)
+    line("Monthly promotional selection follows transparent commit/hash verification.", size=9, lead=13)
+    line("Selected SFEMI ID receives remaining future EMIs waived per program policy.", size=9, lead=13)
+    line("One selected ID per batch per cycle; decision is auditable.", size=9, lead=13)
     rule()
 
     line("SIGNATURE", size=11, lead=15)
@@ -405,36 +398,29 @@ def generate_advance_emi_contract_pdf(
     line("Date: _______________", size=10)
     rule()
 
-    try:
-        from reportlab.lib.utils import ImageReader
-        
-        photo_doc = subscription.documents.filter(document_type="CUSTOMER_PHOTO").order_by("-id").first()
-        if photo_doc and photo_doc.file:
-            c.drawImage(ImageReader(photo_doc.file.path), 140 * mm, sig_y_start - 30 * mm, width=35*mm, height=35*mm, preserveAspectRatio=True)
-            
-        sig_doc = subscription.documents.filter(document_type="CUSTOMER_SIGNATURE").order_by("-id").first()
-        if sig_doc and sig_doc.file:
-            c.drawImage(ImageReader(sig_doc.file.path), 60 * mm, sig_y_start - 10 * mm, width=40*mm, height=15*mm, preserveAspectRatio=True)
-            if getattr(sig_doc, "created_at", None):
-                c.setFont("Helvetica", 7)
-                c.drawString(60 * mm, sig_y_start - 14 * mm, f"Signed on {sig_doc.created_at.strftime('%d %b %Y, %I:%M %p')}")
-    except Exception:
-        pass
-
     line("This document is an operational record generated by SUBIDHA CORE.", size=8, lead=11)
     line("Subject to final legal review. Not a standalone legal contract.", size=8, lead=11)
 
-    c.showPage()
+    draw_contract_signatures_and_annexure(
+        canvas=c,
+        subscription=subscription,
+        width=width,
+        height=height,
+        margin_x=mx,
+        sig_y_start=sig_y_start,
+        contract_no=contract_no,
+        doc_label="SFEMI / Advance EMI Contract Annexure",
+    )
     c.save()
     buffer.seek(0)
     pdf_bytes = buffer.getvalue()
 
     filename = f"advance_emi_{contract_no.replace('-', '_').lower()}_v{new_version}.pdf"
-    doc = SubscriptionDocument.objects.create(
+    doc = SubscriptionDocument(
         subscription=subscription,
         document_type=SubscriptionDocumentType.ADVANCE_EMI_CONTRACT_PDF,
         uploaded_by=performed_by,
-        notes=f"Advance EMI contract PDF v{new_version} generated {generated_date}.",
+        notes=f"SFEMI Advance EMI contract PDF v{new_version} generated {generated_date}.",
         document_version=new_version,
         generated_by=performed_by,
         regeneration_reason="" if new_version == 1 else "Regenerated",
@@ -452,3 +438,523 @@ def generate_advance_emi_contract_pdf(
         },
     )
     return doc
+
+
+def _prepare_reportlab_image(file_field):
+    """Load an ImageField/FileField into a white-backed PNG ImageReader for ReportLab."""
+    if not file_field or not getattr(file_field, "name", ""):
+        return None
+    try:
+        from io import BytesIO
+        from PIL import Image
+        from reportlab.lib.utils import ImageReader
+
+        with file_field.open("rb") as fh:
+            raw = fh.read()
+        if not raw:
+            return None
+        img = Image.open(BytesIO(raw))
+        if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+            rgba = img.convert("RGBA")
+            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+            bg.paste(rgba, mask=rgba.split()[3])
+            rgb_img = bg
+        elif img.mode != "RGB":
+            rgb_img = img.convert("RGB")
+        else:
+            rgb_img = img
+        out = BytesIO()
+        rgb_img.save(out, format="PNG")
+        out.seek(0)
+        return ImageReader(out)
+    except Exception:
+        return None
+
+
+def resolve_contract_identity_attachments(subscription) -> dict:
+    """Resolve customer photo, signature, and Photo ID proof for any contract PDF/UI."""
+    from crm.models import PartyLink, PartyLinkRole
+    from customers.models import (
+        CustomerKycDocument,
+        CustomerKycDocumentStatus,
+        CustomerKycDocumentType,
+        KycDocumentCategory,
+    )
+    from subscriptions.models import DocumentVerificationStatus, SubscriptionDocumentType
+
+    customer = getattr(subscription, "customer", None)
+    party = None
+    if customer is not None:
+        link = (
+            PartyLink.objects.select_related("party")
+            .filter(
+                role_type=PartyLinkRole.CUSTOMER,
+                source_app_label=customer._meta.app_label,
+                source_model="Customer",
+                source_pk=customer.pk,
+            )
+            .first()
+        )
+        party = getattr(link, "party", None)
+
+    docs_qs = subscription.documents.exclude(
+        verification_status=DocumentVerificationStatus.REJECTED
+    ).order_by("-id")
+
+    # 1. Customer Photo: Contract CUSTOMER_PHOTO -> Customer.profile_photo -> Party -> KYC photo
+    photo_doc = docs_qs.filter(document_type=SubscriptionDocumentType.CUSTOMER_PHOTO).first()
+    photo_field = photo_doc.file if (photo_doc and photo_doc.file) else None
+    photo_source = "CONTRACT_DOCUMENT" if photo_field else None
+    if not photo_field and customer is not None and getattr(customer, "profile_photo", None):
+        photo_field = customer.profile_photo
+        photo_source = "CUSTOMER_PROFILE"
+    if not photo_field and party is not None and getattr(party, "profile_photo", None):
+        photo_field = party.profile_photo
+        photo_source = "PARTY_PROFILE"
+    if not photo_field and customer is not None:
+        kyc_photo = (
+            CustomerKycDocument.objects.filter(
+                customer=customer,
+                category=KycDocumentCategory.CUSTOMER_PHOTO,
+            )
+            .exclude(status=CustomerKycDocumentStatus.REJECTED)
+            .order_by("-id")
+            .first()
+        )
+        if kyc_photo and kyc_photo.file:
+            photo_field = kyc_photo.file
+            photo_source = "KYC_DOCUMENT"
+
+    # 2. Customer Signature: Contract CUSTOMER_SIGNATURE -> Customer.signature -> Party.signature
+    sig_doc = docs_qs.filter(document_type=SubscriptionDocumentType.CUSTOMER_SIGNATURE).first()
+    sig_field = sig_doc.file if (sig_doc and sig_doc.file) else None
+    sig_timestamp = getattr(sig_doc, "created_at", None) if sig_doc else None
+    sig_source = "CONTRACT_SIGNATURE" if sig_field else None
+    if not sig_field and customer is not None and getattr(customer, "signature", None):
+        sig_field = customer.signature
+        sig_timestamp = getattr(customer, "signature_updated_at", None)
+        sig_source = "CUSTOMER_PROFILE_SIGNATURE"
+    if not sig_field and party is not None and getattr(party, "signature", None):
+        sig_field = party.signature
+        sig_timestamp = getattr(party, "signature_updated_at", None)
+        sig_source = "PARTY_PROFILE_SIGNATURE"
+
+    # 3. Photo ID Proof (Aadhaar / Voter ID / PAN / Passport / DL):
+    # Prefer APPROVED KYC ID document, then latest non-rejected KYC ID, then contract CUSTOMER_KYC_ID.
+    id_types = [
+        CustomerKycDocumentType.AADHAAR,
+        CustomerKycDocumentType.VOTER_ID,
+        CustomerKycDocumentType.PAN,
+        CustomerKycDocumentType.PASSPORT,
+        CustomerKycDocumentType.DRIVING_LICENSE,
+    ]
+    id_doc = None
+    id_source = None
+    if customer is not None:
+        base_kyc = CustomerKycDocument.objects.filter(customer=customer).exclude(
+            status=CustomerKycDocumentStatus.REJECTED
+        )
+        id_doc = (
+            base_kyc.filter(status=CustomerKycDocumentStatus.APPROVED, document_type__in=id_types)
+            .order_by("-id")
+            .first()
+            or base_kyc.filter(
+                status=CustomerKycDocumentStatus.APPROVED,
+                category=KycDocumentCategory.ID_PROOF,
+            )
+            .order_by("-id")
+            .first()
+            or base_kyc.filter(document_type__in=id_types).order_by("-id").first()
+            or base_kyc.filter(category=KycDocumentCategory.ID_PROOF).order_by("-id").first()
+        )
+        if id_doc is not None and id_doc.file:
+            id_source = "CUSTOMER_KYC"
+        else:
+            id_doc = None
+
+    if id_doc is None:
+        sub_id_doc = docs_qs.filter(document_type=SubscriptionDocumentType.CUSTOMER_KYC_ID).first()
+        if sub_id_doc and sub_id_doc.file:
+            id_doc = sub_id_doc
+            id_source = "CONTRACT_DOCUMENT"
+
+    return {
+        "customer": customer,
+        "party": party,
+        "photo_doc": photo_doc,
+        "photo_field": photo_field,
+        "photo_source": photo_source,
+        "sig_doc": sig_doc,
+        "sig_field": sig_field,
+        "sig_timestamp": sig_timestamp,
+        "sig_source": sig_source,
+        "id_proof_doc": id_doc,
+        "id_proof_source": id_source,
+    }
+
+
+def draw_contract_signatures_and_annexure(
+    *,
+    canvas,
+    subscription,
+    width: float,
+    height: float,
+    margin_x: float,
+    sig_y_start: float,
+    contract_no: str,
+    doc_label: str = "Customer KYC & Identity Annexure",
+):
+    """Draw customer photo/signature on Page 1 and append a clean Page 2 Annexure with Photo ID Proof."""
+    from reportlab.lib import colors
+    from reportlab.lib.units import mm
+    from subscriptions.services.pdf_branding_service import (
+        draw_brand_header_footer,
+        get_branding_context,
+    )
+
+    attachments = resolve_contract_identity_attachments(subscription)
+    photo_field = attachments["photo_field"]
+    sig_field = attachments["sig_field"]
+    sig_timestamp = attachments["sig_timestamp"]
+    id_proof_doc = attachments["id_proof_doc"]
+
+    # Draw Page 1 Photo & Signature cleanly in the reserved right/left boxes
+    photo_reader = _prepare_reportlab_image(photo_field)
+    if photo_reader is not None:
+        box_x = 144 * mm
+        box_y = max(24 * mm, sig_y_start - 30 * mm)
+        canvas.saveState()
+        canvas.setStrokeColor(colors.HexColor("#cbd5e1"))
+        canvas.setLineWidth(0.6)
+        canvas.rect(box_x, box_y, 32 * mm, 32 * mm, stroke=1, fill=0)
+        canvas.drawImage(
+            photo_reader,
+            box_x + 1 * mm,
+            box_y + 1 * mm,
+            width=30 * mm,
+            height=30 * mm,
+            preserveAspectRatio=True,
+        )
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(colors.HexColor("#475569"))
+        canvas.drawCentredString(box_x + 16 * mm, box_y - 3.5 * mm, "Customer Photo")
+        canvas.restoreState()
+
+    sig_reader = _prepare_reportlab_image(sig_field)
+    if sig_reader is not None:
+        sig_x = 58 * mm
+        sig_y = max(22 * mm, sig_y_start - 11 * mm)
+        canvas.saveState()
+        canvas.drawImage(
+            sig_reader,
+            sig_x,
+            sig_y,
+            width=42 * mm,
+            height=14 * mm,
+            preserveAspectRatio=True,
+        )
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(colors.HexColor("#475569"))
+        if sig_timestamp is not None:
+            canvas.drawString(
+                sig_x,
+                sig_y - 4 * mm,
+                f"Signed on {sig_timestamp.strftime('%d %b %Y, %I:%M %p')}",
+            )
+        else:
+            canvas.drawString(sig_x, sig_y - 4 * mm, "Party Profile Signature on File")
+        canvas.restoreState()
+
+    if id_proof_doc is not None:
+        doc_label_text = (
+            id_proof_doc.get_document_type_display()
+            if hasattr(id_proof_doc, "get_document_type_display")
+            else str(getattr(id_proof_doc, "document_type", "ID Proof"))
+        )
+        doc_status_text = getattr(
+            id_proof_doc,
+            "status",
+            getattr(id_proof_doc, "verification_status", "ON_FILE"),
+        )
+        canvas.saveState()
+        canvas.setFont("Helvetica", 8)
+        canvas.setFillColor(colors.HexColor("#334155"))
+        canvas.drawString(
+            margin_x,
+            max(16 * mm, sig_y_start - 36 * mm),
+            f"Photo ID Proof Attached: {doc_label_text} ({doc_status_text}) — see KYC Annexure page.",
+        )
+        canvas.restoreState()
+
+    canvas.showPage()
+
+    # Append Page 2 Annexure whenever photo, signature, or Photo ID proof is present
+    if photo_field is None and sig_field is None and id_proof_doc is None:
+        return
+
+    from django.utils import timezone as dj_timezone
+
+    customer = attachments["customer"]
+    generated_label = dj_timezone.localdate().strftime("%d %b %Y")
+    branding = get_branding_context()
+    draw_brand_header_footer(
+        canvas=canvas,
+        width=width,
+        height=height,
+        margin_x=margin_x,
+        branding=branding,
+        document_no=f"{contract_no} · KYC",
+        generated_at=generated_label,
+    )
+
+    y = height - (44 * mm)
+    canvas.setFillColor(colors.HexColor("#0f172a"))
+    canvas.setFont("Helvetica-Bold", 11)
+    canvas.drawString(margin_x, y, f"{doc_label.upper()} — IDENTITY, SIGNATURE & PHOTO ID PROOF")
+    y -= 16
+
+    cust_name = getattr(customer, "name", "—") if customer else "—"
+    cust_phone = getattr(customer, "phone", "—") if customer else "—"
+    cust_code = getattr(customer, "customer_code", "") or f"CUST-{getattr(customer, 'pk', '')}"
+    kyc_status = getattr(customer, "kyc_status", "PENDING") if customer else "—"
+    canvas.setFont("Helvetica", 9.5)
+    canvas.drawString(
+        margin_x,
+        y,
+        f"Customer: {cust_name} ({cust_code})  |  Phone: {cust_phone}  |  KYC Status: {kyc_status}",
+    )
+    y -= 14
+
+    card_gap = 8 * mm
+    usable_w = width - (2 * margin_x)
+    half_w = (usable_w - card_gap) / 2.0
+    card_h = 54 * mm
+    card_bottom = y - card_h
+
+    # Card 1: Passport / Profile Photo
+    canvas.setStrokeColor(colors.HexColor("#cbd5e1"))
+    canvas.setLineWidth(0.8)
+    canvas.rect(margin_x, card_bottom, half_w, card_h, stroke=1, fill=0)
+    canvas.setFont("Helvetica-Bold", 9)
+    canvas.drawString(margin_x + 4 * mm, y - 5.5 * mm, "1. Passport / Profile Photograph")
+    canvas.setFont("Helvetica", 7.5)
+    canvas.setFillColor(colors.HexColor("#475569"))
+    canvas.drawString(
+        margin_x + 4 * mm,
+        y - 9.5 * mm,
+        f"Source: {(attachments['photo_source'] or 'Not Uploaded').replace('_', ' ').title()}",
+    )
+    if photo_reader is not None:
+        canvas.drawImage(
+            photo_reader,
+            margin_x + (half_w - 36 * mm) / 2.0,
+            card_bottom + 4 * mm,
+            width=36 * mm,
+            height=36 * mm,
+            preserveAspectRatio=True,
+        )
+    else:
+        canvas.drawString(margin_x + 4 * mm, card_bottom + 20 * mm, "No customer photograph uploaded yet.")
+
+    # Card 2: Customer Signature
+    sig_card_x = margin_x + half_w + card_gap
+    canvas.setFillColor(colors.HexColor("#0f172a"))
+    canvas.rect(sig_card_x, card_bottom, half_w, card_h, stroke=1, fill=0)
+    canvas.setFont("Helvetica-Bold", 9)
+    canvas.drawString(sig_card_x + 4 * mm, y - 5.5 * mm, "2. Customer Registered Signature")
+    canvas.setFont("Helvetica", 7.5)
+    canvas.setFillColor(colors.HexColor("#475569"))
+    sig_meta = (attachments["sig_source"] or "Not Captured").replace("_", " ").title()
+    if sig_timestamp is not None:
+        sig_meta = f"{sig_meta} · {sig_timestamp.strftime('%d %b %Y, %I:%M %p')}"
+    canvas.drawString(sig_card_x + 4 * mm, y - 9.5 * mm, sig_meta[:58])
+    if sig_reader is not None:
+        canvas.drawImage(
+            sig_reader,
+            sig_card_x + 6 * mm,
+            card_bottom + 8 * mm,
+            width=half_w - 12 * mm,
+            height=30 * mm,
+            preserveAspectRatio=True,
+        )
+    else:
+        canvas.drawString(sig_card_x + 4 * mm, card_bottom + 20 * mm, "No customer signature recorded yet.")
+
+    # Card 3: Attached Photo ID Proof (Aadhaar / Voter ID / PAN / Passport / DL)
+    id_top = card_bottom - 8 * mm
+    id_bottom = 24 * mm
+    id_h = max(45 * mm, id_top - id_bottom)
+    canvas.setFillColor(colors.HexColor("#0f172a"))
+    canvas.rect(margin_x, id_bottom, usable_w, id_h, stroke=1, fill=0)
+    canvas.setFont("Helvetica-Bold", 9.5)
+    canvas.drawString(margin_x + 4 * mm, id_top - 6 * mm, "3. Attached Photo ID Proof (Aadhaar / Voter ID / PAN / Passport / DL)")
+
+    if id_proof_doc is not None:
+        doc_type_display = (
+            id_proof_doc.get_document_type_display()
+            if hasattr(id_proof_doc, "get_document_type_display")
+            else str(getattr(id_proof_doc, "document_type", "ID Proof"))
+        )
+        doc_status_display = getattr(
+            id_proof_doc,
+            "status",
+            getattr(id_proof_doc, "verification_status", "ON_FILE"),
+        )
+        filename = (
+            getattr(id_proof_doc, "original_filename", None)
+            or (id_proof_doc.file.name.split("/")[-1] if getattr(id_proof_doc, "file", None) else "")
+        )
+        canvas.setFont("Helvetica", 8.5)
+        canvas.setFillColor(colors.HexColor("#334155"))
+        canvas.drawString(
+            margin_x + 4 * mm,
+            id_top - 11.5 * mm,
+            f"Document: {doc_type_display}  |  Status: {doc_status_display}  |  File: {filename[:55]}",
+        )
+        id_reader = _prepare_reportlab_image(getattr(id_proof_doc, "file", None))
+        if id_reader is not None:
+            canvas.drawImage(
+                id_reader,
+                margin_x + 4 * mm,
+                id_bottom + 4 * mm,
+                width=usable_w - 8 * mm,
+                height=id_h - 19 * mm,
+                preserveAspectRatio=True,
+                anchor="c",
+            )
+        else:
+            canvas.setFont("Helvetica", 9)
+            canvas.drawString(
+                margin_x + 4 * mm,
+                id_top - 22 * mm,
+                "ID proof is stored as a PDF file in the verified KYC dossier.",
+            )
+            if getattr(id_proof_doc, "notes", ""):
+                canvas.drawString(
+                    margin_x + 4 * mm,
+                    id_top - 28 * mm,
+                    f"Notes: {str(id_proof_doc.notes)[:90]}",
+                )
+    else:
+        canvas.setFont("Helvetica", 9)
+        canvas.setFillColor(colors.HexColor("#64748b"))
+        canvas.drawString(margin_x + 4 * mm, id_top - 18 * mm, "No Photo ID Proof uploaded on customer/contract dossier yet.")
+
+    canvas.showPage()
+
+
+def render_advance_emi_contract_pdf(*, subscription) -> bytes:
+    """Render an SFEMI / Advance EMI contract PDF dynamically with Photo, Signature & Photo ID Proof."""
+    from io import BytesIO
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.pdfgen import canvas
+    from subscriptions.services.pdf_branding_service import (
+        draw_brand_header_footer,
+        get_branding_context,
+    )
+    from contracts.services.subscription_service import get_subscription_selected_accessories
+
+    buffer = BytesIO()
+    c = canvas.Canvas(buffer, pagesize=A4, pageCompression=0)
+    width, height = A4
+    mx = 18 * mm
+    cy = height - (48 * mm)
+
+    contract_no = getattr(subscription, "subscription_number", None) or f"SUB-{subscription.id}"
+    generated_label = timezone.localdate().strftime("%d %b %Y")
+    branding = get_branding_context()
+    c.setTitle(f"SUBIDHA SFEMI / ADVANCE EMI CONTRACT {contract_no}")
+    draw_brand_header_footer(
+        canvas=c,
+        width=width,
+        height=height,
+        margin_x=mx,
+        branding=branding,
+        document_no=contract_no,
+        generated_at=generated_label,
+    )
+
+    def line(text: str, size: int = 10, lead: float = 14):
+        nonlocal cy
+        if cy < 32 * mm:
+            c.showPage()
+            draw_brand_header_footer(
+                canvas=c,
+                width=width,
+                height=height,
+                margin_x=mx,
+                branding=branding,
+                document_no=contract_no,
+                generated_at=generated_label,
+            )
+            cy = height - (48 * mm)
+        c.setFont("Helvetica", size)
+        c.drawString(mx, cy, text)
+        cy -= lead
+
+    def rule():
+        nonlocal cy
+        cy -= 2
+        c.setLineWidth(0.5)
+        c.line(mx, cy, width - mx, cy)
+        cy -= 10
+
+    customer = subscription.customer
+    product = subscription.product
+    batch = getattr(subscription, "batch", None)
+    lucky = getattr(subscription, "lucky_id", None)
+
+    line("SUBIDHA SFEMI / ADVANCE EMI AGREEMENT", size=12, lead=16)
+    line(f"Contract Ref: {contract_no}   |   Status: {subscription.status}", size=9.5)
+    rule()
+
+    line("CUSTOMER DETAILS", size=11, lead=15)
+    line(f"Name: {customer.name}   |   Phone: {customer.phone}", size=10)
+    if getattr(customer, "address", None):
+        line(f"Address: {customer.address} {getattr(customer, 'city', '')}".strip()[:95], size=9.5)
+    line(f"KYC Status: {getattr(customer, 'kyc_status', 'PENDING')}", size=9.5)
+    rule()
+
+    line("PRODUCT & FINANCIAL SUMMARY", size=11, lead=15)
+    line(f"Product: {product.name} ({product.product_code or '—'})", size=10)
+    accessories = get_subscription_selected_accessories(subscription)
+    for acc in accessories:
+        if getattr(acc, "charge_mode", "") == "CHARGEABLE":
+            rp = acc.related_product
+            line(f"  + {rp.name} (Qty {acc.quantity:.0f}): INR {acc.sale_price:.2f}", size=9, lead=12)
+    line(f"Plan Type: Subidha EMI (SFEMI Advance EMI)   |   Tenure: {subscription.tenure_months} months", size=10)
+    line(f"Total Contract Value: INR {subscription.total_amount:.2f}   |   Monthly EMI: INR {subscription.monthly_amount:.2f}", size=10)
+    line(f"Start Date: {subscription.start_date}", size=10)
+    if batch:
+        line(f"Batch: {getattr(batch, 'batch_code', None) or getattr(batch, 'batch_name', None) or batch.pk}", size=10)
+    if lucky:
+        line(f"SFEMI ID: {getattr(lucky, 'lucky_number', None) or lucky.pk}", size=10)
+    rule()
+
+    line("SFEMI MONTHLY PROMOTIONAL BENEFIT", size=11, lead=15)
+    line("Monthly promotional selection follows transparent hash/commit verification per batch.", size=9, lead=13)
+    line("Selected SFEMI ID receives remaining future EMIs waived per program policy.", size=9, lead=13)
+    rule()
+
+    line("SIGNATURES", size=11, lead=15)
+    sig_y_start = cy
+    line("Customer Signature: _____________________________", size=10)
+    cy -= 6
+    line("Authorized Signatory: ___________________________", size=10)
+    rule()
+
+    draw_contract_signatures_and_annexure(
+        canvas=c,
+        subscription=subscription,
+        width=width,
+        height=height,
+        margin_x=mx,
+        sig_y_start=sig_y_start,
+        contract_no=contract_no,
+        doc_label="SFEMI Contract KYC Annexure",
+    )
+    c.save()
+    pdf_bytes = buffer.getvalue()
+    buffer.close()
+    return pdf_bytes

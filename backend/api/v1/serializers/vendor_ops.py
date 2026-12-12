@@ -14,7 +14,7 @@ from accounting.models import (
     VendorQuoteRequest,
     VendorServiceArea,
 )
-from crm.services.party_service import sync_party_for_vendor
+from crm.services.party_service import build_media_url, sync_party_for_vendor
 
 
 class VendorCategorySerializer(serializers.ModelSerializer):
@@ -158,6 +158,15 @@ class VendorOpsSerializer(serializers.ModelSerializer):
     addresses = VendorAddressSerializer(many=True, required=False, read_only=True)
     service_areas = VendorServiceAreaSerializer(many=True, required=False, read_only=True)
     products = VendorProductSerializer(many=True, required=False, read_only=True)
+    profile_photo_url = serializers.SerializerMethodField()
+    signature_url = serializers.SerializerMethodField()
+    signature_updated_at = serializers.DateTimeField(read_only=True)
+
+    def get_profile_photo_url(self, obj):
+        return build_media_url(getattr(obj, "profile_photo", None), self.context.get("request"))
+
+    def get_signature_url(self, obj):
+        return build_media_url(getattr(obj, "signature", None), self.context.get("request"))
 
     def validate_name(self, value):
         cleaned = (value or "").strip()
@@ -220,6 +229,16 @@ class VendorOpsSerializer(serializers.ModelSerializer):
             "addresses",
             "service_areas",
             "products",
+            "profile_photo_url",
+            "signature_url",
+            "signature_updated_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "profile_photo_url",
+            "signature_url",
+            "signature_updated_at",
             "created_at",
             "updated_at",
         ]

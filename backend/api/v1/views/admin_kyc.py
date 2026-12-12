@@ -54,7 +54,7 @@ def _parse_bool(value) -> bool:
     return str(value or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _stream_file(document, filename_fallback: str):
+def _stream_file(document, filename_fallback: str, request=None):
     from django.http import FileResponse
 
     if not document.file:
@@ -64,7 +64,12 @@ def _stream_file(document, filename_fallback: str):
         or os.path.basename(document.file.name)
         or filename_fallback
     ).strip()
-    return FileResponse(document.file.open("rb"), as_attachment=True, filename=filename)
+    inline = (
+        str(request.query_params.get("inline") or "").strip().lower() in ("1", "true", "yes")
+        if request is not None
+        else False
+    )
+    return FileResponse(document.file.open("rb"), as_attachment=not inline, filename=filename)
 
 
 # ---------------------------------------------------------------------------
@@ -303,7 +308,7 @@ class AdminPartnerKycDocumentDownloadView(APIView):
 
         partner = get_object_or_404(User, pk=pk, role=UserRole.PARTNER)
         document = get_object_or_404(PartnerKycDocument, pk=doc_id, partner_user=partner)
-        return _stream_file(document, f"partner-kyc-{doc_id}")
+        return _stream_file(document, f"partner-kyc-{doc_id}", request=request)
 
 
 class AdminPartnerKycAuditTrailView(APIView):
@@ -453,7 +458,7 @@ class AdminVendorKycDocumentDownloadView(APIView):
 
         vendor = get_object_or_404(Vendor, pk=pk)
         document = get_object_or_404(VendorKycDocument, pk=doc_id, vendor=vendor)
-        return _stream_file(document, f"vendor-kyc-{doc_id}")
+        return _stream_file(document, f"vendor-kyc-{doc_id}", request=request)
 
 
 class AdminVendorKycAuditTrailView(APIView):
@@ -603,7 +608,7 @@ class AdminStaffKycDocumentDownloadView(APIView):
 
         employee = get_object_or_404(EmployeeProfile, pk=staff_id)
         document = get_object_or_404(StaffKycDocument, pk=doc_id, employee=employee)
-        return _stream_file(document, f"staff-kyc-{doc_id}")
+        return _stream_file(document, f"staff-kyc-{doc_id}", request=request)
 
 
 class AdminStaffKycAuditTrailView(APIView):
@@ -736,16 +741,97 @@ class AdminKycReviewQueueResubmitView(APIView):
 class AdminCrmPartyKycView(APIView):
     """Party-level KYC cockpit.
 
-    GET /admin/crm/parties/{id}/kyc/
+    GET  /admin/crm/parties/{id}/kyc/
+    POST /admin/crm/parties/{id}/kyc/
 
-    Resolves a CRM PartyMaster to its linked canonical owner and returns that
-    owner's existing KYC documents/readiness. Unconverted leads return a
-    controlled ``kyc_available: False`` response. No separate party KYC store.
+    Resolves a CRM PartyMaster to its linked canonical owner (Customer / Partner /
+    Vendor / Staff) and returns or uploads documents into that owner's canonical
+    KYC store so party documents stay synchronized without creating a second silo.
     """
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
+    parser_classes = [MultiPartParser, FormParser]
 
     def get(self, request, pk):
         from crm.models import PartyMaster
 
         party = get_object_or_404(PartyMaster.objects.prefetch_related("links"), pk=pk)
         return Response(get_party_kyc_readiness(party))
+
+    def post(self, request, pk):
+        from crm.models import PartyMaster
+        from accounts.models import User, UserRole
+        from accounting.models import EmployeeProfile, Vendor
+        from subscriptions.models import Customer
+
+        party = get_object_or_404(PartyMaster.objects.prefetch_related("links"), pk=pk)
+        readiness = get_party_kyc_readiness(party)
+        if not readiness.get("kyc_available"):
+            return Response(
+                {"detail": readiness.get("reason") or "Party has no linked role owner for KYC."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        file = request.FILES.get("file")
+        if not file:
+            raise ValidationError({"file": "No file provided."})
+        doc_type = (request.data.get("document_type") or "").strip()
+        if not doc_type:
+            raise ValidationError({"document_type": "document_type is required."})
+
+        owner_type = (
+            (request.data.get("owner_type") or "").strip().upper()
+            or readiness["owner_type"]
+        )
+        linked_owners = {
+            row["owner_type"]: row["owner_id"]
+            for row in readiness.get("linked_owners", [])
+        }
+        owner_id = linked_owners.get(owner_type)
+        if not owner_id:
+            owner_type = readiness["owner_type"]
+            owner_id = readiness["owner_id"]
+
+        common_kwargs = {
+            "file": file,
+            "document_type": doc_type,
+            "category": (request.data.get("category") or "").strip(),
+            "notes": (request.data.get("notes") or "").strip(),
+            "document_reference": (request.data.get("document_reference") or "").strip(),
+            "expiry_date": (request.data.get("expiry_date") or None),
+            "performed_by": request.user,
+            "force_review": _parse_bool(request.data.get("force_review")),
+        }
+
+        try:
+            if owner_type == KycOwnerType.CUSTOMER:
+                owner = get_object_or_404(Customer, pk=owner_id)
+                doc = admin_upload_customer_kyc(customer=owner, **common_kwargs)
+            elif owner_type == KycOwnerType.PARTNER:
+                owner = get_object_or_404(User, pk=owner_id, role=UserRole.PARTNER)
+                doc = admin_upload_partner_kyc(partner_user=owner, **common_kwargs)
+            elif owner_type == KycOwnerType.VENDOR:
+                owner = get_object_or_404(Vendor, pk=owner_id)
+                doc = admin_upload_vendor_kyc(vendor=owner, **common_kwargs)
+            elif owner_type == KycOwnerType.STAFF:
+                owner = get_object_or_404(EmployeeProfile, pk=owner_id)
+                doc = admin_upload_staff_kyc(employee=owner, **common_kwargs)
+            else:
+                return Response(
+                    {"detail": f"Unsupported party owner_type '{owner_type}'."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)})
+
+        return Response(
+            {
+                "id": doc.pk,
+                "party_id": party.pk,
+                "owner_type": owner_type,
+                "owner_id": owner_id,
+                "status": doc.status,
+                "document_type": doc.document_type,
+                "expiry_date": doc.expiry_date.isoformat() if doc.expiry_date else None,
+            },
+            status=status.HTTP_201_CREATED,
+        )

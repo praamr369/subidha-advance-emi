@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
+import { apiFetch } from "@/lib/api";
+
 type Props = {
   subscriptionId: number;
   allowedDocTypes: string[];
@@ -18,8 +20,11 @@ export function SubscriptionDocumentUploadPanel({
 }: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [documentType, setDocumentType] = useState<string>(allowedDocTypes[0] || "CUSTOMER_SIGNATURE");
+  const [kycDocType, setKycDocType] = useState<string>("AADHAAR");
+  const [notes, setNotes] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const router = useRouter();
 
   const handleUpload = async (e: React.FormEvent) => {
@@ -31,25 +36,26 @@ export function SubscriptionDocumentUploadPanel({
     
     setLoading(true);
     setError(null);
+    setSuccessMsg(null);
     try {
       const formData = new FormData();
       formData.append("file", file);
       formData.append("document_type", documentType);
-      
-      const response = await fetch(`/api/v1/admin/subscriptions/${subscriptionId}/documents/`, {
+      if (documentType === "CUSTOMER_KYC_ID") {
+        formData.append("kyc_document_type", kycDocType);
+      }
+      if (notes.trim()) {
+        formData.append("notes", notes.trim());
+      }
+
+      await apiFetch(`/admin/subscriptions/${subscriptionId}/documents/`, {
         method: "POST",
         body: formData,
-        headers: {
-          "Authorization": `Bearer ${localStorage.getItem("access_token")}`
-        }
       });
-      
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || "Failed to upload document");
-      }
-      
+
       setFile(null);
+      setNotes("");
+      setSuccessMsg(`${documentType.replace(/_/g, " ")} uploaded and synced successfully.`);
       if (onUploadSuccess) {
         onUploadSuccess();
       } else {
@@ -80,6 +86,25 @@ export function SubscriptionDocumentUploadPanel({
             ))}
           </select>
         </div>
+
+        {documentType === "CUSTOMER_KYC_ID" ? (
+          <div className="flex-1 space-y-1">
+            <label htmlFor="f-kyc-doc-type" className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">ID Proof Type</label>
+            <select
+              id="f-kyc-doc-type"
+              value={kycDocType}
+              onChange={(e) => setKycDocType(e.target.value)}
+              className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+            >
+              <option value="AADHAAR">Aadhaar Card</option>
+              <option value="VOTER_ID">Voter ID</option>
+              <option value="PAN">PAN Card</option>
+              <option value="PASSPORT">Passport</option>
+              <option value="DRIVING_LICENSE">Driving License</option>
+              <option value="OTHER">Other Official ID</option>
+            </select>
+          </div>
+        ) : null}
         
         <div className="flex-1 space-y-1">
           <label htmlFor="f-file" className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">File</label>
@@ -100,6 +125,7 @@ export function SubscriptionDocumentUploadPanel({
         </button>
       </form>
       {error && <p className="mt-3 text-xs font-medium text-red-600">{error}</p>}
+      {successMsg && <p className="mt-3 text-xs font-medium text-emerald-700">{successMsg}</p>}
     </div>
   );
 }

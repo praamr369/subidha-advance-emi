@@ -17,6 +17,7 @@ import {
 import ErrorState from "@/components/feedback/ErrorState";
 import LoadingBlock from "@/components/feedback/LoadingBlock";
 import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
+import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import { Party360Embed, UniversalQuickWidgetsEmbed } from "@/components/profile/Profile360";
 import { WorkbenchFilterChips } from "@/components/workbench/WorkbenchFilterChips";
@@ -31,10 +32,17 @@ type PartnerDetail = {
   username: string;
   email?: string;
   phone?: string;
+  address?: string;
+  gstin?: string;
+  pan?: string;
   is_active: boolean;
   referred_customers: number;
   active_subscriptions: number;
   total_commission: string | number;
+  profile_photo_url?: string | null;
+  signature_url?: string | null;
+  signature_updated_at?: string | null;
+  party_id?: number | null;
 };
 
 type Segment = "overview" | "operations" | "account" | "kyc";
@@ -472,7 +480,18 @@ export default function AdminPartnerDetailPage() {
 
           {/* KYC Documents */}
           {segment === "kyc" && (
-            <KycDocumentPanel mode="admin" owner="partner" ownerId={partner.id} />
+            <div className="space-y-6">
+              <PartyMediaPanel
+                entityLabel="Partner"
+                photoUrl={partner.profile_photo_url}
+                signatureUrl={partner.signature_url}
+                signatureUpdatedAt={partner.signature_updated_at}
+                photoUploadPath={`/admin/partners/${partner.id}/media/`}
+                signatureUploadPath={`/admin/partners/${partner.id}/media/`}
+                onUpdated={() => void loadPage()}
+              />
+              <KycDocumentPanel mode="admin" owner="partner" ownerId={partner.id} />
+            </div>
           )}
         </div>
       ) : null}

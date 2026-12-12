@@ -12,6 +12,8 @@ from api.v1.views.staff_portal import (
     StaffProfileView,
     StaffReportsView,
     StaffSalarySummaryView,
+    StaffSelfPhotoUploadView,
+    StaffSelfSignatureUploadView,
     StaffTasksView,
 )
 from api.v1.views.staff_kyc import (
@@ -31,6 +33,8 @@ from api.v1.views.service_warranty_views import (
 urlpatterns = [
     path("dashboard/", StaffDashboardView.as_view(), name="staff-dashboard"),
     path("profile/", StaffProfileView.as_view(), name="staff-profile"),
+    path("profile/photo/", StaffSelfPhotoUploadView.as_view(), name="staff-profile-photo"),
+    path("profile/signature/", StaffSelfSignatureUploadView.as_view(), name="staff-profile-signature"),
     path("attendance/", StaffAttendanceView.as_view(), name="staff-attendance"),
     path("payslips/", StaffPayslipListView.as_view(), name="staff-payslips"),
     path("payslips/<int:pk>/", StaffPayslipDetailView.as_view(), name="staff-payslip-detail"),

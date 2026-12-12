@@ -38,6 +38,9 @@ export type Vendor = {
   linked_user?: number | null;
   is_active: boolean;
   categories: number[];
+  profile_photo_url?: string | null;
+  signature_url?: string | null;
+  signature_updated_at?: string | null;
   addresses?: Array<Record<string, unknown>>;
   service_areas?: Array<Record<string, unknown>>;
   products?: Array<Record<string, unknown>>;

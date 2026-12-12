@@ -20,6 +20,7 @@ from branch_control.services.context_service import (
 from accounting.models import CustomerOpeningOutstanding
 from billing.models import BillingInvoice, DirectSale, ReceiptDocument
 from crm.models import PartyInteraction, PartyLink, PartyLinkRole, PartyMaster
+from crm.services.party_service import serialize_party_media
 from reminders.models import PaymentReminder
 from service_desk.models import ServiceDeskCase, ServiceDeskCaseType
 from subscriptions.models import Customer, CustomerSupportRequest, PublicLead, Subscription, SubscriptionDelivery
@@ -526,6 +527,15 @@ def build_party_detail_payload(party: PartyMaster) -> dict[str, Any]:
     _alert_rank = {"high": 0, "medium": 1, "info": 2}
     alerts.sort(key=lambda a: _alert_rank.get(a["level"], 3))
 
+    party_media = serialize_party_media(party)
+    party_kyc = None
+    try:
+        from customers.services.kyc_workflow_service import get_party_kyc_readiness
+
+        party_kyc = get_party_kyc_readiness(party)
+    except Exception:
+        party_kyc = None
+
     return {
         "party": {
             "id": party.id,
@@ -537,10 +547,12 @@ def build_party_detail_payload(party: PartyMaster) -> dict[str, Any]:
             "city": party.city,
             "notes_summary": party.notes_summary,
             "is_active": party.is_active,
+            **party_media,
             "role_types": sorted({link.role_type for link in links}),
             "next_follow_up_at": _dt(next_follow_up_at),
             "follow_up_state": _follow_up_state(next_follow_up_at),
         },
+        "party_kyc": party_kyc,
         "links": [
             {
                 "id": link.id,

@@ -27,6 +27,8 @@ import ERPPageShell from "@/components/erp/ERPPageShell";
 import { DetailItem as DetailRow, WorkspaceSection as SectionCard } from "@/components/ui/workspace";
 import OtpDeliveryReadinessCard from "@/domains/customers/components/OtpDeliveryReadinessCard";
 import PincodeField from "@/components/forms/PincodeField";
+import SignatureCanvas from "@/components/forms/SignatureCanvas";
+import { uploadPartyMediaRequest } from "@/components/profile/PartyMediaPanel";
 import {
   buildForgotPasswordHref,
   resolvePasswordResetEmail,
@@ -282,6 +284,15 @@ export default function AdminCustomerCreatePage({
   const [password, setPassword] = useState("");
   const [kycStatus, setKycStatus] = useState<KycStatus>("PENDING");
   const [showPassword, setShowPassword] = useState(false);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [signatureMode, setSignatureMode] = useState<"draw" | "upload">("draw");
+  const [signatureFile, setSignatureFile] = useState<File | null>(null);
+  const [signatureDataUrl, setSignatureDataUrl] = useState<string | null>(null);
+  const [idDocType, setIdDocType] = useState<"AADHAAR" | "VOTER_ID" | "PAN" | "PASSPORT" | "DRIVING_LICENSE">("AADHAAR");
+  const [idDocNumber, setIdDocNumber] = useState("");
+  const [idDocFile, setIdDocFile] = useState<File | null>(null);
+  const [uploadWarning, setUploadWarning] = useState<string | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [loadingLabel, setLoadingLabel] = useState<string | null>(null);
@@ -371,6 +382,14 @@ export default function AdminCustomerCreatePage({
     setPassword("");
     setKycStatus("PENDING");
     setShowPassword(false);
+    setPhotoFile(null);
+    setPhotoPreviewUrl(null);
+    setSignatureFile(null);
+    setSignatureDataUrl(null);
+    setIdDocType("AADHAAR");
+    setIdDocNumber("");
+    setIdDocFile(null);
+    setUploadWarning(null);
     setError(null);
     setFieldErrors({});
     setSuccess(null);
@@ -418,6 +437,7 @@ export default function AdminCustomerCreatePage({
 
     setSubmitting(true);
     setLoadingLabel("Creating customer profile and login...");
+    setUploadWarning(null);
 
     try {
       const payload = await apiFetch<CreatedCustomerResponse>("/admin/customers/", {
@@ -435,6 +455,48 @@ export default function AdminCustomerCreatePage({
           kyc_status: kycStatus,
         }),
       });
+
+      const warnings: string[] = [];
+      if (photoFile || signatureFile || signatureDataUrl) {
+        setLoadingLabel("Uploading customer photo and signature...");
+        try {
+          await uploadPartyMediaRequest(`/admin/customers/${payload.id}/media/`, {
+            photoFile,
+            signatureFile,
+            signatureData: signatureDataUrl,
+          });
+        } catch (mediaErr) {
+          warnings.push(
+            `Photo/signature upload failed (${toErrorMessage(mediaErr)}). You can upload it on the customer profile page.`
+          );
+        }
+      }
+
+      if (idDocFile) {
+        setLoadingLabel("Uploading Photo ID proof...");
+        try {
+          const kycForm = new FormData();
+          kycForm.append("document_type", idDocType);
+          kycForm.append("category", "ID_PROOF");
+          if (idDocNumber.trim()) {
+            kycForm.append("document_reference", idDocNumber.trim());
+            kycForm.append("notes", `ID No: ${idDocNumber.trim()}`);
+          }
+          kycForm.append("file", idDocFile);
+          await apiFetch(`/admin/customers/${payload.id}/kyc-documents/upload/`, {
+            method: "POST",
+            body: kycForm,
+          });
+        } catch (kycErr) {
+          warnings.push(
+            `Photo ID upload failed (${toErrorMessage(kycErr)}). You can upload it on the customer KYC tab.`
+          );
+        }
+      }
+
+      if (warnings.length > 0) {
+        setUploadWarning(warnings.join(" "));
+      }
 
       setSuccess(payload);
       onCreated?.(payload.id);
@@ -782,6 +844,178 @@ export default function AdminCustomerCreatePage({
         </SectionCard>
 
         <SectionCard
+          title="Customer Photo, Signature & Photo ID Proof"
+          description="Capture or upload passport/profile photo, signature, and Photo ID proof during onboarding. Saved directly to Customer & Party profiles for contract printing and official PDFs."
+        >
+          <div className="grid gap-6 md:grid-cols-2">
+            <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-4">
+              <div>
+                <label htmlFor="customer-photo-upload" className="block text-sm font-medium text-foreground">
+                  Passport / Profile Photo
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  JPG, PNG, or WEBP (max 5 MB). Can also be updated after onboarding or contract activation.
+                </p>
+              </div>
+              <input
+                id="customer-photo-upload"
+                type="file"
+                accept="image/*"
+                capture="user"
+                disabled={submitting}
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  setPhotoFile(file);
+                  if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+                  setPhotoPreviewUrl(file ? URL.createObjectURL(file) : null);
+                }}
+                className="block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary hover:file:bg-primary/20"
+              />
+              {photoPreviewUrl ? (
+                <div className="flex items-center gap-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={photoPreviewUrl}
+                    alt="Selected customer preview"
+                    className="h-20 w-20 rounded-xl border border-border object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+                      setPhotoFile(null);
+                      setPhotoPreviewUrl(null);
+                    }}
+                    className="text-xs font-medium text-destructive hover:underline"
+                  >
+                    Remove photo
+                  </button>
+                </div>
+              ) : null}
+
+              <div className="border-t border-border pt-3 space-y-2">
+                <label htmlFor="customer-id-doc-type" className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Photo ID Proof (Optional on Create)
+                </label>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <select
+                    id="customer-id-doc-type"
+                    value={idDocType}
+                    onChange={(e) =>
+                      setIdDocType(
+                        e.target.value as "AADHAAR" | "VOTER_ID" | "PAN" | "PASSPORT" | "DRIVING_LICENSE"
+                      )
+                    }
+                    disabled={submitting}
+                    className="h-10 rounded-lg border border-input bg-background px-3 text-xs text-foreground"
+                  >
+                    <option value="AADHAAR">Aadhaar Card</option>
+                    <option value="VOTER_ID">Voter ID</option>
+                    <option value="PAN">PAN Card</option>
+                    <option value="PASSPORT">Passport</option>
+                    <option value="DRIVING_LICENSE">Driving License</option>
+                  </select>
+                  <input
+                    id="customer-id-doc-number"
+                    type="text"
+                    value={idDocNumber}
+                    onChange={(e) => setIdDocNumber(e.target.value)}
+                    placeholder="ID number (optional)"
+                    disabled={submitting}
+                    className="h-10 rounded-lg border border-input bg-background px-3 text-xs text-foreground"
+                  />
+                </div>
+                <input
+                  id="customer-id-doc-file"
+                  type="file"
+                  accept="image/*,application/pdf"
+                  disabled={submitting}
+                  onChange={(e) => setIdDocFile(e.target.files?.[0] ?? null)}
+                  className="block w-full text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary"
+                />
+                {idDocFile ? (
+                  <div className="text-xs font-medium text-emerald-700">
+                    ✓ Selected ID: {idDocFile.name}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="space-y-3 rounded-xl border border-border bg-muted/20 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-sm font-medium text-foreground">
+                  Registered Signature
+                </label>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setSignatureMode("draw")}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                      signatureMode === "draw"
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-muted text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Draw Signature
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSignatureMode("upload")}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                      signatureMode === "upload"
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-muted text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Upload Image
+                  </button>
+                </div>
+              </div>
+
+              {signatureMode === "draw" ? (
+                <SignatureCanvas
+                  height={130}
+                  label="Customer Signature Pad"
+                  disabled={submitting}
+                  onChange={(file, dataUrl) => {
+                    setSignatureFile(file);
+                    setSignatureDataUrl(dataUrl);
+                  }}
+                />
+              ) : (
+                <div className="space-y-2">
+                  <input
+                    id="customer-signature-upload"
+                    type="file"
+                    accept="image/*"
+                    disabled={submitting}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] ?? null;
+                      setSignatureFile(file);
+                      setSignatureDataUrl(null);
+                    }}
+                    className="block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-primary"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Upload a clear JPG, PNG, or WEBP scan/photo of customer signature.
+                  </p>
+                </div>
+              )}
+
+              {signatureFile ? (
+                <div className="text-xs font-medium text-emerald-700">
+                  ✓ Signature ready ({signatureFile.name})
+                </div>
+              ) : (
+                <div className="text-xs text-muted-foreground">
+                  Optional here — customer can also sign later via self-profile, KYC, or contract mobile link.
+                </div>
+              )}
+            </div>
+          </div>
+        </SectionCard>
+
+        <SectionCard
           title="Customer Login"
           description="The backend requires a customer login to be created from this admin workflow unless you attach an existing customer user. This page follows the new-login path."
         >
@@ -897,6 +1131,12 @@ export default function AdminCustomerCreatePage({
                 Use the OTP reset flow if the customer did not receive the initial password securely or needs to choose a new password immediately. The reset code is delivered to the registered email address only.
               </div>
             </div>
+
+            {uploadWarning ? (
+              <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                {uploadWarning}
+              </div>
+            ) : null}
 
             <div className="mt-6 flex flex-wrap gap-3">
               <Link

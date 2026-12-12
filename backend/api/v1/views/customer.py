@@ -1,11 +1,13 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, Prefetch, Q, Sum
-from django.http import HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.upload_security import UploadValidationError, validate_upload
+from crm.services.party_service import build_media_url, save_party_media
 from api.v1.permissions import IsCustomer
 from api.v1.serializers.customer_profile import CustomerProfileSerializer
 from api.v1.serializers.customers import (
@@ -678,59 +680,126 @@ class CustomerPhotoUploadView(APIView):
         if error_response is not None:
             return error_response
 
-        photo = request.FILES.get("photo")
+        photo = request.FILES.get("photo") or request.FILES.get("profile_photo") or request.FILES.get("file")
         if not photo:
             return Response(
                 {"detail": "Photo file is required. Send as 'photo' in multipart/form-data."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Validate by real content signature (not the client Content-Type) and
-        # rewrite to a safe extension. Blocks an HTML/SVG payload disguised as an
-        # image — see core.upload_security.
-        try:
-            validate_upload(
-                photo,
-                allowed_kinds={"jpeg", "png", "webp"},
-                max_bytes=5 * 1024 * 1024,
-                label="image",
-            )
-        except UploadValidationError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Delete old photo file if it exists to avoid orphaned files
         old_photo = customer.profile_photo
-        customer.profile_photo = photo
-        customer.save(update_fields=["profile_photo"])
+        try:
+            save_party_media(
+                customer,
+                photo_file=photo,
+                performed_by=request.user,
+            )
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
 
-        if old_photo:
+        if old_photo and old_photo.name != getattr(customer.profile_photo, "name", None):
             try:
                 old_photo.delete(save=False)
             except Exception:
                 pass  # Non-fatal – orphaned files can be cleaned up later
 
-        AuditLog.objects.create(
-            action_type=AuditLog.ActionType.CUSTOMER_PHOTO_UPDATED,
-            model_name="Customer",
-            object_id=customer.pk,
-            performed_by=request.user,
-            metadata={"filename": photo.name},
-        )
-
-        photo_url = None
-        if customer.profile_photo:
-            try:
-                photo_url = request.build_absolute_uri(customer.profile_photo.url)
-            except Exception:
-                photo_url = customer.profile_photo.url
+        photo_url = build_media_url(customer.profile_photo, request)
 
         return Response(
             {
                 "detail": "Profile photo updated.",
                 "photo_url": photo_url,
+                "profile_photo_url": photo_url,
             },
             status=status.HTTP_200_OK,
         )
+
+
+class CustomerSignatureUploadView(APIView):
+    """
+    POST /api/v1/customer/profile/signature/
+
+    Customer draws or uploads their signature and persists it to both the Customer
+    profile and linked CRM PartyMaster for contract use.
+    """
+
+    permission_classes = [IsCustomer]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request):
+        customer, error_response = _get_customer_or_404_response(request)
+        if error_response is not None:
+            return error_response
+
+        sig_file = request.FILES.get("signature") or request.FILES.get("file")
+        sig_data = request.data.get("signature_data")
+        if not sig_file and not (sig_data and str(sig_data).strip()):
+            return Response(
+                {"detail": "Signature file or base64 signature_data is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        old_sig = customer.signature
+        try:
+            result = save_party_media(
+                customer,
+                signature_file=sig_file,
+                signature_data=sig_data,
+                performed_by=request.user,
+            )
+        except DjangoValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        if old_sig and old_sig.name != getattr(customer.signature, "name", None):
+            try:
+                old_sig.delete(save=False)
+            except Exception:
+                pass
+
+        signature_url = build_media_url(customer.signature, request)
+        party = result.get("party")
+        return Response(
+            {
+                "detail": "Signature saved to your profile.",
+                "signature_url": signature_url,
+                "signature_updated_at": (
+                    customer.signature_updated_at.isoformat()
+                    if customer.signature_updated_at
+                    else None
+                ),
+                "party_id": getattr(party, "id", None),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class CustomerKycDocumentDownloadView(APIView):
+    """
+    GET /api/v1/customer/kyc/documents/<doc_id>/download/
+
+    Authenticated customer download strictly scoped to the requesting customer.
+    """
+
+    permission_classes = [IsCustomer]
+
+    def get(self, request, doc_id: int):
+        customer, error_response = _get_customer_or_404_response(request)
+        if error_response is not None:
+            return error_response
+
+        doc = CustomerKycDocument.objects.filter(pk=doc_id, customer=customer).first()
+        if doc is None or not doc.file:
+            raise Http404("KYC document not found.")
+
+        filename = (
+            getattr(doc, "original_filename", None)
+            or (doc.file.name.split("/")[-1] if doc.file.name else None)
+            or f"kyc-{doc.id}"
+        ).strip()
+        inline = str(request.query_params.get("inline") or "").strip().lower() in ("1", "true", "yes")
+        return FileResponse(doc.file.open("rb"), as_attachment=not inline, filename=filename)
 
 
 class CustomerKycDocumentListView(APIView):

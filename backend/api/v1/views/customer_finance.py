@@ -158,6 +158,48 @@ class CustomerLeaseContractPdfView(APIView):
         return response
 
 
+class CustomerSubscriptionContractPdfView(APIView):
+    """Unified customer contract PDF download/inline view for EMI, RENT, and LEASE."""
+
+    permission_classes = [IsCustomer]
+
+    def get(self, request, pk: int):
+        customer = _customer_or_404(request)
+        if customer is None:
+            return _customer_missing_response()
+        subscription = (
+            Subscription.objects.select_related(
+                "customer", "product", "batch", "lucky_id", "rent_profile", "lease_profile"
+            )
+            .filter(pk=pk, customer=customer)
+            .first()
+        )
+        if subscription is None:
+            return Response({"detail": "Contract not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if subscription.plan_type == PlanType.RENT and hasattr(subscription, "rent_profile"):
+            pdf_bytes = render_rent_contract_pdf(contract=subscription.rent_profile)
+            filename = f"rent-contract-{subscription.id}.pdf"
+        elif subscription.plan_type == PlanType.LEASE and hasattr(subscription, "lease_profile"):
+            pdf_bytes = render_lease_contract_pdf(contract=subscription.lease_profile)
+            filename = f"lease-contract-{subscription.id}.pdf"
+        elif subscription.plan_type == PlanType.EMI:
+            from contracts.services.contract_pdf_service import render_advance_emi_contract_pdf
+
+            pdf_bytes = render_advance_emi_contract_pdf(subscription=subscription)
+            filename = f"sfemi-contract-{subscription.id}.pdf"
+        else:
+            return Response(
+                {"detail": "Contract PDF not available for this subscription."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        disposition = "attachment" if request.query_params.get("download") in ("1", "true") else "inline"
+        response["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+        return response
+
+
 class CustomerDepositPdfView(APIView):
     permission_classes = [IsCustomer]
 

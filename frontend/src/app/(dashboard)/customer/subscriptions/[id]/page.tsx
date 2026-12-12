@@ -7,7 +7,11 @@ import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import CustomerProductLink from "@/components/customers/CustomerProductInspectModal";
-import { customerRentContractPdfUrl, customerLeaseContractPdfUrl } from "@/services/customer-portal";
+import {
+  customerLeaseContractPdfUrl,
+  customerRentContractPdfUrl,
+  customerSubscriptionContractPdfUrl,
+} from "@/services/customer-portal";
 import { openAuthenticatedFile } from "@/lib/export/auth-download";
 import UpiPayDialog from "@/components/payments/UpiPayDialog";
 
@@ -132,7 +136,9 @@ export default function CustomerSubscriptionDetailPage() {
       const path =
         pt === "RENT"
           ? customerRentContractPdfUrl(subscription.id)
-          : customerLeaseContractPdfUrl(subscription.id);
+          : pt === "LEASE"
+          ? customerLeaseContractPdfUrl(subscription.id)
+          : customerSubscriptionContractPdfUrl(subscription.id);
       const filename = `${pt.toLowerCase()}-contract-${subscription.id}.pdf`;
       await openAuthenticatedFile(path, filename);
     } catch (err) {
@@ -383,26 +389,24 @@ export default function CustomerSubscriptionDetailPage() {
                   <span>Inspect Product Photos & Gallery</span>
                 </Link>
               ) : null}
-              {isRentOrLease ? (
-                <button
-                  type="button"
-                  disabled={openingPdf}
-                  onClick={handleOpenContractPdf}
-                  className="col-span-2 flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-card text-xs font-bold text-foreground transition hover:bg-muted active:scale-95 disabled:opacity-60"
-                >
-                  {openingPdf ? (
-                    <>
-                      <Loader2 className="size-4 animate-spin" />
-                      <span>Opening Contract PDF...</span>
-                    </>
-                  ) : (
-                    <>
-                      <FileText className="size-4" />
-                      <span>View Official Contract PDF</span>
-                    </>
-                  )}
-                </button>
-              ) : null}
+              <button
+                type="button"
+                disabled={openingPdf}
+                onClick={handleOpenContractPdf}
+                className="col-span-2 flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-card text-xs font-bold text-foreground transition hover:bg-muted active:scale-95 disabled:opacity-60"
+              >
+                {openingPdf ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" />
+                    <span>Opening Contract PDF...</span>
+                  </>
+                ) : (
+                  <>
+                    <FileText className="size-4" />
+                    <span>View Official Contract PDF (with Photo &amp; ID)</span>
+                  </>
+                )}
+              </button>
               {subscription.plan_type === "RENT" || subscription.plan_type === "LEASE" ? (
                 <Link
                   href={`/customer/contract-amendments/new?source_id=${subscription.id}&contract_type=RENT_LEASE&amendment_type=TENURE_EXTENSION`}
@@ -452,26 +456,52 @@ export default function CustomerSubscriptionDetailPage() {
                   <p className="text-xs text-muted-foreground">
                     Your digital signature is recorded with timestamp and securely bound to your Subidha agreement.
                   </p>
-                  {isRentOrLease ? (
-                    <button
-                      type="button"
-                      disabled={openingPdf}
-                      onClick={handleOpenContractPdf}
-                      className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-sky-300 bg-sky-50 text-xs font-bold text-sky-800 shadow-sm transition hover:bg-sky-100 active:scale-95 disabled:opacity-60"
-                    >
-                      {openingPdf ? (
-                        <>
-                          <Loader2 className="size-4 animate-spin" />
-                          <span>Opening Signed Contract PDF...</span>
-                        </>
-                      ) : (
-                        <>
-                          <FileText className="size-4" />
-                          <span>View Official Signed Contract PDF</span>
-                        </>
-                      )}
-                    </button>
+                  {(subscription.customer_profile_photo_url || subscription.customer_photo_id_proof) ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 p-3">
+                      {subscription.customer_profile_photo_url ? (
+                        <div className="flex items-center gap-2.5">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={subscription.customer_profile_photo_url}
+                            alt="Customer photo"
+                            className="h-12 w-12 rounded-lg border border-border object-cover"
+                          />
+                          <div>
+                            <div className="text-xs font-semibold text-foreground">Photo Attached</div>
+                            <div className="text-[11px] text-muted-foreground">On customer/contract profile</div>
+                          </div>
+                        </div>
+                      ) : null}
+                      {subscription.customer_photo_id_proof ? (
+                        <div className="text-xs">
+                          <div className="font-semibold text-foreground">
+                            ID Proof: {subscription.customer_photo_id_proof.document_type_label || subscription.customer_photo_id_proof.document_type}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            Status: {subscription.customer_photo_id_proof.status || "ON FILE"}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
                   ) : null}
+                  <button
+                    type="button"
+                    disabled={openingPdf}
+                    onClick={handleOpenContractPdf}
+                    className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-sky-300 bg-sky-50 text-xs font-bold text-sky-800 shadow-sm transition hover:bg-sky-100 active:scale-95 disabled:opacity-60"
+                  >
+                    {openingPdf ? (
+                      <>
+                        <Loader2 className="size-4 animate-spin" />
+                        <span>Opening Signed Contract PDF...</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileText className="size-4" />
+                        <span>View Official Signed Contract PDF</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               ) : (
                 <div className="space-y-3">

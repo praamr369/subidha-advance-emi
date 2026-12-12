@@ -216,29 +216,23 @@ def public_contract_sign_view(request, token: str):
         })
 
     # POST: Process digital signature submission
+    from django.core.exceptions import ValidationError as DjangoValidationError
+    from crm.services.party_service import decode_validated_image
+
     signer_name = request.data.get("customer_name_confirmation", "").strip() or getattr(customer, "name", "Customer")
-    file_obj = None
+    uploaded_sig = request.FILES.get("signature_image")
+    raw_sig_data = request.data.get("signature_data")
 
-    # Option A: Multipart image file upload
-    if "signature_image" in request.FILES:
-        file_obj = request.FILES["signature_image"]
-
-    # Option B: Base64 Canvas data URI (data:image/png;base64,...)
-    if not file_obj and "signature_data" in request.data:
-        data_uri = str(request.data["signature_data"]).strip()
-        if "base64," in data_uri:
-            try:
-                header, encoded = data_uri.split("base64,", 1)
-                data_bytes = base64.b64decode(encoded)
-                timestamp_token = int(timezone.now().timestamp())
-                filename = f"signature_sub_{subscription.id}_{timestamp_token}.png"
-                file_obj = ContentFile(data_bytes, name=filename)
-            except Exception as e:
-                logger.warning("Failed to decode base64 signature: %s", e)
-                return Response(
-                    {"error": "Failed to process the signature drawing data. Please try drawing again."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+    try:
+        file_obj = decode_validated_image(
+            file=uploaded_sig,
+            signature_data=str(raw_sig_data) if raw_sig_data else None,
+            field_label="Signature",
+            default_prefix=f"signature_sub_{subscription.id}",
+        )
+    except DjangoValidationError as exc:
+        msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+        return Response({"error": msg}, status=status.HTTP_400_BAD_REQUEST)
 
     if not file_obj:
         return Response(
@@ -255,6 +249,17 @@ def public_contract_sign_view(request, token: str):
         verification_status=DocumentVerificationStatus.VERIFIED,
         signed_status=DocumentSignedStatus.SIGNED,
     )
+
+    try:
+        from crm.services.party_service import sync_subscription_media_to_customer
+
+        sync_subscription_media_to_customer(
+            subscription=subscription,
+            doc=doc,
+            performed_by=getattr(customer, "user", None),
+        )
+    except Exception as exc:
+        logger.warning("Failed to sync mobile contract signature to customer/party profile: %s", exc)
 
     try:
         log_audit(

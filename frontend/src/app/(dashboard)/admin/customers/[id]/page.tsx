@@ -27,6 +27,7 @@ import { CustomerRiskPanel } from "@/components/customer-intelligence/CustomerRi
 import { CustomerTimelinePanel } from "@/components/customer-intelligence/CustomerTimelinePanel";
 import ReturnedAssetReleaseButton from "@/components/customer-intelligence/ReturnedAssetReleaseButton";
 import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
+import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import { DetailPanel, KpiCard, QuickActionGrid } from "@/components/ui/operations";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import { DetailItem as DetailValue, WorkspaceSection as SectionCard, WorkspaceSection } from "@/components/ui/workspace";
@@ -90,6 +91,8 @@ type CustomerDetailRecord = {
   customer_source?: string | null;
   customer_code?: string | null;
   profile_photo_url?: string | null;
+  signature_url?: string | null;
+  signature_updated_at?: string | null;
 };
 
 type SubscriptionPreviewRow = {
@@ -506,6 +509,9 @@ function normalizeCustomerDetail(
     kyc_reviewed_by_username: toNullableString(raw.kyc_reviewed_by_username),
     kyc_reviewed_at: toNullableString(raw.kyc_reviewed_at),
     kyc_rejection_reason: toNullableString(raw.kyc_rejection_reason),
+    profile_photo_url: toNullableString(raw.profile_photo_url),
+    signature_url: toNullableString(raw.signature_url),
+    signature_updated_at: toNullableString(raw.signature_updated_at),
   };
 }
 
@@ -2290,7 +2296,18 @@ export default function AdminCustomerDetailPage() {
               </SectionCard>
             </div>
 
-            <KycDocumentPanel mode="admin" owner="customer" ownerId={customer.id} />
+            <div className="space-y-6">
+              <PartyMediaPanel
+                entityLabel="Customer"
+                photoUrl={customer.profile_photo_url}
+                signatureUrl={customer.signature_url}
+                signatureUpdatedAt={customer.signature_updated_at}
+                photoUploadPath={`/admin/customers/${customer.id}/photo/`}
+                signatureUploadPath={`/admin/customers/${customer.id}/signature/`}
+                onUpdated={() => void loadPage()}
+              />
+              <KycDocumentPanel mode="admin" owner="customer" ownerId={customer.id} />
+            </div>
 
             <SectionCard
               title="Customer Risk Profile"

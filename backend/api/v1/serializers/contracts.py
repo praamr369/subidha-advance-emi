@@ -220,16 +220,16 @@ class SubscriptionDocumentUploadSerializer(serializers.Serializer):
         subscription: Subscription = self.context["subscription"]
         document_type = attrs["document_type"]
 
-        if subscription.plan_type not in ("RENT", "LEASE"):
+        if subscription.plan_type not in ("EMI", "RENT", "LEASE"):
             raise serializers.ValidationError(
-                {"subscription": "Document uploads are supported only for RENT/LEASE contracts."}
+                {"subscription": "Document uploads are supported only for EMI, RENT, or LEASE contracts."}
             )
 
-        if subscription.plan_type == "RENT" and document_type == "LEASE_CONTRACT_PDF":
-            raise serializers.ValidationError({"document_type": "LEASE contract PDF not valid for a RENT contract."})
+        if subscription.plan_type != "RENT" and document_type == "RENT_CONTRACT_PDF":
+            raise serializers.ValidationError({"document_type": "RENT contract PDF not valid for this plan type."})
 
-        if subscription.plan_type == "LEASE" and document_type == "RENT_CONTRACT_PDF":
-            raise serializers.ValidationError({"document_type": "RENT contract PDF not valid for a LEASE contract."})
+        if subscription.plan_type != "LEASE" and document_type == "LEASE_CONTRACT_PDF":
+            raise serializers.ValidationError({"document_type": "LEASE contract PDF not valid for this plan type."})
 
         return attrs
 

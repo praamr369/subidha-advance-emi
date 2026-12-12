@@ -171,6 +171,49 @@ class AdminLeaseContractPdfView(APIView):
         return response
 
 
+class AdminSubscriptionContractPdfView(APIView):
+    """Unified admin contract PDF download/inline view for EMI, RENT, and LEASE."""
+
+    permission_classes = [IsAuthenticated, IsAdmin]
+
+    def get(self, request, pk: int):
+        subscription = (
+            Subscription.objects.select_related(
+                "customer", "product", "batch", "lucky_id", "rent_profile", "lease_profile"
+            )
+            .filter(pk=pk)
+            .first()
+        )
+        if subscription is None:
+            return Response({"detail": "Contract not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if subscription.plan_type == PlanType.RENT and hasattr(subscription, "rent_profile"):
+            pdf_bytes = render_rent_contract_pdf(contract=subscription.rent_profile)
+            filename = f"rent-contract-{subscription.id}.pdf"
+        elif subscription.plan_type == PlanType.LEASE and hasattr(subscription, "lease_profile"):
+            pdf_bytes = render_lease_contract_pdf(contract=subscription.lease_profile)
+            filename = f"lease-contract-{subscription.id}.pdf"
+        elif subscription.plan_type == PlanType.EMI:
+            from contracts.services.contract_pdf_service import render_advance_emi_contract_pdf
+
+            pdf_bytes = render_advance_emi_contract_pdf(subscription=subscription)
+            filename = f"sfemi-contract-{subscription.id}.pdf"
+        else:
+            return Response(
+                {"detail": "Contract PDF not available for this subscription."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        disposition = (
+            "inline"
+            if str(request.query_params.get("inline") or "").strip().lower() in ("1", "true", "yes")
+            else "attachment"
+        )
+        response["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+        return response
+
+
 class AdminReturnInspectionPdfView(APIView):
     permission_classes = [IsAuthenticated, IsAdmin]
 
