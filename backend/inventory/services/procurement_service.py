@@ -131,6 +131,21 @@ def convert_purchase_request_to_po(*, purchase_request_id: int, performed_by=Non
     pr.status = PurchaseRequestStatus.ORDERED
     pr.save(update_fields=["status", "updated_at"])
 
+    po_product_ids = {
+        line.inventory_item.product_id
+        for line in pr.lines.all()
+        if line.inventory_item_id and line.inventory_item.product_id
+    }
+    if po.vendor_id and po_product_ids:
+        from accounting.services.vendor_catalog_intelligence_service import (
+            sync_vendor_catalog_from_purchases,
+        )
+
+        sync_vendor_catalog_from_purchases(
+            vendor_id=po.vendor_id,
+            product_ids=po_product_ids,
+        )
+
     log_inventory_event(
         action_type=AuditLog.ActionType.PURCHASE_ORDER_CANCELLED,  # reuse closest available action type
         instance=pr,
@@ -155,6 +170,20 @@ def cancel_purchase_order(*, purchase_order_id: int, performed_by=None):
         raise ValueError("Only draft purchase orders can be cancelled.")
     purchase_order.status = PurchaseOrderStatus.CANCELLED
     purchase_order.save(update_fields=["status", "updated_at"])
+    cancelled_product_ids = {
+        line.inventory_item.product_id
+        for line in purchase_order.lines.select_related("inventory_item").all()
+        if line.inventory_item_id and line.inventory_item.product_id
+    }
+    if purchase_order.vendor_id and cancelled_product_ids:
+        from accounting.services.vendor_catalog_intelligence_service import (
+            sync_vendor_catalog_from_purchases,
+        )
+
+        sync_vendor_catalog_from_purchases(
+            vendor_id=purchase_order.vendor_id,
+            product_ids=cancelled_product_ids,
+        )
     log_inventory_event(
         action_type=AuditLog.ActionType.PURCHASE_ORDER_CANCELLED,
         instance=purchase_order,
@@ -248,10 +277,24 @@ def post_goods_receipt(*, goods_receipt_id: int, posted_by=None):
             "existing_stock_entries": existing_count,
         },
     )
+    gr_product_ids = {
+        line.inventory_item.product_id
+        for line in receipt.lines.all()
+        if line.inventory_item_id and line.inventory_item.product_id
+    }
     reconcile_direct_sale_needs_after_inventory_in(
-        product_ids={line.inventory_item.product_id for line in receipt.lines.all()},
+        product_ids=gr_product_ids,
         actor=posted_by,
     )
+    if receipt.purchase_order_id and receipt.purchase_order.vendor_id and gr_product_ids:
+        from accounting.services.vendor_catalog_intelligence_service import (
+            sync_vendor_catalog_from_purchases,
+        )
+
+        sync_vendor_catalog_from_purchases(
+            vendor_id=receipt.purchase_order.vendor_id,
+            product_ids=gr_product_ids,
+        )
 
     try:
         from subscriptions.services.operational_notification_service import (
@@ -425,6 +468,20 @@ def post_vendor_bill(*, vendor_bill_id: int, posted_by=None):
         posted_by=posted_by,
         notes=f"Vendor bill posted via journal {journal_entry.entry_no}.",
     )
+    vb_product_ids = {
+        line.inventory_item.product_id
+        for line in bill.lines.all()
+        if line.inventory_item_id and line.inventory_item.product_id
+    }
+    if bill.vendor_id and vb_product_ids:
+        from accounting.services.vendor_catalog_intelligence_service import (
+            sync_vendor_catalog_from_purchases,
+        )
+
+        sync_vendor_catalog_from_purchases(
+            vendor_id=bill.vendor_id,
+            product_ids=vb_product_ids,
+        )
     try:
         from subscriptions.services.operational_notification_service import (
             schedule_vendor_bill_notification,

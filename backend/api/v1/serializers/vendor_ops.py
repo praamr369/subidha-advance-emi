@@ -58,9 +58,25 @@ class VendorServiceAreaSerializer(serializers.ModelSerializer):
 
 
 class VendorProductSerializer(serializers.ModelSerializer):
+    vendor_name = serializers.SerializerMethodField(read_only=True)
+    internal_product_code = serializers.CharField(source="internal_product.product_code", read_only=True, default=None)
+    internal_product_name = serializers.CharField(source="internal_product.name", read_only=True, default=None)
+    inventory_item_id = serializers.SerializerMethodField(read_only=True)
+
     class Meta:
         model = VendorProduct
         fields = "__all__"
+
+    def get_vendor_name(self, obj):
+        vendor = getattr(obj, "vendor", None)
+        if not vendor:
+            return ""
+        return (vendor.display_name or vendor.name or "").strip()
+
+    def get_inventory_item_id(self, obj):
+        prod = getattr(obj, "internal_product", None)
+        inv = getattr(prod, "inventory_profile", None) if prod is not None else None
+        return getattr(inv, "id", None)
 
 
 class VendorLedgerEntrySerializer(serializers.ModelSerializer):

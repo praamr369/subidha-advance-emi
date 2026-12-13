@@ -29,6 +29,8 @@ import {
   listAdminVendorPurchaseReturns,
   listAdminVendorPurchases,
   postAdminPurchaseReturn,
+  syncAdminVendorCatalog,
+  updateAdminVendorProduct,
   type AdminVendorPurchaseReturn,
   type PurchaseSummary,
   type ReturnSummary,
@@ -93,9 +95,11 @@ export default function AdminVendorDetailPage() {
   const [npName, setNpName] = useState("");
   const [npSku, setNpSku] = useState("");
   const [npCategory, setNpCategory] = useState("");
+  const [npSubcategory, setNpSubcategory] = useState("");
   const [npPrice, setNpPrice] = useState("");
   const [npLead, setNpLead] = useState("");
   const [npSubmitting, setNpSubmitting] = useState(false);
+  const [prodSyncing, setProdSyncing] = useState(false);
 
   const loadProducts = useCallback(async () => {
     setProdLoading(true);
@@ -323,6 +327,7 @@ export default function AdminVendorDetailPage() {
         product_name: npName.trim(),
         vendor_sku: npSku.trim(),
         category_text: npCategory.trim(),
+        subcategory_text: npSubcategory.trim(),
         base_quote_price: npPrice.trim() || "0.00",
         lead_time_days: npLead.trim() ? Number(npLead.trim()) : 0,
         min_order_qty: "1.000",
@@ -331,6 +336,7 @@ export default function AdminVendorDetailPage() {
       setNpName("");
       setNpSku("");
       setNpCategory("");
+      setNpSubcategory("");
       setNpPrice("");
       setNpLead("");
       await loadProducts();
@@ -655,7 +661,8 @@ export default function AdminVendorDetailPage() {
                 <form className="flex flex-wrap gap-2" onSubmit={(e) => void addProduct(e)}>
                   <input className="h-10 min-w-[160px] rounded-xl border border-border bg-background px-3" placeholder="Product name *" value={npName} onChange={(e) => setNpName(e.target.value)} />
                   <input className="h-10 w-28 rounded-xl border border-border bg-background px-3" placeholder="SKU" value={npSku} onChange={(e) => setNpSku(e.target.value)} />
-                  <input className="h-10 min-w-[120px] rounded-xl border border-border bg-background px-3" placeholder="Category text" value={npCategory} onChange={(e) => setNpCategory(e.target.value)} />
+                  <input className="h-10 min-w-[120px] rounded-xl border border-border bg-background px-3" placeholder="Category" value={npCategory} onChange={(e) => setNpCategory(e.target.value)} />
+                  <input className="h-10 min-w-[120px] rounded-xl border border-border bg-background px-3" placeholder="Subcategory" value={npSubcategory} onChange={(e) => setNpSubcategory(e.target.value)} />
                   <input className="h-10 w-28 rounded-xl border border-border bg-background px-3" placeholder="Base price" value={npPrice} onChange={(e) => setNpPrice(e.target.value)} />
                   <input className="h-10 w-28 rounded-xl border border-border bg-background px-3" placeholder="Lead days" value={npLead} onChange={(e) => setNpLead(e.target.value)} />
                   <button
@@ -669,34 +676,100 @@ export default function AdminVendorDetailPage() {
               </SectionCard>
 
               <SectionCard
-                title="Vendor products"
-                description="Catalog lines visible to sourcing and RFQ workflows."
+                title="Vendor products & purchase memory"
+                description="Auto-captured from Purchase Bills, POs, and Goods Receipts plus manually added SKU lines."
                 action={
-                  <Link className="text-sm font-medium text-primary underline" href={ROUTES.admin.vendorsQuotes}>
-                    Open RFQ workspace
-                  </Link>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={prodSyncing}
+                      onClick={async () => {
+                        setProdSyncing(true);
+                        try {
+                          await syncAdminVendorCatalog(id);
+                          await loadProducts();
+                        } catch (err) {
+                          setProdError(accountingErrorMessage(err, "Sync failed."));
+                        } finally {
+                          setProdSyncing(false);
+                        }
+                      }}
+                      className="h-8 rounded-lg border border-border bg-background px-3 text-xs font-semibold hover:bg-muted disabled:opacity-50"
+                    >
+                      {prodSyncing ? "Syncing…" : "Sync from Purchases"}
+                    </button>
+                    <Link className="text-xs font-medium text-primary underline" href={`${ROUTES.admin.vendorsProducts}?vendor=${id}`}>
+                      Open Catalog Hub
+                    </Link>
+                    <Link className="text-xs font-medium text-primary underline" href={ROUTES.admin.vendorsQuotes}>
+                      Open RFQ workspace
+                    </Link>
+                  </div>
                 }
               >
                 {prodLoading ? <ERPLoadingState label="Loading products..." /> : null}
                 {!prodLoading && products.length === 0 ? (
-                  <div className="text-sm text-muted-foreground">No products yet.</div>
+                  <div className="text-sm text-muted-foreground">No products yet. Click &quot;Sync from Purchases&quot; or add a product above.</div>
                 ) : null}
                 {!prodLoading && products.length > 0 ? (
                   <div className="space-y-2">
                     {products.map((row) => (
                       <div
                         key={row.id}
-                        className="flex flex-wrap justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3 py-2"
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/40 px-3 py-2.5"
                       >
                         <div>
-                          <div className="font-semibold">{row.product_name || "—"}</div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold">{row.product_name || "—"}</span>
+                            {row.is_repeat_purchase ? (
+                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                {row.purchase_count}x Repeat
+                              </span>
+                            ) : (row.purchase_count ?? 0) > 0 ? (
+                              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                                1x Purchased
+                              </span>
+                            ) : null}
+                            {row.source_origin === "AUTO_PURCHASE" ? (
+                              <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                                Auto
+                              </span>
+                            ) : null}
+                          </div>
                           <div className="text-xs text-muted-foreground">
-                            SKU {row.vendor_sku || "—"} · Cat {row.category_text || "—"}
+                            SKU {row.vendor_sku || "—"} · {row.category_text || "General"}
+                            {row.subcategory_text ? ` › ${row.subcategory_text}` : ""}
+                            {(row.purchase_count ?? 0) > 0
+                              ? ` · Bought ${row.total_purchased_qty} qty (${formatRupee(row.total_purchased_amount || "0")}) · Last ${row.last_purchased_at || "—"}`
+                              : ""}
                           </div>
                         </div>
-                        <div className="text-right text-xs">
-                          <div className="tabular-nums">{row.base_quote_price ?? "—"}</div>
-                          <ERPStatusBadge status={row.active ? "ACTIVE" : "INACTIVE"} />
+                        <div className="flex items-center gap-3 text-right text-xs">
+                          <div>
+                            <div className="font-semibold tabular-nums">
+                              {row.last_unit_cost ? `Last ${formatRupee(row.last_unit_cost)}` : `Quote ${formatRupee(row.base_quote_price || "0")}`}
+                            </div>
+                            {row.avg_unit_cost ? (
+                              <div className="text-[11px] text-muted-foreground tabular-nums">
+                                Avg {formatRupee(row.avg_unit_cost)}
+                              </div>
+                            ) : null}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await updateAdminVendorProduct(id, row.id, { active: !row.active });
+                                await loadProducts();
+                              } catch (err) {
+                                setProdError(accountingErrorMessage(err, "Could not update status."));
+                              }
+                            }}
+                            title="Toggle active status"
+                            className="cursor-pointer"
+                          >
+                            <ERPStatusBadge status={row.active ? "ACTIVE" : "INACTIVE"} />
+                          </button>
                         </div>
                       </div>
                     ))}

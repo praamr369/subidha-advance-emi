@@ -286,32 +286,157 @@ export async function postAdminPurchaseReturn(
 
 export interface VendorProduct {
   id: number;
+  vendor?: number;
+  vendor_name?: string;
+  vendor_code?: string;
+  internal_product?: number | null;
+  internal_product_code?: string | null;
+  internal_product_name?: string | null;
+  inventory_item_id?: number | null;
   product_name: string;
   vendor_sku: string;
   category_text: string;
+  subcategory_text?: string;
+  item_type_snapshot?: string;
+  material?: string;
+  size_description?: string;
+  warranty_months?: number;
   base_quote_price: string | null;
+  min_order_qty?: string | null;
   lead_time_days: number | null;
   active: boolean;
+  notes?: string;
+  source_origin?: "MANUAL" | "AUTO_PURCHASE" | "RFQ_QUOTE" | string;
+  purchase_count?: number;
+  total_purchased_qty?: string;
+  total_purchased_amount?: string;
+  last_unit_cost?: string | null;
+  avg_unit_cost?: string | null;
+  min_unit_cost?: string | null;
+  max_unit_cost?: string | null;
+  first_purchased_at?: string | null;
+  last_purchased_at?: string | null;
+  last_purchase_reference?: string;
+  is_repeat_purchase?: boolean;
+  best_market_unit_cost?: string | null;
+  best_market_vendor_id?: number | null;
+  best_market_vendor_name?: string | null;
 }
 
 export interface VendorProductCreatePayload {
+  internal_product?: number | null;
   product_name: string;
   vendor_sku?: string;
   category_text?: string;
+  subcategory_text?: string;
+  item_type_snapshot?: string;
+  material?: string;
+  size_description?: string;
   base_quote_price?: string;
   lead_time_days?: number;
   min_order_qty?: string;
   active?: boolean;
+  notes?: string;
 }
 
-export async function listAdminVendorProducts(vendorId: number): Promise<{ results?: VendorProduct[] }> {
-  return apiFetch(`/admin/vendors/${vendorId}/products/`);
+export type VendorProductUpdatePayload = Partial<VendorProductCreatePayload>;
+
+export interface VendorCatalogSubcategoryNode {
+  subcategory: string;
+  sku_count: number;
+  repeat_count: number;
+  total_qty: string;
+  total_spend: string;
+  last_purchased_at: string | null;
+}
+
+export interface VendorCatalogCategoryNode {
+  category: string;
+  sku_count: number;
+  repeat_count: number;
+  vendors_count: number;
+  total_qty: string;
+  total_spend: string;
+  last_purchased_at: string | null;
+  subcategories: VendorCatalogSubcategoryNode[];
+}
+
+export interface VendorCatalogHubResponse {
+  scope_vendor_id: number | null;
+  summary: {
+    total_skus: number;
+    active_skus: number;
+    auto_captured_count: number;
+    repeat_skus_count: number;
+    total_vendors_count: number;
+    categories_count: number;
+    subcategories_count: number;
+    total_purchased_qty: string;
+    total_purchased_spend: string;
+  };
+  categories: VendorCatalogCategoryNode[];
+  repeat_highlights: VendorProduct[];
+  count: number;
+  results: VendorProduct[];
+}
+
+export interface VendorCatalogSyncResponse {
+  vendors_processed: number;
+  products_processed: number;
+  created_count: number;
+  updated_count: number;
+  total_catalog_rows: number;
+}
+
+export async function listAdminVendorProducts(
+  vendorId: number,
+  params?: Record<string, string | number | boolean | undefined>
+): Promise<{ results?: VendorProduct[] }> {
+  const qs = new URLSearchParams();
+  if (params) {
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== "") qs.set(k, String(v));
+    });
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiFetch(`/admin/vendors/${vendorId}/products/${suffix}`, { cache: "no-store" });
 }
 
 export async function createAdminVendorProduct(vendorId: number, payload: VendorProductCreatePayload): Promise<VendorProduct> {
   return apiFetch(`/admin/vendors/${vendorId}/products/`, {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminVendorProduct(
+  vendorId: number,
+  productId: number,
+  payload: VendorProductUpdatePayload
+): Promise<VendorProduct> {
+  return apiFetch(`/admin/vendors/${vendorId}/products/${productId}/`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getAdminVendorCatalogHub(
+  params?: Record<string, string | number | boolean | undefined>
+): Promise<VendorCatalogHubResponse> {
+  const qs = new URLSearchParams();
+  if (params) {
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== "") qs.set(k, String(v));
+    });
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiFetch(`/admin/vendors/catalog-hub/${suffix}`, { cache: "no-store" });
+}
+
+export async function syncAdminVendorCatalog(vendorId?: number | null): Promise<VendorCatalogSyncResponse> {
+  return apiFetch(`/admin/vendors/catalog-hub/sync/`, {
+    method: "POST",
+    body: JSON.stringify(vendorId ? { vendor_id: vendorId } : {}),
   });
 }
 

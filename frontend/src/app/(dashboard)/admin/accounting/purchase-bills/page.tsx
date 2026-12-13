@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 
@@ -27,6 +28,7 @@ import { ROUTES } from "@/lib/routes";
 import VendorPayablesToggle from "@/components/vendors/VendorPayablesToggle";
 import AccessorySelectionPanel, { type AccessorySelectionResult } from "@/components/inventory/AccessorySelectionPanel";
 import SearchableItemSelect from "@/components/inventory/SearchableItemSelect";
+import VendorCatalogQuickPickStrip from "@/components/vendors/VendorCatalogQuickPickStrip";
 import type { InventoryItem, ParentVariantOption, StockLocation, VendorBill } from "@/services/inventory";
 import { listInventoryItems, listStockLocations, listVendorBills } from "@/services/inventory";
 import type {
@@ -115,6 +117,11 @@ function toLineForm(line: AccountingPurchaseBillLine): PurchaseLineForm {
 }
 
 export default function AccountingPurchaseBillsPage() {
+  const searchParams = useSearchParams();
+  const prefillVendor = searchParams.get("vendor") || "";
+  const prefillItem = searchParams.get("item") || "";
+  const prefillRate = searchParams.get("rate") || "";
+
   const [rows, setRows] = useState<AccountingPurchaseBill[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [financeAccounts, setFinanceAccounts] = useState<FinanceAccount[]>([]);
@@ -122,7 +129,22 @@ export default function AccountingPurchaseBillsPage() {
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
   const [legacyBills, setLegacyBills] = useState<VendorBill[]>([]);
   const [selectedBillId, setSelectedBillId] = useState<number | null>(null);
-  const [form, setForm] = useState<PurchaseBillForm>(emptyForm());
+  const [form, setForm] = useState<PurchaseBillForm>(() => ({
+    ...emptyForm(),
+    vendor: prefillVendor,
+    lines: prefillItem
+      ? [
+          {
+            line_type: "GOODS",
+            inventory_item: prefillItem,
+            description: "",
+            quantity: "1.000",
+            unit_cost: prefillRate || "0.00",
+            tax_amount: "0.00",
+          },
+        ]
+      : [blankLine()],
+  }));
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -481,8 +503,50 @@ export default function AccountingPurchaseBillsPage() {
                 // The chosen vendor's balance — billed, paid, what we owe — so a
                 // purchase bill is drafted with the vendor's position in view.
                 // Keyed by vendor so switching vendors never shows stale figures.
-                <div className="md:col-span-2 xl:col-span-3">
+                <div className="md:col-span-2 xl:col-span-3 space-y-3">
                   <VendorPayablesToggle key={form.vendor} vendorId={Number(form.vendor)} />
+                  <VendorCatalogQuickPickStrip
+                    vendorId={Number(form.vendor)}
+                    onPickItem={({ inventoryItemId, productName, unitCost }) => {
+                      setForm((current) => {
+                        const existingIdx = current.lines.findIndex(
+                          (ln) => ln.line_type === "GOODS" && ln.inventory_item === String(inventoryItemId)
+                        );
+                        if (existingIdx >= 0) {
+                          return {
+                            ...current,
+                            lines: current.lines.map((ln, idx) =>
+                              idx === existingIdx
+                                ? {
+                                    ...ln,
+                                    quantity: (Number(ln.quantity || 0) + 1).toFixed(3),
+                                    unit_cost: Number(ln.unit_cost || 0) > 0 ? ln.unit_cost : unitCost,
+                                  }
+                                : ln
+                            ),
+                          };
+                        }
+                        const emptyIdx = current.lines.findIndex(
+                          (ln) => ln.line_type === "GOODS" && !ln.inventory_item
+                        );
+                        const newLine: PurchaseLineForm = {
+                          line_type: "GOODS",
+                          inventory_item: String(inventoryItemId),
+                          description: productName,
+                          quantity: "1.000",
+                          unit_cost: unitCost,
+                          tax_amount: "0.00",
+                        };
+                        return {
+                          ...current,
+                          lines:
+                            emptyIdx >= 0
+                              ? current.lines.map((ln, idx) => (idx === emptyIdx ? newLine : ln))
+                              : [...current.lines, newLine],
+                        };
+                      });
+                    }}
+                  />
                 </div>
               ) : null}
               <label className="text-sm text-muted-foreground">

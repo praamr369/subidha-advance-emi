@@ -21,6 +21,7 @@ import ERPSectionShell from "@/components/erp/ERPSectionShell";
 import ProcurementConfirmDialog from "@/components/procurement/ProcurementConfirmDialog";
 import SearchableItemSelect from "@/components/inventory/SearchableItemSelect";
 import AccessorySelectionPanel, { type AccessorySelectionResult } from "@/components/inventory/AccessorySelectionPanel";
+import VendorCatalogQuickPickStrip from "@/components/vendors/VendorCatalogQuickPickStrip";
 import { useWorkflowLauncher } from "@/components/workflows/WorkflowProvider";
 import { ROUTES } from "@/lib/routes";
 import {
@@ -73,10 +74,13 @@ type PurchaseOrderFormValues = z.infer<typeof purchaseOrderSchema>;
 interface CreatePOFormProps {
   vendors: VendorLite[];
   items: InventoryItem[];
+  initialVendorId?: string;
+  initialItemId?: number;
+  initialRate?: string;
   onSaved: (po: PurchaseOrder) => void;
   onCancel: () => void;
 }
-function CreatePOForm({ vendors, items, onSaved, onCancel }: CreatePOFormProps) {
+function CreatePOForm({ vendors, items, initialVendorId = "", initialItemId = 0, initialRate = "", onSaved, onCancel }: CreatePOFormProps) {
   let workflowLauncher: ReturnType<typeof useWorkflowLauncher> | null = null;
   try {
     // eslint-disable-next-line react-hooks/rules-of-hooks
@@ -88,14 +92,26 @@ function CreatePOForm({ vendors, items, onSaved, onCancel }: CreatePOFormProps) 
   const {
     register,
     handleSubmit: rhfHandleSubmit,
-    getValues,
+    watch,
     formState: { errors: formErrors },
   } = useForm<PurchaseOrderFormValues>({
     resolver: zodResolver(purchaseOrderSchema),
     mode: "onBlur",
-    defaultValues: { vendorId: "", poDate: today, expectedDate: "", notes: "" },
+    defaultValues: { vendorId: initialVendorId, poDate: today, expectedDate: "", notes: "" },
   });
-  const [lines, setLines] = useState<PurchaseOrderLine[]>([EmptyLine()]);
+  const selectedVendorIdNum = Number(watch("vendorId") || 0) || null;
+  const [lines, setLines] = useState<PurchaseOrderLine[]>(() =>
+    initialItemId
+      ? [
+          {
+            inventory_item: initialItemId,
+            quantity: "1",
+            unit_cost: initialRate || "0.00",
+            tax_amount: "0.00",
+          },
+        ]
+      : [EmptyLine()]
+  );
   const [openAccLineIdx, setOpenAccLineIdx] = useState<number | null>(null);
   const [lineItemsMap, setLineItemsMap] = useState<Record<number, InventoryItem>>({});
   const [busy, setBusy] = useState(false);
@@ -170,6 +186,34 @@ function CreatePOForm({ vendors, items, onSaved, onCancel }: CreatePOFormProps) 
           <input id="f-notes" type="text" {...register("notes")} className={inputCls} placeholder="Optional" />
         </div>
       </div>
+
+      <VendorCatalogQuickPickStrip
+        vendorId={selectedVendorIdNum}
+        onPickItem={({ inventoryItemId, productName, unitCost }) => {
+          setLines((prev) => {
+            const existingIdx = prev.findIndex((ln) => ln.inventory_item === inventoryItemId);
+            if (existingIdx >= 0) {
+              return prev.map((ln, idx) =>
+                idx === existingIdx
+                  ? { ...ln, quantity: String(Number(ln.quantity || 0) + 1), unit_cost: Number(ln.unit_cost || 0) > 0 ? ln.unit_cost : unitCost }
+                  : ln
+              );
+            }
+            const emptyIdx = prev.findIndex((ln) => !ln.inventory_item);
+            const newLine: PurchaseOrderLine = {
+              inventory_item: inventoryItemId,
+              description: productName,
+              quantity: "1",
+              unit_cost: unitCost,
+              tax_amount: "0.00",
+            };
+            if (emptyIdx >= 0) {
+              return prev.map((ln, idx) => (idx === emptyIdx ? newLine : ln));
+            }
+            return [...prev, newLine];
+          });
+        }}
+      />
 
       <div>
         <div className="mb-2 flex items-center justify-between">
@@ -430,7 +474,10 @@ export default function AdminPurchaseOrdersPage() {
   const [error, setError] = useState<string | null>(null);
   const [vendors, setVendors] = useState<VendorLite[]>([]);
   const [items, setItems] = useState<InventoryItem[]>([]);
-  const [showCreate, setShowCreate] = useState(false);
+  const prefillVendor = searchParams.get("vendor") || "";
+  const prefillItem = Number(searchParams.get("item") || 0) || 0;
+  const prefillRate = searchParams.get("rate") || "";
+  const [showCreate, setShowCreate] = useState(Boolean(prefillVendor || prefillItem));
   const [selected, setSelected] = useState<PurchaseOrder | null>(null);
   const [selectedDirectBill, setSelectedDirectBill] = useState<AccountingPurchaseBill | null>(null);
 
@@ -593,7 +640,15 @@ export default function AdminPurchaseOrdersPage() {
         {showCreate ? (
           <div className="mb-6 rounded-xl border border-border bg-card p-5">
             <h3 className="mb-4 text-sm font-semibold text-foreground">New Purchase Order</h3>
-            <CreatePOForm vendors={vendors} items={items} onSaved={handleSaved} onCancel={() => setShowCreate(false)} />
+            <CreatePOForm
+              vendors={vendors}
+              items={items}
+              initialVendorId={prefillVendor}
+              initialItemId={prefillItem}
+              initialRate={prefillRate}
+              onSaved={handleSaved}
+              onCancel={() => setShowCreate(false)}
+            />
           </div>
         ) : null}
 

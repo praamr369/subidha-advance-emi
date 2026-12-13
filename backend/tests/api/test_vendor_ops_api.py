@@ -631,3 +631,273 @@ class VendorPhase4SourcingApiTests(APITestCase):
         self.assertEqual(PurchaseBill.objects.count(), pb_before)
         row = VendorQuoteRequest.objects.latest("id")
         self.assertEqual(row.quotes.filter(vendor_id=lone.id).count(), 1)
+
+
+class VendorCatalogIntelligenceTests(APITestCase):
+    def setUp(self):
+        super().setUp()
+        from datetime import date
+        from products_core.models import ProductCategoryMaster, ProductSubcategoryMaster
+        from products_pim.models import PimProduct, ProductCategory, ProductSubcategory, ProductVariant
+        from products_pim.services.sync_service import PIMSyncService
+        from inventory.models import InventoryItem, InventoryItemType, StockLocation
+        from tests.helpers import ensure_test_accounting_posting_prerequisites
+
+        self.admin = create_admin_user(username="vc_hub_admin", phone="9399002001")
+        self.cashier = create_cashier_user(username="vc_hub_cashier", phone="9399002002")
+        self.partner = create_partner_user(username="vc_hub_partner", phone="9399002003")
+        ensure_test_accounting_posting_prerequisites(date(2026, 12, 10), performed_by=self.admin)
+
+        self.vendor_a = Vendor.objects.create(name="Aastha Enterprises", display_name="Aastha Enterprises", status="ACTIVE")
+        self.vendor_b = Vendor.objects.create(name="Bengal Ply House", display_name="Bengal Ply House", status="ACTIVE")
+        self.loc = StockLocation.objects.create(code="MAIN-HUB", name="Main Warehouse", is_active=True)
+
+        # Product 1: Category/Subcategory via Master + Product
+        self.cat_raw = ProductCategoryMaster.objects.create(name="Raw Materials", item_type="RAW_MATERIAL")
+        self.subcat_ply = ProductSubcategoryMaster.objects.create(category=self.cat_raw, name="Plywood 18mm")
+        from products_core.models import Product
+        self.prod_ply = Product.objects.create(
+            product_code="RM-PLY-18",
+            name="Century Plyboard 18mm",
+            base_price=Decimal("2200.00"),
+            item_type="RAW_MATERIAL",
+            category_master=self.cat_raw,
+            subcategory_master=self.subcat_ply,
+            is_emi_enabled=False,
+            is_rent_enabled=False,
+            is_lease_enabled=False,
+            is_direct_sale_enabled=True,
+        )
+        self.inv_ply = InventoryItem.objects.create(
+            product=self.prod_ply,
+            sku="RM-PLY-18",
+            stock_item_type=InventoryItemType.RAW_MATERIAL,
+            default_stock_location=self.loc,
+            standard_unit_cost=Decimal("1600.00"),
+        )
+
+        # Product 2: Category/Subcategory via PIM Product & Variant
+        pim_cat = ProductCategory.objects.create(name="Beds", slug="vc-beds", product_type="FINISHED_GOOD")
+        pim_sub = ProductSubcategory.objects.create(category=pim_cat, name="King Steel Bed", slug="vc-king-steel-bed")
+        pim_prod = PimProduct.objects.create(
+            code="FG-KING-BED",
+            name="King Steel Bed",
+            category=pim_cat,
+            subcategory=pim_sub,
+            base_price=Decimal("15000.00"),
+            cost_price=Decimal("9000.00"),
+            product_type="FINISHED_GOOD",
+        )
+        variant = ProductVariant.objects.create(
+            product=pim_prod,
+            sku="FG-KING-BED-V1",
+            price=Decimal("15000.00"),
+            cost_price=Decimal("9000.00"),
+        )
+        self.prod_bed = PIMSyncService.sync_variant_to_operational_product(variant)
+        self.inv_bed, _ = InventoryItem.objects.get_or_create(
+            product=self.prod_bed,
+            defaults={
+                "sku": "FG-KING-BED-V1",
+                "stock_item_type": InventoryItemType.FINISHED_GOOD,
+                "default_stock_location": self.loc,
+                "standard_unit_cost": Decimal("9000.00"),
+            },
+        )
+
+    def test_auto_capture_categories_subcategories_and_repeat_purchases(self):
+        from datetime import date
+        from accounting.services.purchase_bill_posting_service import approve_purchase_bill, post_purchase_bill_from_accounting
+        from inventory.models import GoodsReceipt, GoodsReceiptLine, PurchaseOrderLine, VendorBill, VendorBillLine
+        from inventory.services.procurement_service import cancel_purchase_order, post_goods_receipt, post_vendor_bill
+        from inventory.services.stock_service import upsert_purchase_bill_draft
+
+        # 1. Formal PO -> GoodsReceipt -> VendorBill chain for inv_ply with vendor_a (must count as ONE purchase event!)
+        self.client.force_authenticate(user=self.admin)
+        po_res = self.client.post(
+            "/api/v1/inventory/purchase-orders/",
+            {
+                "vendor": self.vendor_a.id,
+                "po_date": "2026-12-01",
+                "stock_location": self.loc.id,
+                "lines": [
+                    {"inventory_item": self.inv_ply.id, "quantity": "10.000", "unit_cost": "1550.00", "tax_amount": "0.00"}
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(po_res.status_code, status.HTTP_201_CREATED, po_res.data)
+        po_id = po_res.data["id"]
+
+        vp = VendorProduct.objects.get(vendor=self.vendor_a, internal_product=self.prod_ply)
+        self.assertEqual(vp.source_origin, "AUTO_PURCHASE")
+        self.assertEqual(vp.category_text, "Raw Materials")
+        self.assertEqual(vp.subcategory_text, "Plywood 18mm")
+        self.assertEqual(vp.purchase_count, 1)
+        self.assertFalse(vp.is_repeat_purchase)
+        self.assertEqual(vp.last_unit_cost, Decimal("1550.00"))
+
+        po = PurchaseOrder.objects.get(pk=po_id)
+        po_line = po.lines.first()
+        gr = GoodsReceipt.objects.create(
+            receipt_date=date(2026, 12, 2),
+            purchase_order=po,
+            stock_location=self.loc,
+        )
+        GoodsReceiptLine.objects.create(
+            goods_receipt=gr,
+            purchase_order_line=po_line,
+            inventory_item=self.inv_ply,
+            quantity_received=Decimal("10.000"),
+            unit_cost=Decimal("1520.00"),
+        )
+        post_goods_receipt(goods_receipt_id=gr.id, posted_by=self.admin)
+
+        vb = VendorBill.objects.create(
+            bill_date=date(2026, 12, 3),
+            vendor=self.vendor_a,
+            purchase_order=po,
+            goods_receipt=gr,
+            stock_location=self.loc,
+            subtotal=Decimal("15000.00"),
+            tax_total=Decimal("0.00"),
+            grand_total=Decimal("15000.00"),
+        )
+        VendorBillLine.objects.create(
+            vendor_bill=vb,
+            inventory_item=self.inv_ply,
+            description=self.prod_ply.name,
+            quantity=Decimal("10.000"),
+            unit_cost=Decimal("1500.00"),
+            taxable_value=Decimal("15000.00"),
+            tax_amount=Decimal("0.00"),
+            line_total=Decimal("15000.00"),
+        )
+        post_vendor_bill(vendor_bill_id=vb.id, posted_by=self.admin)
+
+        vp.refresh_from_db()
+        # Same PO lineage -> purchase_count STILL 1, NOT falsely 3; authoritative billed cost wins!
+        self.assertEqual(vp.purchase_count, 1)
+        self.assertFalse(vp.is_repeat_purchase)
+        self.assertEqual(vp.last_unit_cost, Decimal("1500.00"))
+
+        # 2. Second separate purchase via PurchaseBill -> becomes REPEAT PURCHASE (2x!) + also buys inv_bed
+        pb = upsert_purchase_bill_draft(
+            bill_no="PB-VC-002",
+            bill_date=date(2026, 12, 10),
+            vendor=self.vendor_a,
+            tax_mode="NON_GST",
+            stock_location=self.loc,
+            lines=[
+                {
+                    "line_type": "GOODS",
+                    "inventory_item": self.inv_ply,
+                    "quantity": Decimal("5.000"),
+                    "unit_cost": Decimal("1480.00"),
+                    "taxable_value": Decimal("7400.00"),
+                    "tax_amount": Decimal("0.00"),
+                    "line_total": Decimal("7400.00"),
+                },
+                {
+                    "line_type": "GOODS",
+                    "inventory_item": self.inv_bed,
+                    "quantity": Decimal("2.000"),
+                    "unit_cost": Decimal("9100.00"),
+                    "taxable_value": Decimal("18200.00"),
+                    "tax_amount": Decimal("0.00"),
+                    "line_total": Decimal("18200.00"),
+                },
+            ],
+            performed_by=self.admin,
+        )
+        approve_purchase_bill(purchase_bill_id=pb.id, approved_by=self.admin)
+        post_purchase_bill_from_accounting(purchase_bill_id=pb.id, posted_by=self.admin)
+
+        vp.refresh_from_db()
+        self.assertEqual(vp.purchase_count, 2)
+        self.assertTrue(vp.is_repeat_purchase)
+        self.assertEqual(vp.total_purchased_qty, Decimal("15.000"))
+        self.assertEqual(vp.total_purchased_amount, Decimal("22400.00"))
+        self.assertEqual(vp.last_unit_cost, Decimal("1480.00"))
+        self.assertEqual(vp.min_unit_cost, Decimal("1480.00"))
+        self.assertEqual(vp.max_unit_cost, Decimal("1500.00"))
+        self.assertEqual(vp.last_purchase_reference, "PB-VC-002")
+
+        vp_bed = VendorProduct.objects.get(vendor=self.vendor_a, internal_product=self.prod_bed)
+        self.assertEqual(vp_bed.category_text, "Beds")
+        self.assertEqual(vp_bed.subcategory_text, "King Steel Bed")
+        self.assertEqual(vp_bed.purchase_count, 1)
+        self.assertFalse(vp_bed.is_repeat_purchase)
+
+        # Vendor B supplies inv_ply cheaper (1400.00) -> best_market comparison picks Vendor B!
+        po_b = self.client.post(
+            "/api/v1/inventory/purchase-orders/",
+            {
+                "vendor": self.vendor_b.id,
+                "po_date": "2026-12-11",
+                "stock_location": self.loc.id,
+                "lines": [
+                    {"inventory_item": self.inv_ply.id, "quantity": "4.000", "unit_cost": "1400.00", "tax_amount": "0.00"}
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(po_b.status_code, status.HTTP_201_CREATED, po_b.data)
+
+        # 3. Verify Hub API summary, category/subcategory tree, repeat highlights & filters
+        hub_res = self.client.get(f"/api/v1/admin/vendors/catalog-hub/?vendor={self.vendor_a.id}")
+        self.assertEqual(hub_res.status_code, status.HTTP_200_OK, hub_res.data)
+        self.assertEqual(hub_res.data["summary"]["total_skus"], 2)
+        self.assertEqual(hub_res.data["summary"]["repeat_skus_count"], 1)
+        self.assertEqual(hub_res.data["summary"]["categories_count"], 2)
+        self.assertEqual(hub_res.data["summary"]["subcategories_count"], 2)
+        self.assertEqual(len(hub_res.data["repeat_highlights"]), 1)
+        rep_row = hub_res.data["repeat_highlights"][0]
+        self.assertEqual(rep_row["product_name"], "Century Plyboard 18mm")
+        self.assertEqual(rep_row["best_market_unit_cost"], "1400.00")
+        self.assertEqual(rep_row["best_market_vendor_name"], "Bengal Ply House")
+
+        cat_map = {c["category"]: c for c in hub_res.data["categories"]}
+        self.assertEqual(cat_map["Raw Materials"]["subcategories"][0]["subcategory"], "Plywood 18mm")
+        self.assertEqual(cat_map["Beds"]["subcategories"][0]["subcategory"], "King Steel Bed")
+
+        repeat_only = self.client.get(
+            f"/api/v1/admin/vendors/catalog-hub/?vendor={self.vendor_a.id}&repeat_only=true&subcategory=Plywood+18mm"
+        )
+        self.assertEqual(repeat_only.status_code, status.HTTP_200_OK)
+        self.assertEqual(repeat_only.data["count"], 1)
+
+        # 4. PATCH edit catalog line & toggle active
+        patch_res = self.client.patch(
+            f"/api/v1/admin/vendors/{self.vendor_a.id}/products/{vp_bed.id}/",
+            {"lead_time_days": 5, "base_quote_price": "8950.00", "notes": "Fast delivery frame"},
+            format="json",
+        )
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK, patch_res.data)
+        vp_bed.refresh_from_db()
+        self.assertEqual(vp_bed.lead_time_days, 5)
+        self.assertEqual(vp_bed.base_quote_price, Decimal("8950.00"))
+
+        # 5. Cancelling a draft PO recomputes purchase stats cleanly
+        cancel_purchase_order(purchase_order_id=po_b.data["id"], performed_by=self.admin)
+        vp_b = VendorProduct.objects.get(vendor=self.vendor_b, internal_product=self.prod_ply)
+        self.assertEqual(vp_b.purchase_count, 0)
+        self.assertFalse(vp_b.is_repeat_purchase)
+
+        # 6. Manual retroactive Sync endpoint populates/refreshes cleanly even if VendorProduct deleted
+        VendorProduct.objects.filter(pk=vp.id).update(purchase_count=0, is_repeat_purchase=False)
+        sync_res = self.client.post(
+            "/api/v1/admin/vendors/catalog-hub/sync/",
+            {"vendor_id": self.vendor_a.id},
+            format="json",
+        )
+        self.assertEqual(sync_res.status_code, status.HTTP_200_OK, sync_res.data)
+        vp.refresh_from_db()
+        self.assertEqual(vp.purchase_count, 2)
+        self.assertTrue(vp.is_repeat_purchase)
+
+        # 7. Permissions guard (non-admin blocked)
+        for non_admin in (self.cashier, self.partner):
+            self.client.force_authenticate(user=non_admin)
+            self.assertEqual(self.client.get("/api/v1/admin/vendors/catalog-hub/").status_code, status.HTTP_403_FORBIDDEN)
+            self.assertEqual(self.client.post("/api/v1/admin/vendors/catalog-hub/sync/", {}).status_code, status.HTTP_403_FORBIDDEN)

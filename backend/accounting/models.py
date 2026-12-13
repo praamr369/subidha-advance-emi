@@ -1710,12 +1710,20 @@ class VendorServiceArea(AccountingTimeStampedModel):
         ordering = ["vendor_id", "state", "district", "city", "id"]
 
 
+class VendorProductSourceOrigin(models.TextChoices):
+    MANUAL = "MANUAL", "Manual"
+    AUTO_PURCHASE = "AUTO_PURCHASE", "Auto from Purchases"
+    RFQ_QUOTE = "RFQ_QUOTE", "RFQ / Quote"
+
+
 class VendorProduct(AccountingTimeStampedModel):
     vendor = models.ForeignKey(Vendor, on_delete=models.CASCADE, related_name="products")
     internal_product = models.ForeignKey("products_core.Product", on_delete=models.SET_NULL, null=True, blank=True, related_name="vendor_products")
     vendor_sku = models.CharField(max_length=80, blank=True, default="", db_index=True)
     product_name = models.CharField(max_length=180)
     category_text = models.CharField(max_length=120, blank=True, default="", db_index=True)
+    subcategory_text = models.CharField(max_length=120, blank=True, default="", db_index=True)
+    item_type_snapshot = models.CharField(max_length=20, blank=True, default="", db_index=True)
     material = models.CharField(max_length=120, blank=True, default="")
     size_description = models.CharField(max_length=160, blank=True, default="")
     warranty_months = models.PositiveIntegerField(default=0)
@@ -1724,10 +1732,45 @@ class VendorProduct(AccountingTimeStampedModel):
     lead_time_days = models.PositiveIntegerField(default=0)
     active = models.BooleanField(default=True, db_index=True)
     notes = models.TextField(blank=True, default="")
+    source_origin = models.CharField(
+        max_length=24,
+        choices=VendorProductSourceOrigin.choices,
+        default=VendorProductSourceOrigin.MANUAL,
+        db_index=True,
+    )
+    purchase_count = models.PositiveIntegerField(default=0, db_index=True)
+    total_purchased_qty = models.DecimalField(max_digits=14, decimal_places=3, default=Decimal("0.000"))
+    total_purchased_amount = models.DecimalField(max_digits=14, decimal_places=2, default=MONEY_ZERO)
+    last_unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    avg_unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    min_unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    max_unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    first_purchased_at = models.DateField(null=True, blank=True)
+    last_purchased_at = models.DateField(null=True, blank=True, db_index=True)
+    last_purchase_reference = models.CharField(max_length=80, blank=True, default="")
+    is_repeat_purchase = models.BooleanField(default=False, db_index=True)
 
     class Meta:
         db_table = "accounting_vendor_products"
         ordering = ["vendor_id", "product_name", "id"]
+        indexes = [
+            models.Index(fields=["vendor", "is_repeat_purchase", "purchase_count"]),
+            models.Index(fields=["vendor", "category_text", "subcategory_text"]),
+            models.Index(fields=["internal_product", "last_unit_cost"]),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.vendor_sku = (self.vendor_sku or "").strip()[:80]
+        self.product_name = (self.product_name or "").strip()[:180]
+        self.category_text = (self.category_text or "").strip()[:120]
+        self.subcategory_text = (self.subcategory_text or "").strip()[:120]
+        self.item_type_snapshot = (self.item_type_snapshot or "").strip().upper()[:20]
+        self.last_purchase_reference = (self.last_purchase_reference or "").strip()[:80]
+        self.is_repeat_purchase = int(self.purchase_count or 0) >= 2
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            kwargs["update_fields"] = set(update_fields) | {"is_repeat_purchase"}
+        super().save(*args, **kwargs)
 
 
 class VendorLedgerEntry(AccountingTimeStampedModel):

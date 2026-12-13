@@ -1205,14 +1205,24 @@ def post_purchase_bill(*, purchase_bill_id: int, posted_by):
             "journal_entry_id": journal_entry.id,
         },
     )
+    purchased_product_ids = {
+        line.inventory_item.product_id
+        for line in purchase_bill.lines.all()
+        if line.inventory_item_id and line.inventory_item.product_id
+    }
     reconcile_direct_sale_needs_after_inventory_in(
-        product_ids={
-            line.inventory_item.product_id
-            for line in purchase_bill.lines.all()
-            if line.inventory_item_id
-        },
+        product_ids=purchased_product_ids,
         actor=posted_by,
     )
+    if purchase_bill.vendor_id and purchased_product_ids:
+        from accounting.services.vendor_catalog_intelligence_service import (
+            sync_vendor_catalog_from_purchases,
+        )
+
+        sync_vendor_catalog_from_purchases(
+            vendor_id=purchase_bill.vendor_id,
+            product_ids=purchased_product_ids,
+        )
     return purchase_bill, True
 
 

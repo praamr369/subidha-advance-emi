@@ -22,6 +22,7 @@ import { ROUTES } from "@/lib/routes";
 import SearchableItemSelect from "@/components/inventory/SearchableItemSelect";
 import AccessorySelectionPanel, { type AccessorySelectionResult } from "@/components/inventory/AccessorySelectionPanel";
 import VendorPayablesToggle from "@/components/vendors/VendorPayablesToggle";
+import VendorCatalogQuickPickStrip from "@/components/vendors/VendorCatalogQuickPickStrip";
 import {
   createVendorBill,
   listGoodsReceipts,
@@ -64,6 +65,9 @@ interface CreateBillFormProps {
   receipts: GoodsReceipt[];
   items: InventoryItem[];
   locations: StockLocation[];
+  initialVendorId?: string;
+  initialItemId?: number;
+  initialRate?: string;
   onSaved: (bill: VendorBill) => void;
   onCancel: () => void;
 }
@@ -86,7 +90,7 @@ function EmptyLine(lineType: "GOODS" | "SERVICE" = "GOODS"): VendorBillLine {
   };
 }
 
-function CreateBillForm({ vendors, receipts, items, locations, onSaved, onCancel }: CreateBillFormProps) {
+function CreateBillForm({ vendors, receipts, items, locations, initialVendorId = "", initialItemId = 0, initialRate = "", onSaved, onCancel }: CreateBillFormProps) {
   let workflowLauncher: ReturnType<typeof useWorkflowLauncher> | null = null;
   try {
     // eslint-disable-next-line react-hooks/rules-of-hooks
@@ -95,13 +99,25 @@ function CreateBillForm({ vendors, receipts, items, locations, onSaved, onCancel
     workflowLauncher = null;
   }
   const today = new Date().toISOString().slice(0, 10);
-  const [vendorId, setVendorId] = useState("");
+  const [vendorId, setVendorId] = useState(initialVendorId);
   const [billNo, setBillNo] = useState("");
   const [billDate, setBillDate] = useState(today);
   const [grId, setGrId] = useState("");
   const [stockLocationId, setStockLocationId] = useState("");
   const [notes, setNotes] = useState("");
-  const [lines, setLines] = useState<VendorBillLine[]>([EmptyLine()]);
+  const [lines, setLines] = useState<VendorBillLine[]>(() =>
+    initialItemId
+      ? [
+          {
+            line_type: "GOODS",
+            inventory_item: initialItemId,
+            description: "",
+            quantity: "1",
+            unit_cost: initialRate || "0",
+          },
+        ]
+      : [EmptyLine()]
+  );
   const [openAccLineIdx, setOpenAccLineIdx] = useState<number | null>(null);
   const [lineItemsMap, setLineItemsMap] = useState<Record<number, InventoryItem>>({});
   const [busy, setBusy] = useState(false);
@@ -222,6 +238,35 @@ function CreateBillForm({ vendors, receipts, items, locations, onSaved, onCancel
           <input id="f-notes" type="text" value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} placeholder="Optional" />
         </div>
       </div>
+
+      <VendorCatalogQuickPickStrip
+        vendorId={vendorId ? Number(vendorId) : null}
+        onPickItem={({ inventoryItemId, productName, unitCost }) => {
+          setLines((prev) => {
+            const existingIdx = prev.findIndex((ln) => (ln.line_type || "GOODS") === "GOODS" && ln.inventory_item === inventoryItemId);
+            if (existingIdx >= 0) {
+              return prev.map((ln, idx) =>
+                idx === existingIdx
+                  ? { ...ln, quantity: String(Number(ln.quantity || 0) + 1), unit_cost: Number(ln.unit_cost || 0) > 0 ? ln.unit_cost : unitCost }
+                  : ln
+              );
+            }
+            const emptyIdx = prev.findIndex((ln) => (ln.line_type || "GOODS") === "GOODS" && !ln.inventory_item);
+            const newLine: VendorBillLine = {
+              line_type: "GOODS",
+              inventory_item: inventoryItemId,
+              description: productName,
+              quantity: "1",
+              unit_cost: unitCost,
+              tax_amount: "0.00",
+            };
+            if (emptyIdx >= 0) {
+              return prev.map((ln, idx) => (idx === emptyIdx ? newLine : ln));
+            }
+            return [...prev, newLine];
+          });
+        }}
+      />
 
       <div>
         <div className="mb-2 flex items-center justify-between">
@@ -504,6 +549,9 @@ function BillDetailDrawer({ bill, onPosted, onClose }: DetailDrawerProps) {
 export default function AdminPurchaseBillsPage() {
   const searchParams = useSearchParams();
   const initialSearch = searchParams.get("search") || "";
+  const prefillVendor = searchParams.get("vendor") || "";
+  const prefillItem = Number(searchParams.get("item") || 0) || 0;
+  const prefillRate = searchParams.get("rate") || "";
   
   const [rows, setRows] = useState<VendorBill[]>([]);
   const [accountingBills, setAccountingBills] = useState<AccountingPurchaseBill[]>([]);
@@ -513,7 +561,7 @@ export default function AdminPurchaseBillsPage() {
   const [receipts, setReceipts] = useState<GoodsReceipt[]>([]);
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [locations, setLocations] = useState<StockLocation[]>([]);
-  const [showCreate, setShowCreate] = useState(false);
+  const [showCreate, setShowCreate] = useState(Boolean(prefillVendor || prefillItem));
   const [selected, setSelected] = useState<VendorBill | null>(null);
   const [selectedAccountingBill, setSelectedAccountingBill] = useState<AccountingPurchaseBill | null>(null);
   const [search, setSearch] = useState(initialSearch);
@@ -713,7 +761,17 @@ export default function AdminPurchaseBillsPage() {
         {showCreate ? (
           <div className="mb-6 rounded-xl border border-border bg-card p-5">
             <h3 className="mb-4 text-sm font-semibold text-foreground">New Vendor Bill</h3>
-            <CreateBillForm vendors={vendors} receipts={receipts} items={items} locations={locations} onSaved={handleSaved} onCancel={() => setShowCreate(false)} />
+            <CreateBillForm
+              vendors={vendors}
+              receipts={receipts}
+              items={items}
+              locations={locations}
+              initialVendorId={prefillVendor}
+              initialItemId={prefillItem}
+              initialRate={prefillRate}
+              onSaved={handleSaved}
+              onCancel={() => setShowCreate(false)}
+            />
           </div>
         ) : null}
 

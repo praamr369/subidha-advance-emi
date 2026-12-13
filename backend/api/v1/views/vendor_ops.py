@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from django.db.models import Q
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -26,6 +27,11 @@ from accounting.services.vendor_quote_service import (
     mark_vendor_quote_submitted,
     reject_vendor_quote,
     vendor_quote_request_visible_to_vendor,
+)
+from accounting.services.vendor_catalog_intelligence_service import (
+    build_vendor_catalog_hub_payload,
+    enrich_manual_vendor_product,
+    sync_vendor_catalog_from_purchases,
 )
 from accounting.services.vendor_sourcing_service import suggest_vendors_for_order
 from api.v1.permissions import IsAdmin, IsVendor
@@ -108,7 +114,33 @@ class AdminVendorProductsView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
 
     def get(self, request, pk: int):
-        rows = VendorProduct.objects.filter(vendor_id=pk).order_by("product_name", "id")
+        rows = (
+            VendorProduct.objects.select_related(
+                "vendor",
+                "internal_product",
+                "internal_product__inventory_profile",
+            )
+            .filter(vendor_id=pk)
+        )
+        repeat_only = (request.query_params.get("repeat_only") or "").strip().lower()
+        if repeat_only in {"1", "true", "yes"}:
+            rows = rows.filter(Q(is_repeat_purchase=True) | Q(purchase_count__gte=2))
+        category = (request.query_params.get("category") or "").strip()
+        if category:
+            rows = rows.filter(category_text__iexact=category)
+        subcategory = (request.query_params.get("subcategory") or "").strip()
+        if subcategory:
+            rows = rows.filter(subcategory_text__iexact=subcategory)
+        q = (request.query_params.get("q") or "").strip()
+        if q:
+            rows = rows.filter(
+                Q(product_name__icontains=q)
+                | Q(vendor_sku__icontains=q)
+                | Q(category_text__icontains=q)
+                | Q(subcategory_text__icontains=q)
+                | Q(material__icontains=q)
+            )
+        rows = rows.order_by("-is_repeat_purchase", "-purchase_count", "-last_purchased_at", "product_name", "id")
         return Response({"count": rows.count(), "results": VendorProductSerializer(rows, many=True).data})
 
     def post(self, request, pk: int):
@@ -117,7 +149,83 @@ class AdminVendorProductsView(APIView):
         serializer = VendorProductSerializer(data=payload)
         serializer.is_valid(raise_exception=True)
         row = serializer.save()
+        row = enrich_manual_vendor_product(row)
         return Response(VendorProductSerializer(row).data, status=status.HTTP_201_CREATED)
+
+
+class AdminVendorProductDetailView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def patch(self, request, pk: int, product_pk: int):
+        row = get_object_or_404(VendorProduct, pk=product_pk, vendor_id=pk)
+        editable = {
+            "internal_product",
+            "vendor_sku",
+            "product_name",
+            "category_text",
+            "subcategory_text",
+            "item_type_snapshot",
+            "material",
+            "size_description",
+            "warranty_months",
+            "base_quote_price",
+            "min_order_qty",
+            "lead_time_days",
+            "active",
+            "notes",
+        }
+        filtered = {k: request.data[k] for k in editable if k in request.data}
+        if "base_quote_price" in filtered and row.source_origin == "AUTO_PURCHASE":
+            filtered["source_origin"] = "RFQ_QUOTE"
+        serializer = VendorProductSerializer(row, data=filtered, partial=True)
+        serializer.is_valid(raise_exception=True)
+        updated = serializer.save()
+        updated = enrich_manual_vendor_product(updated)
+        return Response(VendorProductSerializer(updated).data)
+
+
+class AdminVendorCatalogHubView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def get(self, request):
+        vendor_param = (request.query_params.get("vendor") or "").strip()
+        vendor_id = int(vendor_param) if vendor_param.isdigit() else None
+        repeat_raw = (request.query_params.get("repeat_only") or "").strip().lower()
+        repeat_only = True if repeat_raw in {"1", "true", "yes"} else (False if repeat_raw in {"0", "false", "no"} else None)
+        active_raw = (request.query_params.get("active") or "true").strip().lower()
+        active_only = None if active_raw in {"all", ""} else (active_raw in {"1", "true", "yes"})
+        payload = build_vendor_catalog_hub_payload(
+            vendor_id=vendor_id,
+            category=request.query_params.get("category") or "",
+            subcategory=request.query_params.get("subcategory") or "",
+            item_type=request.query_params.get("item_type") or "",
+            repeat_only=repeat_only,
+            source_origin=request.query_params.get("source_origin") or "",
+            active_only=active_only,
+            query=request.query_params.get("q") or "",
+            sort=request.query_params.get("sort") or "repeat_desc",
+        )
+        return Response(payload)
+
+
+class AdminVendorCatalogSyncView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def post(self, request):
+        vendor_raw = request.data.get("vendor_id") if isinstance(request.data, dict) else None
+        vendor_obj = None
+        vendor_id = None
+        if vendor_raw not in (None, ""):
+            vendor_id = int(vendor_raw)
+            vendor_obj = get_object_or_404(Vendor, pk=vendor_id)
+        summary = sync_vendor_catalog_from_purchases(vendor_id=vendor_id)
+        log_audit(
+            action_type=AuditLog.ActionType.USER_UPDATED,
+            instance=vendor_obj or request.user,
+            performed_by=request.user,
+            metadata={"event": "VENDOR_CATALOG_SYNCED_FROM_PURCHASES", "vendor_id": vendor_id, **summary},
+        )
+        return Response(summary, status=status.HTTP_200_OK)
 
 
 class AdminVendorPayablesView(APIView):

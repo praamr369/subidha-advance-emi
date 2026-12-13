@@ -980,6 +980,20 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
         lines = validated_data.pop("lines", [])
         purchase_order = PurchaseOrder.objects.create(**validated_data)
         PurchaseOrderLine.objects.bulk_create([PurchaseOrderLine(purchase_order=purchase_order, **line) for line in lines])
+        po_product_ids = {
+            line["inventory_item"].product_id
+            for line in lines
+            if line.get("inventory_item") and getattr(line["inventory_item"], "product_id", None)
+        }
+        if purchase_order.vendor_id and po_product_ids:
+            from accounting.services.vendor_catalog_intelligence_service import (
+                sync_vendor_catalog_from_purchases,
+            )
+
+            sync_vendor_catalog_from_purchases(
+                vendor_id=purchase_order.vendor_id,
+                product_ids=po_product_ids,
+            )
         return purchase_order
 
     def update(self, instance, validated_data):
@@ -990,6 +1004,12 @@ class PurchaseOrderSerializer(serializers.ModelSerializer):
         if lines is not None:
             instance.lines.all().delete()
             PurchaseOrderLine.objects.bulk_create([PurchaseOrderLine(purchase_order=instance, **line) for line in lines])
+        if instance.vendor_id:
+            from accounting.services.vendor_catalog_intelligence_service import (
+                sync_vendor_catalog_from_purchases,
+            )
+
+            sync_vendor_catalog_from_purchases(vendor_id=instance.vendor_id)
         return instance
 
 

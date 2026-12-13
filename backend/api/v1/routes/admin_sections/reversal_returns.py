@@ -40,9 +40,12 @@ from api.v1.views.vendor_ops import AdminVendorCategoryListCreateView
 from api.v1.views.vendor_ops import AdminVendorLedgerView
 from api.v1.views.vendor_ops import AdminVendorPayablesView
 from api.v1.views.vendor_ops import AdminCustomerOutstandingSyncView
+from api.v1.views.vendor_ops import AdminVendorCatalogHubView
+from api.v1.views.vendor_ops import AdminVendorCatalogSyncView
 from api.v1.views.vendor_ops import AdminVendorOpeningBalanceListView
 from api.v1.views.vendor_ops import AdminVendorOpeningBalanceView
 from api.v1.views.vendor_ops import AdminVendorOutstandingView
+from api.v1.views.vendor_ops import AdminVendorProductDetailView
 from api.v1.views.vendor_ops import AdminVendorProductsView
 from api.v1.views.vendor_ops import AdminVendorPurchaseReturnListView
 from api.v1.views.vendor_ops import AdminVendorPurchaseReturnsView
@@ -107,7 +110,10 @@ urlpatterns = [
     path("opening-balances/finance-accounts/<int:pk>/", AdminFinanceOpeningBalanceView.as_view()),
     path("opening-balances/vendors/", AdminVendorOpeningBalanceListView.as_view()),
     path("opening-balances/vendors/<int:pk>/", AdminVendorOpeningBalanceView.as_view()),
+    path("vendors/catalog-hub/", AdminVendorCatalogHubView.as_view()),
+    path("vendors/catalog-hub/sync/", AdminVendorCatalogSyncView.as_view()),
     path("vendors/<int:pk>/products/", AdminVendorProductsView.as_view()),
+    path("vendors/<int:pk>/products/<int:product_pk>/", AdminVendorProductDetailView.as_view()),
     path("vendors/<int:pk>/purchases/", AdminVendorPurchasesView.as_view()),
     path("vendors/<int:pk>/purchase-returns/", AdminVendorPurchaseReturnsView.as_view()),
     path("vendor-purchase-returns/", AdminVendorPurchaseReturnListView.as_view()),

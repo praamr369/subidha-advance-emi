@@ -17,6 +17,20 @@ def approve_purchase_bill(*, purchase_bill_id: int, approved_by):
 
     purchase_bill.status = PurchaseBillStatus.APPROVED
     purchase_bill.save(update_fields=["status", "updated_at"])
+    approved_product_ids = {
+        line.inventory_item.product_id
+        for line in purchase_bill.lines.select_related("inventory_item").all()
+        if line.inventory_item_id and line.inventory_item.product_id
+    }
+    if purchase_bill.vendor_id and approved_product_ids:
+        from accounting.services.vendor_catalog_intelligence_service import (
+            sync_vendor_catalog_from_purchases,
+        )
+
+        sync_vendor_catalog_from_purchases(
+            vendor_id=purchase_bill.vendor_id,
+            product_ids=approved_product_ids,
+        )
     _log_accounting_event(
         event="ACCOUNTING_PURCHASE_BILL_APPROVED",
         instance=purchase_bill,
