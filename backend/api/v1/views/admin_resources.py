@@ -1127,12 +1127,18 @@ class CustomerAdminViewSet(AdminOnlyModelViewSet):
             customer.kyc_reviewed_by = request.user
             customer.kyc_reviewed_at = timezone.now()
             customer.kyc_rejection_reason = ""
+            customer.kyc_photo_verified = False
+            customer.kyc_signature_verified = False
+            customer.kyc_documents_verified = False
             customer.save(
                 update_fields=[
                     "kyc_status",
                     "kyc_reviewed_by",
                     "kyc_reviewed_at",
                     "kyc_rejection_reason",
+                    "kyc_photo_verified",
+                    "kyc_signature_verified",
+                    "kyc_documents_verified",
                 ]
             )
             log_customer_kyc_decision(

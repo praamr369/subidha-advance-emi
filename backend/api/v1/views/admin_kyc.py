@@ -13,7 +13,7 @@ import os
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, status
-from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import ValidationError
@@ -162,6 +162,84 @@ class AdminCustomerKycAuditTrailView(APIView):
         customer = get_object_or_404(Customer, pk=pk)
         trail = get_kyc_audit_trail(KycOwnerType.CUSTOMER, customer.pk)
         return Response({"owner_type": KycOwnerType.CUSTOMER, "owner_id": customer.pk, "results": trail})
+
+
+class AdminCustomerKycProfileApproveView(APIView):
+    """Authority approval for customer KYC after personal comparison of photo,
+    signature, and official documents.
+
+    POST /admin/customers/{pk}/approve-kyc-profile/
+    """
+
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def post(self, request, pk):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from api.v1.serializers.customers import CustomerKycDocumentReadSerializer
+        from crm.services.party_service import build_media_url
+        from customers.models import Customer, CustomerKycDocument
+        from customers.services.customer_service import approve_customer_kyc_profile
+
+        customer = get_object_or_404(Customer, pk=pk)
+        raw_sub_id = request.data.get("subscription_id")
+        sub_id = int(raw_sub_id) if raw_sub_id and str(raw_sub_id).strip().isdigit() else None
+
+        try:
+            result = approve_customer_kyc_profile(
+                customer,
+                performed_by=request.user,
+                photo_matches_document=_parse_bool(request.data.get("photo_matches_document")),
+                signature_matches_document=_parse_bool(request.data.get("signature_matches_document")),
+                documents_checked=_parse_bool(request.data.get("documents_checked")),
+                verification_notes=(request.data.get("verification_notes") or request.data.get("reason") or ""),
+                id_document_file=request.FILES.get("id_document") or request.FILES.get("id_document_file"),
+                id_document_data=(request.data.get("id_document_data") or None),
+                id_document_type=(request.data.get("id_document_type") or "AADHAAR"),
+                id_document_reference=(request.data.get("id_document_reference") or ""),
+                supporting_document_file=request.FILES.get("supporting_document") or request.FILES.get("supporting_document_file"),
+                supporting_document_data=(request.data.get("supporting_document_data") or None),
+                supporting_document_type=(request.data.get("supporting_document_type") or "OTHER"),
+                supporting_document_category=(request.data.get("supporting_document_category") or "ADDRESS_PROOF"),
+                photo_file=request.FILES.get("passport_photo") or request.FILES.get("photo"),
+                photo_data=(request.data.get("passport_photo_data") or request.data.get("photo_data") or None),
+                signature_file=request.FILES.get("signature"),
+                signature_data=(request.data.get("signature_data") or None),
+                subscription_id=sub_id,
+            )
+        except DjangoValidationError as exc:
+            if hasattr(exc, "message_dict"):
+                raise ValidationError(exc.message_dict)
+            raise ValidationError({"detail": exc.messages[0] if getattr(exc, "messages", None) else str(exc)})
+
+        refreshed = result["customer"]
+        docs = CustomerKycDocument.objects.filter(customer=refreshed).select_related("reviewed_by", "uploaded_by").order_by("-created_at")
+        return Response(
+            {
+                "updated": True,
+                "id": refreshed.id,
+                "name": refreshed.name,
+                "phone": refreshed.phone,
+                "kyc_status": refreshed.kyc_status,
+                "kyc_photo_verified": refreshed.kyc_photo_verified,
+                "kyc_signature_verified": refreshed.kyc_signature_verified,
+                "kyc_documents_verified": refreshed.kyc_documents_verified,
+                "kyc_verification_notes": refreshed.kyc_verification_notes,
+                "is_kyc_approved_profile": refreshed.is_kyc_approved_profile,
+                "kyc_reviewed_by_username": getattr(request.user, "username", None),
+                "kyc_reviewed_at": refreshed.kyc_reviewed_at,
+                "profile_photo_url": build_media_url(getattr(refreshed, "profile_photo", None), request),
+                "signature_url": build_media_url(getattr(refreshed, "signature", None), request),
+                "signature_updated_at": (
+                    refreshed.signature_updated_at.isoformat()
+                    if getattr(refreshed, "signature_updated_at", None)
+                    else None
+                ),
+                "approved_document_ids": result["approved_document_ids"],
+                "kyc_documents": CustomerKycDocumentReadSerializer(docs, many=True, context={"request": request}).data,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 # ---------------------------------------------------------------------------

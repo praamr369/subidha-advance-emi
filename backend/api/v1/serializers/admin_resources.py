@@ -190,6 +190,11 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
     )
     kyc_reviewed_at = serializers.DateTimeField(read_only=True)
     kyc_rejection_reason = serializers.CharField(read_only=True)
+    kyc_photo_verified = serializers.BooleanField(read_only=True)
+    kyc_signature_verified = serializers.BooleanField(read_only=True)
+    kyc_documents_verified = serializers.BooleanField(read_only=True)
+    kyc_verification_notes = serializers.CharField(read_only=True)
+    is_kyc_approved_profile = serializers.BooleanField(read_only=True)
 
     # Status computed from user.is_active
     status = serializers.SerializerMethodField()
@@ -266,6 +271,11 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
             "kyc_reviewed_by_username",
             "kyc_reviewed_at",
             "kyc_rejection_reason",
+            "kyc_photo_verified",
+            "kyc_signature_verified",
+            "kyc_documents_verified",
+            "kyc_verification_notes",
+            "is_kyc_approved_profile",
             "created_at",
             "username",
             "password",
@@ -321,6 +331,11 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
             "kyc_reviewed_by_username",
             "kyc_reviewed_at",
             "kyc_rejection_reason",
+            "kyc_photo_verified",
+            "kyc_signature_verified",
+            "kyc_documents_verified",
+            "kyc_verification_notes",
+            "is_kyc_approved_profile",
             "active_subscription_count",
             "historical_subscription_count",
             "cancelled_subscription_count",

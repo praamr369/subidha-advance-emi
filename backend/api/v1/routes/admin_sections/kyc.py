@@ -1,6 +1,7 @@
 from django.urls import include, path
 from api.v1.views.admin_kyc import AdminCrmPartyKycView
 from api.v1.views.admin_kyc import AdminCustomerKycAuditTrailView
+from api.v1.views.admin_kyc import AdminCustomerKycProfileApproveView
 from api.v1.views.admin_kyc import AdminCustomerKycRequestResubmissionView
 from api.v1.views.admin_kyc import AdminCustomerKycUploadView
 from api.v1.views.admin_kyc import AdminKycReviewQueueApproveView
@@ -35,6 +36,7 @@ urlpatterns = [
     path("crm/parties/<int:pk>/kyc/", AdminCrmPartyKycView.as_view()),
     # KYC intake & review – new additive endpoints (Phase KYC)
     # Customer
+    path("customers/<int:pk>/approve-kyc-profile/", AdminCustomerKycProfileApproveView.as_view()),
     path("customers/<int:pk>/kyc-documents/upload/", AdminCustomerKycUploadView.as_view()),
     path("customers/<int:pk>/kyc-documents/audit-trail/", AdminCustomerKycAuditTrailView.as_view()),
     path("customers/<int:pk>/kyc-documents/<int:doc_id>/request-resubmission/", AdminCustomerKycRequestResubmissionView.as_view()),

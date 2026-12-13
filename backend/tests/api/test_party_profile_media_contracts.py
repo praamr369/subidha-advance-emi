@@ -640,3 +640,240 @@ class PartyProfileMediaAndContractsTests(APITestCase):
         )
         rent_doc_2 = generate_contract_pdf_for_subscription(subscription=rent_sub_2, performed_by=self.admin)
         self.assertTrue(rent_doc_2.file.name)
+
+
+class RemoteHandoverAndAuthorityKycApprovalTests(APITestCase):
+    def setUp(self):
+        super().setUp()
+        self._tmp_media = tempfile.TemporaryDirectory()
+        self._media_override = override_settings(MEDIA_ROOT=self._tmp_media.name)
+        self._media_override.enable()
+
+        self.admin = create_admin_user(username="kyc_auth_admin", phone="9111100001")
+        self.partner = create_partner_user(username="kyc_partner", phone="9111100002")
+        self.cust_user = create_customer_user(
+            username="remote_kyc_cust",
+            phone="9111100003",
+            email="remotekyc@example.com",
+        )
+        self.customer = create_customer_profile(
+            user=self.cust_user,
+            name="MD Zishan Hussain",
+            phone="9111100003",
+            email="remotekyc@example.com",
+        )
+
+    def tearDown(self):
+        self._media_override.disable()
+        self._tmp_media.cleanup()
+        super().tearDown()
+
+    def test_remote_passport_photo_and_kyc_bundle_handover_sessions(self):
+        # 1. Create PASSPORT_PHOTO session
+        create_res = self.client.post(
+            "/api/v1/public/mobile-handover/sessions/",
+            {
+                "session_type": "PASSPORT_PHOTO",
+                "customer_id": self.customer.id,
+                "customer_name": self.customer.name,
+                "customer_phone": self.customer.phone,
+            },
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED)
+        sid = create_res.data["session_id"]
+        self.assertEqual(create_res.data["session_type"], "PASSPORT_PHOTO")
+        self.assertIn(f"/mobile-handover/{sid}", create_res.data["handover_url"])
+
+        # Reject invalid disguised non-image upload
+        bad_file = SimpleUploadedFile("bad.jpg", b"not-an-image-script", content_type="image/jpeg")
+        bad_sub = self.client.post(
+            f"/api/v1/public/mobile-handover/sessions/{sid}/submit/",
+            {"photo_file": bad_file},
+            format="multipart",
+        )
+        self.assertEqual(bad_sub.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Submit valid passport JPEG
+        good_photo = _make_image_file("passport_420x540.jpg", fmt="JPEG", size=(420, 540))
+        ok_sub = self.client.post(
+            f"/api/v1/public/mobile-handover/sessions/{sid}/submit/",
+            {"photo_file": good_photo},
+            format="multipart",
+        )
+        self.assertEqual(ok_sub.status_code, status.HTTP_200_OK)
+
+        poll_res = self.client.get(f"/api/v1/public/mobile-handover/sessions/{sid}/")
+        self.assertEqual(poll_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(poll_res.data["status"], "COMPLETED")
+        self.assertTrue(poll_res.data["data"]["photo_data"].startswith("data:image/jpeg;base64,"))
+
+        # 2. Create KYC_BUNDLE session (photo + signature + ID + supporting tenancy doc)
+        bundle_res = self.client.post(
+            "/api/v1/public/mobile-handover/sessions/",
+            {
+                "session_type": "KYC_BUNDLE",
+                "customer_id": self.customer.id,
+                "customer_name": self.customer.name,
+                "customer_phone": self.customer.phone,
+                "id_doc_type_hint": "AADHAAR",
+                "require_supporting_doc": True,
+            },
+            format="json",
+        )
+        self.assertEqual(bundle_res.status_code, status.HTTP_201_CREATED)
+        bsid = bundle_res.data["session_id"]
+
+        b_submit = self.client.post(
+            f"/api/v1/public/mobile-handover/sessions/{bsid}/submit/",
+            {
+                "photo_file": _make_image_file("portrait.jpg", fmt="JPEG", size=(420, 540)),
+                "signature_data": _make_data_uri_png(),
+                "id_doc_file": _make_pdf_file("aadhaar_scan.pdf"),
+                "id_doc_name": "aadhaar_scan.pdf",
+                "id_doc_type": "AADHAAR",
+                "supporting_doc_file": _make_pdf_file("rent_agreement.pdf"),
+                "supporting_doc_name": "rent_agreement.pdf",
+            },
+            format="multipart",
+        )
+        self.assertEqual(b_submit.status_code, status.HTTP_200_OK)
+
+        bpoll = self.client.get(f"/api/v1/public/mobile-handover/sessions/{bsid}/")
+        self.assertEqual(bpoll.status_code, status.HTTP_200_OK)
+        self.assertEqual(bpoll.data["status"], "COMPLETED")
+        self.assertTrue(bpoll.data["data"]["photo_data"].startswith("data:image/jpeg;base64,"))
+        self.assertTrue(bpoll.data["data"]["signature_data"].startswith("data:image/png;base64,"))
+        self.assertTrue(bpoll.data["data"]["id_doc_data"].startswith("data:application/pdf;base64,"))
+        self.assertTrue(bpoll.data["data"]["supporting_doc_data"].startswith("data:application/pdf;base64,"))
+
+        # Critical invariant: remote upload NEVER auto-approves KYC
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.kyc_status, "PENDING")
+
+    def test_authority_kyc_profile_approval_enforces_checks_and_persists_full_profile(self):
+        from customers.models import CustomerKycDocument, KycOwnerType, KycReviewAction
+        from subscriptions.models import AuditLog
+
+        approve_url = f"/api/v1/admin/customers/{self.customer.id}/approve-kyc-profile/"
+
+        # Partner is refused (403)
+        self.client.force_authenticate(user=self.partner)
+        forbidden = self.client.post(approve_url, {}, format="multipart")
+        self.assertEqual(forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Admin without personal comparison checkboxes is refused (400)
+        self.client.force_authenticate(user=self.admin)
+        unchecked = self.client.post(
+            approve_url,
+            {
+                "photo_matches_document": "true",
+                "signature_matches_document": "false",
+                "documents_checked": "true",
+            },
+            format="multipart",
+        )
+        self.assertEqual(unchecked.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Admin without ID doc / photo / signature is refused (400)
+        missing_media = self.client.post(
+            approve_url,
+            {
+                "photo_matches_document": "true",
+                "signature_matches_document": "true",
+                "documents_checked": "true",
+            },
+            format="multipart",
+        )
+        self.assertEqual(missing_media.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Full successful Authority Approval with ID proof + Supporting Doc + Passport Photo + Signature
+        res = self.client.post(
+            approve_url,
+            {
+                "photo_matches_document": "true",
+                "signature_matches_document": "true",
+                "documents_checked": "true",
+                "verification_notes": "Aadhaar photo and signature checked against passport upload.",
+                "id_document_type": "AADHAAR",
+                "id_document_reference": "XXXX-XXXX-4321",
+                "id_document": _make_pdf_file("aadhaar_masked.pdf"),
+                "supporting_document": _make_pdf_file("tenancy_agreement.pdf"),
+                "passport_photo": _make_image_file("passport_portrait.jpg", fmt="JPEG", size=(420, 540)),
+                "signature_data": _make_data_uri_png(),
+            },
+            format="multipart",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+        self.assertTrue(res.data["updated"])
+        self.assertEqual(res.data["kyc_status"], "VERIFIED")
+        self.assertTrue(res.data["kyc_photo_verified"])
+        self.assertTrue(res.data["kyc_signature_verified"])
+        self.assertTrue(res.data["kyc_documents_verified"])
+        self.assertTrue(res.data["is_kyc_approved_profile"])
+        self.assertTrue(res.data["profile_photo_url"])
+        self.assertTrue(res.data["signature_url"])
+        self.assertGreaterEqual(len(res.data["kyc_documents"]), 2)
+        self.assertTrue(all(d["status"] == "APPROVED" and d["download_url"] for d in res.data["kyc_documents"]))
+
+        # Database + PartyMaster + Audit checks
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.kyc_status, "VERIFIED")
+        self.assertTrue(self.customer.kyc_photo_verified)
+        self.assertTrue(self.customer.kyc_signature_verified)
+        self.assertTrue(self.customer.kyc_documents_verified)
+        self.assertTrue(bool(self.customer.profile_photo))
+        self.assertTrue(bool(self.customer.signature))
+
+        self.assertTrue(
+            KycReviewAction.objects.filter(
+                owner_type=KycOwnerType.CUSTOMER,
+                owner_id=self.customer.id,
+                action="APPROVE",
+            ).exists()
+        )
+        self.assertTrue(
+            AuditLog.objects.filter(
+                model_name="Customer",
+                object_id=self.customer.id,
+                action_type=AuditLog.ActionType.CUSTOMER_KYC_APPROVED,
+            ).exists()
+        )
+
+        # Contract readiness now passes RENT activation checks
+        readiness_res = self.client.get(
+            f"/api/v1/admin/customers/{self.customer.id}/contract-readiness/?plan_type=RENT"
+        )
+        self.assertEqual(readiness_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(readiness_res.data["kyc_verified"])
+        self.assertTrue(readiness_res.data["can_activate"])
+
+        # Protected inline download serves approved KYC document bytes cleanly
+        doc_id = res.data["kyc_documents"][0]["id"]
+        dl_res = self.client.get(f"/api/v1/admin/customers/{self.customer.id}/kyc-documents/{doc_id}/download/?inline=1")
+        self.assertEqual(dl_res.status_code, status.HTTP_200_OK)
+
+        # Customer search serializer exposes photo, signature, and KYC verification posture
+        search_res = self.client.get(f"/api/v1/customers/search/?phone={self.customer.phone}")
+        self.assertEqual(search_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(search_res.data["count"], 1)
+        row = search_res.data["results"][0]
+        self.assertTrue(row["profile_photo_url"])
+        self.assertTrue(row["signature_url"])
+        self.assertTrue(row["kyc_photo_verified"])
+        self.assertTrue(row["kyc_signature_verified"])
+        self.assertTrue(row["kyc_documents_verified"])
+        self.assertTrue(row["is_kyc_approved_profile"])
+
+        # Rejecting clears verification booleans
+        rej_res = self.client.post(
+            f"/api/v1/admin/customers/{self.customer.id}/kyc-decision/",
+            {"status": "REJECTED", "reason": "Document expired upon audit"},
+            format="json",
+        )
+        self.assertEqual(rej_res.status_code, status.HTTP_200_OK)
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.kyc_status, "REJECTED")
+        self.assertFalse(self.customer.kyc_photo_verified)
+        self.assertFalse(self.customer.kyc_signature_verified)
+        self.assertFalse(self.customer.kyc_documents_verified)

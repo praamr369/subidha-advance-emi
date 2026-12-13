@@ -13,6 +13,7 @@ Rules:
 
 from __future__ import annotations
 
+from pathlib import Path
 import re
 from decimal import Decimal
 from typing import Optional
@@ -545,7 +546,20 @@ def reject_kyc(
     customer.kyc_reviewed_by = performed_by
     customer.kyc_reviewed_at = timezone.now()
     customer.kyc_rejection_reason = (reason or "").strip()
-    customer.save(update_fields=["kyc_status", "kyc_reviewed_by", "kyc_reviewed_at", "kyc_rejection_reason"])
+    customer.kyc_photo_verified = False
+    customer.kyc_signature_verified = False
+    customer.kyc_documents_verified = False
+    customer.save(
+        update_fields=[
+            "kyc_status",
+            "kyc_reviewed_by",
+            "kyc_reviewed_at",
+            "kyc_rejection_reason",
+            "kyc_photo_verified",
+            "kyc_signature_verified",
+            "kyc_documents_verified",
+        ]
+    )
 
     if document_id:
         CustomerKycDocument.objects.filter(
@@ -625,6 +639,331 @@ def exception_approve_kyc(
         },
     )
     return customer
+
+
+def _decode_kyc_document_payload(*, file=None, data_uri: str | None = None, filename_prefix: str = "kyc_doc"):
+    """Validate an uploaded KYC document (File or base64 data URI of JPG/PNG/PDF)."""
+    import base64
+    from uuid import uuid4
+    from django.core.files.base import ContentFile
+    from core.upload_security import IMAGE_PDF_KINDS, UploadValidationError, validate_upload
+
+    candidate = file
+    if candidate is None and data_uri:
+        raw_uri = str(data_uri).strip()
+        mime_hint = ""
+        if raw_uri.startswith("data:") and ";" in raw_uri:
+            mime_hint = raw_uri[5 : raw_uri.index(";")].lower()
+        encoded = raw_uri.split("base64,", 1)[1] if "base64," in raw_uri else raw_uri
+        try:
+            raw_bytes = base64.b64decode(encoded, validate=True)
+        except Exception as exc:
+            raise ValidationError({"document": "Invalid document upload payload."}) from exc
+        if not raw_bytes:
+            raise ValidationError({"document": "Uploaded document is empty."})
+        ext = ".pdf" if "pdf" in mime_hint or raw_bytes.startswith(b"%PDF") else ".jpg"
+        candidate = ContentFile(raw_bytes, name=f"{filename_prefix}-{uuid4().hex[:8]}{ext}")
+
+    if candidate is None:
+        return None
+
+    try:
+        validate_upload(
+            candidate,
+            allowed_kinds=IMAGE_PDF_KINDS,
+            max_bytes=5 * 1024 * 1024,
+            label="KYC document",
+        )
+    except UploadValidationError as exc:
+        raise ValidationError({"document": str(exc)}) from exc
+    return candidate
+
+
+@transaction.atomic
+def approve_customer_kyc_profile(
+    customer: Customer,
+    *,
+    performed_by,
+    photo_matches_document: bool = False,
+    signature_matches_document: bool = False,
+    documents_checked: bool = False,
+    verification_notes: str = "",
+    id_document_file=None,
+    id_document_data: str | None = None,
+    id_document_type: str = "AADHAAR",
+    id_document_reference: str = "",
+    supporting_document_file=None,
+    supporting_document_data: str | None = None,
+    supporting_document_type: str = "OTHER",
+    supporting_document_category: str = KycDocumentCategory.ADDRESS_PROOF,
+    photo_file=None,
+    photo_data: str | None = None,
+    signature_file=None,
+    signature_data: str | None = None,
+    subscription_id: Optional[int] = None,
+) -> dict:
+    """
+    Authority KYC Profile Approval workflow.
+
+    Enforces explicit personal inspection checkboxes confirming that the uploaded
+    passport-style customer photo and customer signature match the corresponding
+    official ID document, ingests any newly attached/remotely captured files,
+    approves customer KYC documents, syncs photo & signature onto Customer &
+    PartyMaster, and elevates the customer to a KYC Approved Profile.
+    """
+    from datetime import date as _date
+    from django.db.models import Q
+    from customers.models import (
+        CustomerKycDocumentType,
+        KycOwnerType,
+        KycReviewAction,
+        KycReviewActionType,
+    )
+    from crm.services.party_service import decode_validated_image, save_party_media
+
+    if performed_by is None or not getattr(performed_by, "is_authenticated", False):
+        raise ValidationError({"performed_by": "Authenticated approving authority is required."})
+
+    if getattr(performed_by, "role", None) != "ADMIN" and not getattr(performed_by, "is_superuser", False):
+        raise ValidationError({"performed_by": "Only an approved admin authority can grant full KYC profile approval."})
+
+    missing_checks: list[str] = []
+    if not photo_matches_document:
+        missing_checks.append("Confirm passport photo matches ID document photo.")
+    if not signature_matches_document:
+        missing_checks.append("Confirm customer signature matches ID document signature.")
+    if not documents_checked:
+        missing_checks.append("Confirm all uploaded ID & supporting documents were personally checked.")
+    if missing_checks:
+        raise ValidationError({"verification_checks": " ".join(missing_checks)})
+
+    now = timezone.now()
+    today = _date.today()
+    created_doc_ids: list[int] = []
+
+    validated_id_doc = _decode_kyc_document_payload(
+        file=id_document_file,
+        data_uri=id_document_data,
+        filename_prefix="id_proof",
+    )
+    if validated_id_doc is not None:
+        normalized_doc_type = (id_document_type or CustomerKycDocumentType.AADHAAR).strip().upper()
+        if normalized_doc_type not in set(CustomerKycDocumentType.values):
+            normalized_doc_type = CustomerKycDocumentType.OTHER
+        ref_note = f"ID Ref: {id_document_reference.strip()}" if (id_document_reference or "").strip() else ""
+        doc_note = " | ".join(part for part in [ref_note, (verification_notes or "").strip(), "Verified by approving authority"] if part)
+        id_inferred_types = {
+            CustomerKycDocumentType.AADHAAR,
+            CustomerKycDocumentType.PAN,
+            CustomerKycDocumentType.PASSPORT,
+            CustomerKycDocumentType.DRIVING_LICENSE,
+            CustomerKycDocumentType.VOTER_ID,
+        }
+        id_cat = (
+            KycDocumentCategory.UNSPECIFIED
+            if normalized_doc_type in id_inferred_types
+            else KycDocumentCategory.ID_PROOF
+        )
+        new_id_doc = CustomerKycDocument.objects.create(
+            customer=customer,
+            document_type=normalized_doc_type,
+            category=id_cat,
+            file=validated_id_doc,
+            notes=doc_note,
+            status=CustomerKycDocumentStatus.APPROVED,
+            uploaded_by=performed_by,
+            reviewed_by=performed_by,
+            reviewed_at=now,
+            upload_source=KycUploadSource.ADMIN_UPLOAD,
+        )
+        created_doc_ids.append(new_id_doc.pk)
+
+    validated_supp_doc = _decode_kyc_document_payload(
+        file=supporting_document_file,
+        data_uri=supporting_document_data,
+        filename_prefix="supporting_proof",
+    )
+    if validated_supp_doc is not None:
+        normalized_supp_type = (supporting_document_type or CustomerKycDocumentType.OTHER).strip().upper()
+        if normalized_supp_type not in set(CustomerKycDocumentType.values):
+            normalized_supp_type = CustomerKycDocumentType.OTHER
+        normalized_supp_cat = (supporting_document_category or KycDocumentCategory.ADDRESS_PROOF).strip().upper()
+        if normalized_supp_cat not in set(KycDocumentCategory.values):
+            normalized_supp_cat = KycDocumentCategory.ADDRESS_PROOF
+        new_supp_doc = CustomerKycDocument.objects.create(
+            customer=customer,
+            document_type=normalized_supp_type,
+            category=normalized_supp_cat,
+            file=validated_supp_doc,
+            notes=((verification_notes or "").strip() or "Supporting proof checked & approved by authority"),
+            status=CustomerKycDocumentStatus.APPROVED,
+            uploaded_by=performed_by,
+            reviewed_by=performed_by,
+            reviewed_at=now,
+            upload_source=KycUploadSource.ADMIN_UPLOAD,
+        )
+        created_doc_ids.append(new_supp_doc.pk)
+
+    reviewable_docs = list(
+        CustomerKycDocument.objects.filter(customer=customer)
+        .filter(Q(expiry_date__isnull=True) | Q(expiry_date__gte=today))
+        .exclude(status=CustomerKycDocumentStatus.REJECTED)
+        .select_for_update()
+    )
+    id_doc_types = {
+        CustomerKycDocumentType.AADHAAR,
+        CustomerKycDocumentType.PAN,
+        CustomerKycDocumentType.PASSPORT,
+        CustomerKycDocumentType.DRIVING_LICENSE,
+        CustomerKycDocumentType.VOTER_ID,
+    }
+    has_id_proof = any(
+        (doc.category == KycDocumentCategory.ID_PROOF or doc.document_type in id_doc_types)
+        for doc in reviewable_docs
+    )
+    if not reviewable_docs or not has_id_proof:
+        raise ValidationError({"id_document": "At least one valid Photo ID proof document must be uploaded or on file before KYC profile approval."})
+
+    approved_doc_ids: list[int] = list(created_doc_ids)
+    for doc in reviewable_docs:
+        if doc.status != CustomerKycDocumentStatus.APPROVED:
+            doc.status = CustomerKycDocumentStatus.APPROVED
+            doc.reviewed_by = performed_by
+            doc.reviewed_at = now
+            doc.rejection_reason = ""
+            doc.save(update_fields=["status", "reviewed_by", "reviewed_at", "rejection_reason"])
+        if doc.pk not in approved_doc_ids:
+            approved_doc_ids.append(doc.pk)
+
+    resolved_photo_file = photo_file
+    if resolved_photo_file is None and photo_data:
+        resolved_photo_file = decode_validated_image(
+            signature_data=photo_data,
+            field_label="Passport photo",
+            default_prefix=f"passport_{customer.pk}",
+        )
+
+    has_sig_input = signature_file is not None or bool(signature_data and str(signature_data).strip())
+    if resolved_photo_file is not None or has_sig_input:
+        save_party_media(
+            customer,
+            photo_file=resolved_photo_file,
+            signature_file=signature_file,
+            signature_data=signature_data,
+            performed_by=performed_by,
+        )
+        customer.refresh_from_db()
+
+    if not getattr(customer, "profile_photo", None):
+        raise ValidationError({"passport_photo": "A passport-style customer photo is required before granting KYC approval."})
+    if not getattr(customer, "signature", None):
+        raise ValidationError({"signature": "A customer signature is required before granting KYC approval."})
+
+    old_status = customer.kyc_status
+    customer.kyc_status = KycStatus.VERIFIED
+    customer.kyc_photo_verified = True
+    customer.kyc_signature_verified = True
+    customer.kyc_documents_verified = True
+    customer.kyc_reviewed_by = performed_by
+    customer.kyc_reviewed_at = now
+    customer.kyc_rejection_reason = ""
+    customer.kyc_verification_notes = (verification_notes or "").strip()
+    customer.save(
+        update_fields=[
+            "kyc_status",
+            "kyc_photo_verified",
+            "kyc_signature_verified",
+            "kyc_documents_verified",
+            "kyc_reviewed_by",
+            "kyc_reviewed_at",
+            "kyc_rejection_reason",
+            "kyc_verification_notes",
+        ]
+    )
+
+    if subscription_id:
+        from contracts.models import Subscription, SubscriptionDocument
+        from subscriptions.enums import DocumentSignedStatus, DocumentVerificationStatus, SubscriptionDocumentType
+        from django.core.files.base import ContentFile
+
+        sub = Subscription.objects.filter(pk=subscription_id, customer=customer).first()
+        if sub is not None:
+            if resolved_photo_file is not None and getattr(customer, "profile_photo", None):
+                with customer.profile_photo.open("rb") as photo_fh:
+                    SubscriptionDocument.objects.create(
+                        subscription=sub,
+                        document_type=SubscriptionDocumentType.CUSTOMER_PHOTO,
+                        file=ContentFile(photo_fh.read(), name=f"sub_{sub.pk}_photo.jpg"),
+                        notes="Passport photo verified & approved by authority",
+                        verification_status=DocumentVerificationStatus.VERIFIED,
+                        uploaded_by=performed_by,
+                    )
+            if has_sig_input and getattr(customer, "signature", None):
+                with customer.signature.open("rb") as sig_fh:
+                    SubscriptionDocument.objects.create(
+                        subscription=sub,
+                        document_type=SubscriptionDocumentType.CUSTOMER_SIGNATURE,
+                        file=ContentFile(sig_fh.read(), name=f"sub_{sub.pk}_signature.png"),
+                        notes="Customer signature verified & approved by authority",
+                        verification_status=DocumentVerificationStatus.VERIFIED,
+                        signed_status=DocumentSignedStatus.SIGNED,
+                        uploaded_by=performed_by,
+                    )
+            if validated_id_doc is not None:
+                validated_id_doc.seek(0)
+                SubscriptionDocument.objects.create(
+                    subscription=sub,
+                    document_type=SubscriptionDocumentType.CUSTOMER_KYC_ID,
+                    file=ContentFile(validated_id_doc.read(), name=f"sub_{sub.pk}_id_proof{Path(validated_id_doc.name).suffix or '.jpg'}"),
+                    notes="Photo ID proof verified & approved by authority",
+                    verification_status=DocumentVerificationStatus.VERIFIED,
+                    uploaded_by=performed_by,
+                )
+
+    KycReviewAction.objects.create(
+        owner_type=KycOwnerType.CUSTOMER,
+        owner_id=customer.pk,
+        action=KycReviewActionType.APPROVE,
+        old_status=old_status,
+        new_status=customer.kyc_status,
+        reason=customer.kyc_verification_notes or "Photo, signature, and documents personally verified and approved.",
+        upload_source=KycUploadSource.ADMIN_UPLOAD,
+        performed_by=performed_by,
+        metadata={
+            "approval_source": "AUTHORITY_KYC_PROFILE_APPROVAL",
+            "photo_matches_document": True,
+            "signature_matches_document": True,
+            "documents_checked": True,
+            "approved_document_ids": approved_doc_ids,
+            "subscription_id": subscription_id,
+        },
+    )
+    AuditLog.objects.create(
+        action_type=AuditLog.ActionType.CUSTOMER_KYC_APPROVED,
+        model_name="Customer",
+        object_id=customer.pk,
+        performed_by=performed_by,
+        metadata={
+            "old_status": old_status,
+            "new_status": customer.kyc_status,
+            "approval_source": "AUTHORITY_KYC_PROFILE_APPROVAL",
+            "kyc_photo_verified": True,
+            "kyc_signature_verified": True,
+            "kyc_documents_verified": True,
+            "approved_document_ids": approved_doc_ids,
+        },
+    )
+    try:
+        from reminders.services.whatsapp_outbox_service import queue_kyc_decision
+
+        queue_kyc_decision(customer=customer, verified=True)
+    except Exception:  # pragma: no cover - best-effort outbox
+        pass
+
+    return {
+        "customer": customer,
+        "approved_document_ids": approved_doc_ids,
+    }
 
 
 # ---------------------------------------------------------------------------

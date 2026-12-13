@@ -113,6 +113,23 @@ export function canChooseSaveLocation(): boolean {
 }
 
 /**
+ * Fetches an authenticated file (image/PDF) and returns a temporary Object URL
+ * for inline preview inside components (caller should revoke when finished).
+ */
+export async function fetchAuthenticatedBlobUrl(
+  path: string
+): Promise<{ url: string; contentType: string }> {
+  const response = await fetchAuthorized(path);
+  const contentType = response.headers.get("content-type") || "application/octet-stream";
+  const rawBlob = await response.blob();
+  const blob = new Blob([rawBlob], { type: contentType });
+  return {
+    url: URL.createObjectURL(blob),
+    contentType,
+  };
+}
+
+/**
  * Ask the user where to save (e.g. an external hard disk), then stream the
  * authenticated download straight into that file so large backups never sit
  * in browser memory. Falls back to a normal browser download when the

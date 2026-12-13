@@ -35,6 +35,12 @@ class CustomerSearchSerializer(serializers.ModelSerializer):
     customer_source = serializers.CharField(read_only=True)
     customer_code = serializers.CharField(read_only=True)
     gstin = serializers.SerializerMethodField()
+    profile_photo_url = serializers.SerializerMethodField()
+    signature_url = serializers.SerializerMethodField()
+    kyc_photo_verified = serializers.BooleanField(read_only=True)
+    kyc_signature_verified = serializers.BooleanField(read_only=True)
+    kyc_documents_verified = serializers.BooleanField(read_only=True)
+    is_kyc_approved_profile = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Customer
@@ -53,6 +59,12 @@ class CustomerSearchSerializer(serializers.ModelSerializer):
             "customer_source",
             "customer_code",
             "gstin",
+            "profile_photo_url",
+            "signature_url",
+            "kyc_photo_verified",
+            "kyc_signature_verified",
+            "kyc_documents_verified",
+            "is_kyc_approved_profile",
             "created_at",
         )
         read_only_fields = fields
@@ -62,6 +74,14 @@ class CustomerSearchSerializer(serializers.ModelSerializer):
 
     def get_status(self, obj):
         return "ACTIVE" if getattr(obj.user, "is_active", False) else "INACTIVE"
+
+    def get_profile_photo_url(self, obj):
+        from crm.services.party_service import build_media_url
+        return build_media_url(getattr(obj, "profile_photo", None), self.context.get("request"))
+
+    def get_signature_url(self, obj):
+        from crm.services.party_service import build_media_url
+        return build_media_url(getattr(obj, "signature", None), self.context.get("request"))
 
     def get_gstin(self, obj):
         latest_direct_sale_gstin = (
@@ -153,8 +173,11 @@ class CustomerKycDocumentUploadSerializer(serializers.Serializer):
 
 class CustomerKycDocumentReadSerializer(serializers.ModelSerializer):
     reviewed_by_username = serializers.SerializerMethodField()
+    uploaded_by_username = serializers.SerializerMethodField()
     original_filename = serializers.CharField(read_only=True)
     file_size = serializers.IntegerField(read_only=True)
+    download_url = serializers.SerializerMethodField()
+    is_image = serializers.SerializerMethodField()
 
     class Meta:
         model = CustomerKycDocument
@@ -164,16 +187,36 @@ class CustomerKycDocumentReadSerializer(serializers.ModelSerializer):
             "category",
             "status",
             "original_filename",
+            "content_type",
             "file_size",
+            "notes",
+            "expiry_date",
+            "upload_source",
+            "uploaded_by_username",
             "reviewed_by_username",
             "reviewed_at",
             "rejection_reason",
+            "download_url",
+            "is_image",
             "created_at",
         )
         read_only_fields = fields
 
     def get_reviewed_by_username(self, obj):
         return getattr(obj.reviewed_by, "username", None) if obj.reviewed_by_id else None
+
+    def get_uploaded_by_username(self, obj):
+        return getattr(obj.uploaded_by, "username", None) if obj.uploaded_by_id else None
+
+    def get_download_url(self, obj):
+        if not getattr(obj, "file", None):
+            return None
+        return f"/api/v1/admin/customers/{obj.customer_id}/kyc-documents/{obj.id}/download/?inline=1"
+
+    def get_is_image(self, obj):
+        ct = (getattr(obj, "content_type", "") or "").lower()
+        name = (getattr(obj, "original_filename", "") or getattr(getattr(obj, "file", None), "name", "") or "").lower()
+        return ct.startswith("image/") or name.endswith((".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"))
 
 
 # ---------------------------------------------------------------------------

@@ -19,13 +19,17 @@ export type KycDocumentRecord = {
   category: string;
   status: string;
   original_filename: string;
+  content_type?: string;
   file_size: number;
   notes: string;
+  expiry_date?: string | null;
   upload_source: string;
   uploaded_by: string | null;
   reviewed_by: string | null;
   reviewed_at: string | null;
   rejection_reason: string;
+  download_url?: string | null;
+  is_image?: boolean;
   created_at: string | null;
 };
 
@@ -109,13 +113,17 @@ function normalizeDocument(raw: unknown): KycDocumentRecord {
     category: str(r.category),
     status: str(r.status, "SUBMITTED"),
     original_filename: str(r.original_filename),
+    content_type: str(r.content_type),
     file_size: Number(r.file_size ?? 0),
     notes: str(r.notes),
+    expiry_date: strOrNull(r.expiry_date),
     upload_source: str(r.upload_source),
-    uploaded_by: strOrNull(r.uploaded_by),
-    reviewed_by: strOrNull(r.reviewed_by),
+    uploaded_by: strOrNull(r.uploaded_by_username ?? r.uploaded_by),
+    reviewed_by: strOrNull(r.reviewed_by_username ?? r.reviewed_by),
     reviewed_at: strOrNull(r.reviewed_at),
     rejection_reason: str(r.rejection_reason),
+    download_url: strOrNull(r.download_url),
+    is_image: typeof r.is_image === "boolean" ? r.is_image : undefined,
     created_at: strOrNull(r.created_at),
   };
 }
@@ -224,6 +232,101 @@ export async function requestAdminKycResubmission(
     `${adminBasePath(owner, ownerId)}/${documentId}/request-resubmission/`,
     { method: "POST", body: JSON.stringify({ reason }) }
   );
+}
+
+export type ApproveCustomerKycProfilePayload = {
+  photo_matches_document: boolean;
+  signature_matches_document: boolean;
+  documents_checked: boolean;
+  verification_notes?: string;
+  id_document_file?: File | null;
+  id_document_data?: string | null;
+  id_document_type?: string;
+  id_document_reference?: string;
+  supporting_document_file?: File | null;
+  supporting_document_data?: string | null;
+  supporting_document_type?: string;
+  supporting_document_category?: string;
+  photo_file?: File | null;
+  photo_data?: string | null;
+  signature_file?: File | null;
+  signature_data?: string | null;
+  subscription_id?: number | null;
+};
+
+export type ApproveCustomerKycProfileResponse = {
+  updated: boolean;
+  id: number;
+  name: string;
+  phone: string;
+  kyc_status: string;
+  kyc_photo_verified: boolean;
+  kyc_signature_verified: boolean;
+  kyc_documents_verified: boolean;
+  kyc_verification_notes: string;
+  is_kyc_approved_profile: boolean;
+  kyc_reviewed_by_username: string | null;
+  kyc_reviewed_at: string | null;
+  profile_photo_url: string | null;
+  signature_url: string | null;
+  signature_updated_at: string | null;
+  approved_document_ids: number[];
+  kyc_documents: KycDocumentRecord[];
+};
+
+export async function approveCustomerKycProfile(
+  customerId: number | string,
+  payload: ApproveCustomerKycProfilePayload
+): Promise<ApproveCustomerKycProfileResponse> {
+  const form = new FormData();
+  form.append("photo_matches_document", payload.photo_matches_document ? "true" : "false");
+  form.append("signature_matches_document", payload.signature_matches_document ? "true" : "false");
+  form.append("documents_checked", payload.documents_checked ? "true" : "false");
+  if (payload.verification_notes) form.append("verification_notes", payload.verification_notes);
+  if (payload.id_document_file) form.append("id_document", payload.id_document_file);
+  else if (payload.id_document_data) form.append("id_document_data", payload.id_document_data);
+  if (payload.id_document_type) form.append("id_document_type", payload.id_document_type);
+  if (payload.id_document_reference) form.append("id_document_reference", payload.id_document_reference);
+  if (payload.supporting_document_file) form.append("supporting_document", payload.supporting_document_file);
+  else if (payload.supporting_document_data) form.append("supporting_document_data", payload.supporting_document_data);
+  if (payload.supporting_document_type) form.append("supporting_document_type", payload.supporting_document_type);
+  if (payload.supporting_document_category) form.append("supporting_document_category", payload.supporting_document_category);
+  if (payload.photo_file) form.append("passport_photo", payload.photo_file);
+  else if (payload.photo_data) form.append("passport_photo_data", payload.photo_data);
+  if (payload.signature_file) form.append("signature", payload.signature_file);
+  else if (payload.signature_data) form.append("signature_data", payload.signature_data);
+  if (payload.subscription_id != null) form.append("subscription_id", String(payload.subscription_id));
+
+  const res = await apiFetch<Record<string, unknown>>(
+    `/admin/customers/${customerId}/approve-kyc-profile/`,
+    {
+      method: "POST",
+      body: form,
+    }
+  );
+  return {
+    updated: Boolean(res?.updated ?? true),
+    id: Number(res?.id ?? customerId),
+    name: str(res?.name),
+    phone: str(res?.phone),
+    kyc_status: str(res?.kyc_status, "VERIFIED"),
+    kyc_photo_verified: Boolean(res?.kyc_photo_verified),
+    kyc_signature_verified: Boolean(res?.kyc_signature_verified),
+    kyc_documents_verified: Boolean(res?.kyc_documents_verified),
+    kyc_verification_notes: str(res?.kyc_verification_notes),
+    is_kyc_approved_profile: Boolean(res?.is_kyc_approved_profile ?? true),
+    kyc_reviewed_by_username: strOrNull(res?.kyc_reviewed_by_username),
+    kyc_reviewed_at: strOrNull(res?.kyc_reviewed_at),
+    profile_photo_url: strOrNull(res?.profile_photo_url),
+    signature_url: strOrNull(res?.signature_url),
+    signature_updated_at: strOrNull(res?.signature_updated_at),
+    approved_document_ids: Array.isArray(res?.approved_document_ids)
+      ? (res.approved_document_ids as unknown[]).map((v) => Number(v))
+      : [],
+    kyc_documents: Array.isArray(res?.kyc_documents)
+      ? (res.kyc_documents as unknown[]).map(normalizeDocument)
+      : [],
+  };
 }
 
 // ---------------------------------------------------------------------------

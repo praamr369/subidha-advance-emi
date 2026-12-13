@@ -24,6 +24,12 @@ export type CustomerRecord = {
   customer_source?: string;
   customer_code?: string;
   profile_photo_url?: string | null;
+  signature_url?: string | null;
+  kyc_photo_verified?: boolean;
+  kyc_signature_verified?: boolean;
+  kyc_documents_verified?: boolean;
+  kyc_verification_notes?: string;
+  is_kyc_approved_profile?: boolean;
 };
 
 export type CustomerSearchResult = CustomerRecord & {
@@ -106,6 +112,20 @@ function normalizeCustomer(row: Record<string, unknown>): CustomerRecord {
           : undefined,
     customer_code:
       typeof row.customer_code === "string" ? row.customer_code : undefined,
+    profile_photo_url:
+      typeof row.profile_photo_url === "string" ? row.profile_photo_url : undefined,
+    signature_url:
+      typeof row.signature_url === "string" ? row.signature_url : undefined,
+    kyc_photo_verified:
+      typeof row.kyc_photo_verified === "boolean" ? row.kyc_photo_verified : undefined,
+    kyc_signature_verified:
+      typeof row.kyc_signature_verified === "boolean" ? row.kyc_signature_verified : undefined,
+    kyc_documents_verified:
+      typeof row.kyc_documents_verified === "boolean" ? row.kyc_documents_verified : undefined,
+    kyc_verification_notes:
+      typeof row.kyc_verification_notes === "string" ? row.kyc_verification_notes : undefined,
+    is_kyc_approved_profile:
+      typeof row.is_kyc_approved_profile === "boolean" ? row.is_kyc_approved_profile : undefined,
   };
 }
 

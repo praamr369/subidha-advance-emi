@@ -12,6 +12,7 @@ import {
 type Props = {
   customerId: number | null;
   planType: string;
+  refreshKey?: number;
   onReadinessChange?: (readiness: ContractKycReadiness | null) => void;
 };
 
@@ -115,6 +116,7 @@ function VaultDocRow({ doc }: { doc: VaultDocumentItem }) {
 export default function KycReadinessPanel({
   customerId,
   planType,
+  refreshKey = 0,
   onReadinessChange,
 }: Props) {
   const [readiness, setReadiness] = useState<ContractKycReadiness | null>(null);
@@ -157,7 +159,7 @@ export default function KycReadinessPanel({
       cancelled = true;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customerId, planType]);
+  }, [customerId, planType, refreshKey]);
 
   if (!customerId || !planType) return null;
 

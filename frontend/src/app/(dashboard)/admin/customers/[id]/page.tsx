@@ -27,6 +27,7 @@ import { CustomerRiskPanel } from "@/components/customer-intelligence/CustomerRi
 import { CustomerTimelinePanel } from "@/components/customer-intelligence/CustomerTimelinePanel";
 import ReturnedAssetReleaseButton from "@/components/customer-intelligence/ReturnedAssetReleaseButton";
 import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
+import AdminKycPersonalVerificationPanel from "@/components/kyc/AdminKycPersonalVerificationPanel";
 import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import { DetailPanel, KpiCard, QuickActionGrid } from "@/components/ui/operations";
 import ERPPageShell from "@/components/erp/ERPPageShell";
@@ -93,6 +94,10 @@ type CustomerDetailRecord = {
   profile_photo_url?: string | null;
   signature_url?: string | null;
   signature_updated_at?: string | null;
+  kyc_photo_verified?: boolean;
+  kyc_signature_verified?: boolean;
+  kyc_documents_verified?: boolean;
+  kyc_verification_notes?: string;
 };
 
 type SubscriptionPreviewRow = {
@@ -512,6 +517,10 @@ function normalizeCustomerDetail(
     profile_photo_url: toNullableString(raw.profile_photo_url),
     signature_url: toNullableString(raw.signature_url),
     signature_updated_at: toNullableString(raw.signature_updated_at),
+    kyc_photo_verified: Boolean(raw.kyc_photo_verified),
+    kyc_signature_verified: Boolean(raw.kyc_signature_verified),
+    kyc_documents_verified: Boolean(raw.kyc_documents_verified),
+    kyc_verification_notes: toNullableString(raw.kyc_verification_notes) ?? undefined,
   };
 }
 
@@ -2305,6 +2314,10 @@ export default function AdminCustomerDetailPage() {
                 photoUploadPath={`/admin/customers/${customer.id}/photo/`}
                 signatureUploadPath={`/admin/customers/${customer.id}/signature/`}
                 onUpdated={() => void loadPage()}
+              />
+              <AdminKycPersonalVerificationPanel
+                customer={customer}
+                onApproved={() => void loadPage()}
               />
               <KycDocumentPanel mode="admin" owner="customer" ownerId={customer.id} />
             </div>

@@ -90,6 +90,10 @@ class Customer(TimeStampedModel):
     )
     kyc_reviewed_at = models.DateTimeField(null=True, blank=True, db_index=True)
     kyc_rejection_reason = models.TextField(blank=True, default="")
+    kyc_photo_verified = models.BooleanField(default=False)
+    kyc_signature_verified = models.BooleanField(default=False)
+    kyc_documents_verified = models.BooleanField(default=False)
+    kyc_verification_notes = models.TextField(blank=True, default="")
     # AML / PEP compliance flags (all nullable/blank-safe, additive)
     is_pep = models.BooleanField(default=False, db_index=True, verbose_name="Politically Exposed Person (PEP)")
     pep_flagged_at = models.DateTimeField(null=True, blank=True)
@@ -196,6 +200,14 @@ class Customer(TimeStampedModel):
             apps.get_model("subscriptions", "Payment").objects.filter(customer=self).aggregate(total=Sum("amount"))["total"]
             or MONEY_ZERO
         )
+
+    @property
+    def is_kyc_approved_profile(self) -> bool:
+        return self.kyc_status in {
+            KycStatus.VERIFIED,
+            KycStatus.APPROVED,
+            KycStatus.EXCEPTION_APPROVED,
+        }
 
     def __str__(self):
         return f"{self.name} ({self.phone})"

@@ -20,9 +20,11 @@ import KycReadinessPanel from "@/domains/subscriptions/components/KycReadinessPa
 import type { ContractKycReadiness } from "@/services/kyc-readiness";
 import SignatureCanvas from "@/components/forms/SignatureCanvas";
 import { CustomerSignatureLinkModal } from "@/components/contracts/CustomerSignatureLinkModal";
-import { Barcode, CheckCircle2, CreditCard, PackagePlus, Smartphone, Zap } from "lucide-react";
+import { Barcode, CheckCircle2, CreditCard, PackagePlus, ShieldCheck, Smartphone, Zap } from "lucide-react";
 import MobileHandoverModal from "@/components/handover/MobileHandoverModal";
-import { dataUrlToFile } from "@/services/mobile-handover";
+import { dataUrlToFile, type HandoverSessionType } from "@/services/mobile-handover";
+import PassportPhotoStudio from "@/components/kyc/PassportPhotoStudio";
+import AdminKycPersonalVerificationPanel from "@/components/kyc/AdminKycPersonalVerificationPanel";
 import {
   extractProductCodeOrSku,
   playScanBeep,
@@ -45,10 +47,17 @@ type CustomerOption = {
   id: number;
   name: string;
   phone: string;
+  email?: string;
   kyc_status?: string;
   profile_photo_url?: string | null;
   signature_url?: string | null;
   signature_updated_at?: string | null;
+  kyc_photo_verified?: boolean;
+  kyc_signature_verified?: boolean;
+  kyc_documents_verified?: boolean;
+  kyc_reviewed_by_username?: string | null;
+  kyc_reviewed_at?: string | null;
+  kyc_verification_notes?: string;
 };
 
 export function isCustomerKycApproved(status?: string | null): boolean {
@@ -229,10 +238,17 @@ function normalizeCustomer(raw: Record<string, unknown>): CustomerOption {
     id: toNumber(raw.id),
     name: String(raw.name ?? ""),
     phone: String(raw.phone ?? ""),
+    email: toOptionalString(raw.email),
     kyc_status: toOptionalString(raw.kyc_status),
     profile_photo_url: toOptionalString(raw.profile_photo_url ?? raw.profile_photo),
     signature_url: toOptionalString(raw.signature_url ?? raw.signature),
     signature_updated_at: toOptionalString(raw.signature_updated_at),
+    kyc_photo_verified: typeof raw.kyc_photo_verified === "boolean" ? raw.kyc_photo_verified : undefined,
+    kyc_signature_verified: typeof raw.kyc_signature_verified === "boolean" ? raw.kyc_signature_verified : undefined,
+    kyc_documents_verified: typeof raw.kyc_documents_verified === "boolean" ? raw.kyc_documents_verified : undefined,
+    kyc_reviewed_by_username: toOptionalString(raw.kyc_reviewed_by_username),
+    kyc_reviewed_at: toOptionalString(raw.kyc_reviewed_at),
+    kyc_verification_notes: toOptionalString(raw.kyc_verification_notes),
   };
 }
 
@@ -801,10 +817,13 @@ export default function SubscriptionCreatePage({
   const [signatureFile, setSignatureFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [signaturePreview, setSignaturePreview] = useState<string | null>(null);
+  const [photoInputMode, setPhotoInputMode] = useState<"passport" | "upload">("passport");
   const [signatureInputMode, setSignatureInputMode] = useState<"draw" | "upload">("upload");
   const [idDocType, setIdDocType] = useState<string>("AADHAAR");
   const [idDocFile, setIdDocFile] = useState<File | null>(null);
   const [rentAgreementFile, setRentAgreementFile] = useState<File | null>(null);
+  const [rentDocSyncedToProfile, setRentDocSyncedToProfile] = useState(false);
+  const [kycReadinessRefreshKey, setKycReadinessRefreshKey] = useState(0);
 
   const [docUploadBusy, setDocUploadBusy] = useState(false);
   const [docUploadError, setDocUploadError] = useState<string | null>(null);
@@ -880,7 +899,27 @@ export default function SubscriptionCreatePage({
   const [prefillMessages, setPrefillMessages] = useState<string[]>([]);
   const [success, setSuccess] = useState<CreatedSubscriptionResponse | null>(null);
   const [signatureModalOpen, setSignatureModalOpen] = useState(false);
-  const [mobileSignModalOpen, setMobileSignModalOpen] = useState(false);
+  const [mobileHandoverConfig, setMobileHandoverConfig] = useState<{
+    sessionType: HandoverSessionType;
+    title: string;
+  } | null>(null);
+  const [remoteCaptureNotice, setRemoteCaptureNotice] = useState<string | null>(null);
+
+  // Hydrate full customer profile media & KYC verification flags whenever a customer is selected
+  useEffect(() => {
+    if (!customer?.id) return;
+    let cancelled = false;
+    apiFetch<Record<string, unknown>>(`/admin/customers/${customer.id}/`)
+      .then((payload) => {
+        if (cancelled) return;
+        const normalized = normalizeCustomer(payload);
+        setCustomer((prev) => (prev && prev.id === normalized.id ? { ...prev, ...normalized } : prev));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [customer?.id]);
 
   // Quick Barcode / QR Code Scanner State
   const [quickScanCode, setQuickScanCode] = useState("");
@@ -2439,32 +2478,21 @@ export default function SubscriptionCreatePage({
           setGlobalLoadingLabel("Uploading customer Photo ID document...");
           const kycForm = new FormData();
           kycForm.append("document_type", idDocType);
-          kycForm.append("category", "IDENTITY");
+          kycForm.append("category", "ID_PROOF");
           kycForm.append("file", idDocFile);
-          kycForm.append("notes", `Direct walk-in ID verification during ${planType} contract creation`);
+          kycForm.append("notes", `Direct walk-in ID upload during ${planType} contract creation`);
           await apiFetch(`/admin/customers/${customer.id}/kyc-documents/upload/`, {
             method: "POST",
             body: kycForm,
           });
-          // Formally set customer KYC profile to VERIFIED when verified walk-in during creation
-          if (!isCustomerKycApproved(customer.kyc_status)) {
-            await apiFetch(`/admin/customers/${customer.id}/kyc-decision/`, {
-              method: "POST",
-              body: JSON.stringify({
-                status: "VERIFIED",
-                reason: `Walk-in physical ID verified during ${planType} contract creation`,
-              }),
-            });
-            setCustomer((prev) => (prev ? { ...prev, kyc_status: "VERIFIED" } : prev));
-          }
         } catch (kycErr) {
           console.warn("KYC upload warning:", kycErr);
           setDocUploadError(`KYC document upload notice: ${toErrorMessage(kycErr)}`);
         }
       }
 
-      // Supporting residential tenancy proof (sync to customer dossier as well):
-      if ((isRentPlan || isLeasePlan) && rentAgreementFile && customer) {
+      // Supporting residential tenancy proof (sync to customer dossier if not already approved onto profile):
+      if ((isRentPlan || isLeasePlan) && rentAgreementFile && customer && !rentDocSyncedToProfile) {
         try {
           const rentForm = new FormData();
           rentForm.append("document_type", "OTHER");
@@ -2835,9 +2863,17 @@ export default function SubscriptionCreatePage({
                     id: rec.id,
                     name: rec.name,
                     phone: rec.phone,
+                    email: rec.email,
                     kyc_status: rec.kyc_status,
                     profile_photo_url: rec.profile_photo_url,
+                    signature_url: rec.signature_url,
+                    kyc_photo_verified: rec.kyc_photo_verified,
+                    kyc_signature_verified: rec.kyc_signature_verified,
+                    kyc_documents_verified: rec.kyc_documents_verified,
+                    kyc_verification_notes: rec.kyc_verification_notes,
                   });
+                  setRentDocSyncedToProfile(false);
+                  setRemoteCaptureNotice(null);
                   setError(null);
                   setSuccess(null);
                 }}
@@ -4359,6 +4395,7 @@ export default function SubscriptionCreatePage({
             <KycReadinessPanel
               customerId={customer.id}
               planType={planType}
+              refreshKey={kycReadinessRefreshKey}
               onReadinessChange={setKycReadiness}
             />
           </SectionCard>
@@ -4654,7 +4691,7 @@ export default function SubscriptionCreatePage({
           <>
             <SectionCard
               title="Step 3 · Identity & Supporting Documents"
-              description="Upload customer identity proof, photo, signature, and tenancy documents to complete contract onboarding."
+              description="Upload or remotely collect ID proof, passport-type customer photo, signature, and supporting tenancy proof, then personally inspect and approve KYC."
             >
               {/* Customer Photo ID Proof & KYC Workfield (all plan types; Tenancy Proof shown for Rent/Lease) */}
               {customer ? (
@@ -4672,8 +4709,29 @@ export default function SubscriptionCreatePage({
                           : "Attach Aadhaar, Voter ID, PAN, or other official Photo ID proof so it prints directly on the contract PDF/paper."}
                       </div>
                     </div>
-                    <div>
-                      {isCustomerKycApproved(customer.kyc_status) || kycReadiness?.can_activate ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMobileHandoverConfig({
+                            sessionType: "KYC_BUNDLE",
+                            title: "Remote KYC Link (Photo, Signature & ID)",
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700 transition"
+                      >
+                        <Smartphone className="h-3.5 w-3.5" />
+                        <span>Send Remote KYC Link / QR</span>
+                      </button>
+                      {isCustomerKycApproved(customer.kyc_status) &&
+                      customer.kyc_photo_verified &&
+                      customer.kyc_signature_verified &&
+                      customer.kyc_documents_verified ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950/40 px-3 py-1 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                          <ShieldCheck className="h-3.5 w-3.5" />
+                          <span>KYC Approved Profile</span>
+                        </span>
+                      ) : isCustomerKycApproved(customer.kyc_status) || kycReadiness?.can_activate ? (
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 dark:bg-emerald-950/40 px-3 py-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
                             ✓ KYC Approved ({customer.kyc_status || "APPROVED"})
@@ -4699,6 +4757,13 @@ export default function SubscriptionCreatePage({
                       )}
                     </div>
                   </div>
+
+                  {remoteCaptureNotice ? (
+                    <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                      <span>{remoteCaptureNotice}</span>
+                    </div>
+                  ) : null}
 
                   <div className={`mt-4 grid gap-4 ${isRentPlan || isLeasePlan ? "md:grid-cols-2" : ""}`}>
                     <div>
@@ -4760,6 +4825,7 @@ export default function SubscriptionCreatePage({
                           onChange={(event) => {
                             const file = (event.target.files ?? [])[0] ?? null;
                             setRentAgreementFile(file);
+                            setRentDocSyncedToProfile(false);
                             setDocUploadError(null);
                           }}
                           className="mt-1 block w-full text-sm"
@@ -4785,52 +4851,122 @@ export default function SubscriptionCreatePage({
               ) : null}
 
               <div className="grid gap-6 md:grid-cols-2">
-                <div>
-                  <label htmlFor="photo-file" className="text-xs font-semibold text-muted-foreground">
-                    Customer Photo {customer?.profile_photo_url ? "(Profile Photo on File)" : ""}
-                  </label>
-                  <input
-                    id="photo-file"
-                    type="file"
-                    accept="image/*"
-                    onChange={(event) => {
-                      const file = (event.target.files ?? [])[0] ?? null;
-                      handlePhotoChange(file);
-                    }}
-                    className="mt-2 block w-full text-sm"
-                  />
-                  {photoPreview ? (
-                    <div className="mt-3 relative flex h-28 w-28 items-center justify-center overflow-hidden rounded-xl border border-emerald-300 bg-white p-1 shadow-sm">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={photoPreview} alt="Customer photo preview" className="h-full w-full rounded-lg object-cover" />
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label htmlFor="photo-file" className="text-xs font-semibold text-muted-foreground">
+                      Customer Passport Photo {customer?.profile_photo_url ? "(On Profile)" : ""}
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => handlePhotoChange(null)}
-                        className="absolute right-1 top-1 rounded-full bg-slate-900/60 p-1 text-[10px] text-white hover:bg-slate-900"
-                        title="Remove photo"
+                        onClick={() => setPhotoInputMode("passport")}
+                        className={`rounded px-2 py-0.5 text-xs font-medium transition ${
+                          photoInputMode === "passport"
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-muted text-muted-foreground hover:text-foreground"
+                        }`}
                       >
-                        ✕
+                        ✂ Passport Cropper
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPhotoInputMode("upload")}
+                        className={`rounded px-2 py-0.5 text-xs font-medium transition ${
+                          photoInputMode === "upload"
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-muted text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        📁 Quick Upload
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMobileHandoverConfig({
+                            sessionType: "PASSPORT_PHOTO",
+                            title: "Customer Passport Photo Upload",
+                          })
+                        }
+                        className="flex items-center gap-1 rounded px-2.5 py-0.5 text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition"
+                      >
+                        <Smartphone className="h-3 w-3" />
+                        <span>📱 Send Link / QR Photo</span>
                       </button>
                     </div>
-                  ) : customer?.profile_photo_url ? (
-                    <div className="mt-3 relative flex h-28 w-28 items-center justify-center overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50/50 p-1 shadow-sm">
+                  </div>
+
+                  {photoInputMode === "passport" ? (
+                    <PassportPhotoStudio
+                      compact
+                      initialPreviewUrl={photoPreview}
+                      onChange={(file, dataUrl) => {
+                        if (photoPreview && photoPreview.startsWith("blob:")) {
+                          URL.revokeObjectURL(photoPreview);
+                        }
+                        setPhotoFile(file);
+                        setPhotoPreview(dataUrl);
+                        setDocUploadError(null);
+                      }}
+                    />
+                  ) : (
+                    <div>
+                      <input
+                        id="photo-file"
+                        type="file"
+                        accept="image/*"
+                        onChange={(event) => {
+                          const file = (event.target.files ?? [])[0] ?? null;
+                          handlePhotoChange(file);
+                        }}
+                        className="mt-1 block w-full text-sm"
+                      />
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        Upload JPG, PNG, or WEBP passport-size customer portrait.
+                      </div>
+                    </div>
+                  )}
+
+                  {photoPreview && photoInputMode === "upload" ? (
+                    <div className="mt-3 flex items-start gap-3">
+                      <div className="relative flex h-28 w-[86px] items-center justify-center overflow-hidden rounded-xl border-2 border-emerald-300 bg-white p-0.5 shadow-sm">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={photoPreview} alt="Customer photo preview" className="h-full w-full rounded-lg object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => handlePhotoChange(null)}
+                          className="absolute right-1 top-1 rounded-full bg-slate-900/60 p-1 text-[10px] text-white hover:bg-slate-900"
+                          title="Remove photo"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPhotoInputMode("passport")}
+                        className="rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary/10"
+                      >
+                        Crop as Passport
+                      </button>
+                    </div>
+                  ) : !photoPreview && customer?.profile_photo_url ? (
+                    <div className="mt-2 relative flex h-28 w-[86px] items-center justify-center overflow-hidden rounded-xl border border-emerald-200 bg-white p-0.5 shadow-sm">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={customer.profile_photo_url} alt="Customer profile photo" className="h-full w-full rounded-lg object-cover" />
                       <div className="absolute bottom-0 inset-x-0 bg-emerald-900/80 py-0.5 text-center text-[9px] font-medium text-white">
                         ✓ On Profile
                       </div>
                     </div>
-                  ) : (
-                    <div className="mt-2 text-xs text-muted-foreground">
+                  ) : !photoPreview ? (
+                    <div className="text-xs text-muted-foreground">
                       {photoFile ? photoFile.name : "No photo selected"}
                     </div>
-                  )}
+                  ) : null}
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-muted-foreground">Customer Signature</label>
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1">
                       <button
                         type="button"
                         onClick={() => setSignatureInputMode("draw")}
@@ -4855,11 +4991,16 @@ export default function SubscriptionCreatePage({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setMobileSignModalOpen(true)}
+                        onClick={() =>
+                          setMobileHandoverConfig({
+                            sessionType: "SIGNATURE",
+                            title: "Customer Digital Signature",
+                          })
+                        }
                         className="flex items-center gap-1 rounded px-2.5 py-0.5 text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition"
                       >
                         <Smartphone className="h-3 w-3" />
-                        📱 Scan QR to Sign on Phone
+                        📱 Send Link / QR Sign
                       </button>
                     </div>
                   </div>
@@ -4936,6 +5077,53 @@ export default function SubscriptionCreatePage({
                   )}
                 </div>
               </div>
+
+              {customer ? (
+                <AdminKycPersonalVerificationPanel
+                  customer={customer}
+                  subscriptionId={subscriptionId}
+                  idDocFile={idDocFile}
+                  idDocType={idDocType}
+                  supportingDocFile={rentAgreementFile}
+                  supportingDocLabel={
+                    isRentPlan || isLeasePlan ? "Rent Agreement / Tenancy Proof" : "Supporting Document"
+                  }
+                  photoFile={photoFile}
+                  photoPreview={photoPreview}
+                  signatureFile={signatureFile}
+                  signaturePreview={signaturePreview}
+                  onApproved={(res) => {
+                    setCustomer((prev) =>
+                      prev && prev.id === res.id
+                        ? {
+                            ...prev,
+                            kyc_status: res.kyc_status,
+                            profile_photo_url: res.profile_photo_url ?? prev.profile_photo_url,
+                            signature_url: res.signature_url ?? prev.signature_url,
+                            signature_updated_at: res.signature_updated_at ?? prev.signature_updated_at,
+                            kyc_photo_verified: res.kyc_photo_verified,
+                            kyc_signature_verified: res.kyc_signature_verified,
+                            kyc_documents_verified: res.kyc_documents_verified,
+                            kyc_reviewed_by_username: res.kyc_reviewed_by_username,
+                            kyc_reviewed_at: res.kyc_reviewed_at,
+                            kyc_verification_notes: res.kyc_verification_notes,
+                          }
+                        : prev
+                    );
+                    if (rentAgreementFile) {
+                      setRentDocSyncedToProfile(true);
+                    }
+                    setIdDocFile(null);
+                    setPhotoFile(null);
+                    setPhotoPreview(null);
+                    setSignatureFile(null);
+                    setSignaturePreview(null);
+                    setKycReadinessRefreshKey((k) => k + 1);
+                    setDocUploadError(null);
+                    playScanBeep(true);
+                  }}
+                />
+              ) : null}
             </SectionCard>
 
             <SectionCard
@@ -5024,15 +5212,20 @@ export default function SubscriptionCreatePage({
         )}
       </div>
 
-      {/* Mobile Customer Signature Handover Modal */}
-      {mobileSignModalOpen && (
+      {/* Mobile Customer Onboarding Handover Modal (Signature / Passport Photo / Complete Remote KYC Bundle) */}
+      {mobileHandoverConfig && (
         <MobileHandoverModal
-          isOpen={mobileSignModalOpen}
-          onClose={() => setMobileSignModalOpen(false)}
-          sessionType="SIGNATURE"
-          title="Customer Digital Signature"
+          isOpen={Boolean(mobileHandoverConfig)}
+          onClose={() => setMobileHandoverConfig(null)}
+          sessionType={mobileHandoverConfig.sessionType}
+          title={mobileHandoverConfig.title}
+          customerId={customer?.id}
           customerName={customer?.name}
           customerPhone={customer?.phone}
+          customerEmail={customer?.email}
+          planType={planType || undefined}
+          idDocTypeHint={idDocType}
+          requireSupportingDoc={isRentPlan || isLeasePlan}
           onSignatureCaptured={(dataUrl) => {
             const file = dataUrlToFile(
               dataUrl,
@@ -5040,6 +5233,66 @@ export default function SubscriptionCreatePage({
             );
             setSignatureFile(file);
             setSignaturePreview(dataUrl);
+            setDocUploadError(null);
+            setRemoteCaptureNotice("Customer signature received live — check it against the ID document below.");
+            playScanBeep(true);
+          }}
+          onPhotoCaptured={(dataUrl) => {
+            const file = dataUrlToFile(
+              dataUrl,
+              `passport_photo_${customer?.name?.replace(/\s+/g, "_") || "customer"}_${Date.now()}.jpg`
+            );
+            setPhotoFile(file);
+            setPhotoPreview(dataUrl);
+            setDocUploadError(null);
+            setRemoteCaptureNotice("Passport-type customer photo received live — check it against the ID document below.");
+            playScanBeep(true);
+          }}
+          onKycBundleCaptured={(bundle) => {
+            const receivedParts: string[] = [];
+            if (bundle.photo_data) {
+              const pFile = dataUrlToFile(
+                bundle.photo_data,
+                `passport_photo_${customer?.name?.replace(/\s+/g, "_") || "customer"}_${Date.now()}.jpg`
+              );
+              setPhotoFile(pFile);
+              setPhotoPreview(bundle.photo_data);
+              receivedParts.push("Passport Photo");
+            }
+            if (bundle.signature_data) {
+              const sFile = dataUrlToFile(
+                bundle.signature_data,
+                `signature_${customer?.name?.replace(/\s+/g, "_") || "customer"}_${Date.now()}.png`
+              );
+              setSignatureFile(sFile);
+              setSignaturePreview(bundle.signature_data);
+              receivedParts.push("Signature");
+            }
+            if (bundle.id_doc_data) {
+              const idFile = dataUrlToFile(
+                bundle.id_doc_data,
+                bundle.id_doc_name || `id_proof_${Date.now()}.jpg`
+              );
+              setIdDocFile(idFile);
+              if (bundle.id_doc_type) {
+                setIdDocType(bundle.id_doc_type);
+              }
+              receivedParts.push("ID Document");
+            }
+            if (bundle.supporting_doc_data) {
+              const suppFile = dataUrlToFile(
+                bundle.supporting_doc_data,
+                bundle.supporting_doc_name || `supporting_doc_${Date.now()}.pdf`
+              );
+              setRentAgreementFile(suppFile);
+              setRentDocSyncedToProfile(false);
+              receivedParts.push("Supporting Document");
+            }
+            if (receivedParts.length > 0) {
+              setRemoteCaptureNotice(
+                `Received via remote KYC link: ${receivedParts.join(", ")}. Personally verify them side-by-side below before approving KYC.`
+              );
+            }
             setDocUploadError(null);
             playScanBeep(true);
           }}

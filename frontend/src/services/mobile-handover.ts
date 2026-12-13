@@ -1,31 +1,58 @@
 import { apiFetch } from "@/lib/api";
 
-export type HandoverSessionType = "SIGNATURE" | "CUSTOMER_ID";
+export type HandoverSessionType =
+  | "SIGNATURE"
+  | "PASSPORT_PHOTO"
+  | "KYC_BUNDLE"
+  | "CUSTOMER_ID";
 export type HandoverSessionStatus = "WAITING" | "COMPLETED";
+
+export type HandoverCapturedData = {
+  signature_data?: string;
+  signature_name?: string;
+  photo_data?: string;
+  photo_name?: string;
+  id_doc_data?: string;
+  id_doc_name?: string;
+  id_doc_mime?: string;
+  id_doc_type?: string;
+  supporting_doc_data?: string;
+  supporting_doc_name?: string;
+  supporting_doc_mime?: string;
+  customer_id?: number;
+  phone?: string;
+  name?: string;
+  customer_code?: string;
+  scanned_text?: string;
+};
 
 export type HandoverSession = {
   session_id: string;
   session_type: HandoverSessionType;
   title: string;
+  customer_id?: number | null;
   customer_name?: string;
   customer_phone?: string;
+  plan_type?: string;
+  id_doc_type_hint?: string;
+  require_supporting_doc?: boolean;
   status: HandoverSessionStatus;
+  created_at?: string;
+  submitted_at?: string | null;
+  expires_in_seconds?: number;
   handover_url?: string;
-  data?: {
-    signature_data?: string;
-    customer_id?: number;
-    phone?: string;
-    name?: string;
-    customer_code?: string;
-    scanned_text?: string;
-  };
+  data?: HandoverCapturedData;
 };
 
 export async function createHandoverSession(params: {
   session_type: HandoverSessionType;
   title?: string;
+  customer_id?: number;
   customer_name?: string;
   customer_phone?: string;
+  plan_type?: string;
+  id_doc_type_hint?: string;
+  require_supporting_doc?: boolean;
 }): Promise<HandoverSession> {
   return apiFetch<HandoverSession>("/public/mobile-handover/sessions/", {
     method: "POST",
@@ -42,21 +69,22 @@ export async function getHandoverSession(sessionId: string): Promise<HandoverSes
 
 export async function submitHandoverSession(
   sessionId: string,
-  data: Record<string, unknown>
-): Promise<{ status: string; message: string }> {
-  return apiFetch<{ status: string; message: string }>(
+  data: FormData | Record<string, unknown>
+): Promise<{ status: string; message: string; submitted_at?: string }> {
+  const isFormData = typeof FormData !== "undefined" && data instanceof FormData;
+  return apiFetch<{ status: string; message: string; submitted_at?: string }>(
     `/public/mobile-handover/sessions/${sessionId}/submit/`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
+      headers: isFormData ? undefined : { "Content-Type": "application/json" },
+      body: isFormData ? data : JSON.stringify(data),
     }
   );
 }
 
 export function dataUrlToFile(dataUrl: string, filename = `signature_${Date.now()}.png`): File {
   const arr = dataUrl.split(",");
-  const mimeMatch = arr[0].match(/:(.*?);/);
+  const mimeMatch = arr[0]?.match(/:(.*?);/);
   const mime = mimeMatch ? mimeMatch[1] : "image/png";
   const bstr = atob(arr[1] || "");
   let n = bstr.length;
