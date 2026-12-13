@@ -599,3 +599,261 @@ class B2BVendorSaleTests(TestCase):
         c_row = next(r for r in cashier_search.data["results"] if r["id"] == self.fg_product.id)
         self.assertNotIn("cost_price", c_row)
         self.assertNotIn("wholesale_price", c_row)
+
+    def test_walkin_b2b_with_initial_payment_string_date_and_zero_price_line(self):
+        """Regression test for initial_payment.payment_date ISO string + zero-rate line."""
+        main_loc = StockLocation.objects.create(
+            code="MAIN",
+            name="Main Showroom",
+            is_active=True,
+            is_default_receiving_location=True,
+        )
+        rail = Product.objects.create(
+            product_code="STEELSIDERAI-0001",
+            name="Steel Side Rail(Normal)",
+            base_price=Decimal("1500.00"),
+            item_type=ProductItemType.ACCESSORY,
+            is_emi_enabled=False,
+            is_rent_enabled=False,
+            is_lease_enabled=False,
+            is_direct_sale_enabled=True,
+        )
+        rail_inv = InventoryItem.objects.create(
+            product=rail,
+            sku="STEELSIDERAI-0001",
+            stock_item_type=InventoryItemType.ACCESSORY,
+            default_stock_location=main_loc,
+            opening_stock_qty=Decimal("4.000"),
+        )
+        bed = Product.objects.create(
+            product_code="BAHU-BED-MET-K(FX7F",
+            name="BAHUBALI BED (Material: Metal, Size: King (6 ft x 7 ft), Base Material: Stainless Steel, Storage: No)",
+            base_price=Decimal("13500.00"),
+            item_type=ProductItemType.FINISHED_GOOD,
+            is_direct_sale_enabled=True,
+        )
+        bed_inv = InventoryItem.objects.create(
+            product=bed,
+            sku="BAHU-BED-MET-K(FX7F",
+            stock_item_type=InventoryItemType.FINISHED_GOOD,
+            default_stock_location=main_loc,
+            opening_stock_qty=Decimal("1.000"),
+            standard_unit_cost=Decimal("6000.00"),
+        )
+
+        client = APIClient()
+        client.force_authenticate(user=self.admin)
+        resp = client.post(
+            "/api/v1/billing/b2b-sales/",
+            {
+                "party_mode": "WALK_IN",
+                "vendor_id": None,
+                "walkin_create_vendor_profile": False,
+                "buyer_name": "JK Furniture",
+                "buyer_phone": "+91 96149 58896",
+                "buyer_gstin": "",
+                "buyer_address": "Asansol",
+                "buyer_state_code": "",
+                "sale_date": "2026-12-11",
+                "due_date": None,
+                "stock_location": main_loc.id,
+                "transaction_kind": "WHOLESALE_SALE",
+                "tax_mode": "NON_GST",
+                "tax_calculation_mode": "NON_GST",
+                "auto_post": True,
+                "allow_negative_stock": False,
+                "initial_payment": {
+                    "amount": "6000.00",
+                    "payment_date": "2026-12-11",
+                    "payment_kind": "RECEIPT",
+                    "finance_account_id": self.cash_account.id,
+                    "payment_method": "CASH",
+                    "reference_no": "",
+                },
+                "lines": [
+                    {
+                        "product_id": rail.id,
+                        "description": rail.name,
+                        "quantity": "2",
+                        "unit_price": "0",
+                        "discount_amount": "0.00",
+                        "gst_rate": None,
+                        "hsn_sac_code": "",
+                    },
+                    {
+                        "product_id": bed.id,
+                        "description": bed.name,
+                        "quantity": "1",
+                        "unit_price": "6000",
+                        "discount_amount": "0.00",
+                        "gst_rate": None,
+                        "hsn_sac_code": "",
+                    },
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(resp.data["status"], "POSTED")
+        self.assertEqual(resp.data["grand_total"], "6000.00")
+        self.assertEqual(resp.data["cogs_total"], "6000.00")
+        self.assertEqual(resp.data["gross_profit"], "0.00")
+        self.assertEqual(resp.data["received_total"], "6000.00")
+        self.assertEqual(resp.data["balance_total"], "0.00")
+        self.assertEqual(len(resp.data["payments"]), 1)
+        self.assertEqual(resp.data["payments"][0]["payment_date"], "2026-12-11")
+        self.assertEqual(rail_inv.current_stock_quantity(), Decimal("2.000"))
+        self.assertEqual(bed_inv.current_stock_quantity(), Decimal("0.000"))
+
+    def test_b2b_payment_resolves_coa_mapping_and_coerces_string_dates_and_errors(self):
+        from accounting.services.document_sequence_service import build_document_numbering_readiness
+        from accounting.services.period_service import invalidate_period_memo
+
+        other_chart = ChartOfAccount.objects.create(
+            code="BANK-9010",
+            name="Fallback Bank",
+            account_type=ChartOfAccountType.ASSET,
+            allow_manual_posting=True,
+        )
+        upi_chart = ChartOfAccount.objects.create(
+            code="UPI-9020",
+            name="UPI Mapped Clearing",
+            account_type=ChartOfAccountType.ASSET,
+            allow_manual_posting=True,
+        )
+        upi_fa = FinanceAccount.objects.create(
+            name="UPI Settlement Desk",
+            kind=FinanceAccountKind.UPI,
+            chart_account=other_chart,
+            is_active=True,
+            is_real_settlement_account=True,
+        )
+        FinanceAccountCoaMapping.objects.create(
+            finance_account=upi_fa,
+            chart_account=upi_chart,
+            purpose=FinanceAccountMappingPurpose.UPI_COLLECTION,
+            is_active=True,
+            is_default=False,
+        )
+
+        sale = create_b2b_vendor_sale(
+            payload={
+                "party_mode": "WALK_IN",
+                "buyer_name": "Mapped COA Walk-in",
+                "sale_date": "2026-12-11",
+                "tax_mode": BillingTaxMode.NON_GST,
+                "lines": [{"product": self.fg_product, "quantity": Decimal("1.000"), "unit_price": Decimal("5000.00")}],
+            },
+            created_by=self.admin,
+            auto_post=True,
+        )
+        payment = record_b2b_vendor_payment(
+            b2b_sale_id=sale.id,
+            payment_date="2026-12-11",
+            amount=Decimal("2000.00"),
+            payment_kind=B2BVendorSalePaymentKind.RECEIPT,
+            finance_account_id=upi_fa.id,
+            payment_method="UPI",
+            created_by=self.admin,
+        )
+        debit_codes = {
+            ln.chart_account.code for ln in payment.posted_journal_entry.lines.select_related("chart_account").all() if ln.debit_amount > 0
+        }
+        self.assertEqual(debit_codes, {"UPI-9020"})
+
+        readiness = build_document_numbering_readiness(reference_date=date(2026, 12, 11))
+        rows_by_type = {row["document_type"]: row for row in readiness["sequences"]}
+        self.assertTrue(rows_by_type["B2B_VENDOR_SALE"]["configured"])
+        self.assertEqual(rows_by_type["B2B_VENDOR_SALE"]["next_number"], 2)
+        self.assertTrue(rows_by_type["B2B_VENDOR_RECEIPT"]["configured"])
+        self.assertEqual(rows_by_type["B2B_VENDOR_RECEIPT"]["next_number"], 2)
+
+        client = APIClient()
+        client.force_authenticate(user=self.admin)
+
+        # Collision detection catches stale next_number cleanly as 400 instead of IntegrityError 500
+        DocumentSequence.objects.filter(document_type="B2B_VENDOR_SALE").update(next_number=1)
+        collision = client.post(
+            "/api/v1/billing/b2b-sales/",
+            {
+                "party_mode": "WALK_IN",
+                "buyer_name": "Collision Test",
+                "sale_date": "2026-12-11",
+                "lines": [{"product_id": self.fg_product.id, "quantity": "1", "unit_price": "100.00"}],
+            },
+            format="json",
+        )
+        self.assertEqual(collision.status_code, 400)
+        self.assertIn("already exists", str(collision.data["detail"]))
+        DocumentSequence.objects.filter(document_type="B2B_VENDOR_SALE").update(next_number=2)
+
+        bad_prod = client.post(
+            "/api/v1/billing/b2b-sales/",
+            {
+                "party_mode": "WALK_IN",
+                "buyer_name": "Bad Product Test",
+                "sale_date": "2026-12-11",
+                "lines": [{"product_id": 999999, "quantity": "1", "unit_price": "100.00"}],
+            },
+            format="json",
+        )
+        self.assertEqual(bad_prod.status_code, 400)
+
+        bad_fa = client.post(
+            "/api/v1/billing/b2b-sales/",
+            {
+                "party_mode": "WALK_IN",
+                "buyer_name": "Bad Finance Account",
+                "sale_date": "2026-12-11",
+                "auto_post": True,
+                "initial_payment": {
+                    "amount": "100.00",
+                    "payment_date": "2026-12-11",
+                    "payment_kind": "RECEIPT",
+                    "finance_account_id": 999999,
+                    "payment_method": "CASH",
+                },
+                "lines": [{"product_id": self.fg_product.id, "quantity": "1", "unit_price": "100.00"}],
+            },
+            format="json",
+        )
+        self.assertEqual(bad_fa.status_code, 400)
+
+        zero_bill = client.post(
+            "/api/v1/billing/b2b-sales/",
+            {
+                "party_mode": "WALK_IN",
+                "buyer_name": "Zero Bill Test",
+                "sale_date": "2026-12-11",
+                "auto_post": True,
+                "lines": [{"product_id": self.acc_product.id, "quantity": "1", "unit_price": "0.00"}],
+            },
+            format="json",
+        )
+        self.assertEqual(zero_bill.status_code, 400)
+        self.assertIn("greater than zero", str(zero_bill.data["detail"]))
+
+        missing_sale = client.post("/api/v1/billing/b2b-sales/999999/post/", {}, format="json")
+        self.assertEqual(missing_sale.status_code, 404)
+
+        # Legacy FY code "FY 2026" aligns sequence automatically instead of failing
+        invalidate_period_memo()
+        try:
+            self.financial_year.code = "FY 2026"
+            self.financial_year.save(update_fields=["code"])
+            DocumentSequence.objects.filter(document_type="JOURNAL_ENTRY").update(financial_year="2026")
+            fy_res = client.post(
+                "/api/v1/billing/b2b-sales/",
+                {
+                    "party_mode": "WALK_IN",
+                    "buyer_name": "Legacy FY Code Test",
+                    "sale_date": "2026-12-11",
+                    "auto_post": True,
+                    "lines": [{"product_id": self.fg_product.id, "quantity": "1", "unit_price": "1000.00"}],
+                },
+                format="json",
+            )
+            self.assertEqual(fy_res.status_code, 201, fy_res.content)
+            self.assertEqual(fy_res.data["financial_year"], "2026")
+        finally:
+            invalidate_period_memo()

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 
 from accounting.models import (
     ChartOfAccount,
@@ -15,8 +16,15 @@ from accounting.models import (
     JournalEntryType,
     Vendor,
 )
+from accounting.services.accounting_bridge_readiness_service import COLLECTION_PURPOSE_BY_KIND
 from accounting.services.bridge_posting_service import post_bridge_entry
-from accounting.services.document_sequence_service import DocumentType, allocate_document_number, legacy_financial_year_code
+from accounting.services.document_sequence_service import (
+    DocumentNumberingSetupError,
+    DocumentType,
+    allocate_document_number,
+    get_or_create_sequence_for_document_type,
+    legacy_financial_year_code,
+)
 from accounting.services.finance_account_collection_guard import assert_finance_account_allowed_for_payment_collection
 from accounting.services.gst_document_posting_service import ensure_document_sequence
 from accounting.services.journal_posting_service import _log_accounting_event, create_journal_entry, post_journal_entry
@@ -76,37 +84,59 @@ def _qty(value) -> Decimal:
     )
 
 
-def _ensure_b2b_sale_sequence(reference_date: date):
-    return ensure_document_sequence(
-        series_code="B2B_SALE",
-        financial_year=legacy_financial_year_code(reference_date),
-        prefix="B2B",
-        padding=5,
-    )
+def _coerce_date(value, *, default: date | None = None, field_name: str = "date") -> date | None:
+    """Safely normalize date / datetime / ISO YYYY-MM-DD strings into date."""
+    if value in (None, ""):
+        return default
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        parsed = parse_date(value.strip())
+        if parsed is not None:
+            return parsed
+    raise ValueError(f"Invalid {field_name}: expected YYYY-MM-DD date.")
 
 
-def _ensure_b2b_receipt_sequence(reference_date: date):
-    return ensure_document_sequence(
-        series_code="B2B_RCT",
-        financial_year=legacy_financial_year_code(reference_date),
-        prefix="B2BR",
-        padding=5,
-    )
-
-
-def _resolve_mapped_chart_account(purpose: str, fallback: ChartOfAccount | None = None) -> ChartOfAccount | None:
-    mapping = (
-        FinanceAccountCoaMapping.objects.filter(purpose=purpose, is_active=True, is_default=True)
-        .select_related("chart_account")
-        .first()
-    )
-    if mapping is None:
-        mapping = (
-            FinanceAccountCoaMapping.objects.filter(purpose=purpose, is_active=True)
-            .select_related("chart_account")
-            .order_by("id")
-            .first()
+def _ensure_b2b_sale_sequence(reference_date):
+    eff_date = _coerce_date(reference_date, default=timezone.localdate(), field_name="sale_date")
+    try:
+        return get_or_create_sequence_for_document_type(DocumentType.B2B_VENDOR_SALE, eff_date)
+    except DocumentNumberingSetupError:
+        return ensure_document_sequence(
+            series_code="B2B_SALE",
+            financial_year=legacy_financial_year_code(eff_date),
+            prefix="B2B",
+            padding=5,
         )
+
+
+def _ensure_b2b_receipt_sequence(reference_date):
+    eff_date = _coerce_date(reference_date, default=timezone.localdate(), field_name="payment_date")
+    try:
+        return get_or_create_sequence_for_document_type(DocumentType.B2B_VENDOR_RECEIPT, eff_date)
+    except DocumentNumberingSetupError:
+        return ensure_document_sequence(
+            series_code="B2B_RCT",
+            financial_year=legacy_financial_year_code(eff_date),
+            prefix="B2BR",
+            padding=5,
+        )
+
+
+def _resolve_mapped_chart_account(
+    purpose: str,
+    fallback: ChartOfAccount | None = None,
+    *,
+    finance_account: FinanceAccount | None = None,
+) -> ChartOfAccount | None:
+    base_qs = FinanceAccountCoaMapping.objects.filter(purpose=purpose, is_active=True).select_related("chart_account")
+    if finance_account is not None:
+        base_qs = base_qs.filter(finance_account=finance_account)
+    mapping = base_qs.filter(is_default=True).first()
+    if mapping is None:
+        mapping = base_qs.order_by("id").first()
     if mapping and mapping.chart_account_id and mapping.chart_account.is_active:
         return mapping.chart_account
     return fallback
@@ -360,7 +390,9 @@ def _resolve_buyer_and_snapshots(
         vendor_id = payload.get("vendor_id") or (existing_sale.vendor_id if existing_sale else None)
         if not vendor_id:
             raise ValueError("Vendor is required for registered B2B sales, or switch party mode to Walk-in / New Vendor.")
-        vendor = Vendor.objects.get(pk=int(vendor_id))
+        vendor = Vendor.objects.filter(pk=int(vendor_id)).first()
+        if vendor is None:
+            raise ValueError(f"Vendor #{vendor_id} was not found.")
     buyer_state_code = _resolve_vendor_state_code(vendor, explicit_pos)
     return {
         "vendor": vendor,
@@ -410,7 +442,9 @@ def _compute_b2b_line_payloads(
             product_id = raw.get("product_id")
             if not product_id:
                 raise ValueError("Each line must specify a product.")
-            product = Product.objects.select_related("inventory_profile").get(pk=int(product_id))
+            product = Product.objects.select_related("inventory_profile").filter(pk=int(product_id)).first()
+            if product is None:
+                raise ValueError(f"Product #{product_id} was not found.")
 
         inventory_item = raw.get("inventory_item")
         if inventory_item is None:
@@ -569,8 +603,8 @@ def create_b2b_vendor_sale(*, payload: dict, created_by, auto_post: bool = False
     buyer_info = _resolve_buyer_and_snapshots(payload=payload, performed_by=created_by)
     vendor = buyer_info["vendor"]
 
-    sale_date = payload.get("sale_date") or timezone.localdate()
-    due_date = payload.get("due_date")
+    sale_date = _coerce_date(payload.get("sale_date"), default=timezone.localdate(), field_name="sale_date")
+    due_date = _coerce_date(payload.get("due_date"), default=None, field_name="due_date")
     tax_mode = (payload.get("tax_mode") or BillingTaxMode.NON_GST).strip().upper()
     tax_calculation_mode = (
         payload.get("tax_calculation_mode")
@@ -600,7 +634,10 @@ def create_b2b_vendor_sale(*, payload: dict, created_by, auto_post: bool = False
     branch = payload.get("branch") or default_branch_for_model()
     stock_location = payload.get("stock_location")
     if stock_location is not None and not isinstance(stock_location, StockLocation):
-        stock_location = StockLocation.objects.filter(pk=int(stock_location)).first()
+        loc_id = int(stock_location)
+        stock_location = StockLocation.objects.filter(pk=loc_id).first()
+        if stock_location is None:
+            raise ValueError(f"Stock location #{loc_id} was not found.")
 
     tax_snapshot = build_tax_profile_snapshot(on_date=sale_date)
     tax_snapshot["buyer_gstin"] = buyer_info["vendor_gstin_snapshot"]
@@ -614,7 +651,7 @@ def create_b2b_vendor_sale(*, payload: dict, created_by, auto_post: bool = False
         bill_no=bill_no,
         sale_date=sale_date,
         due_date=due_date,
-        financial_year=legacy_financial_year_code(sale_date),
+        financial_year=(doc_series.financial_year or legacy_financial_year_code(sale_date))[:9],
         doc_series=doc_series,
         vendor=vendor,
         buyer_type=buyer_info["buyer_type"],
@@ -668,9 +705,14 @@ def create_b2b_vendor_sale(*, payload: dict, created_by, auto_post: bool = False
         )
         initial_payment = payload.get("initial_payment")
         if isinstance(initial_payment, dict) and _money(initial_payment.get("amount")) > MONEY_ZERO:
+            init_payment_date = _coerce_date(
+                initial_payment.get("payment_date"),
+                default=sale.sale_date,
+                field_name="initial_payment.payment_date",
+            )
             record_b2b_vendor_payment(
                 b2b_sale_id=sale.id,
-                payment_date=initial_payment.get("payment_date") or sale_date,
+                payment_date=init_payment_date,
                 amount=_money(initial_payment.get("amount")),
                 payment_kind=(initial_payment.get("payment_kind") or B2BVendorSalePaymentKind.RECEIPT).strip().upper(),
                 finance_account_id=initial_payment.get("finance_account_id"),
@@ -693,7 +735,7 @@ def update_b2b_vendor_sale(*, b2b_sale_id: int, payload: dict, updated_by) -> B2
     buyer_info = _resolve_buyer_and_snapshots(payload=payload, performed_by=updated_by, existing_sale=sale)
     vendor = buyer_info["vendor"]
 
-    sale_date = payload.get("sale_date") or sale.sale_date
+    sale_date = _coerce_date(payload.get("sale_date"), default=sale.sale_date, field_name="sale_date")
     tax_mode = (payload.get("tax_mode") or sale.tax_mode).strip().upper()
     tax_calculation_mode = (payload.get("tax_calculation_mode") or sale.tax_calculation_mode).strip().upper()
 
@@ -739,12 +781,19 @@ def update_b2b_vendor_sale(*, b2b_sale_id: int, payload: dict, updated_by) -> B2
     sale.buyer_type = buyer_info["buyer_type"]
     sale.sale_date = sale_date
     if "due_date" in payload:
-        sale.due_date = payload.get("due_date")
+        sale.due_date = _coerce_date(payload.get("due_date"), default=None, field_name="due_date")
     if "transaction_kind" in payload and payload.get("transaction_kind"):
         sale.transaction_kind = str(payload["transaction_kind"]).strip().upper()
     if "stock_location" in payload:
         sl = payload.get("stock_location")
-        sale.stock_location = sl if isinstance(sl, StockLocation) else (StockLocation.objects.filter(pk=int(sl)).first() if sl else None)
+        if sl is not None and not isinstance(sl, StockLocation):
+            sl_id = int(sl)
+            resolved_sl = StockLocation.objects.filter(pk=sl_id).first()
+            if resolved_sl is None:
+                raise ValueError(f"Stock location #{sl_id} was not found.")
+            sale.stock_location = resolved_sl
+        else:
+            sale.stock_location = sl
     if "reference_no" in payload:
         sale.reference_no = str(payload.get("reference_no") or "").strip()[:80]
     if "notes" in payload:
@@ -792,6 +841,8 @@ def post_b2b_vendor_sale(
         raise ValueError("Cancelled B2B bills cannot be posted.")
     if not sale.lines.exists():
         raise ValueError("B2B bill requires at least one product line before posting.")
+    if _money(sale.grand_total) <= MONEY_ZERO:
+        raise ValueError("B2B bill grand total must be greater than zero before posting.")
 
     if current_tax_mode() == "GST_UNREGISTERED" and (
         (sale.tax_mode or "").upper() == BillingTaxMode.GST or _money(sale.tax_total) > MONEY_ZERO
@@ -1030,7 +1081,7 @@ def record_b2b_vendor_payment(
     if amt > _money(sale.balance_total):
         raise ValueError(f"Payment amount ({amt:.2f}) exceeds remaining B2B bill balance ({sale.balance_total:.2f}).")
 
-    eff_date = payment_date or timezone.localdate()
+    eff_date = _coerce_date(payment_date, default=timezone.localdate(), field_name="payment_date")
     kind = (payment_kind or B2BVendorSalePaymentKind.RECEIPT).strip().upper()
     if kind not in {B2BVendorSalePaymentKind.RECEIPT, B2BVendorSalePaymentKind.PAYABLE_OFFSET}:
         raise ValueError("Unsupported B2B payment_kind.")
@@ -1040,9 +1091,22 @@ def record_b2b_vendor_payment(
     if kind == B2BVendorSalePaymentKind.RECEIPT:
         if not finance_account_id:
             raise ValueError("Finance account is required for receiving payment.")
-        finance_account = FinanceAccount.objects.select_related("chart_account").get(pk=int(finance_account_id))
+        finance_account = FinanceAccount.objects.select_related("chart_account").filter(pk=int(finance_account_id)).first()
+        if finance_account is None:
+            raise ValueError(f"Finance account #{finance_account_id} was not found.")
         assert_finance_account_allowed_for_payment_collection(finance_account)
-        debit_account = finance_account.chart_account
+        collection_purpose = COLLECTION_PURPOSE_BY_KIND.get((finance_account.kind or "").strip().upper())
+        debit_account = (
+            _resolve_mapped_chart_account(
+                collection_purpose,
+                finance_account.chart_account,
+                finance_account=finance_account,
+            )
+            if collection_purpose
+            else finance_account.chart_account
+        )
+        if debit_account is None:
+            raise ValueError(f"Finance account '{finance_account.name}' has no active mapped chart account.")
         resolved_method = (payment_method or finance_account.kind or "CASH").strip().upper()
     else:
         if not sale.vendor_id:

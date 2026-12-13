@@ -283,7 +283,15 @@ def validate_document_numbering_ready(document_type: str, document_date: date, b
 
 
 def _issued_queryset_for_document_type(document_type: str) -> tuple[QuerySet | None, str]:
-    from billing.models import BillingCreditNote, BillingDebitNote, BillingInvoice, DirectSale, ReceiptDocument
+    from billing.models import (
+        B2BVendorSale,
+        B2BVendorSalePayment,
+        BillingCreditNote,
+        BillingDebitNote,
+        BillingInvoice,
+        DirectSale,
+        ReceiptDocument,
+    )
     from accounting.models import JournalEntry
 
     if document_type == DocumentType.DIRECT_SALE:
@@ -292,6 +300,10 @@ def _issued_queryset_for_document_type(document_type: str) -> tuple[QuerySet | N
         return BillingInvoice.objects.exclude(document_no__isnull=True).exclude(document_no=""), "document_no"
     if document_type in {DocumentType.EMI_RECEIPT, DocumentType.DIRECT_SALE_RECEIPT, DocumentType.SECURITY_DEPOSIT_RECEIPT}:
         return ReceiptDocument.objects.exclude(receipt_no__isnull=True).exclude(receipt_no=""), "receipt_no"
+    if document_type == DocumentType.B2B_VENDOR_SALE:
+        return B2BVendorSale.objects.exclude(bill_no__isnull=True).exclude(bill_no=""), "bill_no"
+    if document_type == DocumentType.B2B_VENDOR_RECEIPT:
+        return B2BVendorSalePayment.objects.exclude(receipt_no__isnull=True).exclude(receipt_no=""), "receipt_no"
     if document_type == DocumentType.CREDIT_NOTE:
         return BillingCreditNote.objects.exclude(note_no__isnull=True).exclude(note_no=""), "note_no"
     if document_type == DocumentType.DEBIT_NOTE:

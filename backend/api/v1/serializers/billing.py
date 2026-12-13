@@ -2208,6 +2208,23 @@ class B2BVendorSalePaymentSerializer(serializers.ModelSerializer):
         return getattr(user, "name", None) or getattr(user, "username", None) or getattr(user, "email", None)
 
 
+class B2BVendorSalePaymentCreateSerializer(serializers.Serializer):
+    payment_date = serializers.DateField(required=False, allow_null=True)
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
+    payment_kind = serializers.ChoiceField(
+        choices=B2BVendorSalePaymentKind.choices,
+        default=B2BVendorSalePaymentKind.RECEIPT,
+    )
+    finance_account_id = serializers.IntegerField(required=False, allow_null=True)
+    payment_method = serializers.CharField(max_length=30, required=False, default="CASH")
+    reference_no = serializers.CharField(max_length=80, required=False, allow_blank=True, default="")
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class B2BVendorSaleCancelSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+
 class B2BVendorSaleSerializer(serializers.ModelSerializer):
     lines = B2BVendorSaleLineSerializer(many=True)
     payments = B2BVendorSalePaymentSerializer(many=True, read_only=True)
@@ -2232,7 +2249,7 @@ class B2BVendorSaleSerializer(serializers.ModelSerializer):
     new_vendor_state_name = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
     auto_post = serializers.BooleanField(write_only=True, required=False, default=False)
     allow_negative_stock = serializers.BooleanField(write_only=True, required=False, default=False)
-    initial_payment = serializers.DictField(write_only=True, required=False, allow_null=True)
+    initial_payment = B2BVendorSalePaymentCreateSerializer(write_only=True, required=False, allow_null=True)
     stock_location_name = serializers.CharField(source="stock_location.name", read_only=True, default=None)
     journal_entry_no = serializers.CharField(source="posted_journal_entry.entry_no", read_only=True, default=None)
     cogs_journal_entry_no = serializers.CharField(source="cogs_journal_entry.entry_no", read_only=True, default=None)
@@ -2456,20 +2473,3 @@ class B2BQuickStockInSerializer(serializers.Serializer):
     unit_cost = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
     stock_location_id = serializers.IntegerField(required=False, allow_null=True)
     notes = serializers.CharField(required=False, allow_blank=True, default="")
-
-
-class B2BVendorSalePaymentCreateSerializer(serializers.Serializer):
-    payment_date = serializers.DateField(required=False)
-    amount = serializers.DecimalField(max_digits=12, decimal_places=2)
-    payment_kind = serializers.ChoiceField(
-        choices=B2BVendorSalePaymentKind.choices,
-        default=B2BVendorSalePaymentKind.RECEIPT,
-    )
-    finance_account_id = serializers.IntegerField(required=False, allow_null=True)
-    payment_method = serializers.CharField(max_length=30, required=False, default="CASH")
-    reference_no = serializers.CharField(max_length=80, required=False, allow_blank=True, default="")
-    notes = serializers.CharField(required=False, allow_blank=True, default="")
-
-
-class B2BVendorSaleCancelSerializer(serializers.Serializer):
-    reason = serializers.CharField(required=False, allow_blank=True, default="")

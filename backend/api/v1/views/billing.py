@@ -1,15 +1,18 @@
 import hashlib
 import json
+import logging
 from decimal import Decimal
 
-from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError, transaction
+from django.core.exceptions import ObjectDoesNotExist, ValidationError as DjangoValidationError
+from django.db import DataError, IntegrityError, transaction
 from django.http import Http404, HttpResponse
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+logger = logging.getLogger(__name__)
 
 from branch_control.services.branch_service import resolve_request_branch_id
 from billing.models import (
@@ -1454,16 +1457,33 @@ class B2BVendorSaleViewSet(AdminBillingModelViewSet):
             return B2BQuickStockInSerializer
         return super().get_serializer_class()
 
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+    def _execute_b2b_action(self, action_label: str, fn):
         try:
-            sale = serializer.save()
+            return fn()
+        except APIException:
+            raise
+        except ObjectDoesNotExist as exc:
+            raise NotFound({"detail": str(exc) or f"Requested record was not found while {action_label}."}) from exc
         except (ValueError, DjangoValidationError, FinanceAccountPostingReadinessError) as exc:
             msg = getattr(exc, "message", None) or str(exc)
             if hasattr(exc, "message_dict"):
                 msg = "; ".join(f"{k}: {', '.join(v)}" for k, v in exc.message_dict.items())
             raise ValidationError({"detail": msg}) from exc
+        except (IntegrityError, DataError) as exc:
+            logger.exception("Database constraint or data error while %s", action_label)
+            raise ValidationError(
+                {"detail": f"Could not complete B2B operation while {action_label} due to a data constraint: {exc}"}
+            ) from exc
+        except Exception as exc:
+            logger.exception("Unexpected error while %s", action_label)
+            raise APIException(
+                f"Internal server error while {action_label}: {type(exc).__name__}. Please check backend logs."
+            ) from exc
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        sale = self._execute_b2b_action("creating B2B bill", serializer.save)
         refreshed = self.get_queryset().get(pk=sale.pk)
         return Response(B2BVendorSaleSerializer(refreshed, context=self.get_serializer_context()).data, status=status.HTTP_201_CREATED)
 
@@ -1472,13 +1492,7 @@ class B2BVendorSaleViewSet(AdminBillingModelViewSet):
         instance = self.get_object()
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
-        try:
-            sale = serializer.save()
-        except (ValueError, DjangoValidationError) as exc:
-            msg = getattr(exc, "message", None) or str(exc)
-            if hasattr(exc, "message_dict"):
-                msg = "; ".join(f"{k}: {', '.join(v)}" for k, v in exc.message_dict.items())
-            raise ValidationError({"detail": msg}) from exc
+        sale = self._execute_b2b_action("updating B2B bill", serializer.save)
         refreshed = self.get_queryset().get(pk=sale.pk)
         return Response(B2BVendorSaleSerializer(refreshed, context=self.get_serializer_context()).data)
 
@@ -1487,17 +1501,14 @@ class B2BVendorSaleViewSet(AdminBillingModelViewSet):
         from billing.services.b2b_vendor_sale_service import post_b2b_vendor_sale
 
         allow_neg = bool(request.data.get("allow_negative_stock", False)) if isinstance(request.data, dict) else False
-        try:
-            sale, updated = post_b2b_vendor_sale(
+        sale, updated = self._execute_b2b_action(
+            "posting B2B bill",
+            lambda: post_b2b_vendor_sale(
                 b2b_sale_id=int(pk),
                 posted_by=request.user,
                 allow_negative_stock=allow_neg,
-            )
-        except (ValueError, DjangoValidationError, FinanceAccountPostingReadinessError) as exc:
-            msg = getattr(exc, "message", None) or str(exc)
-            if hasattr(exc, "message_dict"):
-                msg = "; ".join(f"{k}: {', '.join(v)}" for k, v in exc.message_dict.items())
-            raise ValidationError({"detail": msg}) from exc
+            ),
+        )
         refreshed = self.get_queryset().get(pk=sale.pk)
         return Response(
             {"updated": updated, "b2b_sale": B2BVendorSaleSerializer(refreshed, context=self.get_serializer_context()).data},
@@ -1510,17 +1521,14 @@ class B2BVendorSaleViewSet(AdminBillingModelViewSet):
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            payment = record_b2b_vendor_payment(
+        payment = self._execute_b2b_action(
+            "recording B2B payment",
+            lambda: record_b2b_vendor_payment(
                 b2b_sale_id=int(pk),
                 created_by=request.user,
                 **serializer.validated_data,
-            )
-        except (ValueError, DjangoValidationError, FinanceAccountPostingReadinessError) as exc:
-            msg = getattr(exc, "message", None) or str(exc)
-            if hasattr(exc, "message_dict"):
-                msg = "; ".join(f"{k}: {', '.join(v)}" for k, v in exc.message_dict.items())
-            raise ValidationError({"detail": msg}) from exc
+            ),
+        )
         refreshed = self.get_queryset().get(pk=int(pk))
         return Response(
             {
@@ -1536,15 +1544,14 @@ class B2BVendorSaleViewSet(AdminBillingModelViewSet):
 
         serializer = self.get_serializer(data=request.data or {})
         serializer.is_valid(raise_exception=True)
-        try:
-            sale, updated = cancel_b2b_vendor_sale(
+        sale, updated = self._execute_b2b_action(
+            "cancelling B2B bill",
+            lambda: cancel_b2b_vendor_sale(
                 b2b_sale_id=int(pk),
                 performed_by=request.user,
                 reason=serializer.validated_data.get("reason") or "",
-            )
-        except (ValueError, DjangoValidationError) as exc:
-            msg = getattr(exc, "message", None) or str(exc)
-            raise ValidationError({"detail": msg}) from exc
+            ),
+        )
         refreshed = self.get_queryset().get(pk=sale.pk)
         return Response(
             {"updated": updated, "b2b_sale": B2BVendorSaleSerializer(refreshed, context=self.get_serializer_context()).data},
@@ -1557,16 +1564,13 @@ class B2BVendorSaleViewSet(AdminBillingModelViewSet):
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            result = quick_stock_in_for_b2b(
+        result = self._execute_b2b_action(
+            "recording B2B quick stock-in",
+            lambda: quick_stock_in_for_b2b(
                 performed_by=request.user,
                 **serializer.validated_data,
-            )
-        except (ValueError, DjangoValidationError, FinanceAccountPostingReadinessError) as exc:
-            msg = getattr(exc, "message", None) or str(exc)
-            if hasattr(exc, "message_dict"):
-                msg = "; ".join(f"{k}: {', '.join(v)}" for k, v in exc.message_dict.items())
-            raise ValidationError({"detail": msg}) from exc
+            ),
+        )
         return Response(result, status=status.HTTP_201_CREATED)
 
     @action(detail=False, methods=["get"], url_path="summary")
