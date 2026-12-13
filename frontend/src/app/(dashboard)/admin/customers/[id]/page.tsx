@@ -2308,11 +2308,16 @@ export default function AdminCustomerDetailPage() {
             <div className="space-y-6">
               <PartyMediaPanel
                 entityLabel="Customer"
+                entityName={customer.name}
+                entityPhone={customer.phone || undefined}
+                entityEmail={customer.email || undefined}
+                customerId={customer.id}
                 photoUrl={customer.profile_photo_url}
                 signatureUrl={customer.signature_url}
                 signatureUpdatedAt={customer.signature_updated_at}
                 photoUploadPath={`/admin/customers/${customer.id}/photo/`}
                 signatureUploadPath={`/admin/customers/${customer.id}/signature/`}
+                allowRemoteCapture
                 onUpdated={() => void loadPage()}
               />
               <AdminKycPersonalVerificationPanel

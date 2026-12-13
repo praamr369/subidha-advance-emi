@@ -483,11 +483,15 @@ export default function AdminPartnerDetailPage() {
             <div className="space-y-6">
               <PartyMediaPanel
                 entityLabel="Partner"
+                entityName={partner.username}
+                entityPhone={partner.phone || undefined}
+                entityEmail={partner.email || undefined}
                 photoUrl={partner.profile_photo_url}
                 signatureUrl={partner.signature_url}
                 signatureUpdatedAt={partner.signature_updated_at}
                 photoUploadPath={`/admin/partners/${partner.id}/media/`}
                 signatureUploadPath={`/admin/partners/${partner.id}/media/`}
+                allowRemoteCapture
                 onUpdated={() => void loadPage()}
               />
               <KycDocumentPanel mode="admin" owner="partner" ownerId={partner.id} />

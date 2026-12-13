@@ -634,11 +634,15 @@ export default function AdminVendorDetailPage() {
                 {vendor ? (
                   <PartyMediaPanel
                     entityLabel="Vendor"
+                    entityName={vendor.display_name || vendor.name}
+                    entityPhone={vendor.phone || undefined}
+                    entityEmail={vendor.email || undefined}
                     photoUrl={vendor.profile_photo_url}
                     signatureUrl={vendor.signature_url}
                     signatureUpdatedAt={vendor.signature_updated_at}
                     photoUploadPath={`/admin/vendors/${id}/media/`}
                     signatureUploadPath={`/admin/vendors/${id}/media/`}
+                    allowRemoteCapture
                     onUpdated={() => {
                       void getVendor(id).then(setVendor).catch(() => undefined);
                     }}

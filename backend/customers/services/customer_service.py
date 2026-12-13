@@ -854,6 +854,13 @@ def approve_customer_kyc_profile(
         )
         customer.refresh_from_db()
 
+    # Ensure single-identity media already stored on linked Party/roles is synced before enforcing presence
+    if not getattr(customer, "profile_photo", None) or not getattr(customer, "signature", None):
+        from crm.services.party_service import sync_party_for_customer
+
+        sync_party_for_customer(customer, performed_by=performed_by)
+        customer.refresh_from_db()
+
     if not getattr(customer, "profile_photo", None):
         raise ValidationError({"passport_photo": "A passport-style customer photo is required before granting KYC approval."})
     if not getattr(customer, "signature", None):

@@ -273,6 +273,10 @@ def _sync_party(
         )
         _sync_missing_party_media(
             party=party,
+            owner=_resolve_owner_profile_object(
+                role_type=role_type,
+                source_pk=source_pk,
+            ),
             profile_photo=profile_photo,
             signature=signature,
             signature_updated_at=signature_updated_at,
@@ -639,9 +643,23 @@ def _copy_field_bytes_to(target_obj, field_name: str, source_field) -> bool:
     return True
 
 
+def _resolve_owner_profile_object(*, role_type: str, source_pk: int):
+    if role_type == PartyLinkRole.CUSTOMER:
+        return Customer.objects.filter(id=source_pk).first()
+    if role_type == PartyLinkRole.PARTNER:
+        pu = User.objects.filter(id=source_pk, role=UserRole.PARTNER).first()
+        return ensure_partner_profile(pu) if pu else None
+    if role_type == PartyLinkRole.VENDOR:
+        return Vendor.objects.filter(id=source_pk).first()
+    if role_type == PartyLinkRole.STAFF:
+        return EmployeeProfile.objects.filter(id=source_pk).first()
+    return None
+
+
 def _sync_missing_party_media(
     *,
     party: PartyMaster,
+    owner=None,
     profile_photo=None,
     signature=None,
     signature_updated_at=None,
@@ -657,6 +675,20 @@ def _sync_missing_party_media(
             update_fields.append("signature_updated_at")
     if update_fields:
         party.save(update_fields=[*update_fields, "updated_at"])
+
+    if owner is not None:
+        owner_updates: list[str] = []
+        if party.profile_photo and not getattr(owner, "profile_photo", None):
+            if _copy_field_bytes_to(owner, "profile_photo", party.profile_photo):
+                owner_updates.append("profile_photo")
+        if party.signature and not getattr(owner, "signature", None):
+            if _copy_field_bytes_to(owner, "signature", party.signature):
+                owner.signature_updated_at = party.signature_updated_at or timezone.now()
+                owner_updates.extend(["signature", "signature_updated_at"])
+        if owner_updates:
+            if hasattr(owner, "updated_at") and "updated_at" not in owner_updates:
+                owner_updates.append("updated_at")
+            owner.save(update_fields=owner_updates)
 
 
 def decode_validated_image(
@@ -740,6 +772,23 @@ def _sync_role_to_party(owner, *, update_photo: bool, update_signature: bool, pe
             party_updates.extend(["signature", "signature_updated_at"])
     if party_updates:
         party.save(update_fields=[*party_updates, "updated_at"])
+
+    # Propagate updated media from the source role to every sibling role on the same Party.
+    for sibling in _resolve_linked_role_objects(party):
+        if sibling.__class__ is owner.__class__ and sibling.pk == owner.pk:
+            continue
+        sibling_updates: list[str] = []
+        if update_photo and getattr(party, "profile_photo", None):
+            if _copy_field_bytes_to(sibling, "profile_photo", party.profile_photo):
+                sibling_updates.append("profile_photo")
+        if update_signature and getattr(party, "signature", None):
+            if _copy_field_bytes_to(sibling, "signature", party.signature):
+                sibling.signature_updated_at = party.signature_updated_at or timezone.now()
+                sibling_updates.extend(["signature", "signature_updated_at"])
+        if sibling_updates:
+            if hasattr(sibling, "updated_at") and "updated_at" not in sibling_updates:
+                sibling_updates.append("updated_at")
+            sibling.save(update_fields=sibling_updates)
     return party
 
 
@@ -860,17 +909,70 @@ def save_party_media(
     }
 
 
+def _find_party_for_owner(owner) -> PartyMaster | None:
+    if owner is None or not getattr(owner, "pk", None):
+        return None
+    if isinstance(owner, Customer):
+        return find_party_for_source(
+            role_type=PartyLinkRole.CUSTOMER, source_model="Customer", source_pk=owner.pk
+        )
+    if isinstance(owner, User) and owner.role == UserRole.PARTNER:
+        return find_party_for_source(
+            role_type=PartyLinkRole.PARTNER, source_model="User", source_pk=owner.pk
+        )
+    if isinstance(owner, PartnerProfile):
+        identity = getattr(owner, "partner_identity", None) or (
+            PartnerIdentity.objects.select_related("user").filter(partner=owner).first()
+        )
+        if identity and identity.user_id:
+            return find_party_for_source(
+                role_type=PartyLinkRole.PARTNER, source_model="User", source_pk=identity.user_id
+            )
+        return None
+    if isinstance(owner, Vendor):
+        return find_party_for_source(
+            role_type=PartyLinkRole.VENDOR, source_model="Vendor", source_pk=owner.pk
+        )
+    if isinstance(owner, EmployeeProfile):
+        return find_party_for_source(
+            role_type=PartyLinkRole.STAFF, source_model="EmployeeProfile", source_pk=owner.pk
+        )
+    return None
+
+
 def serialize_party_media(target, request=None) -> dict:
     resolved = target
     if isinstance(target, User) and target.role == UserRole.PARTNER:
         resolved = ensure_partner_profile(target)
+
+    photo_field = getattr(resolved, "profile_photo", None)
+    sig_field = getattr(resolved, "signature", None)
+    sig_updated_at = getattr(resolved, "signature_updated_at", None)
+
+    # Single-identity fallback across PartyMaster <-> linked role profiles
+    if (not photo_field or not sig_field) and isinstance(resolved, PartyMaster):
+        for owner in _resolve_linked_role_objects(resolved):
+            if not photo_field and getattr(owner, "profile_photo", None):
+                photo_field = owner.profile_photo
+            if not sig_field and getattr(owner, "signature", None):
+                sig_field = owner.signature
+                sig_updated_at = getattr(owner, "signature_updated_at", None) or sig_updated_at
+            if photo_field and sig_field:
+                break
+    elif (not photo_field or not sig_field) and resolved is not None and not isinstance(resolved, PartyMaster):
+        party = _find_party_for_owner(resolved)
+        if party is not None:
+            if not photo_field and getattr(party, "profile_photo", None):
+                photo_field = party.profile_photo
+            if not sig_field and getattr(party, "signature", None):
+                sig_field = party.signature
+                sig_updated_at = getattr(party, "signature_updated_at", None) or sig_updated_at
+
     return {
-        "profile_photo_url": build_media_url(getattr(resolved, "profile_photo", None), request),
-        "signature_url": build_media_url(getattr(resolved, "signature", None), request),
+        "profile_photo_url": build_media_url(photo_field, request),
+        "signature_url": build_media_url(sig_field, request),
         "signature_updated_at": (
-            resolved.signature_updated_at.isoformat()
-            if getattr(resolved, "signature_updated_at", None)
-            else None
+            sig_updated_at.isoformat() if sig_updated_at else None
         ),
     }
 

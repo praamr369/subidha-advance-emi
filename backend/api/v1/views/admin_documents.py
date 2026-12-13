@@ -189,28 +189,50 @@ class AdminDocumentDetailView(APIView):
 class AdminDocumentDownloadView(APIView):
     permission_classes = [IsAdmin]
 
-    def get(self, request, pk):
-        doc = DocumentRecord.objects.filter(pk=pk).first()
-        if doc and doc.file:
-            try:
-                content = doc.file.read()
-                resp = HttpResponse(content, content_type=doc.mime_type or "application/octet-stream")
-                resp["Content-Disposition"] = f'attachment; filename="{doc.original_filename or "document"}"'
-                return resp
-            except Exception:
-                return Response({"error": "File not found on disk."}, status=status.HTTP_404_NOT_FOUND)
+    @staticmethod
+    def _serve_file(content: bytes, filename: str, content_type: str, inline: bool) -> HttpResponse:
+        disposition = "inline" if inline else "attachment"
+        resp = HttpResponse(content, content_type=content_type)
+        resp["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+        return resp
 
-        # Fallback: check SubscriptionDocument
+    @staticmethod
+    def _guess_mime(filename: str, explicit_mime: str | None = None) -> str:
+        if explicit_mime and explicit_mime != "application/octet-stream":
+            return explicit_mime
+        import mimetypes
+
+        guessed, _ = mimetypes.guess_type(filename)
+        if guessed:
+            return guessed
+        return "application/pdf" if filename.lower().endswith(".pdf") else "application/octet-stream"
+
+    def get(self, request, pk):
+        source = (request.query_params.get("source") or "").strip().lower()
+        inline = str(request.query_params.get("inline") or "").strip().lower() in ("1", "true", "yes")
+
+        if source != "subscription":
+            doc = DocumentRecord.objects.filter(pk=pk).first()
+            if doc and doc.file:
+                try:
+                    content = doc.file.read()
+                    filename = doc.original_filename or (doc.file.name.split("/")[-1] if doc.file.name else f"document_{doc.id}")
+                    mime = self._guess_mime(filename, doc.mime_type)
+                    return self._serve_file(content, filename, mime, inline)
+                except Exception:
+                    return Response({"error": "File not found on disk."}, status=status.HTTP_404_NOT_FOUND)
+            if source == "document_record":
+                raise Http404
+
         try:
             from contracts.models import SubscriptionDocument
+
             sub_doc = SubscriptionDocument.objects.filter(pk=pk).first()
             if sub_doc and sub_doc.file:
                 content = sub_doc.file.read()
                 filename = sub_doc.file.name.split("/")[-1] or f"contract_{sub_doc.id}.pdf"
-                content_type = "application/pdf" if filename.lower().endswith(".pdf") else "application/octet-stream"
-                resp = HttpResponse(content, content_type=content_type)
-                resp["Content-Disposition"] = f'attachment; filename="{filename}"'
-                return resp
+                mime = self._guess_mime(filename)
+                return self._serve_file(content, filename, mime, inline)
         except Exception:
             pass
 

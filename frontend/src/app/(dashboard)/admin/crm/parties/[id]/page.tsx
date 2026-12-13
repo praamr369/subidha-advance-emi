@@ -140,6 +140,18 @@ export default function AdminCrmPartyDetailPage() {
     await query.refetch();
   }, [query]);
 
+  useEffect(() => {
+    if (!partyId) return;
+    const handler = () => {
+      void loadPage();
+    };
+    const eventName = `subidha:party-updated-${partyId}`;
+    window.addEventListener(eventName, handler);
+    return () => {
+      window.removeEventListener(eventName, handler);
+    };
+  }, [partyId, loadPage]);
+
   const quickLinks = useMemo(() => {
     if (!payload) return [];
     const links: Array<{ href: string; label: string }> = [];
@@ -379,12 +391,26 @@ export default function AdminCrmPartyDetailPage() {
               <div className="space-y-6">
                 <PartyMediaPanel
                   entityLabel="Party"
+                  entityName={payload.party.display_name}
+                  entityPhone={payload.party.primary_phone || undefined}
+                  entityEmail={payload.party.primary_email || undefined}
+                  customerId={
+                    typeof payload.related.customers[0]?.id === "number"
+                      ? payload.related.customers[0].id
+                      : undefined
+                  }
                   photoUrl={payload.party.profile_photo_url}
                   signatureUrl={payload.party.signature_url}
                   signatureUpdatedAt={payload.party.signature_updated_at}
                   photoUploadPath={`/crm/parties/${payload.party.id}/media/`}
                   signatureUploadPath={`/crm/parties/${payload.party.id}/media/`}
-                  onUpdated={() => void loadPage()}
+                  allowRemoteCapture
+                  onUpdated={() => {
+                    void loadPage();
+                    if (typeof window !== "undefined") {
+                      window.dispatchEvent(new CustomEvent(`subidha:party-kyc-refresh-${payload.party.id}`));
+                    }
+                  }}
                 />
                 <PartyKycPanel partyId={payload.party.id} />
               </div>

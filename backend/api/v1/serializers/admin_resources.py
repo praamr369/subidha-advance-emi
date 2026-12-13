@@ -18,6 +18,7 @@ from crm.services.party_service import (
     build_media_url,
     ensure_partner_profile,
     save_party_media,
+    serialize_party_media,
     sync_party_for_customer,
     sync_party_for_partner,
 )
@@ -357,10 +358,22 @@ class CustomerAdminSerializer(serializers.ModelSerializer):
         extra_kwargs = {"user": {"required": False}}
 
     def get_profile_photo_url(self, obj):
-        return build_media_url(getattr(obj, "profile_photo", None), self.context.get("request"))
+        url = build_media_url(getattr(obj, "profile_photo", None), self.context.get("request"))
+        if url:
+            return url
+        party = self._get_party(obj)
+        if party is not None:
+            return serialize_party_media(party, self.context.get("request")).get("profile_photo_url")
+        return None
 
     def get_signature_url(self, obj):
-        return build_media_url(getattr(obj, "signature", None), self.context.get("request"))
+        url = build_media_url(getattr(obj, "signature", None), self.context.get("request"))
+        if url:
+            return url
+        party = self._get_party(obj)
+        if party is not None:
+            return serialize_party_media(party, self.context.get("request")).get("signature_url")
+        return None
 
     def _get_party(self, obj):
         cached = getattr(obj, "_cached_crm_party", None)

@@ -877,3 +877,123 @@ class RemoteHandoverAndAuthorityKycApprovalTests(APITestCase):
         self.assertFalse(self.customer.kyc_photo_verified)
         self.assertFalse(self.customer.kyc_signature_verified)
         self.assertFalse(self.customer.kyc_documents_verified)
+
+    def test_single_identity_party_media_sync_all_kyc_and_contract_docs(self):
+        import io
+        import zipfile
+        from accounting.models import Vendor
+        from contracts.models import Subscription, SubscriptionDocument
+        from crm.models import PartyLink, PartyLinkRole
+        from crm.services.party_service import sync_party_for_customer, sync_party_for_vendor
+        from customers.services.kyc_workflow_service import admin_upload_vendor_kyc
+        from subscriptions.enums import PlanType, SubscriptionDocumentType, SubscriptionStatus
+        from tests.helpers import create_batch, create_lucky_id, create_product, create_subscription
+
+        party = sync_party_for_customer(self.customer)
+        vendor = Vendor.objects.create(
+            name=self.customer.name,
+            display_name=self.customer.name,
+            phone=self.customer.phone,
+            email=self.cust_user.email,
+            status="ACTIVE",
+        )
+        sync_party_for_vendor(vendor, party=party)
+
+        product = create_product()
+        batch = create_batch(
+            batch_code="SINGLE2026",
+            duration_months=12,
+            total_slots=100,
+            draw_day=10,
+            start_date=date(2026, 4, 1),
+        )
+        lucky_id = create_lucky_id(batch=batch, lucky_number=8)
+        sub = create_subscription(
+            customer=self.customer,
+            product=product,
+            batch=batch,
+            lucky_id=lucky_id,
+            tenure_months=12,
+            status=SubscriptionStatus.ACTIVE,
+        )
+        sub_doc = SubscriptionDocument.objects.create(
+            subscription=sub,
+            document_type=SubscriptionDocumentType.RENT_CONTRACT_PDF,
+            file=_make_pdf_file("signed_rent_agreement.pdf"),
+            notes="Rent agreement attached to contract",
+        )
+        admin_upload_vendor_kyc(
+            vendor=vendor,
+            document_type="GST_CERTIFICATE",
+            file=_make_pdf_file("vendor_gst.pdf"),
+            performed_by=self.admin,
+        )
+
+        self.client.force_authenticate(user=self.admin)
+
+        # 1. Uploading from Party updates Customer AND sibling Vendor
+        party_media_res = self.client.post(
+            f"/api/v1/crm/parties/{party.id}/media/",
+            {
+                "photo": _make_image_file("single_passport.jpg", fmt="JPEG", size=(420, 540)),
+                "signature": _make_image_file("single_sig.png", mode="RGBA"),
+            },
+            format="multipart",
+        )
+        self.assertEqual(party_media_res.status_code, status.HTTP_200_OK, party_media_res.data)
+        self.customer.refresh_from_db()
+        vendor.refresh_from_db()
+        self.assertTrue(bool(self.customer.profile_photo.name))
+        self.assertTrue(bool(self.customer.signature.name))
+        self.assertTrue(bool(vendor.profile_photo.name))
+        self.assertTrue(bool(vendor.signature.name))
+
+        # 2. Approving Customer KYC profile with updated signature syncs to Party AND sibling Vendor
+        approve_res = self.client.post(
+            f"/api/v1/admin/customers/{self.customer.id}/approve-kyc-profile/",
+            {
+                "photo_matches_document": "true",
+                "signature_matches_document": "true",
+                "documents_checked": "true",
+                "verification_notes": "Checked via Party 360 single identity flow",
+                "id_document_type": "AADHAAR",
+                "id_document": _make_image_file("aadhaar_id.jpg", fmt="JPEG"),
+                "signature_data": _make_data_uri_png(),
+            },
+            format="multipart",
+        )
+        self.assertEqual(approve_res.status_code, status.HTTP_200_OK, approve_res.data)
+        vendor.refresh_from_db()
+        party.refresh_from_db()
+        self.assertTrue(bool(party.signature.name))
+        self.assertTrue(bool(vendor.signature.name))
+
+        # 3. Party KYC endpoint returns unified media, customer_profile, all_kyc_documents, and contract other_documents
+        kyc_res = self.client.get(f"/api/v1/admin/crm/parties/{party.id}/kyc/")
+        self.assertEqual(kyc_res.status_code, status.HTTP_200_OK, kyc_res.data)
+        self.assertTrue(kyc_res.data["kyc_available"])
+        self.assertTrue(kyc_res.data["media"]["profile_photo_url"])
+        self.assertTrue(kyc_res.data["media"]["signature_url"])
+        self.assertTrue(kyc_res.data["customer_profile"]["is_kyc_approved_profile"])
+        owner_types_in_kyc = {row["owner_type"] for row in kyc_res.data["all_kyc_documents"]}
+        self.assertIn("CUSTOMER", owner_types_in_kyc)
+        self.assertIn("VENDOR", owner_types_in_kyc)
+        self.assertTrue(
+            any(row["source"] == "subscription" and row["id"] == sub_doc.id for row in kyc_res.data["other_documents"])
+        )
+
+        # 4. Source-disambiguated inline download for subscription doc works cleanly
+        dl = self.client.get(f"/api/v1/admin/documents/{sub_doc.id}/download/?source=subscription&inline=1")
+        self.assertEqual(dl.status_code, status.HTTP_200_OK)
+        self.assertIn("inline", dl.get("Content-Disposition", ""))
+
+        # 5. Party ZIP archive bundles media + all role KYC docs + contract docs
+        arc = self.client.get(f"/api/v1/crm/parties/{party.id}/archive/")
+        self.assertEqual(arc.status_code, status.HTTP_200_OK)
+        with zipfile.ZipFile(io.BytesIO(arc.content), "r") as zf:
+            names = set(zf.namelist())
+        self.assertTrue(any(n.startswith("media/profile_photo") for n in names))
+        self.assertTrue(any(n.startswith("media/signature") for n in names))
+        self.assertTrue(any(n.startswith("documents/customer/") for n in names))
+        self.assertTrue(any(n.startswith("documents/vendor/") for n in names))
+        self.assertTrue(any(n.startswith("documents/contracts/") for n in names))

@@ -1558,11 +1558,14 @@ export default function AdminHrStaffProfilePage() {
         <div className="space-y-6">
           <PartyMediaPanel
             entityLabel="Staff"
+            entityName={staff.name}
+            entityPhone={staff.phone || undefined}
             photoUrl={staff.profile_photo_url}
             signatureUrl={staff.signature_url}
             signatureUpdatedAt={staff.signature_updated_at}
             photoUploadPath={`/admin/hr/staff/${staff.id}/media/`}
             signatureUploadPath={`/admin/hr/staff/${staff.id}/media/`}
+            allowRemoteCapture
             onUpdated={() => void load()}
           />
           <KycDocumentPanel mode="admin" owner="staff" ownerId={staff.id} />

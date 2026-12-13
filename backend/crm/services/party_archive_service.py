@@ -60,6 +60,31 @@ def build_party_archive(party: PartyMaster) -> tuple[bytes, str]:
         for name, rows in payload.get("related", {}).items():
             if isinstance(rows, list):
                 bundle.writestr(f"records/{_safe_name(name)}.csv", _csv_bytes(rows))
+
+        # Single-identity photo/passport-photo & registered signature
+        from crm.services.party_service import _resolve_linked_role_objects
+
+        photo_field = getattr(party, "profile_photo", None)
+        sig_field = getattr(party, "signature", None)
+        if not photo_field or not sig_field:
+            for owner in _resolve_linked_role_objects(party):
+                if not photo_field and getattr(owner, "profile_photo", None):
+                    photo_field = owner.profile_photo
+                if not sig_field and getattr(owner, "signature", None):
+                    sig_field = owner.signature
+
+        for label, field in (("profile_photo", photo_field), ("signature", sig_field)):
+            if field and getattr(field, "name", ""):
+                try:
+                    with field.open("rb") as source:
+                        media_bytes = source.read()
+                    ext = Path(field.name).suffix or ".jpg"
+                    media_path = f"media/{label}{ext}"
+                    bundle.writestr(media_path, media_bytes)
+                    manifest.append({"owner_type": "party", "document_id": label, "path": media_path, "status": "ACTIVE", "document_type": label.upper()})
+                except (OSError, FileNotFoundError):
+                    pass
+
         for owner_type, documents in _documents_for_party(party):
             for document in documents.order_by("-created_at", "-id"):
                 if not document.file:
@@ -73,6 +98,25 @@ def build_party_archive(party: PartyMaster) -> tuple[bytes, str]:
                 path = f"documents/{owner_type}/{document.pk}-{original}"
                 bundle.writestr(path, data)
                 manifest.append({"owner_type": owner_type, "document_id": document.pk, "path": path, "status": document.status, "document_type": document.document_type})
+
+        # Contract documents (SubscriptionDocument) for linked customers
+        from contracts.models import SubscriptionDocument
+
+        customer_ids = [lnk.source_pk for lnk in party.links.all() if lnk.role_type == "CUSTOMER"]
+        if customer_ids:
+            for sub_doc in SubscriptionDocument.objects.filter(subscription__customer_id__in=customer_ids).order_by("-created_at", "-id"):
+                if not sub_doc.file:
+                    continue
+                try:
+                    with sub_doc.file.open("rb") as source:
+                        data = source.read()
+                except (OSError, FileNotFoundError):
+                    continue
+                original = _safe_name(Path(sub_doc.file.name).name or f"contract-{sub_doc.pk}")
+                path = f"documents/contracts/{sub_doc.pk}-{original}"
+                bundle.writestr(path, data)
+                manifest.append({"owner_type": "subscription", "document_id": sub_doc.pk, "path": path, "status": sub_doc.verification_status, "document_type": sub_doc.document_type})
+
         bundle.writestr("documents/manifest.csv", _csv_bytes(manifest))
     archive.seek(0)
     default_storage.save(f"party_archives/{party.party_no}/{filename}", archive)

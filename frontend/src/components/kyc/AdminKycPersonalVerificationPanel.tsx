@@ -24,6 +24,7 @@ import {
   listAdminKycDocuments,
   type ApproveCustomerKycProfileResponse,
   type KycDocumentRecord,
+  type PartyOtherDocumentRecord,
 } from "@/services/kyc";
 
 export type VerifiableCustomerSummary = {
@@ -46,9 +47,10 @@ type DocumentSlot = {
   label: string;
   sublabel: string;
   status: string;
-  kind: "local" | "stored";
+  kind: "local" | "stored" | "extra";
   file?: File;
   record?: KycDocumentRecord;
+  extra?: PartyOtherDocumentRecord;
   isPdf: boolean;
 };
 
@@ -73,6 +75,8 @@ type Props = {
   photoPreview?: string | null;
   signatureFile?: File | null;
   signaturePreview?: string | null;
+  extraDocuments?: PartyOtherDocumentRecord[];
+  refreshTrigger?: number;
   onApproved?: (result: ApproveCustomerKycProfileResponse) => void;
   onLocalChecklistChange?: (state: LocalKycChecklistState) => void;
 };
@@ -114,6 +118,8 @@ export default function AdminKycPersonalVerificationPanel({
   photoPreview = null,
   signatureFile = null,
   signaturePreview = null,
+  extraDocuments = [],
+  refreshTrigger = 0,
   onApproved,
   onLocalChecklistChange,
 }: Props) {
@@ -177,7 +183,7 @@ export default function AdminKycPersonalVerificationPanel({
     return () => {
       revokeCachedBlobs();
     };
-  }, [customerId, loadStoredDocs, revokeCachedBlobs]);
+  }, [customerId, refreshTrigger, loadStoredDocs, revokeCachedBlobs]);
 
   const docSlots = useMemo<DocumentSlot[]>(() => {
     const slots: DocumentSlot[] = [];
@@ -221,8 +227,22 @@ export default function AdminKycPersonalVerificationPanel({
         isPdf,
       });
     });
+    extraDocuments.forEach((doc) => {
+      if (!doc.download_url) return;
+      const filename = (doc.original_filename || doc.title || "").toLowerCase();
+      const isPdf = filename.endsWith(".pdf");
+      slots.push({
+        key: `extra-${doc.uid || doc.id}`,
+        label: doc.document_type || "Contract Doc",
+        sublabel: doc.title || doc.original_filename || "Contract / Linked Document",
+        status: doc.status || "RECORDED",
+        kind: "extra",
+        extra: doc,
+        isPdf,
+      });
+    });
     return slots;
-  }, [idDocFile, idDocType, supportingDocFile, supportingDocLabel, storedDocs]);
+  }, [idDocFile, idDocType, supportingDocFile, supportingDocLabel, storedDocs, extraDocuments]);
 
   // Keep selected slot pointed to valid item (prefer newly uploaded ID first)
   useEffect(() => {
@@ -305,6 +325,46 @@ export default function AdminKycPersonalVerificationPanel({
         cancelled = true;
       };
     }
+
+    if (activeSlot.kind === "extra" && activeSlot.extra?.download_url) {
+      const extra = activeSlot.extra;
+      const cacheKey = `extra:${extra.uid || extra.id}`;
+      const cached = blobCacheRef.current[cacheKey];
+      if (cached) {
+        setPreviewUrl(cached.url);
+        setPreviewIsPdf(cached.contentType.includes("pdf") || activeSlot.isPdf);
+        return;
+      }
+
+      const sep = extra.download_url.includes("?") ? "&" : "?";
+      const apiPath = `${extra.download_url}${sep}inline=1`;
+      setPreviewLoading(true);
+      setPreviewUrl(null);
+
+      fetchAuthenticatedBlobUrl(apiPath)
+        .then((res) => {
+          if (cancelled) {
+            if (res.url.startsWith("blob:")) URL.revokeObjectURL(res.url);
+            return;
+          }
+          blobCacheRef.current[cacheKey] = res;
+          setPreviewUrl(res.url);
+          setPreviewIsPdf(res.contentType.includes("pdf") || activeSlot.isPdf);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setPreviewError(toReadableError(err));
+            setPreviewUrl(null);
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setPreviewLoading(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
   }, [activeSlot, customerId]);
 
   const effectivePhotoUrl = photoPreview || customer?.profile_photo_url || null;
@@ -358,6 +418,14 @@ export default function AdminKycPersonalVerificationPanel({
     if (activeSlot.kind === "stored" && activeSlot.record && customerId) {
       const apiPath = `${buildAdminKycDownloadPath("customer", customerId, activeSlot.record.id)}?inline=1`;
       void openAuthenticatedFile(apiPath, activeSlot.record.original_filename || "kyc-document");
+      return;
+    }
+    if (activeSlot.kind === "extra" && activeSlot.extra?.download_url) {
+      const sep = activeSlot.extra.download_url.includes("?") ? "&" : "?";
+      void openAuthenticatedFile(
+        `${activeSlot.extra.download_url}${sep}inline=1`,
+        activeSlot.extra.original_filename || activeSlot.extra.title || "document"
+      );
       return;
     }
     if (previewUrl) {

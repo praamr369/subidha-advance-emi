@@ -1298,14 +1298,137 @@ PARTY_KYC_UNAVAILABLE_REASON = (
 )
 
 
-def get_party_kyc_readiness(party) -> dict:
+def _collect_party_other_documents(party, owner_links: list) -> list[dict]:
+    """Collect unified single-identity non-KYC documents (SubscriptionDocument + DocumentRecord)."""
+    from pathlib import Path
+    from django.contrib.contenttypes.models import ContentType
+    from django.db.models import Q
+    from contracts.models import SubscriptionDocument
+    from documents.models import DocumentRecord
+    from subscriptions.models import Subscription
+
+    rows: list[dict] = []
+    customer_ids = [lnk.source_pk for lnk in owner_links if lnk.role_type == "CUSTOMER"]
+    vendor_ids = [lnk.source_pk for lnk in owner_links if lnk.role_type == "VENDOR"]
+    staff_ids = [lnk.source_pk for lnk in owner_links if lnk.role_type == "STAFF"]
+    subscription_ids: list[int] = []
+
+    if customer_ids:
+        sub_docs = (
+            SubscriptionDocument.objects.filter(subscription__customer_id__in=customer_ids)
+            .select_related("subscription", "uploaded_by")
+            .order_by("-created_at", "-id")[:100]
+        )
+        subscription_ids = list(
+            Subscription.objects.filter(customer_id__in=customer_ids).values_list("id", flat=True)
+        )
+        for sd in sub_docs:
+            try:
+                fsize = int(sd.file.size) if sd.file else 0
+            except Exception:
+                fsize = 0
+            fname = Path(sd.file.name).name if sd.file and getattr(sd.file, "name", "") else f"contract_doc_{sd.pk}"
+            sub_ref = (
+                getattr(sd.subscription, "contract_reference", None)
+                or getattr(sd.subscription, "subscription_number", None)
+                or f"SUB-{sd.subscription_id}"
+            )
+            doc_label = (
+                sd.get_document_type_display()
+                if hasattr(sd, "get_document_type_display")
+                else sd.document_type
+            )
+            rows.append(
+                {
+                    "uid": f"sub_{sd.pk}",
+                    "id": sd.pk,
+                    "source": "subscription",
+                    "owner_type": "customer",
+                    "subscription_id": sd.subscription_id,
+                    "document_type": sd.document_type,
+                    "category": "contract",
+                    "title": f"{doc_label} · {sub_ref}",
+                    "original_filename": fname,
+                    "status": sd.verification_status or "PENDING",
+                    "notes": sd.notes or "",
+                    "file_size": fsize,
+                    "uploaded_by": getattr(sd.uploaded_by, "username", None) if sd.uploaded_by_id else None,
+                    "created_at": sd.created_at.isoformat() if sd.created_at else None,
+                    "download_url": f"/api/v1/admin/documents/{sd.pk}/download/?source=subscription",
+                }
+            )
+
+    try:
+        from subscriptions.models import Customer
+        from accounting.models import EmployeeProfile, Vendor
+
+        link_filter = Q(
+            content_type=ContentType.objects.get_for_model(party.__class__),
+            object_id=party.pk,
+        )
+        if customer_ids:
+            link_filter |= Q(
+                content_type=ContentType.objects.get_for_model(Customer),
+                object_id__in=customer_ids,
+            )
+        if subscription_ids:
+            link_filter |= Q(
+                content_type=ContentType.objects.get_for_model(Subscription),
+                object_id__in=subscription_ids,
+            )
+        if vendor_ids:
+            link_filter |= Q(
+                content_type=ContentType.objects.get_for_model(Vendor),
+                object_id__in=vendor_ids,
+            )
+        if staff_ids:
+            link_filter |= Q(
+                content_type=ContentType.objects.get_for_model(EmployeeProfile),
+                object_id__in=staff_ids,
+            )
+
+        rec_qs = (
+            DocumentRecord.objects.filter(link_filter)
+            .select_related("uploaded_by")
+            .order_by("-created_at", "-id")[:50]
+        )
+        for rec in rec_qs:
+            rows.append(
+                {
+                    "uid": f"doc_{rec.pk}",
+                    "id": rec.pk,
+                    "source": "document_record",
+                    "owner_type": "party",
+                    "subscription_id": None,
+                    "document_type": rec.category.upper(),
+                    "category": rec.category,
+                    "title": rec.title or rec.original_filename or f"Document #{rec.pk}",
+                    "original_filename": rec.original_filename or "",
+                    "status": "RECORDED",
+                    "notes": rec.description or "",
+                    "file_size": int(rec.file_size or 0),
+                    "uploaded_by": getattr(rec.uploaded_by, "username", None) if rec.uploaded_by_id else None,
+                    "created_at": rec.created_at.isoformat() if rec.created_at else None,
+                    "download_url": f"/api/v1/admin/documents/{rec.pk}/download/?source=document_record",
+                }
+            )
+    except Exception:
+        pass
+
+    rows.sort(key=lambda r: (r["created_at"] or ""), reverse=True)
+    return rows
+
+
+def get_party_kyc_readiness(party, request=None) -> dict:
     """Resolve a CRM ``PartyMaster`` to its linked canonical KYC owner.
 
     For a linked party (customer/partner/vendor/staff) returns the owner's
-    existing KYC documents and readiness. For an unconverted lead/contact
-    returns a controlled ``kyc_available: False`` response. Never creates a
+    existing KYC documents and readiness plus unified single-identity media,
+    all-role KYC documents, and contract/other documents. Never creates a
     separate party KYC document store.
     """
+    from crm.services.party_service import serialize_party_media
+
     links = list(party.links.all())
     owner_links = [link for link in links if link.role_type in _PARTY_ROLE_TO_OWNER]
     # Prefer a primary link, then the most recently created link.
@@ -1320,6 +1443,7 @@ def get_party_kyc_readiness(party) -> dict:
         }
         for link in owner_links
     ]
+    media = serialize_party_media(party, request)
 
     if not owner_links:
         return {
@@ -1328,7 +1452,10 @@ def get_party_kyc_readiness(party) -> dict:
             "party_id": party.pk,
             "party_no": party.party_no,
             "display_name": party.display_name,
+            "media": media,
             "linked_owners": [],
+            "all_kyc_documents": [],
+            "other_documents": [],
         }
 
     chosen = owner_links[0]
@@ -1336,6 +1463,54 @@ def get_party_kyc_readiness(party) -> dict:
     owner_id = chosen.source_pk
     documents = list_owner_kyc_documents(owner_type, owner_id)
     identity = _resolve_owner_identity(owner_type, owner_id)
+
+    all_kyc_documents: list[dict] = list(documents["results"])
+    seen_keys = {(doc["owner_type"], doc["document_id"]) for doc in all_kyc_documents}
+    for row in linked_owners:
+        if row["owner_type"] == owner_type and row["owner_id"] == owner_id:
+            continue
+        extra = list_owner_kyc_documents(row["owner_type"], row["owner_id"])
+        for doc in extra["results"]:
+            key = (doc["owner_type"], doc["document_id"])
+            if key not in seen_keys:
+                seen_keys.add(key)
+                all_kyc_documents.append(doc)
+    all_kyc_documents.sort(key=lambda r: (r["uploaded_at"] or ""), reverse=True)
+
+    customer_profile = None
+    customer_link = next((lnk for lnk in owner_links if lnk.role_type == "CUSTOMER"), None)
+    if customer_link is not None:
+        from subscriptions.models import Customer
+
+        cust = (
+            Customer.objects.select_related("user", "kyc_reviewed_by")
+            .filter(pk=customer_link.source_pk)
+            .first()
+        )
+        if cust is not None:
+            cust_media = serialize_party_media(cust, request)
+            customer_profile = {
+                "id": cust.pk,
+                "name": cust.name,
+                "phone": cust.phone,
+                "email": (getattr(cust.user, "email", "") or "").strip() if cust.user_id else "",
+                "kyc_status": cust.kyc_status,
+                "kyc_photo_verified": bool(getattr(cust, "kyc_photo_verified", False)),
+                "kyc_signature_verified": bool(getattr(cust, "kyc_signature_verified", False)),
+                "kyc_documents_verified": bool(getattr(cust, "kyc_documents_verified", False)),
+                "is_kyc_approved_profile": bool(getattr(cust, "is_kyc_approved_profile", False)),
+                "kyc_reviewed_by_username": (
+                    getattr(cust.kyc_reviewed_by, "username", None) if cust.kyc_reviewed_by_id else None
+                ),
+                "kyc_reviewed_at": cust.kyc_reviewed_at.isoformat() if cust.kyc_reviewed_at else None,
+                "kyc_verification_notes": getattr(cust, "kyc_verification_notes", "") or "",
+                "profile_photo_url": cust_media["profile_photo_url"] or media["profile_photo_url"],
+                "signature_url": cust_media["signature_url"] or media["signature_url"],
+                "signature_updated_at": cust_media["signature_updated_at"] or media["signature_updated_at"],
+            }
+
+    other_documents = _collect_party_other_documents(party, owner_links)
+
     return {
         "kyc_available": True,
         "party_id": party.pk,
@@ -1346,7 +1521,11 @@ def get_party_kyc_readiness(party) -> dict:
         "owner_name": identity["name"],
         "owner_phone": identity["phone"],
         "owner_email": identity["email"],
+        "media": media,
+        "customer_profile": customer_profile,
         "documents": documents["results"],
+        "all_kyc_documents": all_kyc_documents,
+        "other_documents": other_documents,
         "summary": documents["summary"],
         "linked_owners": linked_owners,
     }

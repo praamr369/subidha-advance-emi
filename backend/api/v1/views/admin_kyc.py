@@ -833,7 +833,7 @@ class AdminCrmPartyKycView(APIView):
         from crm.models import PartyMaster
 
         party = get_object_or_404(PartyMaster.objects.prefetch_related("links"), pk=pk)
-        return Response(get_party_kyc_readiness(party))
+        return Response(get_party_kyc_readiness(party, request=request))
 
     def post(self, request, pk):
         from crm.models import PartyMaster

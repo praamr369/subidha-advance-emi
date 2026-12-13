@@ -645,6 +645,48 @@ export type PartyKycLinkedOwner = {
   is_primary: boolean;
 };
 
+export type PartyOtherDocumentRecord = {
+  uid: string;
+  id: number;
+  source: string;
+  owner_type: string;
+  subscription_id: number | null;
+  document_type: string;
+  category: string;
+  title: string;
+  original_filename: string;
+  status: string;
+  notes: string;
+  file_size: number;
+  uploaded_by: string | null;
+  created_at: string | null;
+  download_url: string;
+};
+
+export type PartyKycMediaSummary = {
+  profile_photo_url: string | null;
+  signature_url: string | null;
+  signature_updated_at: string | null;
+};
+
+export type PartyKycCustomerProfileSummary = {
+  id: number;
+  name: string;
+  phone: string;
+  email?: string;
+  kyc_status: string;
+  kyc_photo_verified: boolean;
+  kyc_signature_verified: boolean;
+  kyc_documents_verified: boolean;
+  is_kyc_approved_profile: boolean;
+  kyc_reviewed_by_username: string | null;
+  kyc_reviewed_at: string | null;
+  kyc_verification_notes: string;
+  profile_photo_url: string | null;
+  signature_url: string | null;
+  signature_updated_at: string | null;
+};
+
 export type PartyKycResponse = {
   kyc_available: boolean;
   reason?: string;
@@ -656,7 +698,11 @@ export type PartyKycResponse = {
   owner_name?: string;
   owner_phone?: string;
   owner_email?: string;
+  media?: PartyKycMediaSummary;
+  customer_profile?: PartyKycCustomerProfileSummary | null;
   documents: KycQueueRow[];
+  all_kyc_documents?: KycQueueRow[];
+  other_documents?: PartyOtherDocumentRecord[];
   summary?: { total: number; by_status: Record<string, number> };
   linked_owners: PartyKycLinkedOwner[];
 };
@@ -667,6 +713,65 @@ export async function getPartyKyc(partyId: number | string): Promise<PartyKycRes
   const documents = Array.isArray(root.documents)
     ? (root.documents as unknown[]).map(normalizeQueueRow)
     : [];
+  const all_kyc_documents = Array.isArray(root.all_kyc_documents)
+    ? (root.all_kyc_documents as unknown[]).map(normalizeQueueRow)
+    : documents;
+  const other_documents: PartyOtherDocumentRecord[] = Array.isArray(root.other_documents)
+    ? (root.other_documents as unknown[]).map((raw) => {
+        const r = (raw ?? {}) as Record<string, unknown>;
+        return {
+          uid: str(r.uid),
+          id: Number(r.id ?? 0),
+          source: str(r.source),
+          owner_type: str(r.owner_type).toLowerCase(),
+          subscription_id: r.subscription_id == null ? null : Number(r.subscription_id),
+          document_type: str(r.document_type),
+          category: str(r.category),
+          title: str(r.title),
+          original_filename: str(r.original_filename),
+          status: str(r.status),
+          notes: str(r.notes),
+          file_size: Number(r.file_size ?? 0),
+          uploaded_by: strOrNull(r.uploaded_by),
+          created_at: strOrNull(r.created_at),
+          download_url: str(r.download_url),
+        };
+      })
+    : [];
+  const rawMedia =
+    root.media && typeof root.media === "object"
+      ? (root.media as Record<string, unknown>)
+      : null;
+  const media: PartyKycMediaSummary | undefined = rawMedia
+    ? {
+        profile_photo_url: strOrNull(rawMedia.profile_photo_url),
+        signature_url: strOrNull(rawMedia.signature_url),
+        signature_updated_at: strOrNull(rawMedia.signature_updated_at),
+      }
+    : undefined;
+  const rawCust =
+    root.customer_profile && typeof root.customer_profile === "object"
+      ? (root.customer_profile as Record<string, unknown>)
+      : null;
+  const customer_profile: PartyKycCustomerProfileSummary | null = rawCust
+    ? {
+        id: Number(rawCust.id ?? 0),
+        name: str(rawCust.name),
+        phone: str(rawCust.phone),
+        email: str(rawCust.email),
+        kyc_status: str(rawCust.kyc_status),
+        kyc_photo_verified: Boolean(rawCust.kyc_photo_verified),
+        kyc_signature_verified: Boolean(rawCust.kyc_signature_verified),
+        kyc_documents_verified: Boolean(rawCust.kyc_documents_verified),
+        is_kyc_approved_profile: Boolean(rawCust.is_kyc_approved_profile),
+        kyc_reviewed_by_username: strOrNull(rawCust.kyc_reviewed_by_username),
+        kyc_reviewed_at: strOrNull(rawCust.kyc_reviewed_at),
+        kyc_verification_notes: str(rawCust.kyc_verification_notes),
+        profile_photo_url: strOrNull(rawCust.profile_photo_url),
+        signature_url: strOrNull(rawCust.signature_url),
+        signature_updated_at: strOrNull(rawCust.signature_updated_at),
+      }
+    : null;
   const linked = Array.isArray(root.linked_owners)
     ? (root.linked_owners as unknown[]).map((raw) => {
         const r = (raw ?? {}) as Record<string, unknown>;
@@ -692,7 +797,11 @@ export async function getPartyKyc(partyId: number | string): Promise<PartyKycRes
     owner_name: typeof root.owner_name === "string" ? root.owner_name : undefined,
     owner_phone: typeof root.owner_phone === "string" ? root.owner_phone : undefined,
     owner_email: typeof root.owner_email === "string" ? root.owner_email : undefined,
+    media,
+    customer_profile,
     documents,
+    all_kyc_documents,
+    other_documents,
     summary:
       root.summary && typeof root.summary === "object"
         ? {
