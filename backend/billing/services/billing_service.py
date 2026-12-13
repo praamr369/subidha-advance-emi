@@ -6,6 +6,7 @@ from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
 
+from accounting.models import FinanceAccountCoaMapping, FinanceAccountMappingPurpose
 from accounting.services.bridge_posting_service import post_bridge_entry
 from accounting.services.document_sequence_service import DocumentType, validate_document_numbering_ready
 from accounting.services.gst_document_posting_service import financial_year_for
@@ -1248,6 +1249,30 @@ def post_billing_invoice(*, invoice_id: int, posted_by):
     _assert_direct_sale_delivery_gate(invoice)
 
     accounts = ensure_phase3_system_accounts()
+    direct_sale_mapping = (
+        FinanceAccountCoaMapping.objects.filter(
+            purpose=FinanceAccountMappingPurpose.DIRECT_SALE_INCOME,
+            is_active=True,
+            is_default=True,
+        )
+        .select_related("chart_account")
+        .first()
+    )
+    if direct_sale_mapping is None:
+        direct_sale_mapping = (
+            FinanceAccountCoaMapping.objects.filter(
+                purpose=FinanceAccountMappingPurpose.DIRECT_SALE_INCOME,
+                is_active=True,
+            )
+            .select_related("chart_account")
+            .order_by("id")
+            .first()
+        )
+    direct_sale_revenue_account = (
+        direct_sale_mapping.chart_account
+        if direct_sale_mapping and direct_sale_mapping.chart_account_id and direct_sale_mapping.chart_account.is_active
+        else accounts["SALES_REVENUE"]
+    )
     tax_total = _money(invoice.tax_total)
     journal_lines = [
         {
@@ -1257,7 +1282,7 @@ def post_billing_invoice(*, invoice_id: int, posted_by):
             "credit_amount": Decimal("0.00"),
         },
         {
-            "chart_account": accounts["SALES_REVENUE"],
+            "chart_account": direct_sale_revenue_account,
             "description": invoice.document_no or f"Invoice {invoice.id}",
             "debit_amount": Decimal("0.00"),
             "credit_amount": invoice.taxable_total,

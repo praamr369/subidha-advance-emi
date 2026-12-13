@@ -22,6 +22,7 @@ from accounting.models import (
 )
 from accounting.services.vendor_ledger_service import append_vendor_ledger_entry, get_vendor_outstanding
 from billing.models import (
+    B2BBuyerType,
     B2BTransactionKind,
     B2BVendorSale,
     B2BVendorSalePaymentKind,
@@ -35,12 +36,13 @@ from billing.services.b2b_vendor_sale_service import (
     post_b2b_vendor_sale,
     record_b2b_vendor_payment,
 )
-from inventory.models import InventoryItem, InventoryItemType, StockLedger, StockMovementType
+from crm.models import PartyMaster
+from inventory.models import InventoryItem, InventoryItemType, StockAdjustment, StockLedger, StockLocation, StockMovementType
 from products_core.models import Product
 from products_pim.models import PimProduct, ProductCategory, ProductVariant
 from products_pim.services.sync_service import PIMSyncService
 from subscriptions.enums import ProductItemType
-from tests.helpers import create_admin_user
+from tests.helpers import create_admin_user, create_cashier_user
 
 
 class B2BVendorSaleTests(TestCase):
@@ -377,3 +379,223 @@ class B2BVendorSaleTests(TestCase):
         gstr_res = client.get("/api/v1/admin/reports/gstr/?date_from=2026-12-01&date_to=2026-12-31")
         self.assertEqual(gstr_res.status_code, 200)
         self.assertEqual(gstr_res.data["summary"]["b2b_invoices"], 1)
+
+    def test_walkin_unregistered_b2b_sale_posts_wholesale_and_cogs_journals_and_skips_vendor_ledger(self):
+        from accounting.models import JournalEntry
+        from accounting.services.accounting_bridge_purchase_bill_service import (
+            SKIPPED_STOCK_LEDGER_EVENT_KEY,
+            stock_ledger_candidate,
+        )
+        from accounting.services.reporting_service import build_profit_loss
+        from subscriptions.services.business_intelligence_service import build_profitability_view
+        from subscriptions.services.phase5_filter_service import AdminReportFilter
+
+        client = APIClient()
+        client.force_authenticate(user=self.admin)
+
+        res = client.post(
+            "/api/v1/billing/b2b-sales/",
+            {
+                "party_mode": "WALK_IN",
+                "buyer_name": "Asansol Walk-in Decor Hub",
+                "buyer_phone": "9900001234",
+                "buyer_address": "Station Road, Asansol",
+                "buyer_state_code": "19",
+                "sale_date": "2026-12-05",
+                "transaction_kind": "WHOLESALE_SALE",
+                "tax_mode": "NON_GST",
+                "auto_post": True,
+                "lines": [
+                    {"product_id": self.fg_product.id, "quantity": "2.000"},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201, res.content)
+        data = res.data
+        sale = B2BVendorSale.objects.get(pk=data["id"])
+        self.assertIsNone(sale.vendor)
+        self.assertEqual(sale.buyer_type, B2BBuyerType.WALKIN_UNREGISTERED)
+        self.assertEqual(sale.vendor_name_snapshot, "Asansol Walk-in Decor Hub")
+        self.assertEqual(sale.vendor_code_snapshot, "WALKIN")
+        self.assertEqual(sale.taxable_total, Decimal("39000.00"))
+        # PIM cost_price = 16000.00 * 2 = 32000.00 COGS; Profit = 39000 - 32000 = 7000.00
+        self.assertEqual(sale.cogs_total, Decimal("32000.00"))
+        self.assertEqual(sale.gross_profit, Decimal("7000.00"))
+
+        # Stock reduced automatically
+        self.assertEqual(self.fg_inv.current_stock_quantity(), Decimal("8.000"))
+
+        # Revenue journal credits B2B-4000 WHOLESALE_INCOME (NOT REV-4000)
+        rev_lines = list(sale.posted_journal_entry.lines.select_related("chart_account").all())
+        credit_codes = {ln.chart_account.code for ln in rev_lines if ln.credit_amount > 0}
+        self.assertEqual(credit_codes, {"B2B-4000"})
+
+        # Immediate COGS journal debits COGS-5000 and credits INV-1200
+        self.assertIsNotNone(sale.cogs_journal_entry_id)
+        cogs_lines = list(sale.cogs_journal_entry.lines.select_related("chart_account").all())
+        cogs_debits = {ln.chart_account.code: ln.debit_amount for ln in cogs_lines if ln.debit_amount > 0}
+        cogs_credits = {ln.chart_account.code: ln.credit_amount for ln in cogs_lines if ln.credit_amount > 0}
+        self.assertEqual(cogs_debits, {"COGS-5000": Decimal("32000.00")})
+        self.assertEqual(cogs_credits, {"INV-1200": Decimal("32000.00")})
+
+        # Walk-in sale does NOT create VendorLedgerEntry
+        self.assertEqual(VendorLedgerEntry.objects.filter(source_type="B2B_VENDOR_SALE", source_id=sale.id).count(), 0)
+
+        # Payable offset blocked for walk-in
+        offset_res = client.post(
+            f"/api/v1/billing/b2b-sales/{sale.id}/record-payment/",
+            {"amount": "1000.00", "payment_kind": "PAYABLE_OFFSET", "payment_date": "2026-12-05"},
+            format="json",
+        )
+        self.assertEqual(offset_res.status_code, 400)
+
+        # Cash receipt works cleanly for walk-in
+        rcpt_res = client.post(
+            f"/api/v1/billing/b2b-sales/{sale.id}/record-payment/",
+            {
+                "amount": "10000.00",
+                "payment_kind": "RECEIPT",
+                "finance_account_id": self.cash_account.id,
+                "payment_method": "CASH",
+                "payment_date": "2026-12-05",
+            },
+            format="json",
+        )
+        self.assertEqual(rcpt_res.status_code, 201, rcpt_res.content)
+        self.assertEqual(rcpt_res.data["b2b_sale"]["balance_total"], "29000.00")
+
+        # COGS Bridge skips StockLedger row already posted directly by B2BVendorSale
+        sl_row = StockLedger.objects.get(
+            reference_model="B2BVendorSaleLine",
+            reference_id=f"{sale.id}:{sale.lines.first().id}",
+        )
+        candidate = stock_ledger_candidate(sl_row)
+        self.assertEqual(candidate["event_key"], SKIPPED_STOCK_LEDGER_EVENT_KEY)
+
+        # P&L & BI reflect wholesale revenue and COGS
+        pl = build_profit_loss(start_date=date(2026, 12, 1), end_date=date(2026, 12, 31))
+        income_codes = {row["account_code"]: row["amount"] for row in pl["income"]}
+        expense_codes = {row["account_code"]: row["amount"] for row in pl["expenses"]}
+        self.assertEqual(income_codes.get("B2B-4000"), "39000.00")
+        self.assertEqual(expense_codes.get("COGS-5000"), "32000.00")
+
+        bi = build_profitability_view(
+            flt=AdminReportFilter(
+                date_from=date(2026, 12, 1),
+                date_to=date(2026, 12, 31),
+                contract_type=None,
+                payment_method=None,
+                status=None,
+                partner_id=None,
+                product_id=None,
+                category_id=None,
+                customer_id=None,
+                branch_id=None,
+                collected_by_id=None,
+                overdue_only=False,
+                unreconciled_only=False,
+                ignored_filters=[],
+            )
+        )
+        self.assertEqual(bi["summary"]["wholesale_revenue"], "39000.00")
+        self.assertEqual(bi["summary"]["wholesale_cogs"], "32000.00")
+        self.assertEqual(bi["summary"]["wholesale_profit"], "7000.00")
+
+        # Cancel another unpaid walk-in sale -> reverses both revenue & COGS journals + restores stock
+        sale2 = create_b2b_vendor_sale(
+            payload={
+                "party_mode": "WALK_IN",
+                "buyer_name": "Durgapur Walk-in Trader",
+                "sale_date": date(2026, 12, 6),
+                "tax_mode": BillingTaxMode.NON_GST,
+                "lines": [{"product": self.fg_product, "quantity": Decimal("1.000")}],
+            },
+            created_by=self.admin,
+            auto_post=True,
+        )
+        self.assertEqual(self.fg_inv.current_stock_quantity(), Decimal("7.000"))
+        cancel_b2b_vendor_sale(b2b_sale_id=sale2.id, performed_by=self.admin, reason="Buyer returned order")
+        self.assertEqual(self.fg_inv.current_stock_quantity(), Decimal("8.000"))
+        self.assertTrue(JournalEntry.objects.filter(source_model="B2BVendorSaleCancel", source_id=str(sale2.id)).exists())
+        self.assertTrue(JournalEntry.objects.filter(source_model="B2BVendorSaleCogsCancel", source_id=str(sale2.id)).exists())
+
+    def test_inline_new_vendor_creation_and_quick_stock_in_and_admin_cost_search(self):
+        StockLocation.objects.create(
+            code="MAIN-WH",
+            name="Main Wholesale Warehouse",
+            is_active=True,
+            is_default_receiving_location=True,
+        )
+        client = APIClient()
+        client.force_authenticate(user=self.admin)
+
+        # Quick stock-in adds 5 units of rm_product at cost 1200.00
+        stock_res = client.post(
+            "/api/v1/billing/b2b-sales/quick-stock-in/",
+            {
+                "product_id": self.rm_product.id,
+                "quantity": "5.000",
+                "unit_cost": "1200.00",
+                "notes": "Quick stock replenish for B2B",
+            },
+            format="json",
+        )
+        self.assertEqual(stock_res.status_code, 201, stock_res.content)
+        self.assertEqual(stock_res.data["new_available"], "30.000")
+        self.assertEqual(StockAdjustment.objects.filter(pk=stock_res.data["stock_adjustment_id"], status="POSTED").count(), 1)
+        self.assertEqual(self.rm_inv.current_stock_quantity(), Decimal("30.000"))
+
+        # Inline create new vendor & sell 4 units of rm_product
+        sale_res = client.post(
+            "/api/v1/billing/b2b-sales/",
+            {
+                "party_mode": "NEW",
+                "new_vendor_name": "Burdwan Timber Co",
+                "new_vendor_phone": "9830098300",
+                "new_vendor_gstin": "19AAACB1111D1Z5",
+                "new_vendor_address": "GT Road, Burdwan",
+                "sale_date": "2026-12-07",
+                "transaction_kind": "WHOLESALE_SALE",
+                "tax_mode": "GST",
+                "tax_calculation_mode": "GST_EXCLUSIVE",
+                "auto_post": True,
+                "lines": [{"product_id": self.rm_product.id, "quantity": "4.000"}],
+            },
+            format="json",
+        )
+        self.assertEqual(sale_res.status_code, 201, sale_res.content)
+        new_vendor_id = sale_res.data["vendor"]
+        self.assertIsNotNone(new_vendor_id)
+        self.assertEqual(sale_res.data["buyer_type"], "REGISTERED_VENDOR")
+        self.assertTrue(PartyMaster.objects.filter(links__source_reference=f"VENDOR-{new_vendor_id}").exists())
+        self.assertEqual(self.rm_inv.current_stock_quantity(), Decimal("26.000"))
+        # Cost came from rm_inv standard_unit_cost set during quick stock-in (1200 * 4 = 4800), wholesale 1850 * 4 = 7400
+        self.assertEqual(sale_res.data["cogs_total"], "4800.00")
+        self.assertEqual(sale_res.data["gross_profit"], "2600.00")
+
+        # Summary includes channel ledger overview and profit
+        sum_res = client.get("/api/v1/billing/b2b-sales/summary/")
+        self.assertEqual(sum_res.status_code, 200)
+        channels = {row["channel"]: row["code"] for row in sum_res.data["channel_ledger_accounts"]}
+        self.assertEqual(channels["WHOLESALE_B2B"], "B2B-4000")
+        self.assertEqual(channels["DIRECT_SALE"], "REV-4000")
+        self.assertEqual(channels["SFEMI"], "EMI-4000")
+        self.assertEqual(channels["RENT"], "RENT-4000")
+        self.assertEqual(channels["LEASE"], "LEASE-4000")
+
+        # Admin product search exposes cost & wholesale; Cashier search NEVER exposes cost or wholesale
+        admin_search = client.get("/api/v1/admin/billing/products/search/?q=FG-BED-001&include_inventory=true")
+        self.assertEqual(admin_search.status_code, 200)
+        fg_row = next(r for r in admin_search.data["results"] if r["id"] == self.fg_product.id)
+        self.assertEqual(fg_row["wholesale_price"], "19500.00")
+        self.assertEqual(fg_row["cost_price"], "16000.00")
+
+        cashier_user = create_cashier_user(username="b2b_cashier", phone="9382100099")
+        cashier_client = APIClient()
+        cashier_client.force_authenticate(user=cashier_user)
+        cashier_search = cashier_client.get("/api/v1/cashier/billing/products/search/?q=FG-BED-001&include_all=true")
+        self.assertEqual(cashier_search.status_code, 200)
+        c_row = next(r for r in cashier_search.data["results"] if r["id"] == self.fg_product.id)
+        self.assertNotIn("cost_price", c_row)
+        self.assertNotIn("wholesale_price", c_row)

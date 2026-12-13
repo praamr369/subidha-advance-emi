@@ -62,6 +62,7 @@ STOCK_LEDGER_EVENT_KEYS = {
     "inventory_return_out",
     "cogs_sale_delivery",
     "cogs_direct_sale_delivery",
+    "cogs_b2b_sale_delivery",
     "cogs_subscription_delivery",
     "inventory_sale_stock_out",
     "rental_asset_handover_out",
@@ -79,6 +80,7 @@ STOCK_LEDGER_LABEL_BY_EVENT = {
     "inventory_return_out": "Inventory return out",
     "cogs_sale_delivery": "COGS sale delivery",
     "cogs_direct_sale_delivery": "COGS direct sale delivery",
+    "cogs_b2b_sale_delivery": "COGS B2B wholesale sale delivery",
     "cogs_subscription_delivery": "COGS subscription delivery",
     "inventory_sale_stock_out": "Inventory sale stock-out",
     "rental_asset_handover_out": "Rental asset handover (inventory -> assets on hire)",
@@ -88,7 +90,7 @@ SKIPPED_STOCK_LEDGER_EVENT_KEY = "inventory_skipped_not_applicable"
 UNSUPPORTED_STOCK_LEDGER_EVENT_KEY = "unsupported_stockledger"
 DEFERRED_COGS_STOCK_LEDGER_EVENT_KEY = "deferred_cogs"
 STOCK_LEDGER_SAFETY_TEXT = "Preview is read-only. Posting creates accounting entries only after explicit admin confirmation. It does not edit stock ledger, inventory quantity, valuation, sale/delivery, purchase bill, or vendor payment records."
-COGS_STOCK_LEDGER_EVENT_KEYS = {"cogs_sale_delivery", "cogs_direct_sale_delivery", "cogs_subscription_delivery", "inventory_sale_stock_out"}
+COGS_STOCK_LEDGER_EVENT_KEYS = {"cogs_sale_delivery", "cogs_direct_sale_delivery", "cogs_b2b_sale_delivery", "cogs_subscription_delivery", "inventory_sale_stock_out"}
 COGS_STOCK_OUT_MOVEMENT_TYPES = {StockMovementType.SALE_OUT, StockMovementType.EMI_DELIVERY_OUT, StockMovementType.DELIVERY_OUT}
 SALARY_SHEET_SOURCE_MODEL = "SalarySheet"
 SALARY_ACCRUAL_EVENT_KEY = "salary_accrual"
@@ -485,6 +487,25 @@ def _stock_ledger_cogs_evidence(row: StockLedger) -> tuple[str, str, Decimal | N
         if reason:
             return DEFERRED_COGS_STOCK_LEDGER_EVENT_KEY, "COGS deferred", unit, amount, reason
         return "cogs_direct_sale_delivery", STOCK_LEDGER_LABEL_BY_EVENT["cogs_direct_sale_delivery"], unit, amount, None
+    if row.reference_model == "B2BVendorSaleLine":
+        from billing.models import B2BVendorSaleLine, B2BVendorSaleStatus
+
+        line = B2BVendorSaleLine.objects.select_related("b2b_sale").filter(pk=ref_pk).first()
+        if line is None:
+            return DEFERRED_COGS_STOCK_LEDGER_EVENT_KEY, "COGS deferred", None, None, "Linked B2BVendorSaleLine was not found."
+        if line.b2b_sale.cogs_journal_entry_id or line.b2b_sale.status == B2BVendorSaleStatus.CANCELLED:
+            return SKIPPED_STOCK_LEDGER_EVENT_KEY, "B2B wholesale COGS already handled", None, None, "B2B wholesale sale COGS is posted/reversed directly by B2BVendorSale."
+        if line.b2b_sale.status != B2BVendorSaleStatus.POSTED:
+            return DEFERRED_COGS_STOCK_LEDGER_EVENT_KEY, "COGS deferred", None, None, "Linked B2B sale is not finalized as posted."
+        if Decimal(str(line.cost_price_snapshot or "0.00")) > Decimal("0.00") and quantity > Decimal("0.000"):
+            unit = base._money(line.cost_price_snapshot)
+            amount = base._money(unit * quantity)
+            if amount > Decimal("0.00"):
+                return "cogs_b2b_sale_delivery", STOCK_LEDGER_LABEL_BY_EVENT["cogs_b2b_sale_delivery"], unit, amount, None
+        unit, amount, reason = _weighted_average_cost_evidence(row, quantity)
+        if not reason:
+            return "cogs_b2b_sale_delivery", STOCK_LEDGER_LABEL_BY_EVENT["cogs_b2b_sale_delivery"], unit, amount, None
+        return DEFERRED_COGS_STOCK_LEDGER_EVENT_KEY, "COGS deferred", None, None, reason
     if row.reference_model == "SubscriptionDelivery":
         from subscriptions.models import DeliveryStatus, SubscriptionDelivery
 
@@ -566,6 +587,8 @@ def _classify_stock_ledger_event(row: StockLedger) -> tuple[str, str, str | None
         event_key, event_label, _unit, _amount, reason = _stock_ledger_cogs_evidence(row)
         return event_key, event_label, reason
     if movement in {StockMovementType.EMI_RETURN_IN, StockMovementType.CUSTOMER_RETURN, StockMovementType.SALE_RETURN_IN}:
+        if row.reference_model in {"B2BVendorSale", "B2BVendorSaleLine"}:
+            return SKIPPED_STOCK_LEDGER_EVENT_KEY, "B2B cancellation return skipped", "B2B wholesale sale cancellation reverses COGS and revenue journals directly."
         return "inventory_return_in", STOCK_LEDGER_LABEL_BY_EVENT["inventory_return_in"], None
     if movement in {StockMovementType.PURCHASE_RETURN_OUT, StockMovementType.VENDOR_RETURN}:
         return "inventory_return_out", STOCK_LEDGER_LABEL_BY_EVENT["inventory_return_out"], None

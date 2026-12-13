@@ -71,6 +71,7 @@ SYSTEM_POSTING_PROFILE_ACCOUNTS: tuple[CanonicalChartAccountSpec, ...] = (
     CanonicalChartAccountSpec(key="PURCHASE_EXPENSE", code="PUR-5000", name="Purchase Expense", account_type=ChartOfAccountType.EXPENSE),
     CanonicalChartAccountSpec(key="SALES_REVENUE", code="REV-4000", name="Sales Revenue", account_type=ChartOfAccountType.INCOME),
     CanonicalChartAccountSpec(key="SALES_RETURNS", code="REV-4010", name="Sales Returns and Allowances", account_type=ChartOfAccountType.EXPENSE),
+    CanonicalChartAccountSpec(key="WHOLESALE_INCOME", code="B2B-4000", name="B2B Wholesale Sales Revenue", account_type=ChartOfAccountType.INCOME),
     CanonicalChartAccountSpec(key="EMI_INCOME", code="EMI-4000", name="Advance EMI Collection Income", account_type=ChartOfAccountType.INCOME),
     CanonicalChartAccountSpec(key="EMI_COLLECTION_CLEARING", code="EMI-2100", name="EMI Collection Clearing", account_type=ChartOfAccountType.LIABILITY),
     CanonicalChartAccountSpec(key="EMI_WAIVER_RESERVE", code="EMI-2200", name="EMI Winner Waiver Reserve", account_type=ChartOfAccountType.LIABILITY),

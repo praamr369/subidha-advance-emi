@@ -82,12 +82,18 @@ def _product_search_queryset(query: str):
     return queryset.filter(base_query).distinct()
 
 
-def _inventory_payload(product: Product, *, branch_id: int | None = None) -> dict:
+def _inventory_payload(
+    product: Product,
+    *,
+    branch_id: int | None = None,
+    stock_location_id: int | None = None,
+) -> dict:
     item = getattr(product, "inventory_profile", None)
     if item is None:
         return {
             "on_hand": "0.000",
             "branch_on_hand": "0.000" if branch_id is not None else None,
+            "location_available_qty": "0.000" if stock_location_id is not None else None,
             "reserved": "0.000",
             "available": "0.000",
             "incoming": "0.000",
@@ -112,9 +118,30 @@ def _inventory_payload(product: Product, *, branch_id: int | None = None) -> dic
             str(branch_agg["total_out"] or "0.000")
         )
         branch_on_hand_str = f"{branch_qty:.3f}"
+    location_available_str = None
+    if stock_location_id is not None:
+        loc_agg = (
+            StockLedger.objects.filter(
+                inventory_item=item,
+                stock_location_id=stock_location_id,
+            )
+            .exclude(movement_type__in=list(SOFT_HOLD_MOVEMENT_TYPES))
+            .aggregate(total_in=Sum("quantity_in"), total_out=Sum("quantity_out"))
+        )
+        opening = (
+            Decimal(str(item.opening_stock_qty or "0.000"))
+            if item.default_stock_location_id == stock_location_id
+            else Decimal("0.000")
+        )
+        loc_on_hand = max(
+            Decimal("0.000"),
+            Decimal(str(loc_agg["total_in"] or "0.000")) - Decimal(str(loc_agg["total_out"] or "0.000")) + opening,
+        )
+        location_available_str = f"{min(loc_on_hand, available):.3f}"
     return {
         "on_hand": f"{on_hand:.3f}",
         "branch_on_hand": branch_on_hand_str,
+        "location_available_qty": location_available_str,
         "reserved": f"{reserved:.3f}",
         "available": f"{available:.3f}",
         "incoming": f"{incoming:.3f}",
@@ -139,11 +166,16 @@ def _serialize_product_row(
     *,
     include_extended: bool,
     branch_id: int | None = None,
+    stock_location_id: int | None = None,
 ) -> dict:
     from inventory.models import FinishedGoodAccessoryLink
     from products_core.models import ProductRelationship
 
-    inventory = _inventory_payload(product, branch_id=branch_id)
+    inventory = _inventory_payload(
+        product,
+        branch_id=branch_id,
+        stock_location_id=stock_location_id,
+    )
     inv_profile = getattr(product, "inventory_profile", None)
     payload = {
         "id": product.id,
@@ -172,11 +204,19 @@ def _serialize_product_row(
     }
     if include_extended:
         from django.db.models import Q as _Q
+        from billing.services.b2b_vendor_sale_service import _resolve_b2b_unit_cost
+
+        resolved_cost, resolved_cost_source = _resolve_b2b_unit_cost(product, inv_profile)
         payload["wholesale_price"] = (
             str(product.wholesale_price)
             if getattr(product, "wholesale_price", None) is not None
             else None
         )
+        payload["cost_price"] = (
+            f"{resolved_cost:.2f}" if resolved_cost > Decimal("0.00") else None
+        )
+        payload["cost_source"] = resolved_cost_source or None
+        payload["location_available_qty"] = inventory.get("location_available_qty")
         payload["lifecycle_status"] = getattr(product, "lifecycle_status", None)
 
         merged_accessories: list[dict] = []
@@ -292,6 +332,7 @@ class AdminBillingProductSearchView(APIView):
         include_inactive = request.query_params.get("include_inactive") in {"1", "true", "yes"}
         include_inventory = request.query_params.get("include_inventory") in {"1", "true", "yes"}
         is_direct_sale_enabled = request.query_params.get("direct_sale_enabled")
+        stock_location_id = _as_int(request.query_params.get("stock_location_id"), 0) or None
         page = max(_as_int(request.query_params.get("page"), 1), 1)
         page_size = min(max(_as_int(request.query_params.get("page_size"), 25), 1), 100)
         queryset = _product_search_queryset(q)
@@ -304,7 +345,11 @@ class AdminBillingProductSearchView(APIView):
         start = (page - 1) * page_size
         end = start + page_size
         for product in queryset[start:end]:
-            row = _serialize_product_row(product, include_extended=True)
+            row = _serialize_product_row(
+                product,
+                include_extended=True,
+                stock_location_id=stock_location_id,
+            )
             in_stock = bool(row["inventory_status"]["is_in_stock"])
             available = _as_decimal(row["inventory_status"]["available"], "0")
             if stock_filter == "in_stock" and not in_stock:

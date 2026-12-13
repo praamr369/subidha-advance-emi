@@ -207,9 +207,11 @@ def build_admin_accounting_control_center(*, flt: Phase5Filter) -> dict:
         "deposit_refunds_pending": refunds_pending,
         "damage_deductions": finance["cards"].get("deposit_deductions", "0.00"),
         "advance_emi_income_collection": finance["cards"]["advance_emi_collection"],
-        "rent_income": finance["cards"]["rent_lease_income"],
-        "lease_income": finance["cards"]["rent_lease_income"],
+        "rent_income": finance["cards"].get("rent_income", finance["cards"]["rent_lease_income"]),
+        "lease_income": finance["cards"].get("lease_income", "0.00"),
         "direct_sale_revenue": finance["cards"]["direct_sale_revenue"],
+        "wholesale_b2b_revenue": finance["cards"].get("wholesale_b2b_revenue", "0.00"),
+        "wholesale_b2b_profit": finance["cards"].get("wholesale_b2b_profit", "0.00"),
         "waiver_loss_exposure": finance["cards"]["waiver_loss_exposure"],
         "commission_payable": _money(
             Commission.objects.filter(status="PENDING").aggregate(total=Sum("commission_amount"))["total"]
@@ -340,6 +342,7 @@ def build_accounting_revenue_breakdown(*, flt: Phase5Filter) -> dict:
         "rent": card["rent_income"],
         "lease": card["lease_income"],
         "direct_sale": card["direct_sale_revenue"],
+        "wholesale_b2b": card.get("wholesale_b2b_revenue", "0.00"),
     }
 
 

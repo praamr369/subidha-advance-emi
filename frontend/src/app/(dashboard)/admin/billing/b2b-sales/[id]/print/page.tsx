@@ -137,7 +137,10 @@ export default function B2bVendorSalePrintPage() {
               gstin: docTheme.gstLabel || null,
             },
             {
-              title: "Billed / Transferred To (Vendor)",
+              title:
+                sale.buyer_type === "WALKIN_UNREGISTERED"
+                  ? "Billed To (Walk-in / Unregistered Buyer)"
+                  : "Billed / Transferred To (Vendor)",
               name: sale.vendor_name_snapshot,
               address: [
                 sale.vendor_address_snapshot,

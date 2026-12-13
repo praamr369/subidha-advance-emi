@@ -21,6 +21,7 @@ from accounting.services.tax_guard_service import (
 )
 from accounting.services.tax_profile_service import build_product_tax_snapshot, build_tax_profile_snapshot
 from billing.models import (
+    B2BBuyerType,
     B2BTransactionKind,
     B2BVendorSale,
     B2BVendorSaleLine,
@@ -2133,6 +2134,8 @@ class B2BVendorSaleLineSerializer(serializers.ModelSerializer):
             "quantity",
             "retail_price_snapshot",
             "wholesale_price_snapshot",
+            "cost_price_snapshot",
+            "cost_source",
             "unit_price",
             "discount_amount",
             "taxable_value",
@@ -2141,6 +2144,8 @@ class B2BVendorSaleLineSerializer(serializers.ModelSerializer):
             "sgst_amount",
             "igst_amount",
             "line_total",
+            "cogs_total",
+            "gross_profit",
         ]
         read_only_fields = [
             "id",
@@ -2152,11 +2157,15 @@ class B2BVendorSaleLineSerializer(serializers.ModelSerializer):
             "unit_of_measure_snapshot",
             "retail_price_snapshot",
             "wholesale_price_snapshot",
+            "cost_price_snapshot",
+            "cost_source",
             "taxable_value",
             "cgst_amount",
             "sgst_amount",
             "igst_amount",
             "line_total",
+            "cogs_total",
+            "gross_profit",
         ]
         extra_kwargs = {
             "description": {"required": False, "allow_blank": True},
@@ -2202,13 +2211,34 @@ class B2BVendorSalePaymentSerializer(serializers.ModelSerializer):
 class B2BVendorSaleSerializer(serializers.ModelSerializer):
     lines = B2BVendorSaleLineSerializer(many=True)
     payments = B2BVendorSalePaymentSerializer(many=True, read_only=True)
-    vendor_id = serializers.IntegerField(write_only=True, required=False)
+    vendor_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
+    party_mode = serializers.ChoiceField(
+        choices=["EXISTING", "NEW", "WALK_IN"],
+        write_only=True,
+        required=False,
+    )
+    walkin_create_vendor_profile = serializers.BooleanField(write_only=True, required=False, default=False)
+    buyer_name = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
+    buyer_phone = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
+    buyer_gstin = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
+    buyer_address = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
+    buyer_state_code = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
+    new_vendor_name = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
+    new_vendor_phone = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
+    new_vendor_email = serializers.EmailField(write_only=True, required=False, allow_blank=True, default="")
+    new_vendor_gstin = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
+    new_vendor_address = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
+    new_vendor_state_code = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
+    new_vendor_state_name = serializers.CharField(write_only=True, required=False, allow_blank=True, default="")
     auto_post = serializers.BooleanField(write_only=True, required=False, default=False)
     allow_negative_stock = serializers.BooleanField(write_only=True, required=False, default=False)
     initial_payment = serializers.DictField(write_only=True, required=False, allow_null=True)
     stock_location_name = serializers.CharField(source="stock_location.name", read_only=True, default=None)
     journal_entry_no = serializers.CharField(source="posted_journal_entry.entry_no", read_only=True, default=None)
+    cogs_journal_entry_no = serializers.CharField(source="cogs_journal_entry.entry_no", read_only=True, default=None)
     branch_name = serializers.CharField(source="branch.name", read_only=True, default=None)
+    revenue_account = serializers.SerializerMethodField()
+    stock_movements = serializers.SerializerMethodField()
 
     class Meta:
         model = B2BVendorSale
@@ -2220,6 +2250,7 @@ class B2BVendorSaleSerializer(serializers.ModelSerializer):
             "financial_year",
             "vendor",
             "vendor_id",
+            "buyer_type",
             "branch",
             "branch_name",
             "stock_location",
@@ -2236,6 +2267,8 @@ class B2BVendorSaleSerializer(serializers.ModelSerializer):
             "igst_total",
             "tax_total",
             "grand_total",
+            "cogs_total",
+            "gross_profit",
             "received_total",
             "balance_total",
             "vendor_name_snapshot",
@@ -2251,6 +2284,10 @@ class B2BVendorSaleSerializer(serializers.ModelSerializer):
             "terms",
             "posted_journal_entry",
             "journal_entry_no",
+            "cogs_journal_entry",
+            "cogs_journal_entry_no",
+            "revenue_account",
+            "stock_movements",
             "posted_at",
             "cancelled_at",
             "cancel_reason",
@@ -2258,6 +2295,20 @@ class B2BVendorSaleSerializer(serializers.ModelSerializer):
             "updated_at",
             "lines",
             "payments",
+            "party_mode",
+            "walkin_create_vendor_profile",
+            "buyer_name",
+            "buyer_phone",
+            "buyer_gstin",
+            "buyer_address",
+            "buyer_state_code",
+            "new_vendor_name",
+            "new_vendor_phone",
+            "new_vendor_email",
+            "new_vendor_gstin",
+            "new_vendor_address",
+            "new_vendor_state_code",
+            "new_vendor_state_name",
             "auto_post",
             "allow_negative_stock",
             "initial_payment",
@@ -2275,6 +2326,8 @@ class B2BVendorSaleSerializer(serializers.ModelSerializer):
             "igst_total",
             "tax_total",
             "grand_total",
+            "cogs_total",
+            "gross_profit",
             "received_total",
             "balance_total",
             "vendor_name_snapshot",
@@ -2285,6 +2338,7 @@ class B2BVendorSaleSerializer(serializers.ModelSerializer):
             "vendor_state_code_snapshot",
             "tax_profile_snapshot",
             "posted_journal_entry",
+            "cogs_journal_entry",
             "posted_at",
             "cancelled_at",
             "cancel_reason",
@@ -2292,14 +2346,81 @@ class B2BVendorSaleSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         extra_kwargs = {
-            "vendor": {"required": False},
+            "vendor": {"required": False, "allow_null": True},
+            "buyer_type": {"required": False},
         }
+
+    def get_revenue_account(self, obj):
+        if obj.posted_journal_entry_id:
+            for jline in obj.posted_journal_entry.lines.all():
+                if (
+                    Decimal(str(jline.credit_amount or "0.00")) > Decimal("0.00")
+                    and getattr(jline.chart_account, "account_type", "") == "INCOME"
+                ):
+                    return {
+                        "code": jline.chart_account.code,
+                        "name": jline.chart_account.name,
+                    }
+        return {"code": "B2B-4000", "name": "B2B Wholesale Sales Revenue"}
+
+    def get_stock_movements(self, obj):
+        view = self.context.get("view")
+        if getattr(view, "action", None) != "retrieve":
+            return []
+        if obj.status not in {B2BVendorSaleStatus.POSTED, B2BVendorSaleStatus.CANCELLED}:
+            return []
+        from inventory.models import StockLedger
+
+        ref_ids = [f"{obj.id}:{ln.id}" for ln in obj.lines.all()]
+        if not ref_ids:
+            return []
+        rows = (
+            StockLedger.objects.filter(
+                reference_model__in=["B2BVendorSaleLine", "B2BVendorSaleLineCancel"],
+                reference_id__in=ref_ids,
+            )
+            .select_related("inventory_item", "inventory_item__product", "stock_location")
+            .order_by("id")
+        )
+        return [
+            {
+                "id": row.id,
+                "movement_date": row.movement_date.isoformat(),
+                "movement_type": row.movement_type,
+                "quantity_in": f"{Decimal(str(row.quantity_in or '0.000')):.3f}",
+                "quantity_out": f"{Decimal(str(row.quantity_out or '0.000')):.3f}",
+                "sku": getattr(row.inventory_item, "sku", "") or "",
+                "product_name": getattr(getattr(row.inventory_item, "product", None), "name", "") or "",
+                "stock_location_name": getattr(row.stock_location, "name", "") or row.warehouse_name or "",
+                "reference_model": row.reference_model,
+                "notes": row.notes or "",
+            }
+            for row in rows
+        ]
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
         if not self.instance:
-            if not attrs.get("vendor") and not attrs.get("vendor_id"):
-                raise serializers.ValidationError({"vendor": "Vendor is required."})
+            party_mode = str(attrs.get("party_mode") or "").strip().upper()
+            buyer_type = attrs.get("buyer_type")
+            has_existing_vendor = bool(attrs.get("vendor") or attrs.get("vendor_id"))
+            if not party_mode:
+                if has_existing_vendor:
+                    party_mode = "EXISTING"
+                elif buyer_type == B2BBuyerType.WALKIN_UNREGISTERED:
+                    party_mode = "WALK_IN"
+                elif (attrs.get("new_vendor_name") or "").strip():
+                    party_mode = "NEW"
+                elif (attrs.get("buyer_name") or "").strip():
+                    party_mode = "WALK_IN"
+            if party_mode == "EXISTING" and not has_existing_vendor:
+                raise serializers.ValidationError({"vendor": "Vendor is required in Existing Vendor mode."})
+            elif party_mode == "NEW" and not (attrs.get("new_vendor_name") or attrs.get("buyer_name") or "").strip():
+                raise serializers.ValidationError({"new_vendor_name": "Vendor / business name is required."})
+            elif party_mode == "WALK_IN" and not (attrs.get("buyer_name") or attrs.get("new_vendor_name") or "").strip():
+                raise serializers.ValidationError({"buyer_name": "Buyer / business name is required for walk-in B2B bills."})
+            elif not party_mode:
+                raise serializers.ValidationError({"vendor": "Select a Vendor, create a New Vendor, or enter a Walk-in B2B buyer name."})
             if not attrs.get("lines"):
                 raise serializers.ValidationError({"lines": "At least one product line is required."})
         return attrs
@@ -2327,6 +2448,14 @@ class B2BVendorSaleSerializer(serializers.ModelSerializer):
             payload=validated_data,
             updated_by=getattr(request, "user", None),
         )
+
+
+class B2BQuickStockInSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField()
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=3)
+    unit_cost = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    stock_location_id = serializers.IntegerField(required=False, allow_null=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
 
 
 class B2BVendorSalePaymentCreateSerializer(serializers.Serializer):

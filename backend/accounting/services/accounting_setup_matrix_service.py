@@ -68,6 +68,12 @@ POSTING_PROFILE_SPECS: tuple[PostingProfileSpec, ...] = (
         credit_keys=(FinanceAccountMappingPurpose.DIRECT_SALE_INCOME, "SALES_REVENUE"),
     ),
     PostingProfileSpec(
+        key="b2b_wholesale_sale",
+        label="B2B Wholesale Sale",
+        debit_keys=("CUSTOMER_RECEIVABLE",),
+        credit_keys=(FinanceAccountMappingPurpose.WHOLESALE_INCOME, "OUTPUT_GST"),
+    ),
+    PostingProfileSpec(
         key="customer_advance",
         label="Customer Advance",
         debit_keys=("CASH_COLLECTION", "BANK_COLLECTION", "UPI_COLLECTION"),

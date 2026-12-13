@@ -217,6 +217,7 @@ class FinanceAccountMappingPurpose(models.TextChoices):
     RENT_INCOME = "RENT_INCOME", "Rent Income"
     LEASE_INCOME = "LEASE_INCOME", "Lease Income"
     DIRECT_SALE_INCOME = "DIRECT_SALE_INCOME", "Direct Sale Income"
+    WHOLESALE_INCOME = "WHOLESALE_INCOME", "Wholesale / B2B Sales Income"
     DELIVERY_CHARGES_INCOME = "DELIVERY_CHARGES_INCOME", "Delivery Charges Income"
     WAIVER_LOSS = "WAIVER_LOSS", "Waiver/Loss"
     COMMISSION_PAYABLE = "COMMISSION_PAYABLE", "Commission Payable"
@@ -1080,6 +1081,7 @@ class FinanceAccountCoaMapping(AccountingTimeStampedModel):
             FinanceAccountMappingPurpose.RENT_INCOME,
             FinanceAccountMappingPurpose.LEASE_INCOME,
             FinanceAccountMappingPurpose.DIRECT_SALE_INCOME,
+            FinanceAccountMappingPurpose.WHOLESALE_INCOME,
             FinanceAccountMappingPurpose.DAMAGE_RECOVERY,
             FinanceAccountMappingPurpose.DELIVERY_CHARGES_INCOME,
         } and account_type != ChartOfAccountType.INCOME:

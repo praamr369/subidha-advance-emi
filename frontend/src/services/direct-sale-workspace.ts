@@ -10,6 +10,9 @@ export type BillingProductSearchRow = {
   base_price: string;
   sale_price: string;
   wholesale_price?: string | null;
+  cost_price?: string | null;
+  cost_source?: string | null;
+  location_available_qty?: string | null;
   gst_rate?: string | null;
   image?: string | null;
   is_active: boolean;
@@ -25,6 +28,7 @@ export type BillingProductSearchRow = {
   inventory_ready?: boolean;
   inventory_status: {
     on_hand: string;
+    location_available_qty?: string | null;
     reserved: string;
     available: string;
     incoming: string;
@@ -120,6 +124,7 @@ export async function searchAdminBillingProducts(params: {
   include_inactive?: boolean;
   include_inventory?: boolean;
   direct_sale_enabled?: boolean;
+  stock_location_id?: number | null;
   page?: number;
   page_size?: number;
 }): Promise<BillingProductSearchResponse> {
@@ -129,6 +134,7 @@ export async function searchAdminBillingProducts(params: {
   if (params.include_inactive) qs.set("include_inactive", "1");
   if (params.include_inventory) qs.set("include_inventory", "true");
   if (params.direct_sale_enabled) qs.set("direct_sale_enabled", "true");
+  if (params.stock_location_id) qs.set("stock_location_id", String(params.stock_location_id));
   if (params.page) qs.set("page", String(params.page));
   if (params.page_size) qs.set("page_size", String(params.page_size));
   return apiFetch<BillingProductSearchResponse>(

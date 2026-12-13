@@ -8,7 +8,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from accounting.models import EmployeeProfile, EmploymentType, SalarySheet
-from billing.models import BillingDocumentStatus, DirectSale, DirectSaleStatus, ReceiptDocument, ReceiptType
+from billing.models import B2BVendorSale, B2BVendorSaleStatus, BillingDocumentStatus, DirectSale, DirectSaleStatus, ReceiptDocument, ReceiptType
 from inventory.models import InventoryItem, SOFT_HOLD_MOVEMENT_TYPES, StockLedger
 from subscriptions.models import (
     Batch,
@@ -209,6 +209,19 @@ def _overdue_exposure(today: date, flt: AdminReportFilter) -> Decimal:
     return _decimal_sum(emi_qs, "amount") + _money(rent_lease_outstanding) + direct_sale_balance
 
 
+def _b2b_wholesale_sales_for_window(start: date, end: date, flt: AdminReportFilter):
+    qs = B2BVendorSale.objects.filter(
+        status=B2BVendorSaleStatus.POSTED,
+        sale_date__gte=start,
+        sale_date__lte=end,
+    )
+    if flt.branch_id:
+        qs = qs.filter(branch_id=flt.branch_id)
+    if flt.product_id:
+        qs = qs.filter(lines__product_id=flt.product_id).distinct()
+    return qs
+
+
 def build_profitability_view(*, flt: AdminReportFilter) -> dict:
     start, end = _date_window(flt)
     payments = _payments_for_window(start, end, flt)
@@ -226,6 +239,10 @@ def build_profitability_view(*, flt: AdminReportFilter) -> dict:
     waived_amount = _decimal_sum(waived_qs, "amount")
 
     direct_sale_revenue = _decimal_sum(_direct_sales_for_window(start, end, flt), "grand_total")
+    b2b_sales_qs = _b2b_wholesale_sales_for_window(start, end, flt)
+    wholesale_revenue = _decimal_sum(b2b_sales_qs, "taxable_total")
+    wholesale_cogs = _decimal_sum(b2b_sales_qs, "cogs_total")
+    wholesale_profit = wholesale_revenue - wholesale_cogs
     rent_lease_demands = _rent_lease_demands_for_window(start, end, flt)
     rent_income = _decimal_sum(rent_lease_demands.filter(demand_type=RentLeaseDemandType.RENT_MONTHLY), "collected_amount")
     lease_income = _decimal_sum(rent_lease_demands.filter(demand_type=RentLeaseDemandType.LEASE_MONTHLY), "collected_amount")
@@ -234,8 +251,8 @@ def build_profitability_view(*, flt: AdminReportFilter) -> dict:
         "held_amount",
     )
     salary_cost = _decimal_sum(_salary_sheets_for_window(start, end), "net_amount")
-    gross_income = emi_revenue + direct_sale_revenue + rent_income + lease_income
-    operating_margin = gross_income - waived_amount - salary_cost
+    gross_income = emi_revenue + direct_sale_revenue + wholesale_revenue + rent_income + lease_income
+    operating_margin = gross_income - wholesale_cogs - waived_amount - salary_cost
 
     monthly_rows = []
     for month_start in _month_starts(start, end):
@@ -259,9 +276,13 @@ def build_profitability_view(*, flt: AdminReportFilter) -> dict:
         )
         row_payments = _payments_for_window(row_start, row_end, row_filter)
         row_rent_lease = _rent_lease_demands_for_window(row_start, row_end, row_filter)
+        row_b2b = _b2b_wholesale_sales_for_window(row_start, row_end, row_filter)
+        row_b2b_rev = _decimal_sum(row_b2b, "taxable_total")
+        row_b2b_cogs = _decimal_sum(row_b2b, "cogs_total")
         row_income = (
             _decimal_sum(row_payments.filter(subscription__plan_type=PlanType.EMI), "amount")
             + _decimal_sum(_direct_sales_for_window(row_start, row_end, row_filter), "grand_total")
+            + row_b2b_rev
             + _decimal_sum(row_rent_lease.exclude(demand_type=RentLeaseDemandType.SECURITY_DEPOSIT), "collected_amount")
         )
         row_waived = _decimal_sum(
@@ -273,9 +294,11 @@ def build_profitability_view(*, flt: AdminReportFilter) -> dict:
             {
                 "month": month_start.strftime("%Y-%m"),
                 "income": _money_str(row_income),
+                "wholesale_revenue": _money_str(row_b2b_rev),
+                "wholesale_cogs": _money_str(row_b2b_cogs),
                 "waived_amount": _money_str(row_waived),
                 "salary_cost": _money_str(row_salary),
-                "operating_margin": _money_str(row_income - row_waived - row_salary),
+                "operating_margin": _money_str(row_income - row_b2b_cogs - row_waived - row_salary),
             }
         )
 
@@ -284,6 +307,9 @@ def build_profitability_view(*, flt: AdminReportFilter) -> dict:
             "emi_revenue": _money_str(emi_revenue),
             "emi_waived_amount": _money_str(waived_amount),
             "direct_sale_revenue": _money_str(direct_sale_revenue),
+            "wholesale_revenue": _money_str(wholesale_revenue),
+            "wholesale_cogs": _money_str(wholesale_cogs),
+            "wholesale_profit": _money_str(wholesale_profit),
             "rent_income": _money_str(rent_income),
             "lease_income": _money_str(lease_income),
             "deposit_liabilities": _money_str(deposit_liabilities),

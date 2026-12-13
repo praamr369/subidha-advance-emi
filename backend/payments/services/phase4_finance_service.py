@@ -7,7 +7,7 @@ from decimal import Decimal
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
-from billing.models import BillingDocumentStatus, BillingInvoice, DirectSale, ReceiptDocument
+from billing.models import B2BVendorSale, B2BVendorSaleStatus, BillingDocumentStatus, BillingInvoice, DirectSale, ReceiptDocument
 from core.services.operational_visibility import direct_sale_active_q, invoice_active_q, receipt_active_q
 from subscriptions.models import (
     Emi,
@@ -176,7 +176,20 @@ def build_admin_finance_dashboard(*, flt: FinanceFilter) -> dict:
     direct_sale_outstanding = direct_sale_invoices.aggregate(total=Sum("balance_total"))["total"]
 
     rent_lease_payments = base_payments.filter(subscription__plan_type__in=[PlanType.RENT, PlanType.LEASE])
+    rent_payments = base_payments.filter(subscription__plan_type=PlanType.RENT)
+    lease_payments = base_payments.filter(subscription__plan_type=PlanType.LEASE)
     emi_payments = base_payments.filter(subscription__plan_type=PlanType.EMI)
+    b2b_sales = B2BVendorSale.objects.filter(status=B2BVendorSaleStatus.POSTED)
+    if flt.branch_id:
+        b2b_sales = b2b_sales.filter(branch_id=flt.branch_id)
+    if flt.date_from:
+        b2b_sales = b2b_sales.filter(sale_date__gte=flt.date_from)
+    if flt.date_to:
+        b2b_sales = b2b_sales.filter(sale_date__lte=flt.date_to)
+    b2b_agg = b2b_sales.aggregate(
+        total_revenue=Sum("taxable_total"),
+        total_profit=Sum("gross_profit"),
+    )
     rent_lease_demands = RentLeaseBillingDemand.objects.filter(
         subscription__plan_type__in=[PlanType.RENT, PlanType.LEASE]
     ).exclude(
@@ -249,6 +262,10 @@ def build_admin_finance_dashboard(*, flt: FinanceFilter) -> dict:
         "deposit_refunds_pending": _money(pending_refunds.aggregate(total=Sum("amount"))["total"]),
         "deposit_deductions": _money(deposit_deductions.aggregate(total=Sum("amount"))["total"]),
         "rent_lease_income": _money(rent_lease_payments.aggregate(total=Sum("amount"))["total"]),
+        "rent_income": _money(rent_payments.aggregate(total=Sum("amount"))["total"]),
+        "lease_income": _money(lease_payments.aggregate(total=Sum("amount"))["total"]),
+        "wholesale_b2b_revenue": _money(b2b_agg["total_revenue"]),
+        "wholesale_b2b_profit": _money(b2b_agg["total_profit"]),
         "upcoming_rent_lease_due_dates": rent_lease_demands.filter(
             demand_type__in=[RentLeaseDemandType.RENT_MONTHLY, RentLeaseDemandType.LEASE_MONTHLY],
             due_date__gte=today,

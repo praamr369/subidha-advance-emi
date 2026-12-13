@@ -112,6 +112,7 @@ class TwoAccountFinanceSetupTests(TestCase):
             FinanceAccountMappingPurpose.RENT_INCOME,
             FinanceAccountMappingPurpose.LEASE_INCOME,
             FinanceAccountMappingPurpose.DIRECT_SALE_INCOME,
+            FinanceAccountMappingPurpose.WHOLESALE_INCOME,
             FinanceAccountMappingPurpose.COMMISSION_PAYABLE,
             FinanceAccountMappingPurpose.COMMISSION_EXPENSE,
             FinanceAccountMappingPurpose.INVENTORY_ASSET,

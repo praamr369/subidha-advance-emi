@@ -186,6 +186,7 @@ const ACCOUNT_CODES: Record<string, string[]> = {
   EMI_COLLECTION_CLEARING: ["EMI-2100"],
   DIRECT_SALE_INCOME: ["REV-4000"],
   SALES_REVENUE: ["REV-4000"],
+  WHOLESALE_INCOME: ["B2B-4000"],
   RENT_INCOME: ["RENT-4000"],
   LEASE_INCOME: ["LEASE-4000"],
   SECURITY_DEPOSIT_LIABILITY: ["SEC-2300"],
@@ -214,6 +215,7 @@ const ACCOUNT_CODES: Record<string, string[]> = {
 const PROFILE_ROWS = [
   { key: "emi_collection", label: "EMI Collection", debit: ["CUSTOMER_RECEIVABLE"], credit: ["EMI_INCOME", "EMI_COLLECTION_CLEARING"], implemented: true },
   { key: "direct_sale_collection", label: "Direct Sale Collection", debit: ["CUSTOMER_RECEIVABLE"], credit: ["DIRECT_SALE_INCOME"], implemented: true },
+  { key: "b2b_wholesale_sale", label: "B2B Wholesale Sale", debit: ["CUSTOMER_RECEIVABLE"], credit: ["WHOLESALE_INCOME", "OUTPUT_GST"], implemented: true },
   { key: "customer_advance", label: "Customer Advance", debit: ["CASH_COLLECTION", "BANK_COLLECTION", "UPI_COLLECTION"], credit: ["CUSTOMER_ADVANCE_UNEARNED_REVENUE"], implemented: true },
   { key: "rent_lease_collection", label: "Rent / Lease Collection", debit: ["CASH_COLLECTION", "BANK_COLLECTION", "UPI_COLLECTION"], credit: ["RENT_INCOME", "LEASE_INCOME"], implemented: true, operatorNote: RENT_LEASE_SOURCE_COLLECTION_COPY },
   { key: "security_deposit", label: "Security Deposit", debit: ["CASH_COLLECTION", "BANK_COLLECTION", "UPI_COLLECTION"], credit: ["SECURITY_DEPOSIT_LIABILITY"], implemented: true, operatorNote: RENT_LEASE_SOURCE_COLLECTION_COPY },

@@ -94,6 +94,12 @@ DEFAULT_MAPPINGS: list[tuple[str, str, str, bool]] = [
     ),
     (
         LEDGER_POSTING_PROFILES_FINANCE_ACCOUNT_NAME,
+        "B2B Wholesale Sales Revenue",
+        FinanceAccountMappingPurpose.WHOLESALE_INCOME,
+        True,
+    ),
+    (
+        LEDGER_POSTING_PROFILES_FINANCE_ACCOUNT_NAME,
         "Delivery Charges Income",
         FinanceAccountMappingPurpose.DELIVERY_CHARGES_INCOME,
         True,
@@ -174,6 +180,7 @@ PURPOSE_EXPECTED_ACCOUNT_TYPES: dict[str, tuple[str, ...]] = {
     FinanceAccountMappingPurpose.RENT_INCOME: (ChartOfAccountType.INCOME,),
     FinanceAccountMappingPurpose.LEASE_INCOME: (ChartOfAccountType.INCOME,),
     FinanceAccountMappingPurpose.DIRECT_SALE_INCOME: (ChartOfAccountType.INCOME,),
+    FinanceAccountMappingPurpose.WHOLESALE_INCOME: (ChartOfAccountType.INCOME,),
     FinanceAccountMappingPurpose.DELIVERY_CHARGES_INCOME: (ChartOfAccountType.INCOME,),
     FinanceAccountMappingPurpose.WAIVER_LOSS: (ChartOfAccountType.EXPENSE,),
     FinanceAccountMappingPurpose.COMMISSION_PAYABLE: (ChartOfAccountType.LIABILITY,),
@@ -239,6 +246,7 @@ class AccountingSetupService:
         FinanceAccountMappingPurpose.RENT_INCOME: "RENT_INCOME",
         FinanceAccountMappingPurpose.LEASE_INCOME: "LEASE_INCOME",
         FinanceAccountMappingPurpose.DIRECT_SALE_INCOME: "SALES_REVENUE",
+        FinanceAccountMappingPurpose.WHOLESALE_INCOME: "WHOLESALE_INCOME",
         FinanceAccountMappingPurpose.DELIVERY_CHARGES_INCOME: "DELIVERY_CHARGES_INCOME",
         FinanceAccountMappingPurpose.WAIVER_LOSS: "EMI_WAIVER_EXPENSE",
         FinanceAccountMappingPurpose.COMMISSION_PAYABLE: "PARTNER_COMMISSION_PAYABLE",

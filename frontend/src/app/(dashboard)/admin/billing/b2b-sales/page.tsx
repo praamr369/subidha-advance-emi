@@ -33,7 +33,9 @@ import {
   getB2bVendorSalesSummary,
   listB2bVendorSales,
   postB2bVendorSale,
+  quickB2bStockIn,
   recordB2bVendorPayment,
+  type B2BPartyMode,
   type B2BPaymentKind,
   type B2BTaxCalculationMode,
   type B2BTaxMode,
@@ -54,6 +56,8 @@ type DraftLine = {
   product_code: string;
   item_type: string;
   available_stock: string;
+  cost_price: string;
+  cost_source: string;
   retail_price: string;
   wholesale_price: string | null;
   unit_price: string;
@@ -72,6 +76,8 @@ function newDraftLine(): DraftLine {
     product_code: "",
     item_type: "",
     available_stock: "0",
+    cost_price: "0.00",
+    cost_source: "",
     retail_price: "0.00",
     wholesale_price: null,
     unit_price: "0.00",
@@ -116,14 +122,25 @@ export default function AdminB2bVendorSalesPage() {
   const [filterStatus, setFilterStatus] = useState<string>("");
   const [filterTaxMode, setFilterTaxMode] = useState<string>("");
   const [filterKind, setFilterKind] = useState<string>("");
+  const [filterBuyerType, setFilterBuyerType] = useState<string>("");
   const [filterVendorId, setFilterVendorId] = useState<string>(initialVendorParam || "");
 
   // Create form state
   const [showCreateForm, setShowCreateForm] = useState(Boolean(initialVendorParam));
+  const [partyMode, setPartyMode] = useState<B2BPartyMode>("EXISTING");
   const [vendorSearch, setVendorSearch] = useState("");
   const [selectedVendorId, setSelectedVendorId] = useState<number | "">(
     initialVendorParam && Number(initialVendorParam) > 0 ? Number(initialVendorParam) : ""
   );
+  // New Vendor or Walk-in Unregistered B2B buyer fields
+  const [buyerName, setBuyerName] = useState("");
+  const [buyerPhone, setBuyerPhone] = useState("");
+  const [buyerEmail, setBuyerEmail] = useState("");
+  const [buyerGstin, setBuyerGstin] = useState("");
+  const [buyerStateCode, setBuyerStateCode] = useState("");
+  const [buyerAddress, setBuyerAddress] = useState("");
+  const [saveWalkinAsVendor, setSaveWalkinAsVendor] = useState(false);
+
   const [vendorOutstanding, setVendorOutstanding] = useState<VendorOutstanding | null>(null);
   const [saleDate, setSaleDate] = useState(todayIso());
   const [dueDate, setDueDate] = useState("");
@@ -164,12 +181,23 @@ export default function AdminB2bVendorSalesPage() {
   const [drawerSubmitting, setDrawerSubmitting] = useState(false);
   const [drawerError, setDrawerError] = useState<string | null>(null);
 
+  // Quick Stock-In drawer
+  const [stockInProduct, setStockInProduct] = useState<BillingProductSearchRow | null>(null);
+  const [stockInQty, setStockInQty] = useState("10");
+  const [stockInCost, setStockInCost] = useState("");
+  const [stockInLocId, setStockInLocId] = useState("");
+  const [stockInNotes, setStockInNotes] = useState("");
+  const [stockInBusy, setStockInBusy] = useState(false);
+  const [stockInError, setStockInError] = useState<string | null>(null);
+  const [productRefreshTick, setProductRefreshTick] = useState(0);
+
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
     try {
       const [salesRes, sumRes, vendorsRes, locsRes, faRes, taxRes] = await Promise.all([
         listB2bVendorSales({
           vendor: filterVendorId || undefined,
+          buyer_type: filterBuyerType || undefined,
           status: filterStatus || undefined,
           tax_mode: filterTaxMode || undefined,
           transaction_kind: filterKind || undefined,
@@ -208,14 +236,14 @@ export default function AdminB2bVendorSalesPage() {
     } finally {
       setLoading(false);
     }
-  }, [filterVendorId, filterStatus, filterTaxMode, filterKind, filterSearch, initFinanceAccountId, drawerFinanceAccountId]);
+  }, [filterVendorId, filterBuyerType, filterStatus, filterTaxMode, filterKind, filterSearch, initFinanceAccountId, drawerFinanceAccountId]);
 
   useEffect(() => {
     void loadWorkspace();
   }, [loadWorkspace]);
 
   useEffect(() => {
-    if (!selectedVendorId) {
+    if (partyMode !== "EXISTING" || !selectedVendorId) {
       setVendorOutstanding(null);
       return;
     }
@@ -230,7 +258,7 @@ export default function AdminB2bVendorSalesPage() {
     return () => {
       mounted = false;
     };
-  }, [selectedVendorId]);
+  }, [partyMode, selectedVendorId]);
 
   // Search products for B2B (includes Finished Goods, Raw Materials, Accessories — NOT gated by direct_sale_enabled!)
   useEffect(() => {
@@ -240,6 +268,7 @@ export default function AdminB2bVendorSalesPage() {
         const res = await searchAdminBillingProducts({
           q: productQuery.trim() || undefined,
           include_inventory: true,
+          stock_location_id: stockLocationId ? Number(stockLocationId) : null,
           page_size: 40,
         });
         const items = (res.results ?? []).filter((row) =>
@@ -253,7 +282,7 @@ export default function AdminB2bVendorSalesPage() {
       }
     }, 220);
     return () => clearTimeout(timer);
-  }, [productQuery, productTypeFilter]);
+  }, [productQuery, productTypeFilter, stockLocationId, productRefreshTick]);
 
   const selectedVendor = useMemo(
     () => vendors.find((v) => v.id === Number(selectedVendorId)) ?? null,
@@ -273,15 +302,26 @@ export default function AdminB2bVendorSalesPage() {
   }, [vendors, vendorSearch]);
 
   const isInterState = useMemo(() => {
-    if (!selectedVendor || !sellerStateCode) return false;
-    const vState = (
-      selectedVendor.state_code ||
-      (selectedVendor.gstin && selectedVendor.gstin.length >= 2 ? selectedVendor.gstin.slice(0, 2) : "")
-    )
-      .trim()
-      .toUpperCase();
+    if (!sellerStateCode) return false;
+    let vState = "";
+    if (partyMode === "EXISTING") {
+      if (!selectedVendor) return false;
+      vState = (
+        selectedVendor.state_code ||
+        (selectedVendor.gstin && selectedVendor.gstin.length >= 2 ? selectedVendor.gstin.slice(0, 2) : "")
+      )
+        .trim()
+        .toUpperCase();
+    } else {
+      vState = (
+        buyerStateCode ||
+        (buyerGstin.trim().length >= 2 ? buyerGstin.trim().slice(0, 2) : "")
+      )
+        .trim()
+        .toUpperCase();
+    }
     return Boolean(vState && vState !== sellerStateCode);
-  }, [selectedVendor, sellerStateCode]);
+  }, [partyMode, selectedVendor, buyerStateCode, buyerGstin, sellerStateCode]);
 
   const previewTotals = useMemo(() => {
     let subtotal = 0;
@@ -291,15 +331,18 @@ export default function AdminB2bVendorSalesPage() {
     let sgst = 0;
     let igst = 0;
     let grand = 0;
+    let cogs = 0;
     for (const ln of lines) {
       if (!ln.product_id) continue;
       const qty = Math.max(0, Number(ln.quantity || 0));
       const rate = Math.max(0, Number(ln.unit_price || 0));
+      const unitCost = Math.max(0, Number(ln.cost_price || 0));
       const disc = Math.max(0, Number(ln.discount_amount || 0));
       const gross = qty * rate;
       const net = Math.max(0, gross - disc);
       subtotal += gross;
       discount += disc;
+      cogs += qty * unitCost;
       if (taxMode === "NON_GST") {
         taxable += net;
         grand += net;
@@ -323,6 +366,8 @@ export default function AdminB2bVendorSalesPage() {
         grand += lineTaxable + lineTax;
       }
     }
+    const grossProfit = taxable - cogs;
+    const marginPct = taxable > 0 ? (grossProfit / taxable) * 100 : 0;
     return {
       subtotal,
       discount,
@@ -332,12 +377,21 @@ export default function AdminB2bVendorSalesPage() {
       igst,
       tax: cgst + sgst + igst,
       grand,
+      cogs,
+      grossProfit,
+      marginPct,
     };
   }, [lines, taxMode, taxCalcMode, isInterState]);
 
   function assignProductToLine(idx: number, row: BillingProductSearchRow) {
     const hasWholesale = row.wholesale_price != null && row.wholesale_price !== "" && Number(row.wholesale_price) >= 0;
     const chosenRate = hasWholesale ? String(row.wholesale_price) : String(row.base_price || "0.00");
+    const avail =
+      row.location_available_qty ??
+      row.inventory_status?.location_available_qty ??
+      row.inventory_status?.available ??
+      row.current_stock_qty ??
+      "0";
     setLines((prev) =>
       prev.map((ln, i) =>
         i === idx
@@ -347,7 +401,9 @@ export default function AdminB2bVendorSalesPage() {
               product_name: row.name,
               product_code: row.product_code || row.sku || "",
               item_type: row.stock_item_type || "FINISHED_GOOD",
-              available_stock: row.inventory_status?.available || row.current_stock_qty || "0",
+              available_stock: avail,
+              cost_price: row.cost_price || "0.00",
+              cost_source: row.cost_source || "",
               retail_price: row.base_price || "0.00",
               wholesale_price: row.wholesale_price ?? null,
               unit_price: chosenRate,
@@ -360,9 +416,66 @@ export default function AdminB2bVendorSalesPage() {
     );
   }
 
+  function openQuickStockInDrawer(row: BillingProductSearchRow) {
+    setStockInProduct(row);
+    setStockInQty("10");
+    setStockInCost(row.cost_price || row.wholesale_price || "");
+    setStockInLocId(stockLocationId || (stockLocations[0]?.id ? String(stockLocations[0].id) : ""));
+    setStockInNotes(`Stock replenished for B2B wholesale (${row.product_code || row.sku || row.name})`);
+    setStockInError(null);
+  }
+
+  async function handleQuickStockInSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!stockInProduct) return;
+    if (Number(stockInQty || 0) <= 0) {
+      setStockInError("Quantity must be greater than zero.");
+      return;
+    }
+    if (!stockInCost || Number(stockInCost) <= 0) {
+      setStockInError("Positive Unit Cost is required to value inventory & COGS.");
+      return;
+    }
+    setStockInBusy(true);
+    setStockInError(null);
+    try {
+      const res = await quickB2bStockIn({
+        product_id: stockInProduct.id,
+        quantity: stockInQty,
+        unit_cost: stockInCost,
+        stock_location_id: stockInLocId ? Number(stockInLocId) : null,
+        notes: stockInNotes.trim(),
+      });
+      setLines((prev) =>
+        prev.map((ln) =>
+          ln.product_id === stockInProduct.id
+            ? {
+                ...ln,
+                available_stock: res.new_available,
+                cost_price: Number(ln.cost_price || 0) > 0 ? ln.cost_price : res.unit_cost,
+              }
+            : ln
+        )
+      );
+      setNotice(
+        `Added ${res.added_quantity} stock (${res.adjustment_no} @ ${res.stock_location_name}). Available: ${res.new_available}`
+      );
+      setStockInProduct(null);
+      setProductRefreshTick((t) => t + 1);
+    } catch (err) {
+      setStockInError(errorMessage(err, "Failed to add stock."));
+    } finally {
+      setStockInBusy(false);
+    }
+  }
+
   async function handleSubmitBill(autoPost: boolean) {
-    if (!selectedVendorId) {
-      setError("Please select a Vendor / Supplier first.");
+    if (partyMode === "EXISTING" && !selectedVendorId) {
+      setError("Please select a Vendor, or switch mode to New Vendor / Walk-in Unregistered.");
+      return;
+    }
+    if ((partyMode === "NEW" || partyMode === "WALK_IN") && !buyerName.trim()) {
+      setError("Please enter the Buyer / Business Name.");
       return;
     }
     const validLines = lines.filter((ln) => ln.product_id && Number(ln.quantity) > 0);
@@ -375,13 +488,27 @@ export default function AdminB2bVendorSalesPage() {
     setNotice(null);
     try {
       const created = await createB2bVendorSale({
-        vendor_id: Number(selectedVendorId),
+        party_mode: partyMode,
+        vendor_id: partyMode === "EXISTING" ? Number(selectedVendorId) : null,
+        walkin_create_vendor_profile: partyMode === "WALK_IN" ? saveWalkinAsVendor : false,
+        buyer_name: partyMode === "WALK_IN" ? buyerName.trim() : "",
+        buyer_phone: partyMode === "WALK_IN" ? buyerPhone.trim() : "",
+        buyer_gstin: partyMode === "WALK_IN" ? buyerGstin.trim().toUpperCase() : "",
+        buyer_address: partyMode === "WALK_IN" ? buyerAddress.trim() : "",
+        buyer_state_code: partyMode === "WALK_IN" ? buyerStateCode.trim().toUpperCase() : "",
+        new_vendor_name: partyMode === "NEW" ? buyerName.trim() : "",
+        new_vendor_phone: partyMode === "NEW" ? buyerPhone.trim() : "",
+        new_vendor_email: partyMode === "NEW" ? buyerEmail.trim() : "",
+        new_vendor_gstin: partyMode === "NEW" ? buyerGstin.trim().toUpperCase() : "",
+        new_vendor_address: partyMode === "NEW" ? buyerAddress.trim() : "",
+        new_vendor_state_code: partyMode === "NEW" ? buyerStateCode.trim().toUpperCase() : "",
         sale_date: saleDate,
         due_date: dueDate || null,
         stock_location: stockLocationId ? Number(stockLocationId) : null,
         transaction_kind: transactionKind,
         tax_mode: taxMode,
         tax_calculation_mode: taxMode === "NON_GST" ? "NON_GST" : taxCalcMode,
+        place_of_supply_state_code: partyMode !== "EXISTING" ? buyerStateCode.trim().toUpperCase() : "",
         reference_no: referenceNo.trim(),
         notes: notes.trim(),
         auto_post: autoPost,
@@ -391,9 +518,13 @@ export default function AdminB2bVendorSalesPage() {
             ? {
                 amount: initPayAmount,
                 payment_date: saleDate,
-                payment_kind: initPayKind,
-                finance_account_id: initPayKind === "RECEIPT" && initFinanceAccountId ? Number(initFinanceAccountId) : null,
-                payment_method: initPayKind === "PAYABLE_OFFSET" ? "PAYABLE_OFFSET" : initPayMethod,
+                payment_kind: partyMode === "WALK_IN" && !saveWalkinAsVendor ? "RECEIPT" : initPayKind,
+                finance_account_id:
+                  (partyMode === "WALK_IN" && !saveWalkinAsVendor ? "RECEIPT" : initPayKind) === "RECEIPT" &&
+                  initFinanceAccountId
+                    ? Number(initFinanceAccountId)
+                    : null,
+                payment_method: initPayKind === "PAYABLE_OFFSET" && partyMode !== "WALK_IN" ? "PAYABLE_OFFSET" : initPayMethod,
                 reference_no: initPayRef.trim(),
               }
             : null,
@@ -408,7 +539,9 @@ export default function AdminB2bVendorSalesPage() {
         })),
       });
       setNotice(
-        `B2B Bill ${created.bill_no} ${autoPost ? "posted to stock, accounting & vendor ledger" : "saved as draft"}.`
+        `B2B Bill ${created.bill_no} (${created.vendor_name_snapshot}) ${
+          autoPost ? "posted to stock, COGS, wholesale revenue (B2B-4000) & ledger" : "saved as draft"
+        }.`
       );
       setLines([newDraftLine()]);
       setActiveLineIdx(0);
@@ -417,6 +550,16 @@ export default function AdminB2bVendorSalesPage() {
       setCollectNow(false);
       setInitPayAmount("");
       setInitPayRef("");
+      if (partyMode === "NEW" || partyMode === "WALK_IN") {
+        setBuyerName("");
+        setBuyerPhone("");
+        setBuyerEmail("");
+        setBuyerGstin("");
+        setBuyerStateCode("");
+        setBuyerAddress("");
+        setSaveWalkinAsVendor(false);
+      }
+      setProductRefreshTick((t) => t + 1);
       setShowCreateForm(false);
       await loadWorkspace();
     } catch (err) {
@@ -499,12 +642,45 @@ export default function AdminB2bVendorSalesPage() {
         { label: "Collected / Offset", value: formatRupee(summary?.total_received ?? 0), tone: "success" },
         { label: "B2B Receivable Due", value: formatRupee(summary?.total_balance ?? 0), tone: "warning" },
         {
-          label: "Bills (GST / Non-GST)",
-          value: `${summary?.gst_count ?? 0} / ${summary?.non_gst_count ?? 0}`,
-          tone: "default",
+          label: "Gross Profit (COGS Deducted)",
+          value: formatRupee(summary?.total_profit ?? 0),
+          tone: Number(summary?.total_profit ?? 0) >= 0 ? "success" : "danger",
         },
       ]}
     >
+      {summary?.channel_ledger_accounts?.length ? (
+        <div className="mb-4 rounded-xl border bg-card px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Channel-to-Ledger Routing (Wholesale · Direct · SFEMI · Rent · Lease · COGS)
+            </div>
+            <div className="text-[11px] text-muted-foreground">
+              Posted Bills: <strong>{summary?.registered_count ?? 0}</strong> Registered ·{" "}
+              <strong>{summary?.walkin_count ?? 0}</strong> Walk-in · GST/Non-GST{" "}
+              <strong>
+                {summary?.gst_count ?? 0} / {summary?.non_gst_count ?? 0}
+              </strong>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {summary.channel_ledger_accounts.map((acc) => (
+              <div
+                key={acc.channel}
+                className={`rounded-lg border px-2.5 py-1.5 text-[11px] flex items-center gap-1.5 ${
+                  acc.channel === "WHOLESALE_B2B"
+                    ? "border-indigo-300 bg-indigo-50/70 text-indigo-900 dark:border-indigo-700 dark:bg-indigo-950/30 dark:text-indigo-200"
+                    : "bg-muted/30 text-foreground"
+                }`}
+              >
+                <span className="font-mono font-bold">{acc.code}</span>
+                <span className="text-muted-foreground">·</span>
+                <span className="font-medium">{acc.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
       {notice ? (
         <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200 flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -527,60 +703,170 @@ export default function AdminB2bVendorSalesPage() {
           <div className="space-y-6">
             {/* Step 1: Vendor + Bill Metadata */}
             <div className="grid gap-4 lg:grid-cols-4">
-              <div className="lg:col-span-2 space-y-2">
-                <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Supplier / Vendor *
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={vendorSearch}
-                    onChange={(e) => setVendorSearch(e.target.value)}
-                    placeholder="Filter vendors by name, code, GSTIN…"
-                    className="h-9 w-48 rounded-lg border bg-background px-3 text-xs"
-                  />
-                  <select
-                    value={selectedVendorId}
-                    onChange={(e) => setSelectedVendorId(e.target.value ? Number(e.target.value) : "")}
-                    className="h-9 flex-1 rounded-lg border bg-background px-3 text-sm font-medium"
-                  >
-                    <option value="">-- Select Vendor --</option>
-                    {filteredVendors.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.display_name || v.name} ({v.vendor_code}){v.gstin ? ` · GSTIN ${v.gstin}` : ""}
-                      </option>
+              <div className="lg:col-span-2 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Buyer / Business / Vendor *
+                  </label>
+                  <div className="inline-flex rounded-lg border bg-muted/40 p-0.5 text-[11px] font-semibold">
+                    {(
+                      [
+                        { id: "EXISTING", label: "Existing Vendor" },
+                        { id: "NEW", label: "+ Create Vendor" },
+                        { id: "WALK_IN", label: "Walk-in / Unregistered" },
+                      ] as const
+                    ).map((mode) => (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => {
+                          setPartyMode(mode.id);
+                          if (mode.id === "WALK_IN") setInitPayKind("RECEIPT");
+                        }}
+                        className={`rounded-md px-2.5 py-1 transition ${
+                          partyMode === mode.id
+                            ? "bg-primary text-primary-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
                     ))}
-                  </select>
+                  </div>
                 </div>
-                {selectedVendor ? (
-                  <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs flex flex-wrap items-center gap-x-4 gap-y-1">
-                    <span className="font-semibold flex items-center gap-1">
-                      <Building2 className="h-3.5 w-3.5 text-primary" />
-                      {selectedVendor.name}
-                    </span>
-                    {selectedVendor.gstin ? (
-                      <span className="font-mono text-emerald-700 dark:text-emerald-300">
-                        GSTIN: {selectedVendor.gstin}
+
+                {partyMode === "EXISTING" ? (
+                  <>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={vendorSearch}
+                        onChange={(e) => setVendorSearch(e.target.value)}
+                        placeholder="Filter vendors by name, code, GSTIN…"
+                        className="h-9 w-48 rounded-lg border bg-background px-3 text-xs"
+                      />
+                      <select
+                        value={selectedVendorId}
+                        onChange={(e) => setSelectedVendorId(e.target.value ? Number(e.target.value) : "")}
+                        className="h-9 flex-1 rounded-lg border bg-background px-3 text-sm font-medium"
+                      >
+                        <option value="">-- Select Registered Vendor --</option>
+                        {filteredVendors.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.display_name || v.name} ({v.vendor_code}){v.gstin ? ` · GSTIN ${v.gstin}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {selectedVendor ? (
+                      <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs flex flex-wrap items-center gap-x-4 gap-y-1">
+                        <span className="font-semibold flex items-center gap-1">
+                          <Building2 className="h-3.5 w-3.5 text-primary" />
+                          {selectedVendor.name}
+                        </span>
+                        {selectedVendor.gstin ? (
+                          <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                            GSTIN: {selectedVendor.gstin}
+                          </span>
+                        ) : (
+                          <span className="text-amber-700 dark:text-amber-300">Unregistered / No GSTIN</span>
+                        )}
+                        {vendorOutstanding ? (
+                          <>
+                            <span>
+                              Payable to Vendor:{" "}
+                              <strong className="text-foreground">{formatRupee(vendorOutstanding.outstanding)}</strong>
+                            </span>
+                            <span>
+                              B2B Receivable:{" "}
+                              <strong className="text-indigo-700 dark:text-indigo-300">
+                                {formatRupee(vendorOutstanding.b2b_receivable ?? "0.00")}
+                              </strong>
+                            </span>
+                          </>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <div className="rounded-xl border bg-muted/20 p-3 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground">
+                        {partyMode === "NEW"
+                          ? "Create New Registered Vendor & Bill Immediately"
+                          : "Direct Walk-in / Unregistered B2B Business Sale"}
                       </span>
-                    ) : (
-                      <span className="text-amber-700 dark:text-amber-300">Unregistered / No GSTIN</span>
-                    )}
-                    {vendorOutstanding ? (
-                      <>
-                        <span>
-                          Payable to Vendor:{" "}
-                          <strong className="text-foreground">{formatRupee(vendorOutstanding.outstanding)}</strong>
-                        </span>
-                        <span>
-                          B2B Receivable:{" "}
-                          <strong className="text-indigo-700 dark:text-indigo-300">
-                            {formatRupee(vendorOutstanding.b2b_receivable ?? "0.00")}
-                          </strong>
-                        </span>
-                      </>
+                      {partyMode === "WALK_IN" ? (
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] font-medium">
+                          <input
+                            type="checkbox"
+                            checked={saveWalkinAsVendor}
+                            onChange={(e) => setSaveWalkinAsVendor(e.target.checked)}
+                          />
+                          <span>Also save as Vendor profile</span>
+                        </label>
+                      ) : null}
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <input
+                        type="text"
+                        value={buyerName}
+                        onChange={(e) => setBuyerName(e.target.value)}
+                        placeholder="Business / Buyer Name *"
+                        className="h-8 rounded-lg border bg-background px-2.5 sm:col-span-2"
+                      />
+                      <input
+                        type="text"
+                        value={buyerPhone}
+                        onChange={(e) => setBuyerPhone(e.target.value)}
+                        placeholder="Phone / Mobile"
+                        className="h-8 rounded-lg border bg-background px-2.5"
+                      />
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <input
+                        type="text"
+                        value={buyerGstin}
+                        onChange={(e) => setBuyerGstin(e.target.value)}
+                        placeholder="GSTIN (leave blank if unregistered)"
+                        className="h-8 rounded-lg border bg-background px-2.5 font-mono uppercase"
+                      />
+                      <input
+                        type="text"
+                        value={buyerStateCode}
+                        onChange={(e) => setBuyerStateCode(e.target.value)}
+                        placeholder="State Code (e.g. 19)"
+                        className="h-8 rounded-lg border bg-background px-2.5 font-mono uppercase"
+                      />
+                      {partyMode === "NEW" ? (
+                        <input
+                          type="email"
+                          value={buyerEmail}
+                          onChange={(e) => setBuyerEmail(e.target.value)}
+                          placeholder="Vendor Email"
+                          className="h-8 rounded-lg border bg-background px-2.5"
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          value={buyerAddress}
+                          onChange={(e) => setBuyerAddress(e.target.value)}
+                          placeholder="City / Address"
+                          className="h-8 rounded-lg border bg-background px-2.5"
+                        />
+                      )}
+                    </div>
+                    {partyMode === "NEW" ? (
+                      <input
+                        type="text"
+                        value={buyerAddress}
+                        onChange={(e) => setBuyerAddress(e.target.value)}
+                        placeholder="Vendor Full Address"
+                        className="h-8 w-full rounded-lg border bg-background px-2.5"
+                      />
                     ) : null}
                   </div>
-                ) : null}
+                )}
               </div>
 
               <div className="space-y-2">
@@ -729,30 +1015,58 @@ export default function AdminB2bVendorSalesPage() {
                 ) : (
                   productResults.map((row) => {
                     const hasWholesale = row.wholesale_price != null && row.wholesale_price !== "";
+                    const availQty =
+                      row.location_available_qty ??
+                      row.inventory_status?.location_available_qty ??
+                      row.inventory_status?.available ??
+                      "0";
+                    const hasStock = Number(availQty) > 0;
                     return (
-                      <button
+                      <div
                         key={row.id}
-                        type="button"
-                        onClick={() => assignProductToLine(activeLineIdx, row)}
-                        className="w-full text-left px-3 py-2 hover:bg-muted/50 transition flex flex-wrap items-center justify-between gap-2 text-xs"
+                        className="px-3 py-2 hover:bg-muted/50 transition flex flex-wrap items-center justify-between gap-2 text-xs"
                       >
-                        <div className="min-w-0 flex items-center gap-2">
-                          <span className="font-mono font-semibold text-foreground">{row.product_code || row.sku}</span>
-                          <span className="font-medium truncate max-w-xs">{row.name}</span>
-                          <span className="rounded-full border px-2 py-0.5 text-[10px] font-semibold bg-muted/60">
-                            {row.stock_item_type || "FINISHED_GOOD"}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-4 tabular-nums">
-                          <span className="text-muted-foreground">
-                            Stock: <strong className={Number(row.inventory_status?.available || 0) > 0 ? "text-emerald-600" : "text-rose-600"}>{row.inventory_status?.available || "0"}</strong>
-                          </span>
-                          <span className="text-muted-foreground">Retail: {formatRupee(row.base_price)}</span>
-                          <span className={hasWholesale ? "font-bold text-indigo-700 dark:text-indigo-300" : "text-amber-700 dark:text-amber-300"}>
-                            Wholesale: {hasWholesale ? formatRupee(row.wholesale_price) : `${formatRupee(row.base_price)} (base)`}
-                          </span>
-                        </div>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => assignProductToLine(activeLineIdx, row)}
+                          className="flex-1 min-w-0 text-left flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 flex items-center gap-2">
+                            <span className="font-mono font-semibold text-foreground">{row.product_code || row.sku}</span>
+                            <span className="font-medium truncate max-w-xs">{row.name}</span>
+                            <span className="rounded-full border px-2 py-0.5 text-[10px] font-semibold bg-muted/60">
+                              {row.stock_item_type || "FINISHED_GOOD"}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3 tabular-nums">
+                            <span className="text-muted-foreground">
+                              Stock:{" "}
+                              <strong className={hasStock ? "text-emerald-600" : "text-rose-600"}>
+                                {availQty}
+                              </strong>
+                            </span>
+                            <span className="text-muted-foreground">
+                              Cost: {row.cost_price ? formatRupee(row.cost_price) : "—"}
+                            </span>
+                            <span className="text-muted-foreground">Retail: {formatRupee(row.base_price)}</span>
+                            <span className={hasWholesale ? "font-bold text-indigo-700 dark:text-indigo-300" : "text-amber-700 dark:text-amber-300"}>
+                              Wholesale: {hasWholesale ? formatRupee(row.wholesale_price) : `${formatRupee(row.base_price)} (base)`}
+                            </span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openQuickStockInDrawer(row)}
+                          className={`shrink-0 rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
+                            hasStock
+                              ? "bg-background hover:bg-muted text-muted-foreground"
+                              : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+                          }`}
+                          title="Post Quick Stock-In Adjustment for this item"
+                        >
+                          + Stock In
+                        </button>
+                      </div>
                     );
                   })
                 )}
@@ -766,9 +1080,9 @@ export default function AdminB2bVendorSalesPage() {
                   <tr>
                     <th className="px-3 py-2 text-left">#</th>
                     <th className="px-3 py-2 text-left">Item / Type</th>
-                    <th className="px-3 py-2 text-right">Avail Stock</th>
+                    <th className="px-3 py-2 text-right">Stock → After</th>
                     <th className="px-3 py-2 text-right">Qty</th>
-                    <th className="px-3 py-2 text-right">Retail Ref</th>
+                    <th className="px-3 py-2 text-right">Cost / Retail</th>
                     <th className="px-3 py-2 text-right">Wholesale Rate *</th>
                     <th className="px-3 py-2 text-right">Discount</th>
                     {taxMode === "GST" ? (
@@ -777,6 +1091,7 @@ export default function AdminB2bVendorSalesPage() {
                         <th className="px-3 py-2 text-right">GST %</th>
                       </>
                     ) : null}
+                    <th className="px-3 py-2 text-right">Est. Profit</th>
                     <th className="px-3 py-2 text-right">Line Total</th>
                     <th className="px-3 py-2"><span className="sr-only">Remove line</span></th>
                   </tr>
@@ -788,10 +1103,20 @@ export default function AdminB2bVendorSalesPage() {
                     const disc = Math.max(0, Number(ln.discount_amount || 0));
                     const net = Math.max(0, qty * rate - disc);
                     const gstPct = taxMode === "GST" ? Math.max(0, Number(ln.gst_rate || 0)) : 0;
+                    const lineTaxable =
+                      taxMode === "NON_GST"
+                        ? net
+                        : taxCalcMode === "GST_INCLUSIVE" && gstPct > 0
+                        ? net / (1 + gstPct / 100)
+                        : net;
                     const lineTotal =
                       taxMode === "NON_GST" || taxCalcMode === "GST_INCLUSIVE"
                         ? net
                         : net + (net * gstPct) / 100;
+                    const lineCogs = qty * Math.max(0, Number(ln.cost_price || 0));
+                    const lineProfit = lineTaxable - lineCogs;
+                    const stockBefore = Number(ln.available_stock || 0);
+                    const stockAfter = stockBefore - qty;
                     return (
                       <tr
                         key={ln.id}
@@ -824,7 +1149,15 @@ export default function AdminB2bVendorSalesPage() {
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2 text-right tabular-nums">{ln.available_stock}</td>
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {ln.product_id ? (
+                            <span className={stockAfter < 0 && !allowNegativeStock ? "font-semibold text-rose-600" : "text-foreground"}>
+                              {stockBefore.toFixed(1)} → {stockAfter.toFixed(1)}
+                            </span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
                         <td className="px-3 py-2 text-right">
                           <input
                             type="number"
@@ -840,7 +1173,8 @@ export default function AdminB2bVendorSalesPage() {
                           />
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
-                          {formatRupee(ln.retail_price)}
+                          <div>{Number(ln.cost_price || 0) > 0 ? formatRupee(ln.cost_price) : "—"}</div>
+                          <div className="text-[10px]">Ret: {formatRupee(ln.retail_price)}</div>
                         </td>
                         <td className="px-3 py-2 text-right">
                           <input
@@ -901,6 +1235,15 @@ export default function AdminB2bVendorSalesPage() {
                             </td>
                           </>
                         ) : null}
+                        <td className="px-3 py-2 text-right tabular-nums">
+                          {ln.product_id ? (
+                            <span className={lineProfit >= 0 ? "text-emerald-700 dark:text-emerald-300 font-semibold" : "text-rose-600 font-semibold"}>
+                              {formatRupee(lineProfit)}
+                            </span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
                         <td className="px-3 py-2 text-right font-bold tabular-nums">{formatRupee(lineTotal)}</td>
                         <td className="px-3 py-2 text-right">
                           {lines.length > 1 ? (
@@ -1016,17 +1359,19 @@ export default function AdminB2bVendorSalesPage() {
                       >
                         Cash / Bank Receipt
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setInitPayKind("PAYABLE_OFFSET")}
-                        className={`h-8 rounded-lg border font-semibold ${
-                          initPayKind === "PAYABLE_OFFSET"
-                            ? "bg-indigo-600 text-white border-indigo-600"
-                            : "bg-background"
-                        }`}
-                      >
-                        Offset vs Payable
-                      </button>
+                      {partyMode !== "WALK_IN" || saveWalkinAsVendor ? (
+                        <button
+                          type="button"
+                          onClick={() => setInitPayKind("PAYABLE_OFFSET")}
+                          className={`h-8 rounded-lg border font-semibold ${
+                            initPayKind === "PAYABLE_OFFSET"
+                              ? "bg-indigo-600 text-white border-indigo-600"
+                              : "bg-background"
+                          }`}
+                        >
+                          Offset vs Payable
+                        </button>
+                      ) : null}
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div>
@@ -1132,6 +1477,21 @@ export default function AdminB2bVendorSalesPage() {
                   <span>Grand Total</span>
                   <span className="tabular-nums text-primary">{formatRupee(previewTotals.grand)}</span>
                 </div>
+                <div className="rounded-lg bg-muted/40 px-3 py-2 text-xs space-y-1">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Est. COGS (Inventory Relief)</span>
+                    <span className="tabular-nums">{formatRupee(previewTotals.cogs)}</span>
+                  </div>
+                  <div className="flex justify-between font-semibold">
+                    <span className="text-muted-foreground">Est. Gross Profit ({previewTotals.marginPct.toFixed(1)}%)</span>
+                    <span className={`tabular-nums ${previewTotals.grossProfit >= 0 ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600"}`}>
+                      {formatRupee(previewTotals.grossProfit)}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Posts revenue to <strong>B2B-4000</strong> + auto Stock Out + COGS
+                  </div>
+                </div>
                 <div className="pt-2 flex gap-2">
                   <button
                     type="button"
@@ -1194,6 +1554,15 @@ export default function AdminB2bVendorSalesPage() {
             ))}
           </select>
           <select
+            value={filterBuyerType}
+            onChange={(e) => setFilterBuyerType(e.target.value)}
+            className="h-9 rounded-lg border bg-background px-3 text-sm"
+          >
+            <option value="">All Buyer Types</option>
+            <option value="REGISTERED_VENDOR">Registered Vendors</option>
+            <option value="WALKIN_UNREGISTERED">Walk-in / Unregistered</option>
+          </select>
+          <select
             value={filterKind}
             onChange={(e) => setFilterKind(e.target.value)}
             className="h-9 rounded-lg border bg-background px-3 text-sm"
@@ -1246,10 +1615,10 @@ export default function AdminB2bVendorSalesPage() {
                 <tr>
                   <th className="px-3 py-2.5 text-left">Bill No</th>
                   <th className="px-3 py-2.5 text-left">Date</th>
-                  <th className="px-3 py-2.5 text-left">Vendor</th>
+                  <th className="px-3 py-2.5 text-left">Vendor / Buyer</th>
                   <th className="px-3 py-2.5 text-left">Kind</th>
                   <th className="px-3 py-2.5 text-left">Tax</th>
-                  <th className="px-3 py-2.5 text-right">Total</th>
+                  <th className="px-3 py-2.5 text-right">Total / Profit</th>
                   <th className="px-3 py-2.5 text-right">Paid / Offset</th>
                   <th className="px-3 py-2.5 text-right">Balance</th>
                   <th className="px-3 py-2.5 text-center">Status</th>
@@ -1266,9 +1635,20 @@ export default function AdminB2bVendorSalesPage() {
                     </td>
                     <td className="px-3 py-2.5 text-xs tabular-nums">{s.sale_date}</td>
                     <td className="px-3 py-2.5 text-xs">
-                      <Link href={`/admin/vendors/${s.vendor}`} className="font-semibold hover:underline">
-                        {s.vendor_name_snapshot}
-                      </Link>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {s.vendor ? (
+                          <Link href={`/admin/vendors/${s.vendor}`} className="font-semibold hover:underline">
+                            {s.vendor_name_snapshot}
+                          </Link>
+                        ) : (
+                          <span className="font-semibold text-foreground">{s.vendor_name_snapshot}</span>
+                        )}
+                        {s.buyer_type === "WALKIN_UNREGISTERED" ? (
+                          <span className="rounded-full bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 px-1.5 py-0.5 text-[10px] font-semibold">
+                            Walk-in B2B
+                          </span>
+                        ) : null}
+                      </div>
                       {s.vendor_gstin_snapshot ? (
                         <div className="font-mono text-[11px] text-muted-foreground">{s.vendor_gstin_snapshot}</div>
                       ) : null}
@@ -1290,7 +1670,14 @@ export default function AdminB2bVendorSalesPage() {
                         {s.tax_mode === "GST" ? "GST" : "Non-GST"}
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{formatRupee(s.grand_total)}</td>
+                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums">
+                      <div>{formatRupee(s.grand_total)}</div>
+                      {s.gross_profit !== undefined ? (
+                        <div className={`text-[11px] font-medium ${Number(s.gross_profit) >= 0 ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600"}`}>
+                          Profit: {formatRupee(s.gross_profit)}
+                        </div>
+                      ) : null}
+                    </td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-emerald-700 dark:text-emerald-300">
                       {formatRupee(s.received_total)}
                     </td>
@@ -1377,17 +1764,19 @@ export default function AdminB2bVendorSalesPage() {
               >
                 Receive Payment (Cash/Bank/UPI)
               </button>
-              <button
-                type="button"
-                onClick={() => setDrawerPayKind("PAYABLE_OFFSET")}
-                className={`h-9 rounded-lg border text-xs font-semibold ${
-                  drawerPayKind === "PAYABLE_OFFSET"
-                    ? "bg-indigo-600 text-white border-indigo-600"
-                    : "bg-background"
-                }`}
-              >
-                Offset Against Vendor Payable
-              </button>
+              {collectSale.vendor ? (
+                <button
+                  type="button"
+                  onClick={() => setDrawerPayKind("PAYABLE_OFFSET")}
+                  className={`h-9 rounded-lg border text-xs font-semibold ${
+                    drawerPayKind === "PAYABLE_OFFSET"
+                      ? "bg-indigo-600 text-white border-indigo-600"
+                      : "bg-background"
+                  }`}
+                >
+                  Offset Against Vendor Payable
+                </button>
+              ) : null}
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1488,6 +1877,93 @@ export default function AdminB2bVendorSalesPage() {
                 className="h-9 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
               >
                 {drawerSubmitting ? "Posting…" : "Post Receipt / Offset"}
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </DrawerShell>
+
+      {/* Quick Stock-In Drawer */}
+      <DrawerShell
+        open={Boolean(stockInProduct)}
+        onClose={() => setStockInProduct(null)}
+        title={`Quick Stock In — ${stockInProduct?.name || ""}`}
+        description={
+          stockInProduct
+            ? `Posts an approved Stock Adjustment (StockLedger ADJUSTMENT_IN + Inventory Asset Journal) for ${stockInProduct.product_code || stockInProduct.sku || ""}`
+            : undefined
+        }
+      >
+        {stockInProduct ? (
+          <form onSubmit={handleQuickStockInSubmit} className="space-y-4 text-sm">
+            {stockInError ? (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+                {stockInError}
+              </div>
+            ) : null}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium mb-1">Quantity to Add *</label>
+                <input
+                  type="number"
+                  required
+                  min="0.001"
+                  step="0.001"
+                  value={stockInQty}
+                  onChange={(e) => setStockInQty(e.target.value)}
+                  className="h-9 w-full rounded-lg border bg-background px-3 text-right font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Unit Cost (Valuation) *</label>
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  step="0.01"
+                  value={stockInCost}
+                  onChange={(e) => setStockInCost(e.target.value)}
+                  className="h-9 w-full rounded-lg border bg-background px-3 text-right font-semibold"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Warehouse / Stock Location</label>
+              <select
+                value={stockInLocId}
+                onChange={(e) => setStockInLocId(e.target.value)}
+                className="h-9 w-full rounded-lg border bg-background px-3 text-sm"
+              >
+                {stockLocations.map((loc) => (
+                  <option key={loc.id} value={loc.id}>
+                    {loc.name} ({loc.code})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Adjustment Reason / Notes</label>
+              <input
+                type="text"
+                value={stockInNotes}
+                onChange={(e) => setStockInNotes(e.target.value)}
+                className="h-9 w-full rounded-lg border bg-background px-3 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setStockInProduct(null)}
+                className="h-9 rounded-lg border px-4 text-xs font-semibold hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={stockInBusy}
+                className="h-9 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {stockInBusy ? "Posting Stock…" : "Post Stock Adjustment"}
               </button>
             </div>
           </form>

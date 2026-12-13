@@ -1,10 +1,35 @@
 import { apiFetch } from "@/lib/api";
 
 export type B2BTransactionKind = "WHOLESALE_SALE" | "VENDOR_TRANSFER";
+export type B2BBuyerType = "REGISTERED_VENDOR" | "WALKIN_UNREGISTERED";
+export type B2BPartyMode = "EXISTING" | "NEW" | "WALK_IN";
 export type B2BVendorSaleStatus = "DRAFT" | "CONFIRMED" | "POSTED" | "CANCELLED";
 export type B2BTaxMode = "GST" | "NON_GST";
 export type B2BTaxCalculationMode = "NON_GST" | "GST_EXCLUSIVE" | "GST_INCLUSIVE";
 export type B2BPaymentKind = "RECEIPT" | "PAYABLE_OFFSET";
+
+export interface B2BChannelLedgerAccount {
+  channel: string;
+  label: string;
+  purpose: string | null;
+  chart_account_id: number | null;
+  code: string;
+  name: string;
+  account_type: string;
+}
+
+export interface B2BStockMovementRow {
+  id: number;
+  movement_date: string;
+  movement_type: string;
+  quantity_in: string;
+  quantity_out: string;
+  sku: string;
+  product_name: string;
+  stock_location_name: string;
+  reference_model: string;
+  notes: string;
+}
 
 export interface B2BVendorSaleLine {
   id: number;
@@ -19,6 +44,8 @@ export interface B2BVendorSaleLine {
   quantity: string;
   retail_price_snapshot: string;
   wholesale_price_snapshot: string;
+  cost_price_snapshot?: string;
+  cost_source?: string;
   unit_price: string;
   discount_amount: string;
   taxable_value: string;
@@ -27,13 +54,15 @@ export interface B2BVendorSaleLine {
   sgst_amount: string;
   igst_amount: string;
   line_total: string;
+  cogs_total?: string;
+  gross_profit?: string;
 }
 
 export interface B2BVendorSalePayment {
   id: number;
   receipt_no: string;
   b2b_sale: number;
-  vendor: number;
+  vendor: number | null;
   payment_date: string;
   payment_kind: B2BPaymentKind;
   finance_account: number | null;
@@ -56,7 +85,8 @@ export interface B2BVendorSale {
   sale_date: string;
   due_date: string | null;
   financial_year: string;
-  vendor: number;
+  vendor: number | null;
+  buyer_type: B2BBuyerType;
   branch: number | null;
   branch_name: string | null;
   stock_location: number | null;
@@ -73,6 +103,8 @@ export interface B2BVendorSale {
   igst_total: string;
   tax_total: string;
   grand_total: string;
+  cogs_total?: string;
+  gross_profit?: string;
   received_total: string;
   balance_total: string;
   vendor_name_snapshot: string;
@@ -88,6 +120,10 @@ export interface B2BVendorSale {
   terms: string;
   posted_journal_entry: number | null;
   journal_entry_no: string | null;
+  cogs_journal_entry?: number | null;
+  cogs_journal_entry_no?: string | null;
+  revenue_account?: { code: string; name: string } | null;
+  stock_movements?: B2BStockMovementRow[];
   posted_at: string | null;
   cancelled_at: string | null;
   cancel_reason: string;
@@ -110,11 +146,16 @@ export interface B2BVendorSaleSummary {
   non_gst_count: number;
   wholesale_sale_count: number;
   vendor_transfer_count: number;
+  registered_count?: number;
+  walkin_count?: number;
   total_billed: string;
   total_taxable: string;
   total_tax: string;
+  total_cogs?: string;
+  total_profit?: string;
   total_received: string;
   total_balance: string;
+  channel_ledger_accounts?: B2BChannelLedgerAccount[];
 }
 
 export interface B2BVendorSaleLineInput {
@@ -128,7 +169,22 @@ export interface B2BVendorSaleLineInput {
 }
 
 export interface B2BVendorSaleCreatePayload {
-  vendor_id: number;
+  party_mode?: B2BPartyMode;
+  buyer_type?: B2BBuyerType;
+  vendor_id?: number | null;
+  walkin_create_vendor_profile?: boolean;
+  buyer_name?: string;
+  buyer_phone?: string;
+  buyer_gstin?: string;
+  buyer_address?: string;
+  buyer_state_code?: string;
+  new_vendor_name?: string;
+  new_vendor_phone?: string;
+  new_vendor_email?: string;
+  new_vendor_gstin?: string;
+  new_vendor_address?: string;
+  new_vendor_state_code?: string;
+  new_vendor_state_name?: string;
   sale_date: string;
   due_date?: string | null;
   stock_location?: number | null;
@@ -155,6 +211,7 @@ export interface B2BVendorSaleCreatePayload {
 
 export async function listB2bVendorSales(params?: {
   vendor?: number | string;
+  buyer_type?: string;
   status?: string;
   tax_mode?: string;
   transaction_kind?: string;
@@ -166,6 +223,7 @@ export async function listB2bVendorSales(params?: {
 }): Promise<B2BVendorSaleListResponse | B2BVendorSale[]> {
   const qs = new URLSearchParams();
   if (params?.vendor) qs.set("vendor", String(params.vendor));
+  if (params?.buyer_type) qs.set("buyer_type", params.buyer_type);
   if (params?.status) qs.set("status", params.status);
   if (params?.tax_mode) qs.set("tax_mode", params.tax_mode);
   if (params?.transaction_kind) qs.set("transaction_kind", params.transaction_kind);
@@ -241,5 +299,31 @@ export async function cancelB2bVendorSale(
   return apiFetch<{ updated: boolean; b2b_sale: B2BVendorSale }>(`/billing/b2b-sales/${id}/cancel/`, {
     method: "POST",
     body: JSON.stringify({ reason }),
+  });
+}
+
+export interface B2BQuickStockInResponse {
+  product_id: number;
+  inventory_item_id: number;
+  stock_adjustment_id: number;
+  adjustment_no: string;
+  stock_location_id: number;
+  stock_location_name: string;
+  added_quantity: string;
+  unit_cost: string;
+  new_on_hand: string;
+  new_available: string;
+}
+
+export async function quickB2bStockIn(payload: {
+  product_id: number;
+  quantity: string | number;
+  unit_cost?: string | number | null;
+  stock_location_id?: number | null;
+  notes?: string;
+}): Promise<B2BQuickStockInResponse> {
+  return apiFetch<B2BQuickStockInResponse>("/billing/b2b-sales/quick-stock-in/", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }

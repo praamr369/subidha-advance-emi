@@ -170,8 +170,10 @@ export default function AdminB2bVendorSaleDetailPage() {
       actions={
         sale
           ? [
-              { href: `/admin/vendors/${sale.vendor}`, label: "Open Vendor Workspace", variant: "secondary" },
-              { href: buildAdminB2bSalePrintRoute(sale.id), label: "Print Bill / Challan", variant: "primary" },
+              ...(sale.vendor
+                ? [{ href: `/admin/vendors/${sale.vendor}`, label: "Open Vendor Workspace", variant: "secondary" as const }]
+                : []),
+              { href: buildAdminB2bSalePrintRoute(sale.id), label: "Print Bill / Challan", variant: "primary" as const },
             ]
           : undefined
       }
@@ -260,11 +262,30 @@ export default function AdminB2bVendorSaleDetailPage() {
               items={[
                 { label: "Bill Number", value: sale.bill_no || `B2B-${sale.id}` },
                 { label: "Bill Date", value: sale.sale_date },
-                { label: "Vendor", value: `${sale.vendor_name_snapshot} (${sale.vendor_code_snapshot})` },
-                { label: "Vendor GSTIN", value: sale.vendor_gstin_snapshot || "Unregistered" },
+                {
+                  label: "Buyer Type",
+                  value:
+                    sale.buyer_type === "WALKIN_UNREGISTERED"
+                      ? "Walk-in / Unregistered B2B"
+                      : "Registered Vendor",
+                },
+                {
+                  label: "Vendor / Buyer",
+                  value: `${sale.vendor_name_snapshot} (${sale.vendor_code_snapshot || "WALKIN"})`,
+                },
+                { label: "Buyer GSTIN", value: sale.vendor_gstin_snapshot || "Unregistered" },
                 { label: "Tax Mode", value: `${sale.tax_mode} (${sale.tax_calculation_mode})` },
                 { label: "Kind", value: sale.transaction_kind === "VENDOR_TRANSFER" ? "Vendor Stock Transfer" : "Wholesale Sale" },
-                { label: "Journal Entry", value: sale.journal_entry_no || "Not posted" },
+                {
+                  label: "Revenue Ledger",
+                  value: sale.revenue_account
+                    ? `${sale.revenue_account.code} · ${sale.revenue_account.name}`
+                    : "B2B-4000 · B2B Wholesale Sales Revenue",
+                },
+                { label: "Revenue Journal", value: sale.journal_entry_no || "Not posted" },
+                { label: "COGS Journal", value: sale.cogs_journal_entry_no || "—" },
+                { label: "Total COGS", value: formatRupee(sale.cogs_total ?? "0.00") },
+                { label: "Gross Profit (Ex-GST)", value: formatRupee(sale.gross_profit ?? "0.00") },
                 { label: "Grand Total", value: formatRupee(sale.grand_total) },
                 { label: "Collected / Offset", value: formatRupee(sale.received_total) },
                 { label: "Balance Due", value: formatRupee(sale.balance_total) },
@@ -281,11 +302,12 @@ export default function AdminB2bVendorSaleDetailPage() {
                     <th className="px-3 py-2 text-left">Item</th>
                     <th className="px-3 py-2 text-left">Type / HSN</th>
                     <th className="px-3 py-2 text-right">Qty</th>
-                    <th className="px-3 py-2 text-right">Retail Ref</th>
+                    <th className="px-3 py-2 text-right">Cost / Retail</th>
                     <th className="px-3 py-2 text-right">Wholesale Rate</th>
                     <th className="px-3 py-2 text-right">Discount</th>
                     <th className="px-3 py-2 text-right">Taxable</th>
                     <th className="px-3 py-2 text-right">Tax (CGST/SGST/IGST)</th>
+                    <th className="px-3 py-2 text-right">Profit</th>
                     <th className="px-3 py-2 text-right">Line Total</th>
                   </tr>
                 </thead>
@@ -308,7 +330,8 @@ export default function AdminB2bVendorSaleDetailPage() {
                           {ln.quantity} {ln.unit_of_measure_snapshot}
                         </td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">
-                          {formatRupee(ln.retail_price_snapshot)}
+                          <div>{Number(ln.cost_price_snapshot || 0) > 0 ? formatRupee(ln.cost_price_snapshot) : "—"}</div>
+                          <div className="text-[11px]">Ret: {formatRupee(ln.retail_price_snapshot)}</div>
                         </td>
                         <td className="px-3 py-2.5 text-right tabular-nums font-semibold text-indigo-700 dark:text-indigo-300">
                           {formatRupee(ln.unit_price)}
@@ -328,6 +351,14 @@ export default function AdminB2bVendorSaleDetailPage() {
                           ) : (
                             "—"
                           )}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-xs">
+                          <div className={Number(ln.gross_profit ?? 0) >= 0 ? "text-emerald-700 dark:text-emerald-300 font-semibold" : "text-rose-600 font-semibold"}>
+                            {formatRupee(ln.gross_profit ?? "0.00")}
+                          </div>
+                          {Number(ln.cogs_total || 0) > 0 ? (
+                            <div className="text-[10px] text-muted-foreground">COGS {formatRupee(ln.cogs_total)}</div>
+                          ) : null}
                         </td>
                         <td className="px-3 py-2.5 text-right font-bold tabular-nums">{formatRupee(ln.line_total)}</td>
                       </tr>
@@ -356,17 +387,19 @@ export default function AdminB2bVendorSaleDetailPage() {
                     >
                       <Wallet className="h-3.5 w-3.5" /> Payment Received
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setPayKind("PAYABLE_OFFSET")}
-                      className={`h-9 rounded-lg border text-xs font-semibold ${
-                        payKind === "PAYABLE_OFFSET"
-                          ? "bg-indigo-600 text-white border-indigo-600"
-                          : "bg-background"
-                      }`}
-                    >
-                      Offset vs Vendor Payable
-                    </button>
+                    {sale.vendor ? (
+                      <button
+                        type="button"
+                        onClick={() => setPayKind("PAYABLE_OFFSET")}
+                        className={`h-9 rounded-lg border text-xs font-semibold ${
+                          payKind === "PAYABLE_OFFSET"
+                            ? "bg-indigo-600 text-white border-indigo-600"
+                            : "bg-background"
+                        }`}
+                      >
+                        Offset vs Vendor Payable
+                      </button>
+                    ) : null}
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
@@ -497,6 +530,50 @@ export default function AdminB2bVendorSaleDetailPage() {
               )}
             </ERPSectionShell>
           </div>
+
+          {/* Inventory Stock Ledger Trail */}
+          {sale.stock_movements && sale.stock_movements.length > 0 ? (
+            <ERPSectionShell
+              title="Inventory Stock Ledger Movements"
+              description="Automatic StockLedger entries posted for this B2B sale / reversal."
+            >
+              <div className="overflow-x-auto rounded-lg border">
+                <table className="w-full text-xs">
+                  <thead className="bg-muted/40 border-b text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Date</th>
+                      <th className="px-3 py-2 text-left">Movement</th>
+                      <th className="px-3 py-2 text-left">Item / SKU</th>
+                      <th className="px-3 py-2 text-left">Location</th>
+                      <th className="px-3 py-2 text-right">In Qty</th>
+                      <th className="px-3 py-2 text-right">Out Qty</th>
+                      <th className="px-3 py-2 text-left">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {sale.stock_movements.map((mv) => (
+                      <tr key={mv.id}>
+                        <td className="px-3 py-2 tabular-nums">{mv.movement_date}</td>
+                        <td className="px-3 py-2 font-mono font-semibold">{mv.movement_type}</td>
+                        <td className="px-3 py-2">
+                          <div className="font-medium">{mv.product_name}</div>
+                          <div className="font-mono text-[11px] text-muted-foreground">{mv.sku}</div>
+                        </td>
+                        <td className="px-3 py-2">{mv.stock_location_name || "Default"}</td>
+                        <td className="px-3 py-2 text-right tabular-nums text-emerald-700 dark:text-emerald-300">
+                          {mv.quantity_in}
+                        </td>
+                        <td className="px-3 py-2 text-right tabular-nums text-rose-700 dark:text-rose-300">
+                          {mv.quantity_out}
+                        </td>
+                        <td className="px-3 py-2 text-muted-foreground">{mv.notes}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </ERPSectionShell>
+          ) : null}
         </div>
       ) : null}
     </ERPPageShell>

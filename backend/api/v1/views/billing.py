@@ -67,6 +67,7 @@ from api.v1.permissions import IsAdmin
 from api.v1.serializers.accounting_phase3 import AccountingBookQuerySerializer
 from api.v1.serializers.billing import (
     AssessOutstandingPenaltySerializer,
+    B2BQuickStockInSerializer,
     B2BVendorSaleCancelSerializer,
     B2BVendorSalePaymentCreateSerializer,
     B2BVendorSalePaymentSerializer,
@@ -1389,9 +1390,18 @@ class B2BVendorSaleViewSet(AdminBillingModelViewSet):
             "branch",
             "stock_location",
             "posted_journal_entry",
+            "cogs_journal_entry",
             "doc_series",
         )
-        .prefetch_related("lines", "lines__product", "lines__inventory_item", "payments", "payments__finance_account", "payments__posted_journal_entry")
+        .prefetch_related(
+            "lines",
+            "lines__product",
+            "lines__inventory_item",
+            "payments",
+            "payments__finance_account",
+            "payments__posted_journal_entry",
+            "posted_journal_entry__lines__chart_account",
+        )
         .all()
     )
     serializer_class = B2BVendorSaleSerializer
@@ -1422,6 +1432,9 @@ class B2BVendorSaleViewSet(AdminBillingModelViewSet):
         tx_kind = (self.request.query_params.get("transaction_kind") or "").strip().upper()
         if tx_kind:
             qs = qs.filter(transaction_kind=tx_kind)
+        buyer_type = (self.request.query_params.get("buyer_type") or "").strip().upper()
+        if buyer_type:
+            qs = qs.filter(buyer_type=buyer_type)
         date_from = self.request.query_params.get("date_from")
         if date_from:
             qs = qs.filter(sale_date__gte=date_from)
@@ -1437,6 +1450,8 @@ class B2BVendorSaleViewSet(AdminBillingModelViewSet):
             return B2BVendorSaleCancelSerializer
         if self.action == "post_sale":
             return EmptyBillingActionSerializer
+        if self.action == "quick_stock_in":
+            return B2BQuickStockInSerializer
         return super().get_serializer_class()
 
     def create(self, request, *args, **kwargs):
@@ -1536,9 +1551,28 @@ class B2BVendorSaleViewSet(AdminBillingModelViewSet):
             status=status.HTTP_200_OK,
         )
 
+    @action(detail=False, methods=["post"], url_path="quick-stock-in")
+    def quick_stock_in(self, request):
+        from billing.services.b2b_vendor_sale_service import quick_stock_in_for_b2b
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            result = quick_stock_in_for_b2b(
+                performed_by=request.user,
+                **serializer.validated_data,
+            )
+        except (ValueError, DjangoValidationError, FinanceAccountPostingReadinessError) as exc:
+            msg = getattr(exc, "message", None) or str(exc)
+            if hasattr(exc, "message_dict"):
+                msg = "; ".join(f"{k}: {', '.join(v)}" for k, v in exc.message_dict.items())
+            raise ValidationError({"detail": msg}) from exc
+        return Response(result, status=status.HTTP_201_CREATED)
+
     @action(detail=False, methods=["get"], url_path="summary")
     def summary(self, request):
         from django.db.models import Count, Sum
+        from billing.services.b2b_vendor_sale_service import build_b2b_channel_ledger_overview
 
         qs = self.get_queryset()
         posted = qs.filter(status=B2BVendorSaleStatus.POSTED)
@@ -1546,6 +1580,8 @@ class B2BVendorSaleViewSet(AdminBillingModelViewSet):
             total_billed=Sum("grand_total"),
             total_taxable=Sum("taxable_total"),
             total_tax=Sum("tax_total"),
+            total_cogs=Sum("cogs_total"),
+            total_profit=Sum("gross_profit"),
             total_received=Sum("received_total"),
             total_balance=Sum("balance_total"),
             posted_count=Count("id"),
@@ -1559,10 +1595,15 @@ class B2BVendorSaleViewSet(AdminBillingModelViewSet):
                 "non_gst_count": posted.filter(tax_mode="NON_GST").count(),
                 "wholesale_sale_count": posted.filter(transaction_kind="WHOLESALE_SALE").count(),
                 "vendor_transfer_count": posted.filter(transaction_kind="VENDOR_TRANSFER").count(),
+                "registered_count": posted.filter(buyer_type="REGISTERED_VENDOR").count(),
+                "walkin_count": posted.filter(buyer_type="WALKIN_UNREGISTERED").count(),
                 "total_billed": f"{Decimal(str(agg.get('total_billed') or '0.00')):.2f}",
                 "total_taxable": f"{Decimal(str(agg.get('total_taxable') or '0.00')):.2f}",
                 "total_tax": f"{Decimal(str(agg.get('total_tax') or '0.00')):.2f}",
+                "total_cogs": f"{Decimal(str(agg.get('total_cogs') or '0.00')):.2f}",
+                "total_profit": f"{Decimal(str(agg.get('total_profit') or '0.00')):.2f}",
                 "total_received": f"{Decimal(str(agg.get('total_received') or '0.00')):.2f}",
                 "total_balance": f"{Decimal(str(agg.get('total_balance') or '0.00')):.2f}",
+                "channel_ledger_accounts": build_b2b_channel_ledger_overview(),
             }
         )

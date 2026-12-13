@@ -66,6 +66,7 @@ PURPOSE_TO_TARGET_CHART_KEY: dict[str, str] = {
     FinanceAccountMappingPurpose.RENT_INCOME: "RENT_INCOME",
     FinanceAccountMappingPurpose.LEASE_INCOME: "LEASE_INCOME",
     FinanceAccountMappingPurpose.DIRECT_SALE_INCOME: "SALES_REVENUE",
+    FinanceAccountMappingPurpose.WHOLESALE_INCOME: "WHOLESALE_INCOME",
     FinanceAccountMappingPurpose.DELIVERY_CHARGES_INCOME: "DELIVERY_CHARGES_INCOME",
     FinanceAccountMappingPurpose.WAIVER_LOSS: "EMI_WAIVER_EXPENSE",
     FinanceAccountMappingPurpose.COMMISSION_PAYABLE: "PARTNER_COMMISSION_PAYABLE",

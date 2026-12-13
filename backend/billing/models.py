@@ -1727,6 +1727,11 @@ class B2BTransactionKind(models.TextChoices):
     VENDOR_TRANSFER = "VENDOR_TRANSFER", "Vendor Stock Transfer / Issue"
 
 
+class B2BBuyerType(models.TextChoices):
+    REGISTERED_VENDOR = "REGISTERED_VENDOR", "Registered Vendor / Trade Partner"
+    WALKIN_UNREGISTERED = "WALKIN_UNREGISTERED", "Walk-in / Unregistered B2B Buyer"
+
+
 class B2BVendorSalePaymentKind(models.TextChoices):
     RECEIPT = "RECEIPT", "Payment Received"
     PAYABLE_OFFSET = "PAYABLE_OFFSET", "Offset Against Vendor Payable"
@@ -1757,7 +1762,15 @@ class B2BVendorSale(BillingTimeStampedModel):
     vendor = models.ForeignKey(
         "accounting.Vendor",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="b2b_sales",
+    )
+    buyer_type = models.CharField(
+        max_length=24,
+        choices=B2BBuyerType.choices,
+        default=B2BBuyerType.REGISTERED_VENDOR,
+        db_index=True,
     )
     branch = models.ForeignKey(
         "branch_control.Branch",
@@ -1805,6 +1818,8 @@ class B2BVendorSale(BillingTimeStampedModel):
     igst_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     tax_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     grand_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    cogs_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    gross_profit = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     received_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     balance_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
 
@@ -1826,6 +1841,13 @@ class B2BVendorSale(BillingTimeStampedModel):
         null=True,
         blank=True,
         related_name="b2b_vendor_sale",
+    )
+    cogs_journal_entry = models.OneToOneField(
+        JournalEntry,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="b2b_vendor_sale_cogs",
     )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -1857,6 +1879,7 @@ class B2BVendorSale(BillingTimeStampedModel):
         ordering = ["-sale_date", "-created_at", "-id"]
         indexes = [
             models.Index(fields=["vendor", "status", "sale_date"]),
+            models.Index(fields=["buyer_type", "status", "sale_date"]),
             models.Index(fields=["transaction_kind", "status"]),
             models.Index(fields=["tax_mode", "sale_date"]),
             models.Index(fields=["branch", "sale_date"]),
@@ -1864,6 +1887,10 @@ class B2BVendorSale(BillingTimeStampedModel):
 
     def clean(self):
         errors = {}
+        if self.buyer_type == B2BBuyerType.REGISTERED_VENDOR and not self.vendor_id:
+            errors["vendor"] = "Registered vendor bills require a selected Vendor profile."
+        if not self.vendor_id and not (self.vendor_name_snapshot or "").strip():
+            errors["vendor_name_snapshot"] = "Buyer or business name is required for unregistered B2B sales."
         if self.tax_mode == BillingTaxMode.NON_GST and Decimal(str(self.tax_total or MONEY_ZERO)) != MONEY_ZERO:
             errors["tax_total"] = "Non-GST B2B bills cannot carry tax."
         expected_balance = max(
@@ -1889,7 +1916,7 @@ class B2BVendorSale(BillingTimeStampedModel):
         super().save(*args, **kwargs)
 
     def __str__(self):
-        return f"{self.bill_no or f'B2B-{self.pk}'} ({self.vendor_name_snapshot or self.vendor_id})"
+        return f"{self.bill_no or f'B2B-{self.pk}'} ({self.vendor_name_snapshot or self.vendor_id or 'Walk-in B2B'})"
 
 
 class B2BVendorSaleLine(BillingTimeStampedModel):
@@ -1923,6 +1950,8 @@ class B2BVendorSaleLine(BillingTimeStampedModel):
     )
     retail_price_snapshot = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     wholesale_price_snapshot = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    cost_price_snapshot = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    cost_source = models.CharField(max_length=40, blank=True, default="")
     unit_price = models.DecimalField(
         max_digits=12,
         decimal_places=2,
@@ -1940,6 +1969,8 @@ class B2BVendorSaleLine(BillingTimeStampedModel):
     sgst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     igst_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     line_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    cogs_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    gross_profit = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
 
     class Meta:
         db_table = "billing_b2b_vendor_sale_lines"
@@ -1959,6 +1990,8 @@ class B2BVendorSalePayment(BillingTimeStampedModel):
     vendor = models.ForeignKey(
         "accounting.Vendor",
         on_delete=models.PROTECT,
+        null=True,
+        blank=True,
         related_name="b2b_sale_payments",
     )
     payment_date = models.DateField(db_index=True)
@@ -2016,6 +2049,8 @@ class B2BVendorSalePayment(BillingTimeStampedModel):
         errors = {}
         if self.payment_kind == B2BVendorSalePaymentKind.RECEIPT and not self.finance_account_id:
             errors["finance_account"] = "Finance account is required for B2B payment receipts."
+        if self.payment_kind == B2BVendorSalePaymentKind.PAYABLE_OFFSET and not self.vendor_id:
+            errors["payment_kind"] = "Payable offset requires a registered vendor profile."
         if errors:
             raise ValidationError(errors)
 
