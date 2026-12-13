@@ -10,10 +10,10 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import HRFlowable, Image as RLImage, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from service_desk.models import MONEY_ZERO, ServiceRequestFulfillmentMode, ServiceWarrantyRequest
-from subscriptions.services.pdf_branding_service import get_branding_context
+from subscriptions.services.pdf_branding_service import get_branding_context, make_platypus_page_decorator
 
 
 def _esc(val) -> str:
@@ -67,10 +67,10 @@ def render_service_document_pdf(req: ServiceWarrantyRequest, doc_type: str = "PR
     doc = SimpleDocTemplate(
         buf,
         pagesize=A4,
-        leftMargin=16 * mm,
-        rightMargin=16 * mm,
-        topMargin=16 * mm,
-        bottomMargin=16 * mm,
+        leftMargin=15 * mm,
+        rightMargin=15 * mm,
+        topMargin=42 * mm,
+        bottomMargin=18 * mm,
         title=f"{norm} - {doc_no}",
     )
 
@@ -81,35 +81,35 @@ def render_service_document_pdf(req: ServiceWarrantyRequest, doc_type: str = "PR
     }
 
     story = []
-    brand_lines = [f"<b>{_esc(branding.business_name)}</b>"]
-    if branding.address:
-        brand_lines.append(_esc(branding.address))
-    if branding.phone or branding.email:
-        brand_lines.append(f"Phone: {_esc(branding.phone or '—')} | Email: {_esc(branding.email or '—')}")
-    if branding.tax_line:
-        brand_lines.append(_esc(branding.tax_line))
-
-    right_lines = [
-        f"<b>{_esc(heading_map[norm])}</b>",
-        f"Doc #: {_esc(doc_no)}",
-        f"Service Req #: {_esc(req.request_no)}",
-        f"Date: {timezone.localdate().isoformat()}",
-        f"Status: {_esc(req.get_status_display())}",
-    ]
-    header_table = Table(
+    title_strip = Table(
         [
             [
-                Paragraph("<br/>".join(brand_lines), small),
-                Paragraph("<br/>".join(right_lines), ParagraphStyle("r", parent=small, alignment=2)),
+                Paragraph(
+                    f"<font color='#fefce8'><b>{_esc(heading_map[norm])}</b></font>",
+                    ParagraphStyle("srv_t", parent=styles["Normal"], fontSize=11, leading=14),
+                ),
+                Paragraph(
+                    f"<font color='#fde68a'><b>{_esc(req.get_status_display())}</b></font><br/><font color='#fefce8' size='8'>Doc #: {_esc(doc_no)} · Req #: {_esc(req.request_no)}</font>",
+                    ParagraphStyle("srv_r", parent=styles["Normal"], fontSize=8.5, leading=11, alignment=2),
+                ),
             ]
         ],
-        colWidths=[102 * mm, 76 * mm],
+        colWidths=[106 * mm, 74 * mm],
     )
-    header_table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
-    story.append(header_table)
-    story.append(Spacer(1, 3 * mm))
-    story.append(HRFlowable(width="100%", thickness=1, color=colors.HexColor("#334155")))
-    story.append(Spacer(1, 3 * mm))
+    title_strip.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#543310")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 7),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ]
+        )
+    )
+    story.append(title_strip)
+    story.append(Spacer(1, 3.5 * mm))
 
     # Customer & Job Info Box
     prod_label = req.product_name_snapshot or (req.product.name if req.product_id else "—")
@@ -410,13 +410,41 @@ def render_service_document_pdf(req: ServiceWarrantyRequest, doc_type: str = "PR
         else "Thank you for choosing Subidha Furniture Service Desk."
     )
     story.append(Paragraph(footer_note, small))
-    story.append(Spacer(1, 8 * mm))
+    story.append(Spacer(1, 6 * mm))
+
+    auth_sig_flowable = Paragraph("______________________", small)
+    if getattr(branding, "authorized_signature_path", ""):
+        try:
+            auth_sig_flowable = RLImage(branding.authorized_signature_path, width=38 * mm, height=13 * mm)
+            auth_sig_flowable.hAlign = "RIGHT"
+        except Exception:
+            auth_sig_flowable = Paragraph("______________________", small)
+
     sig_table = Table(
-        [["Customer Signature: ______________________", "Authorised Signatory: ______________________"]],
+        [
+            ["", auth_sig_flowable],
+            [
+                "Customer Signature: ______________________",
+                f"{_esc(branding.authorized_signatory_label or 'Authorised Signatory')} ({_esc(branding.business_name)})",
+            ],
+        ],
         colWidths=[90 * mm, 88 * mm],
     )
-    sig_table.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 8.5), ("ALIGN", (1, 0), (1, 0), "RIGHT")]))
+    sig_table.setStyle(
+        TableStyle(
+            [
+                ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+                ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+                ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
+            ]
+        )
+    )
     story.append(sig_table)
 
-    doc.build(story)
+    page_decorator = make_platypus_page_decorator(
+        branding=branding,
+        document_no=doc_no,
+        doc_badge=f"SERVICE {norm}",
+    )
+    doc.build(story, onFirstPage=page_decorator, onLaterPages=page_decorator)
     return buf.getvalue(), doc_no

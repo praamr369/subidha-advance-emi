@@ -37,6 +37,7 @@ import GuarantorSection from "@/components/subscriptions/GuarantorSection";
 import { SubscriptionDocumentUploadPanel } from "@/components/subscriptions/SubscriptionDocumentUploadPanel";
 import { CustomerSignatureLinkModal } from "@/components/contracts/CustomerSignatureLinkModal";
 import DynamicUpiQrModal from "@/components/payments/DynamicUpiQrModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
 import { GenerateRentLeaseLedgerModal } from "./GenerateRentLeaseLedgerModal";
 import { SettleRentLeaseContractModal } from "./SettleRentLeaseContractModal";
 import { CollectSecurityDepositModal } from "./CollectSecurityDepositModal";
@@ -1142,6 +1143,29 @@ export default function AdminSubscriptionDetailPage() {
               {
                 onClick: () => setUpiQrModalOpen(true),
                 label: "💳 UPI Payment QR",
+                variant: "secondary" as const,
+              },
+              {
+                onClick: () =>
+                  openWhatsAppDirectModal({
+                    partyType: "CUSTOMER",
+                    customerId: subscription.customer_id,
+                    phone: subscription.customer_phone || "",
+                    name: subscription.customer_name || "Customer",
+                    eventType:
+                      String(subscription.status || "").toUpperCase() === "ACTIVE"
+                        ? "CONTRACT_ACTIVATED"
+                        : "CONTRACT_CREATED",
+                    ref: subscription.subscription_number || `SUB-${subscription.id}`,
+                    product: subscription.product_name || "Furniture Plan",
+                    amount: String(subscription.monthly_amount || subscription.total_amount || "0"),
+                    tenure: subscription.tenure_months,
+                    sfemiId: subscription.lucky_number ? String(subscription.lucky_number) : undefined,
+                    status: String(subscription.status || ""),
+                    planLabel: formatPlanTypeLabel(subscription.plan_type),
+                    docUrl: "/customer/contracts",
+                  }),
+                label: "💬 WhatsApp Contract",
                 variant: "secondary" as const,
               },
               {

@@ -1383,8 +1383,12 @@ class SalarySheetSerializer(serializers.ModelSerializer):
 
 
 class SalaryPaymentSerializer(serializers.ModelSerializer):
+    salary_sheet_employee_id = serializers.IntegerField(source="salary_sheet.employee_id", read_only=True)
     salary_sheet_employee_name = serializers.CharField(source="salary_sheet.employee.name", read_only=True)
     salary_sheet_employee_code = serializers.CharField(source="salary_sheet.employee.employee_code", read_only=True)
+    salary_sheet_employee_phone = serializers.CharField(source="salary_sheet.employee.phone", read_only=True)
+    salary_sheet_year = serializers.IntegerField(source="salary_sheet.year", read_only=True)
+    salary_sheet_month = serializers.IntegerField(source="salary_sheet.month", read_only=True)
     branch_code = serializers.CharField(source="branch.code", read_only=True)
     branch_name = serializers.CharField(source="branch.name", read_only=True)
     finance_account_name = serializers.CharField(source="finance_account.name", read_only=True)
@@ -1395,8 +1399,12 @@ class SalaryPaymentSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "salary_sheet",
+            "salary_sheet_employee_id",
             "salary_sheet_employee_name",
             "salary_sheet_employee_code",
+            "salary_sheet_employee_phone",
+            "salary_sheet_year",
+            "salary_sheet_month",
             "payment_date",
             "amount",
             "branch",

@@ -236,8 +236,12 @@ export type HrPayrollSheet = {
 export type HrSalaryPayment = {
   id: number;
   salary_sheet: number;
+  salary_sheet_employee_id?: number;
   salary_sheet_employee_name?: string;
   salary_sheet_employee_code?: string;
+  salary_sheet_employee_phone?: string;
+  salary_sheet_year?: number;
+  salary_sheet_month?: number;
   payment_date: string;
   amount: string;
   branch_name?: string | null;
@@ -495,6 +499,14 @@ export function downloadHrStaffProfilePdf(staffId: number, fallbackFilename = "s
 
 export function downloadHrSalaryAgreementPdf(staffId: number, fallbackFilename = "salary-agreement.pdf") {
   return downloadAuthenticatedFile(`/admin/hr/staff/${staffId}/salary-agreement-pdf/`, fallbackFilename);
+}
+
+export function downloadHrSalarySheetPayslipPdf(sheetId: number, fallbackFilename = "salary-slip.pdf") {
+  return downloadAuthenticatedFile(`/admin/hr/payroll/${sheetId}/payslip-pdf/`, fallbackFilename);
+}
+
+export function downloadHrSalaryPaymentReceiptPdf(paymentId: number, fallbackFilename = "salary-receipt.pdf") {
+  return downloadAuthenticatedFile(`/admin/hr/salary-payments/${paymentId}/receipt-pdf/`, fallbackFilename);
 }
 
 // ============================================================================

@@ -12,6 +12,7 @@ import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
 import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
 import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import { Party360Embed, UniversalQuickWidgetsEmbed } from "@/components/profile/Profile360";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
 import { WorkbenchFilterChips } from "@/components/workbench/WorkbenchFilterChips";
 import {
   DetailItem as DetailValue,
@@ -363,6 +364,24 @@ export default function AdminVendorDetailPage() {
         { href: `${ROUTES.admin.billingB2bSales}?vendor=${id}`, label: "+ B2B Sale / Transfer", variant: "secondary" },
         { href: ROUTES.admin.vendorsQuotes, label: "Vendor quotes", variant: "secondary" },
         { href: ROUTES.admin.purchaseOrders, label: "Purchase orders", variant: "primary" },
+        ...(vendor
+          ? [
+              {
+                onClick: () =>
+                  openWhatsAppDirectModal({
+                    partyType: "VENDOR",
+                    partyId: id,
+                    phone: vendor.whatsapp || vendor.phone || "",
+                    name: vendorName,
+                    amount: outstanding,
+                    ref: vendor.vendor_code || `VND-${id}`,
+                    eventType: "VENDOR_LEDGER",
+                  }),
+                label: "💬 WhatsApp Vendor",
+                variant: "secondary" as const,
+              },
+            ]
+          : []),
       ]}
       statusBadge={{ label: "Admin Only", tone: "info" as const }}
     >

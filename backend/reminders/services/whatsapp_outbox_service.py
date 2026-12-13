@@ -84,9 +84,38 @@ TEMPLATES: dict[str, str] = {
         "Dear {name}, we could not verify your KYC documents ({reason}). "
         "Please share clear copies so we can continue. — {company}"
     ),
+    WhatsAppEventType.CUSTOMER_WELCOME: (
+        "Welcome to {company}, {name}!\n"
+        "Your customer profile is created ({ref}).\n"
+        "Login Portal: {portal_url}\n"
+        "User ID / Phone: {username}\n"
+        "Password / Access: {password_hint}\n\n"
+        "You can view contracts, receipts & delivery status anytime. — {company}"
+    ),
+    WhatsAppEventType.CONTRACT_CREATED: (
+        "Dear {name}, your {plan_label} contract {ref} for {product} has been created on {date}.\n"
+        "Tenure: {tenure} months | Monthly: ₹{amount}\n"
+        "SFEMI ID: {sfemi_id} | Status: {status}\n"
+        "📄 View Contract: {doc_url}\n\n"
+        "Thank you for choosing {company}!"
+    ),
     WhatsAppEventType.CONTRACT_ACTIVATED: (
         "Dear {name}, your {plan_label} contract {ref} for {product} is now active. "
-        "Monthly amount: ₹{amount}. — {company}"
+        "Monthly amount: ₹{amount} | SFEMI ID: {sfemi_id}.\n"
+        "📄 Contract Document: {doc_url}\n\n"
+        "Thank you! — {company}"
+    ),
+    WhatsAppEventType.WARRANTY_CLAIM: (
+        "Dear {name}, warranty/repair update for {product} (Case #{ref}):\n"
+        "Status: {status}\nDetails: {reason}\nCharge/Estimate: ₹{amount}\n"
+        "📄 Service Sheet: {doc_url}\n\n"
+        "Reply to this chat for support. — {company}"
+    ),
+    WhatsAppEventType.SERVICE_UPDATE: (
+        "Dear {name}, service desk update for #{ref} ({product}):\n"
+        "Status: {status} | Payable / Summary: ₹{amount}\n"
+        "Notes: {reason}\n📄 Document: {doc_url}\n\n"
+        "Thank you for choosing {company}!"
     ),
     # Vendor Templates
     WhatsAppEventType.VENDOR_PO: (
@@ -94,6 +123,12 @@ TEMPLATES: dict[str, str] = {
         "Total Amount: ₹{amount}.\nExpected Delivery: {delivery_date}.\n"
         "📄 View Order: {doc_url}\n\n"
         "Please confirm receipt and dispatch schedule. Thank you! — {company}"
+    ),
+    WhatsAppEventType.VENDOR_PURCHASE_BILL: (
+        "Dear {name},\nPurchase Bill #{ref} dated {date} has been recorded by {company}.\n"
+        "Bill Total: ₹{amount} | PO Ref: {po_ref}.\n"
+        "📄 View Bill: {doc_url}\n\n"
+        "Thank you! — {company}"
     ),
     WhatsAppEventType.VENDOR_LEDGER: (
         "Dear {name},\nHere is your account ledger & outstanding statement from {company} as of {date}.\n"
@@ -103,7 +138,8 @@ TEMPLATES: dict[str, str] = {
     ),
     WhatsAppEventType.VENDOR_PAYMENT: (
         "Dear {name},\nWe have processed payment of ₹{amount} against Voucher #{ref} via {payment_mode} on {date}.\n"
-        "Reference / Receipt: {receipt}.\n\n"
+        "Reference / Receipt: {receipt}.\n"
+        "📄 View Advice: {doc_url}\n\n"
         "Thank you! — {company}"
     ),
     # Partner Templates
@@ -121,14 +157,36 @@ TEMPLATES: dict[str, str] = {
     ),
     WhatsAppEventType.PARTNER_REFERRAL: (
         "Dear Partner {name},\nCustomer enrollment update from {company}:\n"
-        "Customer: {customer_name}\nPlan: {product}\nContract: #{ref}\nMonthly: ₹{amount}.\n\n"
+        "Customer: {customer_name}\nPlan: {product}\nContract: #{ref}\nMonthly: ₹{amount}.\n"
+        "📄 View Details: {doc_url}\n\n"
+        "Thank you! — {company}"
+    ),
+    WhatsAppEventType.PARTNER_CUSTOMER_LIST: (
+        "Dear Partner {name},\nYour attached customer list summary with {company} (as of {date}):\n"
+        "Total Customers: {customer_count} | Active Contracts: {active_contracts}\n"
+        "{customer_summary}\n"
+        "📄 Portal Customer List: {doc_url}\n\n"
+        "Thank you for growing with {company}!"
+    ),
+    WhatsAppEventType.PARTNER_CUSTOMER_PAYMENT: (
+        "Dear Partner {name},\nLinked customer payment receipt notification from {company}:\n"
+        "Customer: {customer_name}\nContract / Invoice: #{ref}\n"
+        "Paid Amount: ₹{paid_amount} on {date} (Receipt: {receipt})\n"
+        "Your Commission / Note: ₹{amount}\n"
+        "📄 View Payments: {doc_url}\n\n"
         "Thank you! — {company}"
     ),
     # Staff Templates
     WhatsAppEventType.STAFF_SALARY: (
-        "Dear {name},\nYour salary statement for {date} from {company} is ready.\n"
+        "Dear {name},\nYour salary statement for {period} ({date}) from {company} is ready.\n"
         "Net Salary: ₹{amount}.\nOutstanding Balance: ₹{balance}.\n"
         "📄 View Pay Slip: {doc_url}\n\n"
+        "Thank you! — {company}"
+    ),
+    WhatsAppEventType.STAFF_SALARY_PAYMENT: (
+        "Dear {name},\nYour salary payment of ₹{amount} for {period} has been processed on {date}.\n"
+        "Mode: {payment_mode} | Ref / UTR: {receipt}\nBalance Pending: ₹{balance}\n"
+        "📄 View Payslip / Receipt: {doc_url}\n\n"
         "Thank you! — {company}"
     ),
     WhatsAppEventType.STAFF_ATTENDANCE: (
@@ -140,6 +198,13 @@ TEMPLATES: dict[str, str] = {
         "Dear {name},\nStaff advance ledger update from {company}:\n"
         "Sanctioned Advance: ₹{amount}\nRecovered this cycle: ₹{recovered_amount}\nRemaining Balance: ₹{balance}.\n\n"
         "Thank you! — {company}"
+    ),
+    WhatsAppEventType.STAFF_JOINING_WELCOME: (
+        "Welcome to {company}, {name}!\n"
+        "Employee Code: {ref}\nLogin ID: {username}\nAccess Note: {password_hint}\n"
+        "Agreed Monthly / Base Rate: ₹{amount}\nPortal: {portal_url}\n"
+        "📄 Profile & Salary Agreement: {doc_url}\n\n"
+        "Glad to have you with us! — {company}"
     ),
     WhatsAppEventType.CUSTOM: "{text}",
 }
@@ -206,11 +271,15 @@ def render_message(event_type: str, context: dict) -> str:
 
 
 def build_wa_me_link(phone_e164: str, body: str) -> str:
-    return f"https://wa.me/{phone_e164}?text={quote(body)}"
+    if phone_e164:
+        return f"https://wa.me/{phone_e164}?text={quote(body)}"
+    return f"https://wa.me/?text={quote(body)}"
 
 
 def build_whatsapp_web_link(phone_e164: str, body: str) -> str:
-    return f"https://web.whatsapp.com/send?phone={phone_e164}&text={quote(body)}"
+    if phone_e164:
+        return f"https://web.whatsapp.com/send/?phone={phone_e164}&text={quote(body)}&type=phone_number&app_absent=0"
+    return f"https://web.whatsapp.com/send/?text={quote(body)}&type=phone_number&app_absent=0"
 
 
 def queue_whatsapp_message(

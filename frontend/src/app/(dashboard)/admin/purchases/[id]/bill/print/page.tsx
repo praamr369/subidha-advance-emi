@@ -18,6 +18,7 @@ import {
   type DocumentLineItem,
 } from "@/components/documents/document-shell";
 import { PrintToolbar } from "@/components/documents/print-toolbar";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
 import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import { apiFetch } from "@/lib/api";
@@ -211,7 +212,27 @@ export default function AdminPurchaseBillPrintPage() {
 
   return (
     <>
-      <PrintToolbar copyLabel={copyLabel} onCopyLabelChange={setCopyLabel} backHref={ROUTES.admin.purchaseBills} />
+      <PrintToolbar
+        copyLabel={copyLabel}
+        onCopyLabelChange={setCopyLabel}
+        backHref={ROUTES.admin.purchaseBills}
+        onWhatsAppShare={() => {
+          openWhatsAppDirectModal({
+            partyType: "VENDOR",
+            partyId: bill.vendor ?? null,
+            phone: vendor?.phone || "",
+            name: vendorName || "",
+            eventType: "VENDOR_PURCHASE_BILL",
+            amount: String(bill.grand_total || "0"),
+            ref: bill.bill_no || `BILL-${bill.id}`,
+            poRef: bill.purchase_order_no || "",
+            date: bill.bill_date || "",
+            docUrl: "/vendor/documents",
+            sourceModel: "PurchaseBill",
+            sourceId: String(bill.id),
+          });
+        }}
+      />
       <DocumentPage watermark={watermark} theme={docTheme}>
         <DocumentHeader copyLabel={copyLabel} documentNo={bill.bill_no || `Vendor Bill ${bill.id}`} documentDate={formatDocumentDate(bill.bill_date)} />
         <DocumentTitleStrip title="PURCHASE BILL / VENDOR BILL" subtitle="Read-only vendor bill generated from existing purchase records." status={status} />

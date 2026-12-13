@@ -4,7 +4,7 @@ import { formatRupee } from "@/lib/utils/currency";
 import { useParams } from "next/navigation";
 
 import StaffDataPage from "@/components/staff/StaffDataPage";
-import { getStaffPayslip, type StaffPayslip } from "@/services/staff";
+import { downloadStaffPayslipPdf, getStaffPayslip, type StaffPayslip } from "@/services/staff";
 
 
 export default function StaffPayslipDetailPage() {
@@ -18,6 +18,20 @@ export default function StaffPayslipDetailPage() {
       load={() => getStaffPayslip(id)}
       render={(data) => (
         <div className="space-y-4">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() =>
+                void downloadStaffPayslipPdf(
+                  data.id,
+                  `payslip-${data.year}-${String(data.month).padStart(2, "0")}.pdf`,
+                )
+              }
+              className="inline-flex items-center gap-2 rounded-xl border border-border bg-background px-4 py-2 text-sm font-semibold text-foreground transition hover:bg-muted"
+            >
+              📄 Download Modern Payslip PDF
+            </button>
+          </div>
           <section className="grid gap-4 md:grid-cols-4">
             <div className="rounded-2xl border border-border bg-card p-4"><div className="text-xs text-muted-foreground">Period</div><div className="mt-2 text-xl font-semibold">{data.year}-{String(data.month).padStart(2, "0")}</div></div>
             <div className="rounded-2xl border border-border bg-card p-4"><div className="text-xs text-muted-foreground">Gross</div><div className="mt-2 text-xl font-semibold">{formatRupee(data.gross_amount)}</div></div>

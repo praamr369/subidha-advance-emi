@@ -18,7 +18,13 @@ from subscriptions.models_business_setup import BusinessProfile
 from subscriptions.services.audit_service import log_audit
 from subscriptions.services.pdf_branding_service import (
     draw_brand_header_footer,
+    draw_brand_watermark,
+    draw_modern_kv_card,
+    draw_modern_signature_block,
+    draw_modern_table,
+    draw_modern_title_strip,
     get_branding_context,
+    load_reportlab_image_reader,
 )
 
 
@@ -97,28 +103,19 @@ def generate_contract_pdf_for_subscription(*, subscription: Subscription, perfor
     product = subscription.product
     contract_no = _subscription_number(subscription)
 
-    # Compose PDF
+    # Compose Modern PDF
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm
+    from reportlab.pdfgen import canvas as rl_canvas
+
     buffer = BytesIO()
-    c = canvas.Canvas(buffer, pagesize=A4)
+    c = rl_canvas.Canvas(buffer, pagesize=A4, pageCompression=0)
     width, height = A4
-
-    margin_x = 16 * mm
-    cursor_y = height - (52 * mm)
-
-    def draw_line(text: str, *, size: int = 10, leading: float = 13.5):
-        nonlocal cursor_y
-        c.setFont("Helvetica", size)
-        c.drawString(margin_x, cursor_y, text)
-        cursor_y -= leading
-
-    def draw_rule():
-        nonlocal cursor_y
-        cursor_y -= 2
-        c.setLineWidth(0.6)
-        c.line(margin_x, cursor_y, width - margin_x, cursor_y)
-        cursor_y -= 10
+    margin_x = 15 * mm
+    usable_w = width - (2 * margin_x)
 
     c.setTitle(f"{contract_title} {contract_no}")
+    draw_brand_watermark(canvas=c, width=width, height=height, branding=branding)
     draw_brand_header_footer(
         canvas=c,
         width=width,
@@ -127,74 +124,169 @@ def generate_contract_pdf_for_subscription(*, subscription: Subscription, perfor
         branding=branding,
         document_no=contract_no,
         generated_at=generated_date,
+        doc_badge=f"{subscription.plan_type} CONTRACT",
     )
 
-    draw_rule()
-    draw_line(f"{contract_title}", size=13, leading=16)
-    draw_line(f"Contract No: {contract_no}", size=10)
-    draw_line(f"Generated: {generated_date}", size=10)
-    draw_line(f"Version: 1", size=10)
-    draw_rule()
+    attachments = resolve_contract_identity_attachments(subscription)
+    sig_ts_text = (
+        f"Signed {attachments['sig_timestamp'].strftime('%d %b %Y, %I:%M %p')}"
+        if attachments.get("sig_timestamp")
+        else (getattr(customer, "name", "Customer") or "Customer Signature")
+    )
 
-    # Party + product
-    draw_line("Customer", size=11, leading=14.5)
-    draw_line(f"Name: {customer.name}", size=10)
-    draw_line(f"Phone: {customer.phone}", size=10)
+    def _new_page() -> float:
+        c.showPage()
+        draw_brand_watermark(canvas=c, width=width, height=height, branding=branding)
+        draw_brand_header_footer(
+            canvas=c,
+            width=width,
+            height=height,
+            margin_x=margin_x,
+            branding=branding,
+            document_no=contract_no,
+            generated_at=generated_date,
+            doc_badge=f"{subscription.plan_type} CONTRACT",
+        )
+        return height - (42 * mm)
 
-    contract_items = list(subscription.contract_items.select_related("product").order_by("id")) if hasattr(subscription, "contract_items") else []
+    y = height - (42 * mm)
+    y = draw_modern_title_strip(
+        c,
+        x=margin_x,
+        y=y,
+        width=usable_w,
+        title=f"{contract_title.upper()} AGREEMENT",
+        subtitle=f"Contract Ref: {contract_no} · Generated: {generated_date} · Version 1",
+        status_badge=str(getattr(subscription, "status", "ACTIVE")),
+    )
+
+    cust_rows = [
+        ("Customer Name", getattr(customer, "name", "—") or "—"),
+        ("Customer Phone", getattr(customer, "phone", "—") or "—"),
+        ("Customer Code", getattr(customer, "customer_code", None) or f"CUST-{getattr(customer, 'pk', '')}"),
+        ("KYC Status", str(getattr(customer, "kyc_status", "PENDING") or "PENDING")),
+        ("Address", f"{getattr(customer, 'address', '') or ''} {getattr(customer, 'city', '') or ''}".strip() or "On file"),
+    ]
+    y = draw_modern_kv_card(
+        c,
+        x=margin_x,
+        y=y,
+        width=usable_w,
+        title="Customer & Identity Details",
+        rows=cust_rows,
+        cols=2,
+        photo_source=attachments.get("photo_field"),
+    )
+
+    contract_items = (
+        list(subscription.contract_items.select_related("product").order_by("id"))
+        if hasattr(subscription, "contract_items")
+        else []
+    )
     if len(contract_items) > 1:
-        draw_line(f"Attached Furniture Assets ({len(contract_items)} Items)", size=11, leading=14.5)
-        for idx, itm in enumerate(contract_items, 1):
-            p = itm.product
-            draw_line(
-                f"{idx}. {p.name} ({getattr(p, 'product_code', '')}) - Qty: {itm.quantity} | "
-                f"Base: INR {itm.total_base_price:,.2f} | Yield: {itm.monthly_yield_percent}% (INR {itm.monthly_amount:,.2f}/mo) | "
-                f"Deposit: INR {itm.security_deposit_amount:,.2f} ({itm.security_deposit_percent}%)",
-                size=9, leading=12
-            )
+        item_rows = [
+            [
+                str(idx),
+                f"{itm.product.name} ({getattr(itm.product, 'product_code', '') or '—'})",
+                str(itm.quantity),
+                f"INR {itm.total_base_price:,.2f}",
+                f"{itm.monthly_yield_percent}% (INR {itm.monthly_amount:,.2f})",
+                f"INR {itm.security_deposit_amount:,.2f}",
+            ]
+            for idx, itm in enumerate(contract_items, 1)
+        ]
+        y = draw_modern_table(
+            c,
+            x=margin_x,
+            y=y,
+            width=usable_w,
+            headers=["#", "Furniture Asset / SKU", "Qty", "Base Value", "Monthly Yield", "Deposit"],
+            rows=item_rows,
+            col_widths=[9 * mm, 66 * mm, 12 * mm, 29 * mm, 36 * mm, 28 * mm],
+            alignments=["LEFT", "LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"],
+            page_break_fn=_new_page,
+        )
+        summary_rows = [
+            ("Plan Type", str(subscription.plan_type)),
+            ("Total Contract Value", f"INR {subscription.total_amount:,.2f}"),
+            ("Tenure", f"{subscription.tenure_months} Months"),
+            ("Total Monthly Recurring", f"INR {subscription.monthly_amount:,.2f}"),
+            ("Total Security Deposit", f"INR {profile.security_deposit_amount:,.2f} ({profile.security_deposit_percent}%)"),
+        ]
+        if buyout_line:
+            summary_rows.append(("Buyout Option", f"INR {profile.buyout_amount:,.2f}"))
+        if ownership_line:
+            summary_rows.append(("Ownership Transfer", "Allowed" if getattr(profile, "ownership_transfer_allowed", False) else "Not Included"))
+        y = draw_modern_kv_card(
+            c,
+            x=margin_x,
+            y=y,
+            width=usable_w,
+            title="Consolidated Financial Terms",
+            rows=summary_rows,
+            cols=2,
+        )
     else:
-        draw_line("Product", size=11, leading=14.5)
-        draw_line(f"Product: {product.name} ({product.product_code})", size=10)
-    draw_line(f"Plan Type: {subscription.plan_type}", size=10)
-    draw_rule()
+        fin_rows = [
+            ("Asset / Product", f"{product.name} ({getattr(product, 'product_code', '') or '—'})"),
+            ("Plan Type", str(subscription.plan_type)),
+            ("Contract Value", f"INR {subscription.total_amount:,.2f}"),
+            ("Tenure", f"{subscription.tenure_months} Months"),
+            ("Monthly Recurring Amount", f"INR {subscription.monthly_amount:,.2f}"),
+            ("Security Deposit", f"INR {profile.security_deposit_amount:,.2f} ({profile.security_deposit_percent}%)"),
+        ]
+        if buyout_line:
+            fin_rows.append(("Buyout Option", f"INR {profile.buyout_amount:,.2f}"))
+        if ownership_line:
+            fin_rows.append(("Ownership Transfer", "Allowed" if getattr(profile, "ownership_transfer_allowed", False) else "Not Included"))
+        y = draw_modern_kv_card(
+            c,
+            x=margin_x,
+            y=y,
+            width=usable_w,
+            title="Furniture Asset & Financial Schedule",
+            rows=fin_rows,
+            cols=2,
+        )
 
-    # Financial summary
-    draw_line("Financial Summary", size=11, leading=14.5)
-    draw_line(f"Contract Value: INR {subscription.total_amount:.2f}", size=10)
-    draw_line(f"Tenure (months): {subscription.tenure_months}", size=10)
-    draw_line(f"Recurring Amount (monthly): INR {subscription.monthly_amount:.2f}", size=10)
-    draw_line(f"Security Deposit (%): {profile.security_deposit_percent}", size=10)
-    draw_line(f"Security Deposit (amount): INR {profile.security_deposit_amount:.2f}", size=10)
-    if buyout_line:
-        draw_line(buyout_line, size=10)
-    if ownership_line:
-        draw_line(ownership_line, size=10)
-    draw_rule()
-
-    # Clauses (summary)
-    draw_line("Operational Clauses Summary", size=11, leading=14.5)
-    draw_line("- Security deposit is refundable subject to return-condition assessment.", size=10)
-    draw_line("- Deductions may apply based on inspection notes and recorded return condition.", size=10)
-    draw_line("- This is an operational template for internal use and lawyer review.", size=10)
-    draw_line("- This document does not claim legal enforceability.", size=10)
-    draw_rule()
-
-    # Terms snapshot (truncated)
+    clause_lines = [
+        ("Clause 1 (Deposit)", "Security deposit is refundable subject to return-condition assessment."),
+        ("Clause 2 (Inspection)", "Applicable deductions are assessed only from logged inspection records."),
+        ("Clause 3 (Auditability)", "Operational agreement generated from SUBIDHA CORE ledger and asset records."),
+    ]
     terms = (profile.contract_terms_snapshot or "").strip()
     if terms:
-        draw_line("Terms Snapshot (for audit)", size=11, leading=14.5)
-        for line in terms.splitlines()[:18]:
-            if not line.strip():
-                continue
-            draw_line(line.strip()[:110], size=9, leading=12.5)
-        draw_rule()
+        for idx, tline in enumerate([ln.strip() for ln in terms.splitlines() if ln.strip()][:6], 1):
+            clause_lines.append((f"Term {idx}", tline[:88]))
+    if y < 65 * mm:
+        y = _new_page()
+    y = draw_modern_kv_card(
+        c,
+        x=margin_x,
+        y=y,
+        width=usable_w,
+        title="Operational Clauses & Terms",
+        rows=clause_lines,
+        cols=1,
+    )
 
-    # Signatures + attached photo & ID proof summary
-    draw_line("Signatures", size=11, leading=14.5)
-    sig_y_start = cursor_y
-    draw_line("Customer Signature: ____________________________", size=10)
-    cursor_y -= 6
-    draw_line("Authorized Signature: __________________________", size=10)
+    if y < 48 * mm:
+        y = _new_page()
+    id_doc = attachments.get("id_proof_doc")
+    id_note = "Photo ID Proof attached in KYC Annexure" if id_doc else "KYC Photo ID pending upload"
+    y = draw_modern_signature_block(
+        c,
+        x=margin_x,
+        y=y,
+        width=usable_w,
+        branding=branding,
+        left_label=branding.customer_signature_label or "Customer / Lessee Signature",
+        left_sig_source=attachments.get("sig_field"),
+        left_subtitle=f"{sig_ts_text} · {id_note}",
+        right_label=branding.authorized_signatory_label or f"For {branding.business_name}",
+        right_sig_source=branding.authorized_signature_path,
+        right_subtitle="Authorised Signatory",
+    )
 
     draw_contract_signatures_and_annexure(
         canvas=c,
@@ -202,9 +294,10 @@ def generate_contract_pdf_for_subscription(*, subscription: Subscription, perfor
         width=width,
         height=height,
         margin_x=margin_x,
-        sig_y_start=sig_y_start,
+        sig_y_start=y,
         contract_no=contract_no,
         doc_label=f"{subscription.plan_type} Contract Annexure",
+        draw_page1_overlays=False,
     )
     c.save()
 
@@ -242,7 +335,7 @@ def generate_contract_pdf_for_subscription(*, subscription: Subscription, perfor
 def generate_advance_emi_contract_pdf(
     *, subscription: Subscription, performed_by=None
 ) -> SubscriptionDocument:
-    """Generate Advance EMI (Lucky Plan) contract PDF.
+    """Generate Subidha EMI (SFEMI) Advance EMI contract PDF.
 
     Only for EMI plan_type subscriptions.
     Document version increments if regenerated.
@@ -275,27 +368,31 @@ def generate_advance_emi_contract_pdf(
 
     batch = subscription.batch
     lucky = subscription.lucky_id
+    attachments = resolve_contract_identity_attachments(subscription)
 
     buffer = BytesIO()
-    c = rl_canvas.Canvas(buffer, pagesize=A4)
+    c = rl_canvas.Canvas(buffer, pagesize=A4, pageCompression=0)
     width, height = A4
-    mx = 16 * mm
-    cy = height - (52 * mm)
+    mx = 15 * mm
+    usable_w = width - (2 * mx)
 
-    def line(text: str, size: int = 10, lead: float = 14.0):
-        nonlocal cy
-        c.setFont("Helvetica", size)
-        c.drawString(mx, cy, text)
-        cy -= lead
+    def _new_page() -> float:
+        c.showPage()
+        draw_brand_watermark(canvas=c, width=width, height=height, branding=branding)
+        draw_brand_header_footer(
+            canvas=c,
+            width=width,
+            height=height,
+            margin_x=mx,
+            branding=branding,
+            document_no=contract_no,
+            generated_at=generated_date,
+            doc_badge="SFEMI CONTRACT",
+        )
+        return height - (42 * mm)
 
-    def rule():
-        nonlocal cy
-        cy -= 3
-        c.setLineWidth(0.6)
-        c.line(mx, cy, width - mx, cy)
-        cy -= 10
-
-    c.setTitle(f"Advance EMI Contract {contract_no}")
+    c.setTitle(f"Subidha EMI (SFEMI) Contract {contract_no}")
+    draw_brand_watermark(canvas=c, width=width, height=height, branding=branding)
     draw_brand_header_footer(
         canvas=c,
         width=width,
@@ -304,102 +401,156 @@ def generate_advance_emi_contract_pdf(
         branding=branding,
         document_no=contract_no,
         generated_at=generated_date,
+        doc_badge="SFEMI CONTRACT",
     )
 
-    rule()
-    line("ADVANCE EMI CONTRACT — SUBIDHA EMI (SFEMI)", size=13, lead=17)
-    line(f"Contract No: {contract_no}", size=10)
-    line(f"Version: {new_version}   Generated: {generated_date}", size=9, lead=13)
-    rule()
+    y = height - (42 * mm)
+    y = draw_modern_title_strip(
+        c,
+        x=mx,
+        y=y,
+        width=usable_w,
+        title="ADVANCE EMI CONTRACT — SUBIDHA EMI (SFEMI)",
+        subtitle=f"Contract No: {contract_no} · Version {new_version} · Generated {generated_date}",
+        status_badge=str(getattr(subscription, "status", "ACTIVE")),
+    )
 
-    line("CUSTOMER DETAILS", size=11, lead=15)
-    line(f"Name: {customer.name}", size=10)
-    line(f"Phone: {customer.phone}", size=10)
-    address = getattr(customer, "address", None) or ""
-    if address:
-        line(f"Address: {address}", size=10)
-    kyc_status = getattr(customer, "kyc_status", "PENDING")
-    line(f"KYC Status: {kyc_status}", size=10)
-    rule()
+    cust_rows = [
+        ("Customer Name", getattr(customer, "name", "—") or "—"),
+        ("Phone Number", getattr(customer, "phone", "—") or "—"),
+        ("Customer Code", getattr(customer, "customer_code", None) or f"CUST-{getattr(customer, 'pk', '')}"),
+        ("KYC Status", str(getattr(customer, "kyc_status", "PENDING") or "PENDING")),
+        ("Address", getattr(customer, "address", None) or "On file"),
+    ]
+    y = draw_modern_kv_card(
+        c,
+        x=mx,
+        y=y,
+        width=usable_w,
+        title="Customer & Identity Details",
+        rows=cust_rows,
+        cols=2,
+        photo_source=attachments.get("photo_field"),
+    )
 
-    line("PRODUCT DETAILS", size=11, lead=15)
-    line(f"Product: {product.name}", size=10)
-    line(f"Product Code: {getattr(product, 'product_code', product.pk)}", size=10)
+    prod_rows = [
+        ("Product Name", product.name),
+        ("Product Code", str(getattr(product, "product_code", product.pk) or "—")),
+    ]
     if getattr(product, "sku", None):
-        line(f"SKU: {product.sku}", size=10)
+        prod_rows.append(("SKU", str(product.sku)))
     if getattr(product, "brand", None):
-        line(f"Brand: {product.brand}", size=10)
+        prod_rows.append(("Brand", str(product.brand)))
     if getattr(product, "category", None):
-        cat_str = product.category
-        if getattr(product, "subcategory", None):
-            cat_str += f" / {product.subcategory}"
-        line(f"Category: {cat_str}", size=10)
+        cat_str = product.category + (f" / {product.subcategory}" if getattr(product, "subcategory", None) else "")
+        prod_rows.append(("Category", cat_str))
     if getattr(product, "hsn_sac_code", None):
-        line(f"HSN/SAC: {product.hsn_sac_code}", size=10)
-    specs = getattr(product, "base_specs", None) or {}
-    if specs:
-        line("Specifications:", size=10)
-        for k, v in list(specs.items())[:10]:
-            line(f"  - {k}: {v}", size=9, lead=12)
+        prod_rows.append(("HSN / SAC", str(product.hsn_sac_code)))
+
+    batch_label = (
+        getattr(batch, "batch_code", None) or getattr(batch, "batch_name", None) or getattr(batch, "pk", None) or "—"
+    ) if batch else "—"
+    sfemi_label = (
+        getattr(lucky, "lucky_number", None) or getattr(lucky, "pk", None) or "—"
+    ) if lucky else "—"
+
+    prod_rows.extend(
+        [
+            ("Plan Program", "Subidha EMI (SFEMI Advance EMI)"),
+            ("Total Contract Value", f"INR {subscription.total_amount:,.2f}"),
+            ("Monthly EMI", f"INR {subscription.monthly_amount:,.2f}"),
+            ("Tenure", f"{subscription.tenure_months} Months"),
+            ("Start Date", str(subscription.start_date)),
+            ("Batch", str(batch_label)),
+            ("SFEMI ID", str(sfemi_label)),
+        ]
+    )
+    y = draw_modern_kv_card(
+        c,
+        x=mx,
+        y=y,
+        width=usable_w,
+        title="Product & SFEMI Contract Schedule",
+        rows=prod_rows,
+        cols=2,
+    )
+
     from products_core.models import ProductRelationship
-    accessories = list(ProductRelationship.objects.filter(
-        product_id=product.id, relationship_type="ACCESSORY",
-    ).select_related("related_product").order_by("id"))
-    free_accs = [a for a in accessories if a.charge_mode == "FREE" or a.is_price_included_in_parent]
-    paid_accs = [a for a in accessories if a.charge_mode == "CHARGEABLE" and not a.is_price_included_in_parent]
-    if free_accs:
-        line("Included Accessories (Bundled / Free):", size=10)
-        for acc in free_accs:
+
+    accessories = list(
+        ProductRelationship.objects.filter(
+            product_id=product.id,
+            relationship_type="ACCESSORY",
+        )
+        .select_related("related_product")
+        .order_by("id")
+    )
+    if accessories:
+        acc_rows = []
+        for idx, acc in enumerate(accessories, 1):
             rp = acc.related_product
-            parts = [rp.name]
-            if rp.product_code:
-                parts.append(f"Code: {rp.product_code}")
-            if rp.sku:
-                parts.append(f"SKU: {rp.sku}")
-            parts.append(f"Qty: {acc.quantity:.0f}")
-            line(f"  - {' | '.join(parts)}", size=9, lead=12)
-    if paid_accs:
-        line("Optional / Paid Add-on Accessories:", size=10)
-        for acc in paid_accs:
-            rp = acc.related_product
-            parts = [rp.name]
-            if rp.product_code:
-                parts.append(f"Code: {rp.product_code}")
-            parts.append(f"Qty: {acc.quantity:.0f}")
-            parts.append(f"Price: INR {acc.sale_price:.2f}")
-            line(f"  - {' | '.join(parts)}", size=9, lead=12)
-    line(f"Base Price (Total Contract Value): INR {subscription.total_amount:.2f}", size=10)
-    rule()
+            mode = (
+                "Included (Free)"
+                if (acc.charge_mode == "FREE" or acc.is_price_included_in_parent)
+                else f"Paid Add-on (INR {acc.sale_price:,.2f})"
+            )
+            acc_rows.append(
+                [
+                    str(idx),
+                    f"{rp.name} ({rp.product_code or rp.sku or '—'})",
+                    f"{acc.quantity:.0f}",
+                    mode,
+                ]
+            )
+        y = draw_modern_table(
+            c,
+            x=mx,
+            y=y,
+            width=usable_w,
+            headers=["#", "Accessory / Bundle Item", "Qty", "Billing Mode"],
+            rows=acc_rows,
+            col_widths=[10 * mm, 92 * mm, 16 * mm, 62 * mm],
+            alignments=["LEFT", "LEFT", "RIGHT", "RIGHT"],
+            page_break_fn=_new_page,
+        )
 
-    line("CONTRACT TERMS", size=11, lead=15)
-    line(f"Plan Type: Subidha EMI (SFEMI Advance EMI)", size=10)
-    line(f"Tenure: {subscription.tenure_months} months", size=10)
-    line(f"Monthly EMI: INR {subscription.monthly_amount:.2f}", size=10)
-    line(f"Start Date: {subscription.start_date}", size=10)
-    if batch:
-        line(f"Batch: {batch.batch_code if hasattr(batch, 'batch_code') else (batch.batch_name if hasattr(batch, 'batch_name') else batch.pk)}", size=10)
-    if lucky:
-        line(f"SFEMI ID: {lucky.lucky_number if hasattr(lucky, 'lucky_number') else lucky.pk}", size=10)
-    rule()
+    if y < 65 * mm:
+        y = _new_page()
+    y = draw_modern_kv_card(
+        c,
+        x=mx,
+        y=y,
+        width=usable_w,
+        title="SFEMI Monthly Promotional Benefit & Audit Terms",
+        rows=[
+            ("Benefit Verification", "Monthly promotional selection follows transparent commit/hash verification per batch."),
+            ("Remaining EMIs Waived", "Selected SFEMI ID receives remaining future EMIs waived per program policy."),
+            ("Audit Record", "This document is an auditable operational record generated by SUBIDHA CORE."),
+        ],
+        cols=1,
+    )
 
-    line("SFEMI MONTHLY PROMOTIONAL BENEFIT", size=11, lead=15)
-    line("Monthly promotional selection follows transparent commit/hash verification.", size=9, lead=13)
-    line("Selected SFEMI ID receives remaining future EMIs waived per program policy.", size=9, lead=13)
-    line("One selected ID per batch per cycle; decision is auditable.", size=9, lead=13)
-    rule()
-
-    line("SIGNATURE", size=11, lead=15)
-    sig_y_start = cy
-    line("Customer Signature: _____________________________", size=10)
-    cy -= 6
-    line("Date: _______________", size=10)
-    line("Admin / Company Representative: _____________________________", size=10)
-    cy -= 6
-    line("Date: _______________", size=10)
-    rule()
-
-    line("This document is an operational record generated by SUBIDHA CORE.", size=8, lead=11)
-    line("Subject to final legal review. Not a standalone legal contract.", size=8, lead=11)
+    if y < 48 * mm:
+        y = _new_page()
+    sig_ts_text = (
+        f"Signed {attachments['sig_timestamp'].strftime('%d %b %Y, %I:%M %p')}"
+        if attachments.get("sig_timestamp")
+        else (getattr(customer, "name", "Customer") or "Customer Signature")
+    )
+    id_note = "Photo ID attached in KYC Annexure" if attachments.get("id_proof_doc") else "KYC ID pending upload"
+    y = draw_modern_signature_block(
+        c,
+        x=mx,
+        y=y,
+        width=usable_w,
+        branding=branding,
+        left_label=branding.customer_signature_label or "Customer / Subscriber Signature",
+        left_sig_source=attachments.get("sig_field"),
+        left_subtitle=f"{sig_ts_text} · {id_note}",
+        right_label=branding.authorized_signatory_label or f"For {branding.business_name}",
+        right_sig_source=branding.authorized_signature_path,
+        right_subtitle="Authorised Signatory",
+    )
 
     draw_contract_signatures_and_annexure(
         canvas=c,
@@ -407,9 +558,10 @@ def generate_advance_emi_contract_pdf(
         width=width,
         height=height,
         margin_x=mx,
-        sig_y_start=sig_y_start,
+        sig_y_start=y,
         contract_no=contract_no,
         doc_label="SFEMI / Advance EMI Contract Annexure",
+        draw_page1_overlays=False,
     )
     c.save()
     buffer.seek(0)
@@ -603,12 +755,15 @@ def draw_contract_signatures_and_annexure(
     sig_y_start: float,
     contract_no: str,
     doc_label: str = "Customer KYC & Identity Annexure",
+    draw_page1_overlays: bool = True,
 ):
-    """Draw customer photo/signature on Page 1 and append a clean Page 2 Annexure with Photo ID Proof."""
+    """Draw customer photo/signature on Page 1 (optional) and append Page 2 KYC Photo ID Annexure."""
     from reportlab.lib import colors
     from reportlab.lib.units import mm
     from subscriptions.services.pdf_branding_service import (
         draw_brand_header_footer,
+        draw_brand_watermark,
+        draw_modern_title_strip,
         get_branding_context,
     )
 
@@ -617,74 +772,94 @@ def draw_contract_signatures_and_annexure(
     sig_field = attachments["sig_field"]
     sig_timestamp = attachments["sig_timestamp"]
     id_proof_doc = attachments["id_proof_doc"]
+    branding = get_branding_context()
 
-    # Draw Page 1 Photo & Signature cleanly in the reserved right/left boxes
     photo_reader = _prepare_reportlab_image(photo_field)
-    if photo_reader is not None:
-        box_x = 144 * mm
-        box_y = max(24 * mm, sig_y_start - 30 * mm)
-        canvas.saveState()
-        canvas.setStrokeColor(colors.HexColor("#cbd5e1"))
-        canvas.setLineWidth(0.6)
-        canvas.rect(box_x, box_y, 32 * mm, 32 * mm, stroke=1, fill=0)
-        canvas.drawImage(
-            photo_reader,
-            box_x + 1 * mm,
-            box_y + 1 * mm,
-            width=30 * mm,
-            height=30 * mm,
-            preserveAspectRatio=True,
-        )
-        canvas.setFont("Helvetica", 7)
-        canvas.setFillColor(colors.HexColor("#475569"))
-        canvas.drawCentredString(box_x + 16 * mm, box_y - 3.5 * mm, "Customer Photo")
-        canvas.restoreState()
-
     sig_reader = _prepare_reportlab_image(sig_field)
-    if sig_reader is not None:
-        sig_x = 58 * mm
-        sig_y = max(22 * mm, sig_y_start - 11 * mm)
-        canvas.saveState()
-        canvas.drawImage(
-            sig_reader,
-            sig_x,
-            sig_y,
-            width=42 * mm,
-            height=14 * mm,
-            preserveAspectRatio=True,
-        )
-        canvas.setFont("Helvetica", 7)
-        canvas.setFillColor(colors.HexColor("#475569"))
-        if sig_timestamp is not None:
-            canvas.drawString(
-                sig_x,
-                sig_y - 4 * mm,
-                f"Signed on {sig_timestamp.strftime('%d %b %Y, %I:%M %p')}",
-            )
-        else:
-            canvas.drawString(sig_x, sig_y - 4 * mm, "Party Profile Signature on File")
-        canvas.restoreState()
 
-    if id_proof_doc is not None:
-        doc_label_text = (
-            id_proof_doc.get_document_type_display()
-            if hasattr(id_proof_doc, "get_document_type_display")
-            else str(getattr(id_proof_doc, "document_type", "ID Proof"))
-        )
-        doc_status_text = getattr(
-            id_proof_doc,
-            "status",
-            getattr(id_proof_doc, "verification_status", "ON_FILE"),
-        )
-        canvas.saveState()
-        canvas.setFont("Helvetica", 8)
-        canvas.setFillColor(colors.HexColor("#334155"))
-        canvas.drawString(
-            margin_x,
-            max(16 * mm, sig_y_start - 36 * mm),
-            f"Photo ID Proof Attached: {doc_label_text} ({doc_status_text}) — see KYC Annexure page.",
-        )
-        canvas.restoreState()
+    if draw_page1_overlays:
+        if photo_reader is not None:
+            box_x = 144 * mm
+            box_y = max(24 * mm, sig_y_start - 30 * mm)
+            canvas.saveState()
+            canvas.setStrokeColor(colors.HexColor("#d6c5ae"))
+            canvas.setLineWidth(0.7)
+            canvas.roundRect(box_x, box_y, 32 * mm, 32 * mm, 2 * mm, stroke=1, fill=0)
+            canvas.drawImage(
+                photo_reader,
+                box_x + 1 * mm,
+                box_y + 1 * mm,
+                width=30 * mm,
+                height=30 * mm,
+                preserveAspectRatio=True,
+            )
+            canvas.setFont("Helvetica", 7)
+            canvas.setFillColor(colors.HexColor("#78350f"))
+            canvas.drawCentredString(box_x + 16 * mm, box_y - 3.5 * mm, "Customer Photo")
+            canvas.restoreState()
+
+        if sig_reader is not None:
+            sig_x = 58 * mm
+            sig_y = max(22 * mm, sig_y_start - 11 * mm)
+            canvas.saveState()
+            canvas.drawImage(
+                sig_reader,
+                sig_x,
+                sig_y,
+                width=42 * mm,
+                height=14 * mm,
+                preserveAspectRatio=True,
+            )
+            canvas.setFont("Helvetica", 7)
+            canvas.setFillColor(colors.HexColor("#475569"))
+            if sig_timestamp is not None:
+                canvas.drawString(
+                    sig_x,
+                    sig_y - 4 * mm,
+                    f"Signed on {sig_timestamp.strftime('%d %b %Y, %I:%M %p')}",
+                )
+            else:
+                canvas.drawString(sig_x, sig_y - 4 * mm, "Party Profile Signature on File")
+            canvas.restoreState()
+
+        auth_reader = load_reportlab_image_reader(getattr(branding, "authorized_signature_path", ""))
+        if auth_reader is not None:
+            auth_x = width - margin_x - 46 * mm
+            auth_y = max(22 * mm, sig_y_start - 26 * mm)
+            canvas.saveState()
+            canvas.drawImage(
+                auth_reader,
+                auth_x,
+                auth_y,
+                width=42 * mm,
+                height=14 * mm,
+                preserveAspectRatio=True,
+            )
+            canvas.setFont("Helvetica", 7)
+            canvas.setFillColor(colors.HexColor("#78350f"))
+            canvas.drawString(auth_x, auth_y - 4 * mm, branding.authorized_signatory_label or "Authorised Signatory")
+            canvas.restoreState()
+
+        if id_proof_doc is not None:
+            doc_label_text = (
+                id_proof_doc.get_document_type_display()
+                if hasattr(id_proof_doc, "get_document_type_display")
+                else str(getattr(id_proof_doc, "document_type", "ID Proof"))
+            )
+            doc_status_text = getattr(
+                id_proof_doc,
+                "status",
+                getattr(id_proof_doc, "verification_status", "ON_FILE"),
+            )
+            canvas.saveState()
+            canvas.setFont("Helvetica", 8)
+            canvas.setFillColor(colors.HexColor("#543310"))
+            canvas.drawString(
+                margin_x,
+                max(16 * mm, sig_y_start - 36 * mm),
+                f"Photo ID Proof Attached: {doc_label_text} ({doc_status_text}) — see KYC Annexure page.",
+            )
+            canvas.restoreState()
 
     canvas.showPage()
 
@@ -696,7 +871,7 @@ def draw_contract_signatures_and_annexure(
 
     customer = attachments["customer"]
     generated_label = dj_timezone.localdate().strftime("%d %b %Y")
-    branding = get_branding_context()
+    draw_brand_watermark(canvas=canvas, width=width, height=height, branding=branding)
     draw_brand_header_footer(
         canvas=canvas,
         width=width,
@@ -705,43 +880,44 @@ def draw_contract_signatures_and_annexure(
         branding=branding,
         document_no=f"{contract_no} · KYC",
         generated_at=generated_label,
+        doc_badge="KYC ANNEXURE",
     )
 
-    y = height - (44 * mm)
-    canvas.setFillColor(colors.HexColor("#0f172a"))
-    canvas.setFont("Helvetica-Bold", 11)
-    canvas.drawString(margin_x, y, f"{doc_label.upper()} — IDENTITY, SIGNATURE & PHOTO ID PROOF")
-    y -= 16
-
+    usable_w = width - (2 * margin_x)
+    y = height - (42 * mm)
     cust_name = getattr(customer, "name", "—") if customer else "—"
     cust_phone = getattr(customer, "phone", "—") if customer else "—"
     cust_code = getattr(customer, "customer_code", "") or f"CUST-{getattr(customer, 'pk', '')}"
     kyc_status = getattr(customer, "kyc_status", "PENDING") if customer else "—"
-    canvas.setFont("Helvetica", 9.5)
-    canvas.drawString(
-        margin_x,
-        y,
-        f"Customer: {cust_name} ({cust_code})  |  Phone: {cust_phone}  |  KYC Status: {kyc_status}",
+    y = draw_modern_title_strip(
+        canvas,
+        x=margin_x,
+        y=y,
+        width=usable_w,
+        title=f"{doc_label.upper()} — IDENTITY & PHOTO ID PROOF",
+        subtitle=f"Customer: {cust_name} ({cust_code}) · Phone: {cust_phone}",
+        status_badge=f"KYC {kyc_status}",
     )
-    y -= 14
 
-    card_gap = 8 * mm
-    usable_w = width - (2 * margin_x)
+    card_gap = 6 * mm
     half_w = (usable_w - card_gap) / 2.0
     card_h = 54 * mm
     card_bottom = y - card_h
 
     # Card 1: Passport / Profile Photo
-    canvas.setStrokeColor(colors.HexColor("#cbd5e1"))
+    canvas.saveState()
+    canvas.setFillColor(colors.HexColor("#fefce8"))
+    canvas.setStrokeColor(colors.HexColor("#d6c5ae"))
     canvas.setLineWidth(0.8)
-    canvas.rect(margin_x, card_bottom, half_w, card_h, stroke=1, fill=0)
+    canvas.roundRect(margin_x, card_bottom, half_w, card_h, 2.5 * mm, stroke=1, fill=1)
+    canvas.setFillColor(colors.HexColor("#543310"))
     canvas.setFont("Helvetica-Bold", 9)
-    canvas.drawString(margin_x + 4 * mm, y - 5.5 * mm, "1. Passport / Profile Photograph")
+    canvas.drawString(margin_x + 4 * mm, y - 6 * mm, "1. Passport / Profile Photograph")
     canvas.setFont("Helvetica", 7.5)
-    canvas.setFillColor(colors.HexColor("#475569"))
+    canvas.setFillColor(colors.HexColor("#78350f"))
     canvas.drawString(
         margin_x + 4 * mm,
-        y - 9.5 * mm,
+        y - 10 * mm,
         f"Source: {(attachments['photo_source'] or 'Not Uploaded').replace('_', ' ').title()}",
     )
     if photo_reader is not None:
@@ -754,20 +930,23 @@ def draw_contract_signatures_and_annexure(
             preserveAspectRatio=True,
         )
     else:
+        canvas.setFillColor(colors.HexColor("#64748b"))
         canvas.drawString(margin_x + 4 * mm, card_bottom + 20 * mm, "No customer photograph uploaded yet.")
 
     # Card 2: Customer Signature
     sig_card_x = margin_x + half_w + card_gap
-    canvas.setFillColor(colors.HexColor("#0f172a"))
-    canvas.rect(sig_card_x, card_bottom, half_w, card_h, stroke=1, fill=0)
+    canvas.setFillColor(colors.HexColor("#fefce8"))
+    canvas.setStrokeColor(colors.HexColor("#d6c5ae"))
+    canvas.roundRect(sig_card_x, card_bottom, half_w, card_h, 2.5 * mm, stroke=1, fill=1)
+    canvas.setFillColor(colors.HexColor("#543310"))
     canvas.setFont("Helvetica-Bold", 9)
-    canvas.drawString(sig_card_x + 4 * mm, y - 5.5 * mm, "2. Customer Registered Signature")
+    canvas.drawString(sig_card_x + 4 * mm, y - 6 * mm, "2. Customer Registered Signature")
     canvas.setFont("Helvetica", 7.5)
-    canvas.setFillColor(colors.HexColor("#475569"))
+    canvas.setFillColor(colors.HexColor("#78350f"))
     sig_meta = (attachments["sig_source"] or "Not Captured").replace("_", " ").title()
     if sig_timestamp is not None:
         sig_meta = f"{sig_meta} · {sig_timestamp.strftime('%d %b %Y, %I:%M %p')}"
-    canvas.drawString(sig_card_x + 4 * mm, y - 9.5 * mm, sig_meta[:58])
+    canvas.drawString(sig_card_x + 4 * mm, y - 10 * mm, sig_meta[:58])
     if sig_reader is not None:
         canvas.drawImage(
             sig_reader,
@@ -778,14 +957,17 @@ def draw_contract_signatures_and_annexure(
             preserveAspectRatio=True,
         )
     else:
+        canvas.setFillColor(colors.HexColor("#64748b"))
         canvas.drawString(sig_card_x + 4 * mm, card_bottom + 20 * mm, "No customer signature recorded yet.")
 
     # Card 3: Attached Photo ID Proof (Aadhaar / Voter ID / PAN / Passport / DL)
-    id_top = card_bottom - 8 * mm
-    id_bottom = 24 * mm
+    id_top = card_bottom - 6 * mm
+    id_bottom = 22 * mm
     id_h = max(45 * mm, id_top - id_bottom)
-    canvas.setFillColor(colors.HexColor("#0f172a"))
-    canvas.rect(margin_x, id_bottom, usable_w, id_h, stroke=1, fill=0)
+    canvas.setFillColor(colors.HexColor("#ffffff"))
+    canvas.setStrokeColor(colors.HexColor("#d6c5ae"))
+    canvas.roundRect(margin_x, id_bottom, usable_w, id_h, 2.5 * mm, stroke=1, fill=1)
+    canvas.setFillColor(colors.HexColor("#543310"))
     canvas.setFont("Helvetica-Bold", 9.5)
     canvas.drawString(margin_x + 4 * mm, id_top - 6 * mm, "3. Attached Photo ID Proof (Aadhaar / Voter ID / PAN / Passport / DL)")
 
@@ -805,7 +987,7 @@ def draw_contract_signatures_and_annexure(
             or (id_proof_doc.file.name.split("/")[-1] if getattr(id_proof_doc, "file", None) else "")
         )
         canvas.setFont("Helvetica", 8.5)
-        canvas.setFillColor(colors.HexColor("#334155"))
+        canvas.setFillColor(colors.HexColor("#475569"))
         canvas.drawString(
             margin_x + 4 * mm,
             id_top - 11.5 * mm,
@@ -840,6 +1022,7 @@ def draw_contract_signatures_and_annexure(
         canvas.setFillColor(colors.HexColor("#64748b"))
         canvas.drawString(margin_x + 4 * mm, id_top - 18 * mm, "No Photo ID Proof uploaded on customer/contract dossier yet.")
 
+    canvas.restoreState()
     canvas.showPage()
 
 
@@ -848,23 +1031,37 @@ def render_advance_emi_contract_pdf(*, subscription) -> bytes:
     from io import BytesIO
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
-    from reportlab.pdfgen import canvas
-    from subscriptions.services.pdf_branding_service import (
-        draw_brand_header_footer,
-        get_branding_context,
-    )
+    from reportlab.pdfgen import canvas as rl_canvas
     from contracts.services.subscription_service import get_subscription_selected_accessories
 
     buffer = BytesIO()
-    c = canvas.Canvas(buffer, pagesize=A4, pageCompression=0)
+    c = rl_canvas.Canvas(buffer, pagesize=A4, pageCompression=0)
     width, height = A4
-    mx = 18 * mm
-    cy = height - (48 * mm)
+    mx = 15 * mm
+    usable_w = width - (2 * mx)
 
     contract_no = getattr(subscription, "subscription_number", None) or f"SUB-{subscription.id}"
     generated_label = timezone.localdate().strftime("%d %b %Y")
     branding = get_branding_context()
+    attachments = resolve_contract_identity_attachments(subscription)
+
+    def _new_page() -> float:
+        c.showPage()
+        draw_brand_watermark(canvas=c, width=width, height=height, branding=branding)
+        draw_brand_header_footer(
+            canvas=c,
+            width=width,
+            height=height,
+            margin_x=mx,
+            branding=branding,
+            document_no=contract_no,
+            generated_at=generated_label,
+            doc_badge="SFEMI CONTRACT",
+        )
+        return height - (42 * mm)
+
     c.setTitle(f"SUBIDHA SFEMI / ADVANCE EMI CONTRACT {contract_no}")
+    draw_brand_watermark(canvas=c, width=width, height=height, branding=branding)
     draw_brand_header_footer(
         canvas=c,
         width=width,
@@ -873,76 +1070,131 @@ def render_advance_emi_contract_pdf(*, subscription) -> bytes:
         branding=branding,
         document_no=contract_no,
         generated_at=generated_label,
+        doc_badge="SFEMI CONTRACT",
     )
-
-    def line(text: str, size: int = 10, lead: float = 14):
-        nonlocal cy
-        if cy < 32 * mm:
-            c.showPage()
-            draw_brand_header_footer(
-                canvas=c,
-                width=width,
-                height=height,
-                margin_x=mx,
-                branding=branding,
-                document_no=contract_no,
-                generated_at=generated_label,
-            )
-            cy = height - (48 * mm)
-        c.setFont("Helvetica", size)
-        c.drawString(mx, cy, text)
-        cy -= lead
-
-    def rule():
-        nonlocal cy
-        cy -= 2
-        c.setLineWidth(0.5)
-        c.line(mx, cy, width - mx, cy)
-        cy -= 10
 
     customer = subscription.customer
     product = subscription.product
     batch = getattr(subscription, "batch", None)
     lucky = getattr(subscription, "lucky_id", None)
 
-    line("SUBIDHA SFEMI / ADVANCE EMI AGREEMENT", size=12, lead=16)
-    line(f"Contract Ref: {contract_no}   |   Status: {subscription.status}", size=9.5)
-    rule()
+    y = height - (42 * mm)
+    y = draw_modern_title_strip(
+        c,
+        x=mx,
+        y=y,
+        width=usable_w,
+        title="SUBIDHA SFEMI / ADVANCE EMI AGREEMENT",
+        subtitle=f"Contract Ref: {contract_no} · Generated: {generated_label}",
+        status_badge=str(subscription.status),
+    )
 
-    line("CUSTOMER DETAILS", size=11, lead=15)
-    line(f"Name: {customer.name}   |   Phone: {customer.phone}", size=10)
-    if getattr(customer, "address", None):
-        line(f"Address: {customer.address} {getattr(customer, 'city', '')}".strip()[:95], size=9.5)
-    line(f"KYC Status: {getattr(customer, 'kyc_status', 'PENDING')}", size=9.5)
-    rule()
+    cust_rows = [
+        ("Customer Name", getattr(customer, "name", "—") or "—"),
+        ("Phone", getattr(customer, "phone", "—") or "—"),
+        ("Customer Code", getattr(customer, "customer_code", None) or f"CUST-{getattr(customer, 'pk', '')}"),
+        ("KYC Status", str(getattr(customer, "kyc_status", "PENDING") or "PENDING")),
+        ("Address", f"{getattr(customer, 'address', '') or ''} {getattr(customer, 'city', '') or ''}".strip() or "On file"),
+    ]
+    y = draw_modern_kv_card(
+        c,
+        x=mx,
+        y=y,
+        width=usable_w,
+        title="Subscriber Profile",
+        rows=cust_rows,
+        cols=2,
+        photo_source=attachments.get("photo_field"),
+    )
 
-    line("PRODUCT & FINANCIAL SUMMARY", size=11, lead=15)
-    line(f"Product: {product.name} ({product.product_code or '—'})", size=10)
-    accessories = get_subscription_selected_accessories(subscription)
-    for acc in accessories:
-        if getattr(acc, "charge_mode", "") == "CHARGEABLE":
-            rp = acc.related_product
-            line(f"  + {rp.name} (Qty {acc.quantity:.0f}): INR {acc.sale_price:.2f}", size=9, lead=12)
-    line(f"Plan Type: Subidha EMI (SFEMI Advance EMI)   |   Tenure: {subscription.tenure_months} months", size=10)
-    line(f"Total Contract Value: INR {subscription.total_amount:.2f}   |   Monthly EMI: INR {subscription.monthly_amount:.2f}", size=10)
-    line(f"Start Date: {subscription.start_date}", size=10)
-    if batch:
-        line(f"Batch: {getattr(batch, 'batch_code', None) or getattr(batch, 'batch_name', None) or batch.pk}", size=10)
-    if lucky:
-        line(f"SFEMI ID: {getattr(lucky, 'lucky_number', None) or lucky.pk}", size=10)
-    rule()
+    batch_label = (
+        getattr(batch, "batch_code", None) or getattr(batch, "batch_name", None) or batch.pk
+    ) if batch else "—"
+    sfemi_label = (getattr(lucky, "lucky_number", None) or lucky.pk) if lucky else "—"
 
-    line("SFEMI MONTHLY PROMOTIONAL BENEFIT", size=11, lead=15)
-    line("Monthly promotional selection follows transparent hash/commit verification per batch.", size=9, lead=13)
-    line("Selected SFEMI ID receives remaining future EMIs waived per program policy.", size=9, lead=13)
-    rule()
+    fin_rows = [
+        ("Product", f"{product.name} ({product.product_code or '—'})"),
+        ("Plan Program", "Subidha EMI (SFEMI Advance EMI)"),
+        ("Contract Value", f"INR {subscription.total_amount:,.2f}"),
+        ("Monthly EMI", f"INR {subscription.monthly_amount:,.2f}"),
+        ("Tenure", f"{subscription.tenure_months} Months"),
+        ("Start Date", str(subscription.start_date)),
+        ("Batch Code", str(batch_label)),
+        ("SFEMI ID", str(sfemi_label)),
+    ]
+    y = draw_modern_kv_card(
+        c,
+        x=mx,
+        y=y,
+        width=usable_w,
+        title="Product & SFEMI Contract Summary",
+        rows=fin_rows,
+        cols=2,
+    )
 
-    line("SIGNATURES", size=11, lead=15)
-    sig_y_start = cy
-    line("Customer Signature: _____________________________", size=10)
-    cy -= 6
-    line("Authorized Signatory: ___________________________", size=10)
-    rule()
+    accessories = [
+        acc
+        for acc in get_subscription_selected_accessories(subscription)
+        if getattr(acc, "charge_mode", "") == "CHARGEABLE"
+    ]
+    if accessories:
+        acc_rows = [
+            [
+                str(idx),
+                f"{acc.related_product.name} ({getattr(acc.related_product, 'product_code', '') or '—'})",
+                f"{acc.quantity:.0f}",
+                f"INR {acc.sale_price:,.2f}",
+            ]
+            for idx, acc in enumerate(accessories, 1)
+        ]
+        y = draw_modern_table(
+            c,
+            x=mx,
+            y=y,
+            width=usable_w,
+            headers=["#", "Optional / Paid Add-on Accessory", "Qty", "Price"],
+            rows=acc_rows,
+            col_widths=[10 * mm, 114 * mm, 18 * mm, 38 * mm],
+            alignments=["LEFT", "LEFT", "RIGHT", "RIGHT"],
+            page_break_fn=_new_page,
+        )
+
+    if y < 65 * mm:
+        y = _new_page()
+    y = draw_modern_kv_card(
+        c,
+        x=mx,
+        y=y,
+        width=usable_w,
+        title="SFEMI Monthly Promotional Benefit",
+        rows=[
+            ("Verification", "Monthly promotional selection follows transparent hash/commit verification per batch."),
+            ("Promotional Waiver", "Selected SFEMI ID receives remaining future EMIs waived per program policy."),
+        ],
+        cols=1,
+    )
+
+    if y < 48 * mm:
+        y = _new_page()
+    sig_ts_text = (
+        f"Signed {attachments['sig_timestamp'].strftime('%d %b %Y, %I:%M %p')}"
+        if attachments.get("sig_timestamp")
+        else (getattr(customer, "name", "Customer") or "Customer Signature")
+    )
+    id_note = "Photo ID attached in KYC Annexure" if attachments.get("id_proof_doc") else "KYC ID pending upload"
+    y = draw_modern_signature_block(
+        c,
+        x=mx,
+        y=y,
+        width=usable_w,
+        branding=branding,
+        left_label=branding.customer_signature_label or "Customer / Subscriber Signature",
+        left_sig_source=attachments.get("sig_field"),
+        left_subtitle=f"{sig_ts_text} · {id_note}",
+        right_label=branding.authorized_signatory_label or f"For {branding.business_name}",
+        right_sig_source=branding.authorized_signature_path,
+        right_subtitle="Authorised Signatory",
+    )
 
     draw_contract_signatures_and_annexure(
         canvas=c,
@@ -950,9 +1202,10 @@ def render_advance_emi_contract_pdf(*, subscription) -> bytes:
         width=width,
         height=height,
         margin_x=mx,
-        sig_y_start=sig_y_start,
+        sig_y_start=y,
         contract_no=contract_no,
         doc_label="SFEMI Contract KYC Annexure",
+        draw_page1_overlays=False,
     )
     c.save()
     pdf_bytes = buffer.getvalue()

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 
 import SignatureCanvas from "@/components/forms/SignatureCanvas";
 import { formatDocumentMoney } from "@/lib/documents/formatters";
+import { buildClientDirectWhatsAppUrl } from "@/services/whatsapp";
 import {
   getDirectSaleSigningLink,
   signDirectSale,
@@ -243,9 +244,12 @@ export default function DirectSaleSignatureModal({
   };
 
   const cleanPhone = (data?.customer_phone || "").replace(/\D/g, "");
-  const whatsappPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
   const whatsappMessage = `Dear ${data?.customer_name || "Customer"},\n\nYour Subidha Furniture invoice (${data?.billing_invoice_no || `#${saleId}`}) is ready for customer signature.\n\nPlease open this link on your smartphone to review and sign:\n${customerUrl}\n\nThank you,\nSubidha Furniture, Asansol`;
-  const whatsappHref = `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(whatsappMessage)}`;
+  const whatsappHref = buildClientDirectWhatsAppUrl({
+    phone: data?.customer_phone,
+    text: whatsappMessage,
+    target: "web",
+  });
 
   const bothSigned = Boolean(data?.authorized_signed && data?.customer_signed);
   const storeOnlySigned = Boolean(data?.authorized_signed && !data?.customer_signed);
@@ -441,10 +445,10 @@ export default function DirectSaleSignatureModal({
                   <a
                     href={whatsappHref}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 shadow-2xs cursor-pointer"
                   >
-                    💬 Send to Customer WhatsApp
+                    💬 Send via WhatsApp Web
                   </a>
                 ) : null}
               </div>

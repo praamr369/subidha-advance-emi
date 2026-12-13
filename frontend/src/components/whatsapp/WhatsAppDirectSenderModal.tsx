@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import {
   AlertCircle,
+  Award,
   Briefcase,
   Building2,
   Calendar,
@@ -15,55 +16,70 @@ import {
   Copy,
   CreditCard,
   ExternalLink,
-  Eye,
+  FileCheck,
   FileSpreadsheet,
   FileText,
   FolderOpen,
   Gift,
   Handshake,
+  KeyRound,
   MessageCircle,
+  PackageCheck,
   Paperclip,
   Phone,
   Receipt,
   RefreshCw,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Truck,
   UploadCloud,
   User,
   Users,
+  Wrench,
   X,
 } from "lucide-react";
 
 import ModalShell from "@/components/ui/ModalShell";
 import { cn } from "@/lib/utils";
-import { apiFetch } from "@/lib/api";
 import {
   buildClientDirectWhatsAppUrl,
   composeWhatsAppDirect,
+  listWhatsAppPartyDocuments,
   normalizePhone,
+  openWhatsAppUrl,
+  searchWhatsAppParties,
   type DirectWhatsAppComposePayload,
+  type WhatsAppPartyDocumentsResponse,
+  type WhatsAppPartySearchItem,
 } from "@/services/whatsapp";
-import { searchCustomers, type CustomerRecord } from "@/services/customers";
-import { listVendors, type Vendor } from "@/services/vendors";
-import { listHrStaff, type HrStaff } from "@/services/admin-hr";
-import { listBillingInvoices, listReceiptDocuments } from "@/services/billing";
-import { listAdminRentLeaseReceipts } from "@/services/phase4-finance";
-import { listSubscriptions } from "@/services/subscriptions";
-import { listOutstandings } from "@/services/outstandings";
-import { uploadDocument, documentDownloadUrl, type DocumentCategory, type DocumentRecord } from "@/services/documents";
 import {
-  buildAdminBillingDocumentRoute,
-  buildAdminBillingReceiptPrintRoute,
-  buildAdminSubscriptionContractPrintRoute,
-  buildAdminRentLeaseContractPrintRoute,
-} from "@/lib/route-builders";
+  documentDownloadUrl,
+  uploadDocument,
+  type DocumentCategory,
+  type DocumentRecord,
+} from "@/services/documents";
 
 export type PartyCategory = "CUSTOMER" | "VENDOR" | "PARTNER" | "STAFF" | "DIRECT";
 
-export type CustomerDocKind = "INVOICE" | "RECEIPT" | "CONTRACT_EMI" | "CONTRACT_RENT_LEASE" | "OUTSTANDING";
+export type CustomerDocKind =
+  | "INVOICE"
+  | "RECEIPT"
+  | "CONTRACT_EMI"
+  | "CONTRACT_RENT_LEASE"
+  | "OUTSTANDING"
+  | "DELIVERY"
+  | "SERVICE"
+  | "VENDOR_PO"
+  | "VENDOR_BILL"
+  | "VENDOR_PAYMENT"
+  | "PARTNER_PAYMENT"
+  | "PARTNER_COMMISSION"
+  | "STAFF_SLIP"
+  | "STAFF_PAYMENT"
+  | "STAFF_ADVANCE";
 
 export type CustomerDocItem = {
   id: string;
@@ -81,10 +97,12 @@ export type CustomerDocItem = {
   amountToApply: string;
   refToApply: string;
   receiptToApply?: string;
+  extraFields?: Partial<WhatsAppDirectInitialData>;
 };
 
 export type WhatsAppDirectInitialData = {
   partyType?: PartyCategory;
+  partyId?: number | null;
   phone?: string;
   name?: string;
   customerId?: number | null;
@@ -106,6 +124,20 @@ export type WhatsAppDirectInitialData = {
   overtimeHours?: string | number;
   customerName?: string;
   period?: string;
+  username?: string;
+  passwordHint?: string;
+  portalUrl?: string;
+  tenure?: string | number;
+  sfemiId?: string;
+  status?: string;
+  reason?: string;
+  poRef?: string;
+  customerCount?: string | number;
+  activeContracts?: string | number;
+  customerSummary?: string;
+  paidAmount?: string | number;
+  month?: string | number;
+  planLabel?: string;
   sourceModel?: string;
   sourceId?: string;
 };
@@ -137,49 +169,119 @@ const TEMPLATE_OPTIONS: EventTemplateOption[] = [
     value: "BILL_INVOICE",
     label: "Bill / Invoice",
     icon: FileText,
-    description: "Send sales bill, retail invoice, or delivery invoice with link.",
+    description: "Send direct sale bill, tax invoice, or estimate link.",
     category: "CUSTOMER",
   },
   {
     value: "PAYMENT_RECEIPT",
     label: "Payment Receipt",
     icon: Receipt,
-    description: "Send payment confirmation and receipt link for Advance EMI or direct sale.",
+    description: "Send payment confirmation and receipt details.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "CUSTOMER_WELCOME",
+    label: "Account & User ID",
+    icon: KeyRound,
+    description: "Send new customer registration details, User ID & portal access.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "CONTRACT_CREATED",
+    label: "Contract Created",
+    icon: FileCheck,
+    description: "Send SFEMI / Rent / Lease creation summary & contract link.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "CONTRACT_ACTIVATED",
+    label: "Contract Active",
+    icon: ShieldCheck,
+    description: "Notify customer that contract is active with monthly schedule.",
     category: "CUSTOMER",
   },
   {
     value: "OUTSTANDING_REMINDER",
-    label: "Outstanding / Overdue",
+    label: "Outstanding / Due",
     icon: AlertCircle,
-    description: "Send friendly reminder of unpaid overdue balance with UPI instructions.",
+    description: "Send reminder for unpaid invoice, EMI, or legacy balance.",
     category: "CUSTOMER",
   },
   {
     value: "DUE_REMINDER",
     label: "Instalment Due",
     icon: Clock,
-    description: "Upcoming monthly instalment due date reminder.",
+    description: "Upcoming monthly EMI or rent instalment reminder.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "DELIVERY_SCHEDULED",
+    label: "Delivery Scheduled",
+    icon: Calendar,
+    description: "Confirm furniture delivery dispatch date to customer.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "OUT_FOR_DELIVERY",
+    label: "Out For Delivery",
+    icon: Truck,
+    description: "Inform customer the vehicle/van is on the way today.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "DELIVERED",
+    label: "Delivered / Handover",
+    icon: PackageCheck,
+    description: "Confirm delivery completion & feedback support.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "WARRANTY_CLAIM",
+    label: "Warranty / Repair",
+    icon: Wrench,
+    description: "Share warranty verification or repair case status.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "SERVICE_UPDATE",
+    label: "Service Job Update",
+    icon: Wrench,
+    description: "Send technician visit, service charge, or completion sheet.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "DRAW_WINNER",
+    label: "SFEMI Benefit",
+    icon: Award,
+    description: "Congratulate SFEMI Monthly Promotional Benefit recipient.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "HANDOVER_RETURNED",
+    label: "Rental Returned",
+    icon: PackageCheck,
+    description: "Confirm rental furniture pickup & security deposit assessment.",
     category: "CUSTOMER",
   },
   {
     value: "BROCHURE_CATALOG",
-    label: "Brochure & Catalog",
+    label: "Catalog & Brochure",
     icon: Sparkles,
-    description: "Share online digital product catalog and furniture collection link.",
+    description: "Share digital product catalog & easy plan link.",
     category: "CUSTOMER",
   },
   {
     value: "OFFER_PROMOTION",
     label: "Offer & Promo",
     icon: Gift,
-    description: "Seasonal discount, festive offer, or special promotional message.",
+    description: "Seasonal showroom discount or promotional broadcast.",
     category: "CUSTOMER",
   },
   {
     value: "CRM_FOLLOW_UP",
     label: "CRM Follow-up",
     icon: User,
-    description: "Follow up on customer inquiries, plan quotations, or showroom visits.",
+    description: "Follow up on furniture inquiries or store visits.",
     category: "CUSTOMER",
   },
 
@@ -188,67 +290,102 @@ const TEMPLATE_OPTIONS: EventTemplateOption[] = [
     value: "VENDOR_PO",
     label: "Purchase Order (PO)",
     icon: Truck,
-    description: "Send formal Purchase Order with PO number, items, delivery date & link.",
+    description: "Send formal Purchase Order with PO number & expected delivery.",
     category: "VENDOR",
   },
   {
-    value: "VENDOR_LEDGER",
-    label: "Vendor Ledger & Balance",
-    icon: FileSpreadsheet,
-    description: "Send outstanding balance statement and ledger link to supplier.",
+    value: "VENDOR_PURCHASE_BILL",
+    label: "Purchase Bill",
+    icon: FileText,
+    description: "Share recorded purchase bill summary & PO reconciliation ref.",
     category: "VENDOR",
   },
   {
     value: "VENDOR_PAYMENT",
     label: "Payment Advice",
     icon: CreditCard,
-    description: "Send payment voucher advice (NEFT/RTGS/UPI/Cheque) to vendor.",
+    description: "Send supplier payment voucher & UTR reference.",
+    category: "VENDOR",
+  },
+  {
+    value: "VENDOR_LEDGER",
+    label: "Vendor Ledger",
+    icon: FileSpreadsheet,
+    description: "Send payable ledger balance & statement to vendor.",
     category: "VENDOR",
   },
 
   // --- Partner Templates ---
   {
-    value: "PARTNER_COMMISSION",
-    label: "Commission Payout",
-    icon: Coins,
-    description: "Send monthly partner commission statement, payout amount & link.",
+    value: "PARTNER_CUSTOMER_LIST",
+    label: "Customer List",
+    icon: Users,
+    description: "Send summary of attached customers & active contracts.",
     category: "PARTNER",
   },
   {
-    value: "PARTNER_LEDGER",
-    label: "Partner Ledger & Balance",
-    icon: FileSpreadsheet,
-    description: "Send partner ledger summary and current balance statement.",
+    value: "PARTNER_CUSTOMER_PAYMENT",
+    label: "Customer Payment",
+    icon: Receipt,
+    description: "Notify partner when an attached customer pays against a contract.",
+    category: "PARTNER",
+  },
+  {
+    value: "PARTNER_COMMISSION",
+    label: "Commission Payout",
+    icon: Coins,
+    description: "Send commission payout summary & voucher.",
     category: "PARTNER",
   },
   {
     value: "PARTNER_REFERRAL",
-    label: "Customer Enrollment",
+    label: "New Enrollment",
     icon: CheckSquare,
-    description: "Notify partner of new customer subscription, plan, and SFEMI ID.",
+    description: "Confirm newly enrolled customer & contract plan.",
+    category: "PARTNER",
+  },
+  {
+    value: "PARTNER_LEDGER",
+    label: "Partner Ledger",
+    icon: FileSpreadsheet,
+    description: "Send partner commission ledger statement.",
     category: "PARTNER",
   },
 
   // --- Staff Templates ---
   {
     value: "STAFF_SALARY",
-    label: "Salary Slip & Outstanding",
+    label: "Monthly Salary Slip",
     icon: Coins,
-    description: "Send monthly salary slip, net pay, and pending salary balance.",
+    description: "Send monthly payslip summary, net pay & balance.",
+    category: "STAFF",
+  },
+  {
+    value: "STAFF_SALARY_PAYMENT",
+    label: "Salary Payment Receipt",
+    icon: Receipt,
+    description: "Send salary disbursement receipt with UTR / Cash voucher ref.",
     category: "STAFF",
   },
   {
     value: "STAFF_ATTENDANCE",
     label: "Attendance Report",
     icon: Calendar,
-    description: "Send monthly attendance record (present, absent, overtime hours).",
+    description: "Send monthly present/absent days & overtime hours.",
     category: "STAFF",
   },
   {
     value: "STAFF_ADVANCE",
-    label: "Staff Advance & Balance",
+    label: "Advance Balance",
     icon: CreditCard,
-    description: "Send advance sanctioned, deduction, and remaining advance balance.",
+    description: "Send staff advance sanction & pending recovery balance.",
+    category: "STAFF",
+  },
+  {
+    value: "STAFF_JOINING_WELCOME",
+    label: "Onboarding & Agreement",
+    icon: KeyRound,
+    description: "Send employee code, login ID, portal access & salary agreement.",
     category: "STAFF",
   },
 
@@ -257,16 +394,20 @@ const TEMPLATE_OPTIONS: EventTemplateOption[] = [
     value: "CUSTOM",
     label: "Custom Message",
     icon: Send,
-    description: "Write any custom message to send immediately without saving contact.",
+    description: "Write any custom message to send via WhatsApp Web.",
     category: "ALL",
   },
 ];
 
 type UnifiedPartyItem = {
-  id: number;
+  id: number | null;
+  customerId?: number | null;
   name: string;
   phone: string;
   code?: string;
+  username?: string;
+  sourceKind?: string;
+  sourceLabel?: string;
   role: PartyCategory;
   subtitle?: string;
 };
@@ -276,6 +417,14 @@ type Props = {
   onClose?: () => void;
   initialData?: WhatsAppDirectInitialData;
 };
+
+function resolveOriginUrl(url: string | undefined): string {
+  if (!url) return "";
+  if (url.startsWith("/") && typeof window !== "undefined") {
+    return `${window.location.origin}${url}`;
+  }
+  return url;
+}
 
 export default function WhatsAppDirectSenderModal({
   open: controlledOpen,
@@ -293,21 +442,19 @@ export default function WhatsAppDirectSenderModal({
     }
   }, [controlledOnClose]);
 
-  // Recipient / Party selection
   const [partyCategory, setPartyCategory] = useState<PartyCategory>("CUSTOMER");
   const [phone, setPhone] = useState("");
   const [recipientName, setRecipientName] = useState("");
   const [selectedParty, setSelectedParty] = useState<UnifiedPartyItem | null>(null);
 
-  // Search state
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
   const [searchResults, setSearchResults] = useState<UnifiedPartyItem[]>([]);
   const [isSearching, setIsSearching] = useState(false);
 
-  // Template & message type
   const [eventType, setEventType] = useState("BILL_INVOICE");
 
-  // Template details state
+  // Template fields
   const [amount, setAmount] = useState("");
   const [refNo, setRefNo] = useState("");
   const [receiptNo, setReceiptNo] = useState("");
@@ -325,12 +472,24 @@ export default function WhatsAppDirectSenderModal({
   const [overtimeHours, setOvertimeHours] = useState("");
   const [referredCustomerName, setReferredCustomerName] = useState("");
   const [period, setPeriod] = useState("");
+  const [username, setUsername] = useState("");
+  const [passwordHint, setPasswordHint] = useState("Use your registered password / OTP at login");
+  const [portalUrl, setPortalUrl] = useState("");
+  const [tenure, setTenure] = useState("");
+  const [sfemiId, setSfemiId] = useState("");
+  const [statusLabel, setStatusLabel] = useState("");
+  const [reasonText, setReasonText] = useState("");
+  const [poRef, setPoRef] = useState("");
+  const [customerCount, setCustomerCount] = useState("");
+  const [activeContracts, setActiveContracts] = useState("");
+  const [customerSummary, setCustomerSummary] = useState("");
+  const [paidAmount, setPaidAmount] = useState("");
+  const [benefitMonth, setBenefitMonth] = useState("");
+  const [planLabel, setPlanLabel] = useState("");
 
-  // Source attribution
   const [sourceModel, setSourceModel] = useState("Customer");
   const [sourceId, setSourceId] = useState("");
 
-  // Status feedback
   const [copied, setCopied] = useState(false);
   const [, startLoggingTransition] = useTransition();
   const [statusMessage, setStatusMessage] = useState<{
@@ -338,13 +497,14 @@ export default function WhatsAppDirectSenderModal({
     text: string;
   } | null>(null);
 
-  // Customer Auto-Fetched Bills, Receipts, Contracts & Outstandings
+  // Party Documents Workbench (Unified across Registered Customer, Snapshots, Legacy, Vendor, Partner, Staff)
   const [customerDocs, setCustomerDocs] = useState<CustomerDocItem[]>([]);
+  const [partyRawPayload, setPartyRawPayload] = useState<WhatsAppPartyDocumentsResponse | null>(null);
   const [isLoadingDocs, setIsLoadingDocs] = useState(false);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
-  const [docFilter, setDocFilter] = useState<"ALL" | "INVOICES" | "RECEIPTS" | "RENT_LEASE" | "EMI" | "OUTSTANDINGS">("ALL");
+  const [docFilter, setDocFilter] = useState<string>("ALL");
 
-  // Attachment state (PDF / Images / Docs)
+  // Attachment state
   const [attachedFile, setAttachedFile] = useState<File | null>(null);
   const [attachedFilePreview, setAttachedFilePreview] = useState<string | null>(null);
   const [isUploadingFile, setIsUploadingFile] = useState(false);
@@ -352,253 +512,451 @@ export default function WhatsAppDirectSenderModal({
   const [uploadedDoc, setUploadedDoc] = useState<DocumentRecord | null>(null);
   const [imageCopiedNotice, setImageCopiedNotice] = useState(false);
 
-  // Filtered customer documents based on active category pill
+  const filterGroups = useMemo(() => {
+    const groups = new Map<string, number>();
+    groups.set("ALL", customerDocs.length);
+    for (const d of customerDocs) {
+      let key = "OTHER";
+      if (d.kind === "INVOICE") key = "INVOICES";
+      else if (d.kind === "RECEIPT") key = "RECEIPTS";
+      else if (d.kind === "CONTRACT_EMI" || d.kind === "CONTRACT_RENT_LEASE") key = "CONTRACTS";
+      else if (d.kind === "DELIVERY") key = "DELIVERIES";
+      else if (d.kind === "SERVICE") key = "SERVICE";
+      else if (d.kind === "OUTSTANDING") key = "OUTSTANDINGS";
+      else if (d.kind === "VENDOR_PO") key = "VENDOR_POS";
+      else if (d.kind === "VENDOR_BILL") key = "VENDOR_BILLS";
+      else if (d.kind === "VENDOR_PAYMENT") key = "VENDOR_PAYMENTS";
+      else if (d.kind === "PARTNER_PAYMENT") key = "PARTNER_PAYMENTS";
+      else if (d.kind === "PARTNER_COMMISSION") key = "PARTNER_COMMISSIONS";
+      else if (d.kind === "STAFF_SLIP") key = "STAFF_SLIPS";
+      else if (d.kind === "STAFF_PAYMENT") key = "STAFF_PAYMENTS";
+      else if (d.kind === "STAFF_ADVANCE") key = "STAFF_ADVANCES";
+      groups.set(key, (groups.get(key) || 0) + 1);
+    }
+    return groups;
+  }, [customerDocs]);
+
   const filteredDocs = useMemo(() => {
     if (docFilter === "ALL") return customerDocs;
-    if (docFilter === "INVOICES") return customerDocs.filter((d) => d.kind === "INVOICE");
-    if (docFilter === "RECEIPTS") return customerDocs.filter((d) => d.kind === "RECEIPT");
-    if (docFilter === "RENT_LEASE") return customerDocs.filter((d) => d.kind === "CONTRACT_RENT_LEASE");
-    if (docFilter === "EMI") return customerDocs.filter((d) => d.kind === "CONTRACT_EMI");
-    if (docFilter === "OUTSTANDINGS") return customerDocs.filter((d) => d.kind === "OUTSTANDING");
-    return customerDocs;
+    return customerDocs.filter((d) => {
+      if (docFilter === "INVOICES") return d.kind === "INVOICE";
+      if (docFilter === "RECEIPTS") return d.kind === "RECEIPT";
+      if (docFilter === "CONTRACTS") return d.kind === "CONTRACT_EMI" || d.kind === "CONTRACT_RENT_LEASE";
+      if (docFilter === "DELIVERIES") return d.kind === "DELIVERY";
+      if (docFilter === "SERVICE") return d.kind === "SERVICE";
+      if (docFilter === "OUTSTANDINGS") return d.kind === "OUTSTANDING";
+      if (docFilter === "VENDOR_POS") return d.kind === "VENDOR_PO";
+      if (docFilter === "VENDOR_BILLS") return d.kind === "VENDOR_BILL";
+      if (docFilter === "VENDOR_PAYMENTS") return d.kind === "VENDOR_PAYMENT";
+      if (docFilter === "PARTNER_PAYMENTS") return d.kind === "PARTNER_PAYMENT";
+      if (docFilter === "PARTNER_COMMISSIONS") return d.kind === "PARTNER_COMMISSION";
+      if (docFilter === "STAFF_SLIPS") return d.kind === "STAFF_SLIP";
+      if (docFilter === "STAFF_PAYMENTS") return d.kind === "STAFF_PAYMENT";
+      if (docFilter === "STAFF_ADVANCES") return d.kind === "STAFF_ADVANCE";
+      return true;
+    });
   }, [customerDocs, docFilter]);
 
-  const invoicesCount = useMemo(() => customerDocs.filter((d) => d.kind === "INVOICE").length, [customerDocs]);
-  const receiptsCount = useMemo(() => customerDocs.filter((d) => d.kind === "RECEIPT").length, [customerDocs]);
-  const rentLeaseCount = useMemo(() => customerDocs.filter((d) => d.kind === "CONTRACT_RENT_LEASE").length, [customerDocs]);
-  const emiCount = useMemo(() => customerDocs.filter((d) => d.kind === "CONTRACT_EMI").length, [customerDocs]);
-  const outstandingsCount = useMemo(() => customerDocs.filter((d) => d.kind === "OUTSTANDING").length, [customerDocs]);
+  const activeSelectedDoc = useMemo(
+    () => customerDocs.find((d) => d.id === selectedDocId) || null,
+    [customerDocs, selectedDocId]
+  );
 
-  const activeSelectedDoc = useMemo(() => {
-    if (!selectedDocId) return null;
-    return customerDocs.find((d) => d.id === selectedDocId) || null;
-  }, [customerDocs, selectedDocId]);
-
-  // Fetch customer documents (Bills, Invoices, Receipts, Contracts, Outstandings)
-  const fetchCustomerDocuments = useCallback(async () => {
-    if (partyCategory !== "CUSTOMER" || !selectedParty?.id) {
+  // Fetch unified party documents whenever a party is selected (works for snapshots & all roles)
+  const fetchPartyDocuments = useCallback(async () => {
+    if (partyCategory === "DIRECT") {
       setCustomerDocs([]);
-      setSelectedDocId(null);
+      setPartyRawPayload(null);
+      return;
+    }
+    const partyIdToUse =
+      partyCategory === "CUSTOMER"
+        ? (selectedParty?.customerId ?? selectedParty?.id ?? null)
+        : (selectedParty?.id ?? null);
+    const hasSearchContext = Boolean(partyIdToUse || phone.trim() || recipientName.trim());
+    if (!selectedParty && !hasSearchContext) {
+      setCustomerDocs([]);
+      setPartyRawPayload(null);
       return;
     }
 
     setIsLoadingDocs(true);
-    const custId = selectedParty.id;
-    const custName = selectedParty.name;
-    const custPhone = selectedParty.phone;
-
     try {
-      const [invoicesRes, receiptsRes, rentLeaseReceiptsRes, subsRes, outstandingsRes] = await Promise.allSettled([
-        listBillingInvoices({ customer: custId, page_size: 25 }),
-        listReceiptDocuments({ customer: custId, page_size: 25 }),
-        listAdminRentLeaseReceipts({ customerId: custId }),
-        listSubscriptions({ q: custPhone || custName }),
-        listOutstandings({ customer: custName, q: custPhone }),
-      ]);
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const res = await listWhatsAppPartyDocuments({
+        role: partyCategory,
+        party_id: partyIdToUse,
+        phone: (selectedParty?.phone || phone || "").trim() || undefined,
+        name: (selectedParty?.name || recipientName || "").trim() || undefined,
+        origin: origin || undefined,
+      });
+      setPartyRawPayload(res);
 
       const items: CustomerDocItem[] = [];
 
-      // 1. Invoices & Bills
-      if (invoicesRes.status === "fulfilled" && invoicesRes.value?.results) {
-        for (const inv of invoicesRes.value.results) {
-          const docRoute = buildAdminBillingDocumentRoute(inv.id);
-          const fullDocUrl = typeof window !== "undefined" ? `${window.location.origin}${docRoute}` : "";
-          const docNo = inv.document_no || `INV-${inv.id}`;
-          const isDirect = Boolean(inv.direct_sale);
-          const label = inv.document_type === "PROFORMA" ? "Proforma Bill" : isDirect ? "Direct Sale Bill" : "Tax Invoice";
-
+      if (res.role === "CUSTOMER") {
+        for (const inv of res.bills_invoices || []) {
+          const url = resolveOriginUrl(inv.doc_url);
           items.push({
-            id: `inv-${inv.id}`,
+            id: `inv-${inv.id}-${inv.document_no}`,
             kind: "INVOICE",
-            categoryLabel: label,
-            documentNo: docNo,
-            date: inv.invoice_date || "",
-            amount: inv.grand_total || "0",
-            balance: Number(inv.balance_total || 0) > 0 ? inv.balance_total : undefined,
-            status: inv.status || "POSTED",
-            title: inv.lines?.map((l) => l.description).filter(Boolean).join(", ") || (isDirect ? `Direct Sale #${inv.direct_sale_no || inv.direct_sale}` : `Invoice ${docNo}`),
-            docUrl: fullDocUrl,
-            previewUrl: docRoute,
+            categoryLabel: "Bill / Invoice",
+            documentNo: inv.document_no,
+            date: inv.date,
+            amount: inv.amount,
+            balance: Number(inv.balance || 0) > 0 ? inv.balance : undefined,
+            status: inv.status,
+            title: `Bill ${inv.document_no}`,
+            docUrl: url,
+            previewUrl: inv.direct_sale_id ? `/admin/billing/direct-sale/${inv.direct_sale_id}/print` : "",
             recommendedTemplate: "BILL_INVOICE",
-            amountToApply: inv.grand_total || "0",
-            refToApply: docNo,
+            amountToApply: inv.amount,
+            refToApply: inv.document_no,
           });
         }
-      }
-
-      // 2. Payment & Retail Receipts
-      if (receiptsRes.status === "fulfilled" && receiptsRes.value?.results) {
-        for (const rec of receiptsRes.value.results) {
-          const printRoute = buildAdminBillingReceiptPrintRoute(rec.id);
-          const customerReceiptUrl = typeof window !== "undefined" ? `${window.location.origin}/customer/payments` : "/customer/payments";
-          const rcptNo = rec.receipt_no || `REC-${rec.id}`;
-          const isEmi = rec.receipt_type === "EMI_PAYMENT_RECEIPT";
-
+        for (const r of res.receipts || []) {
+          const url = resolveOriginUrl(r.doc_url);
           items.push({
-            id: `rec-${rec.id}`,
+            id: `rct-${r.id}-${r.receipt_no}`,
             kind: "RECEIPT",
-            categoryLabel: isEmi ? "EMI Payment Receipt" : "Retail Receipt",
-            documentNo: rcptNo,
-            date: rec.receipt_date || "",
-            amount: rec.amount || "0",
-            status: rec.status || "POSTED",
-            title: rec.notes || (isEmi ? `Advance EMI Payment Receipt ${rcptNo}` : `Retail Cash Receipt ${rcptNo}`),
-            docUrl: customerReceiptUrl,
-            previewUrl: printRoute,
+            categoryLabel: "Payment Receipt",
+            documentNo: r.receipt_no,
+            date: r.date,
+            amount: r.amount,
+            status: "CONFIRMED",
+            title: `${r.payment_mode} · ${r.ref}`,
+            docUrl: url,
+            previewUrl: "",
             recommendedTemplate: "PAYMENT_RECEIPT",
-            amountToApply: rec.amount || "0",
-            refToApply: rcptNo,
-            receiptToApply: rcptNo,
+            amountToApply: r.amount,
+            refToApply: r.ref || r.receipt_no,
+            receiptToApply: r.receipt_no,
+            extraFields: { paymentMode: r.payment_mode },
           });
         }
-      }
-
-      // Rent/lease collections and security deposits are not ReceiptDocument
-      // rows. Add their authoritative source receipts to the same picker so
-      // WhatsApp never falls back to ₹0 / REF-001 for these transactions.
-      if (rentLeaseReceiptsRes.status === "fulfilled" && rentLeaseReceiptsRes.value?.results) {
-        for (const rec of rentLeaseReceiptsRes.value.results) {
-          const receiptNo = rec.number || rec.receipt_key;
-          const pdfRoute = `/api/v1/admin/rent-lease-receipts/${encodeURIComponent(rec.receipt_key)}/pdf/`;
-          const customerReceiptUrl = typeof window !== "undefined" ? `${window.location.origin}/customer/payments` : "/customer/payments";
-          items.push({
-            id: `rent-lease-receipt-${rec.receipt_key}`,
-            kind: "RECEIPT",
-            categoryLabel: rec.kind === "DEPOSIT_RECEIPT" ? "Security Deposit Receipt" : "Rent / Lease Receipt",
-            documentNo: receiptNo,
-            date: rec.payment_date || "",
-            amount: rec.amount || "0",
-            status: rec.status || "ACTIVE",
-            title: `${rec.kind === "DEPOSIT_RECEIPT" ? "Security deposit" : "Rent / lease payment"} receipt ${receiptNo}`,
-            docUrl: customerReceiptUrl,
-            previewUrl: pdfRoute,
-            recommendedTemplate: "PAYMENT_RECEIPT",
-            amountToApply: rec.amount || "0",
-            refToApply: receiptNo,
-            receiptToApply: receiptNo,
-          });
-        }
-      }
-
-      // 3. Subscriptions & Contracts (Rent, Lease, EMI)
-      if (subsRes.status === "fulfilled" && subsRes.value?.results) {
-        for (const sub of subsRes.value.results) {
-          if (sub.customer && sub.customer !== custId) continue;
-
-          const isRentLease = sub.plan_type === "RENT" || sub.plan_type === "LEASE";
+        for (const s of res.contracts || []) {
+          const isRentLease = s.plan_type === "RENT" || s.plan_type === "LEASE";
+          const url = resolveOriginUrl(s.doc_url);
           const printRoute = isRentLease
-            ? buildAdminRentLeaseContractPrintRoute(sub.id)
-            : buildAdminSubscriptionContractPrintRoute(sub.id);
-          const fullPrintUrl = typeof window !== "undefined" ? `${window.location.origin}${printRoute}` : "";
-          const subRef = sub.contract_reference || sub.subscription_number || `SUB-${sub.id}`;
-          const planLabel = isRentLease ? `${sub.plan_type} Contract` : "SFEMI (Advance EMI)";
-
+            ? `/admin/rent-lease/contracts/${s.id}/contract/print`
+            : `/admin/subscriptions/${s.id}/contract/print`;
           items.push({
-            id: `sub-${sub.id}`,
+            id: `sub-${s.id}`,
             kind: isRentLease ? "CONTRACT_RENT_LEASE" : "CONTRACT_EMI",
-            categoryLabel: planLabel,
-            documentNo: subRef,
-            date: sub.start_date || (sub.created_at ? sub.created_at.slice(0, 10) : ""),
-            amount: sub.total_amount || sub.monthly_amount || "0",
-            balance: sub.outstanding_amount || undefined,
-            status: sub.status || "ACTIVE",
-            title: `${sub.product_name || "Contract"} (${sub.plan_type || "Plan"})${sub.lucky_number ? ` · Lucky #${sub.lucky_number}` : ""}`,
-            docUrl: fullPrintUrl,
+            categoryLabel: isRentLease ? `${s.plan_type} Contract` : "SFEMI Plan",
+            documentNo: s.ref,
+            date: s.start_date,
+            amount: s.monthly_amount || s.total_amount,
+            status: s.status,
+            title: `${s.product} (${s.plan_type})${s.sfemi_id ? ` · SFEMI ID ${s.sfemi_id}` : ""}`,
+            docUrl: url,
             previewUrl: printRoute,
-            recommendedTemplate: isRentLease ? "BILL_INVOICE" : "DUE_REMINDER",
-            amountToApply: sub.monthly_amount || sub.total_amount || "0",
-            refToApply: subRef,
+            recommendedTemplate: s.status === "ACTIVE" ? "CONTRACT_ACTIVATED" : "CONTRACT_CREATED",
+            amountToApply: s.monthly_amount || s.total_amount,
+            refToApply: s.ref,
+            extraFields: {
+              product: s.product,
+              tenure: s.tenure,
+              sfemiId: s.sfemi_id,
+              status: s.status,
+              planLabel: isRentLease ? s.plan_type.toLowerCase() : "Advance EMI (SFEMI)",
+            },
           });
         }
-      }
-
-      // 4. Outstandings & Overdues
-      if (outstandingsRes.status === "fulfilled" && outstandingsRes.value?.results) {
-        for (const out of outstandingsRes.value.results) {
-          const outRef = out.document_no || out.contract_reference || `OUT-${out.source_id}`;
-          const fullDetailUrl = typeof window !== "undefined" && out.detail_url ? `${window.location.origin}${out.detail_url}` : "";
-
+        for (const d of res.deliveries || []) {
+          const url = resolveOriginUrl(d.doc_url);
+          let tmpl = "DELIVERY_SCHEDULED";
+          if (d.status === "OUT_FOR_DELIVERY") tmpl = "OUT_FOR_DELIVERY";
+          else if (d.status === "DELIVERED") tmpl = "DELIVERED";
+          else if (d.status === "RETURNED") tmpl = "HANDOVER_RETURNED";
           items.push({
-            id: `out-${out.id || out.source_id}`,
+            id: `dlv-${d.id}`,
+            kind: "DELIVERY",
+            categoryLabel: "Delivery",
+            documentNo: d.delivery_reference,
+            date: d.scheduled_date,
+            amount: "0",
+            status: d.status,
+            title: `${d.product} · Delivery Status`,
+            docUrl: url,
+            previewUrl: `/admin/deliveries/${d.id}`,
+            recommendedTemplate: tmpl,
+            amountToApply: "0",
+            refToApply: d.delivery_reference,
+            extraFields: { product: d.product, status: d.status, deliveryDate: d.scheduled_date },
+          });
+        }
+        for (const sr of res.service_warranty || []) {
+          const url = resolveOriginUrl(sr.doc_url);
+          items.push({
+            id: `srv-${sr.id}`,
+            kind: "SERVICE",
+            categoryLabel: sr.service_mode === "IN_WARRANTY_FREE" ? "Warranty Service" : "Service Request",
+            documentNo: sr.request_no,
+            date: "",
+            amount: sr.total_charge || "0",
+            status: sr.status,
+            title: `${sr.product} · ${sr.issue_title}`,
+            docUrl: url,
+            previewUrl: `/admin/service-warranty/${sr.id}`,
+            recommendedTemplate: sr.service_mode === "IN_WARRANTY_FREE" ? "WARRANTY_CLAIM" : "SERVICE_UPDATE",
+            amountToApply: sr.total_charge || "0",
+            refToApply: sr.request_no,
+            extraFields: {
+              product: sr.product,
+              status: sr.status,
+              reason: sr.issue_title,
+            },
+          });
+        }
+        for (const o of res.outstandings || []) {
+          const url = resolveOriginUrl(o.doc_url);
+          items.push({
+            id: `out-${o.id}-${o.ref}`,
             kind: "OUTSTANDING",
-            categoryLabel: out.overdue_days > 0 ? `Overdue (${out.overdue_days}d)` : "Outstanding Balance",
-            documentNo: outRef,
-            date: out.due_date || "",
-            amount: out.outstanding_amount || "0",
-            balance: out.outstanding_amount,
-            status: out.status || (out.overdue_days > 0 ? "OVERDUE" : "PENDING"),
-            title: `${out.product_summary || out.operation_type} · Overdue Due`,
-            docUrl: fullDetailUrl,
-            previewUrl: out.detail_url || "",
+            categoryLabel: "Outstanding Due",
+            documentNo: o.ref,
+            date: o.due_date,
+            amount: o.balance,
+            balance: o.balance,
+            status: "DUE",
+            title: `${o.customer_name} · Pending Balance`,
+            docUrl: url,
+            previewUrl: "",
             recommendedTemplate: "OUTSTANDING_REMINDER",
-            amountToApply: out.outstanding_amount || "0",
-            refToApply: outRef,
+            amountToApply: o.balance,
+            refToApply: o.ref,
+          });
+        }
+      } else if (res.role === "VENDOR") {
+        for (const po of res.vendor_pos || []) {
+          items.push({
+            id: `vpo-${po.id}`,
+            kind: "VENDOR_PO",
+            categoryLabel: "Purchase Order",
+            documentNo: po.po_no,
+            date: po.date,
+            amount: po.amount,
+            status: po.status,
+            title: `Expected Delivery: ${po.expected_date}`,
+            docUrl: resolveOriginUrl(po.doc_url),
+            previewUrl: "",
+            recommendedTemplate: "VENDOR_PO",
+            amountToApply: po.amount,
+            refToApply: po.po_no,
+            extraFields: { deliveryDate: po.expected_date },
+          });
+        }
+        for (const vb of res.vendor_bills || []) {
+          items.push({
+            id: `vb-${vb.id}-${vb.bill_no}`,
+            kind: "VENDOR_BILL",
+            categoryLabel: "Purchase Bill",
+            documentNo: vb.bill_no,
+            date: vb.date,
+            amount: vb.amount,
+            status: vb.status,
+            title: vb.po_ref ? `Against PO ${vb.po_ref}` : "Purchase Bill",
+            docUrl: resolveOriginUrl(vb.doc_url),
+            previewUrl: `/admin/purchases/${vb.id}/bill/print`,
+            recommendedTemplate: "VENDOR_PURCHASE_BILL",
+            amountToApply: vb.amount,
+            refToApply: vb.bill_no,
+            extraFields: { poRef: vb.po_ref },
+          });
+        }
+        for (const vp of res.vendor_payments || []) {
+          items.push({
+            id: `vp-${vp.id}`,
+            kind: "VENDOR_PAYMENT",
+            categoryLabel: "Payment Advice",
+            documentNo: vp.payment_no,
+            date: vp.date,
+            amount: vp.amount,
+            status: vp.status,
+            title: `${vp.payment_mode} · Ref ${vp.receipt}`,
+            docUrl: resolveOriginUrl(vp.doc_url),
+            previewUrl: `/admin/vendors/payments/${vp.id}/voucher/print`,
+            recommendedTemplate: "VENDOR_PAYMENT",
+            amountToApply: vp.amount,
+            refToApply: vp.payment_no,
+            receiptToApply: vp.receipt,
+            extraFields: { paymentMode: vp.payment_mode },
+          });
+        }
+      } else if (res.role === "PARTNER") {
+        for (const cp of res.partner_customer_payments || []) {
+          items.push({
+            id: `pcp-${cp.id}`,
+            kind: "PARTNER_PAYMENT",
+            categoryLabel: "Customer Payment",
+            documentNo: cp.receipt,
+            date: cp.date,
+            amount: cp.paid_amount,
+            status: "PAID",
+            title: `${cp.customer_name} · Contract ${cp.ref}`,
+            docUrl: resolveOriginUrl(cp.doc_url),
+            previewUrl: "",
+            recommendedTemplate: "PARTNER_CUSTOMER_PAYMENT",
+            amountToApply: cp.commission_amount,
+            refToApply: cp.ref,
+            receiptToApply: cp.receipt,
+            extraFields: {
+              customerName: cp.customer_name,
+              paidAmount: cp.paid_amount,
+            },
+          });
+        }
+        for (const cm of res.partner_commissions || []) {
+          items.push({
+            id: `pcm-${cm.id}`,
+            kind: "PARTNER_COMMISSION",
+            categoryLabel: "Commission",
+            documentNo: cm.ref || `COM-${cm.id}`,
+            date: cm.date,
+            amount: cm.amount,
+            status: cm.status,
+            title: cm.customer_name ? `From ${cm.customer_name}` : "Commission Earning",
+            docUrl: resolveOriginUrl(cm.doc_url),
+            previewUrl: "",
+            recommendedTemplate: "PARTNER_COMMISSION",
+            amountToApply: cm.amount,
+            refToApply: cm.ref,
+          });
+        }
+      } else if (res.role === "STAFF") {
+        for (const sh of res.staff_payslips || []) {
+          items.push({
+            id: `sslip-${sh.id}`,
+            kind: "STAFF_SLIP",
+            categoryLabel: "Salary Slip",
+            documentNo: sh.period,
+            date: "",
+            amount: sh.net_amount,
+            balance: sh.balance,
+            status: sh.status,
+            title: `Monthly Salary Sheet (${sh.period})`,
+            docUrl: resolveOriginUrl(sh.doc_url),
+            previewUrl: `/admin/accounting/salary/${sh.id}`,
+            recommendedTemplate: "STAFF_SALARY",
+            amountToApply: sh.net_amount,
+            refToApply: sh.period,
+            extraFields: { period: sh.period, balance: sh.balance },
+          });
+        }
+        for (const sp of res.staff_salary_payments || []) {
+          items.push({
+            id: `spay-${sp.id}`,
+            kind: "STAFF_PAYMENT",
+            categoryLabel: "Salary Receipt",
+            documentNo: sp.receipt,
+            date: sp.date,
+            amount: sp.amount,
+            balance: sp.balance,
+            status: "PAID",
+            title: `Salary Paid (${sp.period}) · ${sp.payment_mode}`,
+            docUrl: resolveOriginUrl(sp.doc_url),
+            previewUrl: `/admin/hr/salary-payments`,
+            recommendedTemplate: "STAFF_SALARY_PAYMENT",
+            amountToApply: sp.amount,
+            refToApply: sp.period,
+            receiptToApply: sp.receipt,
+            extraFields: {
+              period: sp.period,
+              paymentMode: sp.payment_mode,
+              balance: sp.balance,
+            },
+          });
+        }
+        for (const adv of res.staff_advances || []) {
+          items.push({
+            id: `sadv-${adv.id}`,
+            kind: "STAFF_ADVANCE",
+            categoryLabel: "Staff Advance",
+            documentNo: `ADV-${adv.id}`,
+            date: adv.date,
+            amount: adv.amount,
+            balance: adv.balance,
+            status: adv.status,
+            title: `Recovered ₹${adv.recovered_amount} · Bal ₹${adv.balance}`,
+            docUrl: resolveOriginUrl(res.credentials?.doc_url),
+            previewUrl: "",
+            recommendedTemplate: "STAFF_ADVANCE",
+            amountToApply: adv.amount,
+            refToApply: `ADV-${adv.id}`,
+            extraFields: { recoveredAmount: adv.recovered_amount, balance: adv.balance },
           });
         }
       }
 
       setCustomerDocs(items);
     } catch (err) {
-      console.warn("Failed to fetch customer documents:", err);
+      console.warn("Failed to fetch party documents:", err);
     } finally {
       setIsLoadingDocs(false);
     }
-  }, [partyCategory, selectedParty]);
+  }, [partyCategory, selectedParty, phone, recipientName]);
 
   useEffect(() => {
-    void fetchCustomerDocuments();
-  }, [fetchCustomerDocuments]);
+    void fetchPartyDocuments();
+  }, [fetchPartyDocuments]);
 
-  // Handler: Select a customer document
+  // Helper to apply extra template fields without clearing untouched state
+  const applyExtraFields = (extra?: Partial<WhatsAppDirectInitialData>) => {
+    if (!extra) return;
+    if (extra.product !== undefined) setProductName(extra.product);
+    if (extra.tenure !== undefined) setTenure(String(extra.tenure));
+    if (extra.sfemiId !== undefined) setSfemiId(extra.sfemiId);
+    if (extra.status !== undefined) setStatusLabel(extra.status);
+    if (extra.reason !== undefined) setReasonText(extra.reason);
+    if (extra.deliveryDate !== undefined) setDeliveryDate(extra.deliveryDate);
+    if (extra.paymentMode !== undefined) setPaymentMode(extra.paymentMode);
+    if (extra.poRef !== undefined) setPoRef(extra.poRef);
+    if (extra.customerName !== undefined) setReferredCustomerName(extra.customerName);
+    if (extra.paidAmount !== undefined) setPaidAmount(String(extra.paidAmount));
+    if (extra.period !== undefined) setPeriod(extra.period);
+    if (extra.balance !== undefined) setBalance(String(extra.balance));
+    if (extra.recoveredAmount !== undefined) setRecoveredAmount(String(extra.recoveredAmount));
+    if (extra.planLabel !== undefined) setPlanLabel(extra.planLabel);
+    if (extra.username !== undefined) setUsername(extra.username);
+    if (extra.portalUrl !== undefined) setPortalUrl(extra.portalUrl);
+  };
+
   const handleSelectCustomerDoc = (doc: CustomerDocItem) => {
     setSelectedDocId(doc.id);
     setEventType(doc.recommendedTemplate);
     setAmount(doc.amountToApply);
     setRefNo(doc.refToApply);
-    if (doc.receiptToApply) {
-      setReceiptNo(doc.receiptToApply);
-    }
+    if (doc.receiptToApply) setReceiptNo(doc.receiptToApply);
     setDocUrl(doc.docUrl);
-    if (doc.date) {
-      setDateStr(doc.date);
-    }
+    if (doc.date) setDateStr(doc.date);
+    applyExtraFields(doc.extraFields);
     setIsBodyManuallyEdited(false);
     setStatusMessage({
       type: "success",
-      text: `Loaded ${doc.categoryLabel} (${doc.documentNo}). WhatsApp message details updated!`,
+      text: `Loaded ${doc.categoryLabel} (${doc.documentNo}). WhatsApp preview updated!`,
     });
   };
 
-  const handleClearSelectedDoc = () => {
-    setSelectedDocId(null);
-  };
-
-  // Handler: Select and preview file attachment
   const handleFileSelected = (file: File) => {
     setAttachedFile(file);
     setUploadedDoc(null);
     setImageCopiedNotice(false);
-
     if (file.type.startsWith("image/")) {
-      const previewUrl = URL.createObjectURL(file);
-      setAttachedFilePreview(previewUrl);
+      setAttachedFilePreview(URL.createObjectURL(file));
     } else {
       setAttachedFilePreview(null);
     }
   };
 
-  // Handler: Remove attachment
   const handleRemoveAttachment = () => {
-    if (attachedFilePreview) {
-      URL.revokeObjectURL(attachedFilePreview);
-    }
+    if (attachedFilePreview) URL.revokeObjectURL(attachedFilePreview);
     setAttachedFile(null);
     setAttachedFilePreview(null);
     setUploadedDoc(null);
     setImageCopiedNotice(false);
   };
 
-  // Handler: Upload file to Document records and link in WhatsApp message
   const handleUploadAttachment = async () => {
     if (!attachedFile) return;
     setIsUploadingFile(true);
@@ -606,103 +964,86 @@ export default function WhatsAppDirectSenderModal({
       const formData = new FormData();
       formData.append("file", attachedFile);
       formData.append("title", attachedFile.name);
-
       let cat: DocumentCategory = "other";
-      if (eventType === "BILL_INVOICE") cat = "invoice";
-      else if (eventType === "PAYMENT_RECEIPT") cat = "receipt";
-      else if (eventType === "DUE_REMINDER" || eventType === "OUTSTANDING_REMINDER") cat = "contract";
-
+      if (eventType === "BILL_INVOICE" || eventType === "VENDOR_PURCHASE_BILL") cat = "invoice";
+      else if (eventType === "PAYMENT_RECEIPT" || eventType === "STAFF_SALARY_PAYMENT") cat = "receipt";
+      else if (
+        eventType === "DUE_REMINDER" ||
+        eventType === "OUTSTANDING_REMINDER" ||
+        eventType === "CONTRACT_CREATED" ||
+        eventType === "CONTRACT_ACTIVATED"
+      )
+        cat = "contract";
       formData.append("category", cat);
-      formData.append("description", `Attached via WhatsApp Direct Connect for ${recipientName || "recipient"}`);
-
-      const res = await uploadDocument(formData);
-      setUploadedDoc(res);
-
-      const downloadUrl = typeof window !== "undefined"
-        ? `${window.location.origin}${documentDownloadUrl(res.id)}`
-        : documentDownloadUrl(res.id);
-
-      setDocUrl(downloadUrl);
+      if (partyCategory === "CUSTOMER" && selectedParty?.customerId) {
+        formData.append("customer", String(selectedParty.customerId));
+      }
+      const created = await uploadDocument(formData);
+      setUploadedDoc(created);
+      const rawUrl = documentDownloadUrl(created.id);
+      const finalUrl = rawUrl.startsWith("http")
+        ? rawUrl
+        : `${typeof window !== "undefined" ? window.location.origin : ""}${rawUrl}`;
+      setDocUrl(finalUrl);
       setIsBodyManuallyEdited(false);
-
       setStatusMessage({
         type: "success",
-        text: `Uploaded "${attachedFile.name}"! Downloadable link attached to WhatsApp message.`,
+        text: `File "${attachedFile.name}" uploaded & link inserted into WhatsApp message!`,
       });
     } catch (err) {
-      console.error("Document upload error:", err);
       setStatusMessage({
         type: "error",
-        text: "Failed to upload document. Please check file format and try again.",
+        text: err instanceof Error ? err.message : "Failed to upload file attachment.",
       });
     } finally {
       setIsUploadingFile(false);
     }
   };
 
-  // Handler: Copy image to clipboard for instant Ctrl+V into WhatsApp Web
   const handleCopyImageToClipboard = async () => {
-    if (!attachedFile || !attachedFile.type.startsWith("image/")) {
-      setStatusMessage({
-        type: "error",
-        text: "Please attach an image (PNG/JPG) to copy to clipboard.",
-      });
-      return;
-    }
-
+    if (!attachedFile || !attachedFile.type.startsWith("image/")) return;
     setIsCopyingImage(true);
     try {
-      let pngBlob: Blob | null = null;
-
-      if (attachedFile.type === "image/png") {
-        pngBlob = attachedFile;
-      } else {
+      let pngBlob: Blob = attachedFile;
+      if (attachedFile.type !== "image/png") {
         const img = new Image();
         const objectUrl = URL.createObjectURL(attachedFile);
-        await new Promise<void>((resolve, reject) => {
-          img.onload = () => resolve();
-          img.onerror = () => reject(new Error("Image decode failed"));
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = reject;
           img.src = objectUrl;
         });
-
         const canvas = document.createElement("canvas");
-        canvas.width = img.naturalWidth;
-        canvas.height = img.naturalHeight;
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
         const ctx = canvas.getContext("2d");
         if (ctx) {
           ctx.drawImage(img, 0, 0);
-          pngBlob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+          pngBlob = await new Promise<Blob>((resolve, reject) => {
+            canvas.toBlob((blob) => {
+              if (blob) resolve(blob);
+              else reject(new Error("Canvas conversion failed"));
+            }, "image/png");
+          });
         }
         URL.revokeObjectURL(objectUrl);
       }
-
-      if (!pngBlob) {
-        throw new Error("Could not process image blob");
-      }
-
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "image/png": pngBlob,
-        }),
-      ]);
-
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
       setImageCopiedNotice(true);
       setStatusMessage({
         type: "success",
-        text: "Image copied to clipboard! In WhatsApp Web, simply press Ctrl+V to attach it directly to the chat.",
+        text: "Image copied! Press Ctrl+V inside WhatsApp Web chat to paste it.",
       });
-    } catch (err) {
-      console.warn("Clipboard copy failed:", err);
+    } catch {
       setStatusMessage({
         type: "error",
-        text: "Could not copy image automatically. You can drag and drop it into WhatsApp Web directly.",
+        text: "Clipboard image copy failed. Drag & drop the file into WhatsApp Web directly.",
       });
     } finally {
       setIsCopyingImage(false);
     }
   };
 
-  // Handler: Download file locally so user can drag & drop it into WhatsApp Web
   const handleDownloadLocalAttachment = () => {
     if (!attachedFile) return;
     const url = URL.createObjectURL(attachedFile);
@@ -715,17 +1056,11 @@ export default function WhatsAppDirectSenderModal({
     URL.revokeObjectURL(url);
   };
 
-  // Filter templates for current party category
   const availableTemplates = useMemo(() => {
-    if (partyCategory === "DIRECT") {
-      return TEMPLATE_OPTIONS;
-    }
-    return TEMPLATE_OPTIONS.filter(
-      (opt) => opt.category === "ALL" || opt.category === partyCategory
-    );
+    if (partyCategory === "DIRECT") return TEMPLATE_OPTIONS;
+    return TEMPLATE_OPTIONS.filter((opt) => opt.category === "ALL" || opt.category === partyCategory);
   }, [partyCategory]);
 
-  // When party category changes, pick sensible default template
   const handleSelectPartyCategory = (cat: PartyCategory) => {
     setPartyCategory(cat);
     setSelectedParty(null);
@@ -733,7 +1068,9 @@ export default function WhatsAppDirectSenderModal({
     setSearchResults([]);
     setIsBodyManuallyEdited(false);
     setCustomerDocs([]);
+    setPartyRawPayload(null);
     setSelectedDocId(null);
+    setDocFilter("ALL");
     setAttachedFile(null);
     setAttachedFilePreview(null);
     setUploadedDoc(null);
@@ -746,10 +1083,10 @@ export default function WhatsAppDirectSenderModal({
       setEventType("VENDOR_PO");
       setSourceModel("Vendor");
     } else if (cat === "PARTNER") {
-      setEventType("PARTNER_COMMISSION");
+      setEventType("PARTNER_CUSTOMER_LIST");
       setSourceModel("Partner");
     } else if (cat === "STAFF") {
-      setEventType("STAFF_SALARY");
+      setEventType("STAFF_SALARY_PAYMENT");
       setSourceModel("Staff");
     } else {
       setEventType("CUSTOM");
@@ -757,7 +1094,6 @@ export default function WhatsAppDirectSenderModal({
     }
   };
 
-  // Reset or load initial data
   const applyInitialData = useCallback((data?: WhatsAppDirectInitialData) => {
     if (!data) return;
     if (data.partyType) {
@@ -768,259 +1104,328 @@ export default function WhatsAppDirectSenderModal({
       setPartyCategory("DIRECT");
     }
 
-    if (data.phone) setPhone(data.phone);
-    if (data.name) setRecipientName(data.name);
+    if (data.phone !== undefined) setPhone(data.phone || "");
+    if (data.name !== undefined) setRecipientName(data.name || "");
     if (data.eventType) setEventType(data.eventType);
     if (data.amount !== undefined) setAmount(String(data.amount));
-    if (data.ref) setRefNo(data.ref);
-    if (data.receipt) setReceiptNo(data.receipt);
-    if (data.docUrl) setDocUrl(data.docUrl);
-    if (data.product) setProductName(data.product);
-    if (data.date) setDateStr(data.date);
-    if (data.offerText) setOfferText(data.offerText);
-    if (data.text) setCustomText(data.text);
-    if (data.deliveryDate) setDeliveryDate(data.deliveryDate);
-    if (data.paymentMode) setPaymentMode(data.paymentMode);
+    if (data.ref !== undefined) setRefNo(data.ref);
+    if (data.receipt !== undefined) setReceiptNo(data.receipt);
+    if (data.docUrl !== undefined) setDocUrl(resolveOriginUrl(data.docUrl));
+    if (data.product !== undefined) setProductName(data.product);
+    if (data.date !== undefined) setDateStr(data.date);
+    if (data.offerText !== undefined) setOfferText(data.offerText);
+    if (data.text !== undefined) setCustomText(data.text);
+    if (data.deliveryDate !== undefined) setDeliveryDate(data.deliveryDate);
+    if (data.paymentMode !== undefined) setPaymentMode(data.paymentMode);
     if (data.balance !== undefined) setBalance(String(data.balance));
     if (data.recoveredAmount !== undefined) setRecoveredAmount(String(data.recoveredAmount));
     if (data.presentDays !== undefined) setPresentDays(String(data.presentDays));
     if (data.absentDays !== undefined) setAbsentDays(String(data.absentDays));
     if (data.overtimeHours !== undefined) setOvertimeHours(String(data.overtimeHours));
-    if (data.customerName) setReferredCustomerName(data.customerName);
-    if (data.period) setPeriod(data.period);
+    if (data.customerName !== undefined) setReferredCustomerName(data.customerName);
+    if (data.period !== undefined) setPeriod(data.period);
+    if (data.username !== undefined) setUsername(data.username);
+    if (data.passwordHint !== undefined) setPasswordHint(data.passwordHint);
+    if (data.portalUrl !== undefined) setPortalUrl(resolveOriginUrl(data.portalUrl));
+    if (data.tenure !== undefined) setTenure(String(data.tenure));
+    if (data.sfemiId !== undefined) setSfemiId(data.sfemiId);
+    if (data.status !== undefined) setStatusLabel(data.status);
+    if (data.reason !== undefined) setReasonText(data.reason);
+    if (data.poRef !== undefined) setPoRef(data.poRef);
+    if (data.customerCount !== undefined) setCustomerCount(String(data.customerCount));
+    if (data.activeContracts !== undefined) setActiveContracts(String(data.activeContracts));
+    if (data.customerSummary !== undefined) setCustomerSummary(data.customerSummary);
+    if (data.paidAmount !== undefined) setPaidAmount(String(data.paidAmount));
+    if (data.month !== undefined) setBenefitMonth(String(data.month));
+    if (data.planLabel !== undefined) setPlanLabel(data.planLabel);
     if (data.sourceModel) setSourceModel(data.sourceModel);
     if (data.sourceId) setSourceId(data.sourceId);
 
-    if (data.customerId) {
-      setSelectedParty({
-        id: data.customerId,
-        name: data.name || "Customer",
-        phone: data.phone || "",
-        role: "CUSTOMER",
-      });
+    const pid = data.partyId ?? data.customerId ?? null;
+    if (pid || data.name || data.phone) {
+      const resolvedRole: PartyCategory =
+        data.partyType || (data.customerId ? "CUSTOMER" : "DIRECT");
+      if (resolvedRole !== "DIRECT") {
+        setSelectedParty({
+          id: pid,
+          customerId: data.customerId ?? (resolvedRole === "CUSTOMER" ? pid : null),
+          name: data.name || "Recipient",
+          phone: data.phone || "",
+          role: resolvedRole,
+        });
+      }
     }
 
     if (!data.date) {
-      const today = new Date().toISOString().split("T")[0];
-      setDateStr(today);
+      setDateStr(new Date().toISOString().split("T")[0]);
     }
+    setIsBodyManuallyEdited(false);
   }, []);
 
   useEffect(() => {
-    if (initialData) {
-      applyInitialData(initialData);
-    }
+    if (initialData) applyInitialData(initialData);
   }, [initialData, applyInitialData]);
 
-  // Listen for global custom event
   useEffect(() => {
     function onOpenCustomEvent(event: Event) {
       const customEvent = event as CustomEvent<WhatsAppDirectInitialData>;
-      if (customEvent.detail) {
-        applyInitialData(customEvent.detail);
-      }
+      if (customEvent.detail) applyInitialData(customEvent.detail);
       setInternalOpen(true);
       setStatusMessage(null);
     }
-
     window.addEventListener(WHATSAPP_DIRECT_EVENT_NAME, onOpenCustomEvent);
-    return () => {
-      window.removeEventListener(WHATSAPP_DIRECT_EVENT_NAME, onOpenCustomEvent);
-    };
+    return () => window.removeEventListener(WHATSAPP_DIRECT_EVENT_NAME, onOpenCustomEvent);
   }, [applyInitialData]);
 
-  // Search parties across customer, vendor, partner, staff directories
+  // Unified Party Search across DB Customers, DirectSale Snapshots, Legacy Balances, Vendors, Partners, Staff
   useEffect(() => {
-    if (partyCategory === "DIRECT" || !searchQuery.trim()) {
+    if (partyCategory === "DIRECT") {
       setSearchResults([]);
+      return;
+    }
+    if (!searchQuery.trim() && !searchFocused) {
       return;
     }
 
     const timer = setTimeout(async () => {
       setIsSearching(true);
-      const query = searchQuery.trim();
       try {
-        if (partyCategory === "CUSTOMER") {
-          const custs = await searchCustomers(query);
-          setSearchResults(
-            custs.map((c: CustomerRecord) => ({
-              id: c.id,
-              name: c.name,
-              phone: c.phone || "",
-              code: c.customer_code,
-              role: "CUSTOMER",
-              subtitle: c.city ? `Customer · ${c.city}` : "Customer",
-            }))
-          );
-        } else if (partyCategory === "VENDOR") {
-          const res = await listVendors({ search: query });
-          const vendorsList: Vendor[] = Array.isArray(res) ? res : res.results || [];
-          setSearchResults(
-            vendorsList.map((v: Vendor) => ({
-              id: v.id,
-              name: v.name || v.display_name,
-              phone: v.phone || v.whatsapp || "",
-              code: v.vendor_code,
-              role: "VENDOR",
-              subtitle: v.contact_person
-                ? `Supplier · Contact: ${v.contact_person}`
-                : "Supplier / Vendor",
-            }))
-          );
-        } else if (partyCategory === "PARTNER") {
-          // Query CRM party list filtered by PARTNER role
-          const res = await apiFetch<{ results?: Array<{ id: number; display_name: string; primary_phone: string; party_no: string }> }>(
-            `/crm/parties/?role_type=PARTNER&q=${encodeURIComponent(query)}`
-          );
-          const partnersList = res.results || [];
-          setSearchResults(
-            partnersList.map((p) => ({
-              id: p.id,
-              name: p.display_name,
-              phone: p.primary_phone,
-              code: p.party_no,
-              role: "PARTNER",
-              subtitle: "Partner / Franchise",
-            }))
-          );
-        } else if (partyCategory === "STAFF") {
-          const res = await listHrStaff({ q: query });
-          const staffList = res.results || [];
-          setSearchResults(
-            staffList.map((s: HrStaff) => ({
-              id: s.id,
-              name: s.name,
-              phone: s.phone || "",
-              code: s.employee_code,
-              role: "STAFF",
-              subtitle: s.designation
-                ? `${s.designation} · ${s.department || "Staff"}`
-                : "Staff / Employee",
-            }))
-          );
-        }
+        const res = await searchWhatsAppParties({
+          role: partyCategory,
+          q: searchQuery.trim(),
+        });
+        setSearchResults(
+          (res.results || []).map((item: WhatsAppPartySearchItem) => ({
+            id: item.id,
+            customerId: item.customer_id,
+            name: item.name,
+            phone: item.phone || "",
+            code: item.code,
+            username: item.username,
+            sourceKind: item.source_kind,
+            sourceLabel: item.source_label,
+            role: item.party_role as PartyCategory,
+            subtitle: item.subtitle || item.source_label,
+          }))
+        );
       } catch (err) {
         console.warn("Party search error:", err);
         setSearchResults([]);
       } finally {
         setIsSearching(false);
       }
-    }, 280);
+    }, 220);
 
     return () => clearTimeout(timer);
-  }, [searchQuery, partyCategory]);
+  }, [searchQuery, searchFocused, partyCategory]);
 
-  // Select party from search dropdown
   const handleSelectParty = (party: UnifiedPartyItem) => {
     setSelectedParty(party);
     setRecipientName(party.name);
     setPhone(party.phone || "");
+    if (party.username) setUsername(party.username);
+    if (party.code) setRefNo((prev) => prev || party.code || "");
     setSearchResults([]);
     setSearchQuery("");
-    setSourceId(String(party.id));
-    setSourceModel(
-      party.role === "CUSTOMER"
-        ? "Customer"
-        : party.role === "VENDOR"
-        ? "Vendor"
-        : party.role === "PARTNER"
-        ? "Partner"
-        : "Staff"
-    );
+    setSearchFocused(false);
+    setSourceId(party.id ? String(party.id) : party.code || "");
+    setSourceModel(party.sourceKind || party.role);
+    setIsBodyManuallyEdited(false);
   };
 
-  // Default document URL to public catalog if brochure/catalog is chosen
   useEffect(() => {
-    if (eventType === "BROCHURE_CATALOG" && !docUrl) {
-      if (typeof window !== "undefined") {
-        setDocUrl(`${window.location.origin}/products`);
-      }
+    if (eventType === "BROCHURE_CATALOG" && !docUrl && typeof window !== "undefined") {
+      setDocUrl(`${window.location.origin}/products`);
     }
   }, [eventType, docUrl]);
 
-  // Generated message body based on current fields
   const generatedBody = useMemo(() => {
-    const name = recipientName.trim() || (partyCategory === "VENDOR" ? "Supplier" : partyCategory === "PARTNER" ? "Partner" : partyCategory === "STAFF" ? "Staff" : "Customer");
+    const name =
+      recipientName.trim() ||
+      (partyCategory === "VENDOR"
+        ? "Supplier"
+        : partyCategory === "PARTNER"
+          ? "Partner"
+          : partyCategory === "STAFF"
+            ? "Staff"
+            : "Customer");
     const company = "Subidha Furniture";
     const ref = refNo.trim() || "REF-001";
     const amt = amount.trim() || "0";
     const date = dateStr.trim() || new Date().toISOString().split("T")[0];
     const doc = docUrl.trim();
     const docLinkText = doc ? `\n\n📄 View Document: ${doc}` : "";
+    const defaultLoginUrl =
+      portalUrl.trim() ||
+      (typeof window !== "undefined" ? `${window.location.origin}/login` : "https://subidha.com/login");
 
     switch (eventType) {
-      // --- Customer Templates ---
+      case "CUSTOMER_WELCOME": {
+        const uid = username.trim() || phone.trim() || ref;
+        const pHint = passwordHint.trim() || "Login with your registered password / OTP";
+        return `Welcome to ${company}, ${name}!\nYour customer profile is created (${ref}).\n\nPortal Login: ${defaultLoginUrl}\nUser ID: ${uid}\nPassword / Access: ${pHint}\n\nCheck contracts, EMIs, receipts & deliveries anytime! — ${company}`;
+      }
+
+      case "CONTRACT_CREATED": {
+        const pLabel = planLabel.trim() || "SFEMI / Furniture";
+        const prod = productName.trim() || "Furniture Contract";
+        const ten = tenure.trim() || "12";
+        const sId = sfemiId.trim() || "Assigned on activation";
+        const st = statusLabel.trim() || "CREATED";
+        return `Dear ${name},\nYour ${pLabel} contract (${ref}) for ${prod} has been created on ${date}.\nTenure: ${ten} months | Monthly: ₹${amt}\nSFEMI ID: ${sId} | Status: ${st}${docLinkText}\n\nThank you for choosing ${company}!`;
+      }
+
+      case "CONTRACT_ACTIVATED": {
+        const pLabel = planLabel.trim() || "SFEMI / Furniture";
+        const prod = productName.trim() || "Furniture Contract";
+        const sId = sfemiId.trim() ? ` | SFEMI ID: ${sfemiId.trim()}` : "";
+        return `Dear ${name},\nYour ${pLabel} contract (${ref}) for ${prod} is now ACTIVE!\nMonthly Installment: ₹${amt}${sId}${docLinkText}\n\nThank you for choosing ${company}!`;
+      }
+
       case "BILL_INVOICE":
         return `Dear ${name},\nHere is your bill/invoice (${ref}) from ${company}.\nTotal Amount: ₹${amt}.${docLinkText}\n\nThank you for shopping with us! — ${company}`;
 
       case "PAYMENT_RECEIPT": {
         const rcpt = receiptNo.trim() || ref;
-        return `Dear ${name},\nWe have received your payment of ₹${amt} on ${date} for ${ref}.\nReceipt No: ${rcpt}.${docLinkText}\n\nThank you for paying on time. — ${company}`;
+        const mode = paymentMode.trim() ? ` via ${paymentMode.trim()}` : "";
+        return `Dear ${name},\nWe have received your payment of ₹${amt}${mode} on ${date} for ${ref}.\nReceipt No: ${rcpt}.${docLinkText}\n\nThank you for paying on time. — ${company}`;
       }
 
       case "OUTSTANDING_REMINDER":
-        return `Dear ${name},\nThis is a gentle reminder from ${company}.\nYou have an outstanding balance of ₹${amt} on your account (${ref}).\nPlease clear the payment at your earliest convenience. For UPI payment or support, reply directly to this chat.\n\nThank you, — ${company}`;
+        return `Dear ${name},\nThis is a gentle reminder from ${company}.\nYou have an outstanding balance of ₹${amt} on your account (${ref}).\nPlease clear the payment at your earliest convenience. Reply to this chat for UPI payment or assistance.${docLinkText}\n\nThank you! — ${company}`;
 
       case "DUE_REMINDER":
         return `Dear ${name},\nYour instalment of ₹${amt} for ${ref} is due on ${date}.\nPlease pay on time to keep your plan in good standing.${docLinkText}\n\n— ${company}`;
 
+      case "DELIVERY_SCHEDULED": {
+        const prod = productName.trim() || "your furniture order";
+        const dDate = deliveryDate.trim() || date;
+        return `Dear ${name},\nDelivery of your ${prod} (${ref}) is scheduled for ${dDate}.\nOur delivery team will call before arriving.${docLinkText}\n\nThank you! — ${company}`;
+      }
+
+      case "OUT_FOR_DELIVERY": {
+        const prod = productName.trim() || "your furniture order";
+        return `Dear ${name},\nYour ${prod} (${ref}) is OUT FOR DELIVERY today! Please keep your phone reachable.${docLinkText}\n\nThank you! — ${company}`;
+      }
+
+      case "DELIVERED": {
+        const prod = productName.trim() || "your furniture order";
+        return `Dear ${name},\nYour ${prod} (${ref}) has been delivered successfully.\nThank you for choosing ${company}! Reply here anytime for service or support.${docLinkText}`;
+      }
+
+      case "HANDOVER_RETURNED": {
+        const prod = productName.trim() || "rented furniture";
+        return `Dear ${name},\nWe have received back the ${prod} against contract ${ref}.\nSecurity deposit settlement will follow after return inspection.${docLinkText}\n\nThank you! — ${company}`;
+      }
+
+      case "WARRANTY_CLAIM": {
+        const prod = productName.trim() || "your product";
+        const st = statusLabel.trim() || "UNDER REVIEW";
+        const rsn = reasonText.trim() || "Warranty service update";
+        return `Dear ${name},\nWarranty & repair update for ${prod} (Case #${ref}):\nStatus: ${st}\nDetails: ${rsn}\nEstimate / Charge: ₹${amt}${docLinkText}\n\n— ${company}`;
+      }
+
+      case "SERVICE_UPDATE": {
+        const prod = productName.trim() || "your furniture";
+        const st = statusLabel.trim() || "IN SERVICE";
+        const rsn = reasonText.trim() || "Technician / service progress update";
+        return `Dear ${name},\nService Desk update for #${ref} (${prod}):\nStatus: ${st} | Service Charge: ₹${amt}\nNotes: ${rsn}${docLinkText}\n\nThank you! — ${company}`;
+      }
+
+      case "DRAW_WINNER": {
+        const mNo = benefitMonth.trim() || period.trim() || "this cycle";
+        return `Congratulations ${name}! Your SFEMI subscription (${ref}) has been selected for the SFEMI Monthly Promotional Benefit for month ${mNo}.\nRemaining future EMIs are waived as per SFEMI program policy. Our showroom team will contact you.${docLinkText}\n\n— ${company}`;
+      }
+
+      case "KYC_VERIFIED":
+        return `Dear ${name},\nYour KYC documents and identity verification are APPROVED! Your ${company} account is ready.${docLinkText}`;
+
+      case "KYC_REJECTED":
+        return `Dear ${name},\nWe could not complete your KYC verification (${reasonText.trim() || "please re-upload clear photo / ID proof"}). Please share clear copies or reply to this chat. — ${company}`;
+
       case "BROCHURE_CATALOG": {
-        const catUrl = doc || (typeof window !== "undefined" ? `${window.location.origin}/products` : "https://subidha.com");
-        return `Hello ${name},\nGreetings from ${company}!\n\nHere is our latest furniture collection brochure & digital catalog:\n👉 ${catUrl}\n\nExplore our living, bedroom, and office collections with easy EMI and rent/lease plans. Feel free to reply to this chat for any questions! — ${company}`;
+        const catUrl = doc || (typeof window !== "undefined" ? `${window.location.origin}/products` : "");
+        return `Hello ${name},\nGreetings from ${company}!\n\nExplore our latest furniture collections, pricing & easy EMI / Rent / Lease plans:\n👉 ${catUrl}\n\nReply to this chat for assistance! — ${company}`;
       }
 
       case "OFFER_PROMOTION": {
         const offer = offerText.trim() || "Special seasonal discount on our best-selling furniture collections!";
         const link = doc ? `\nExplore offers: ${doc}` : "";
-        return `🎉 Exciting Offers at ${company}!\n\n${offer}${link}\n\nVisit our showroom or reply to this chat to book your offer today! — ${company}`;
+        return `🎉 Exciting Offers at ${company}!\n\n${offer}${link}\n\nVisit our showroom or reply to book your offer today! — ${company}`;
       }
 
       case "CRM_FOLLOW_UP": {
         const product = productName.trim() || "your furniture inquiry";
-        return `Hello ${name},\nFollowing up from ${company} regarding your inquiry for ${product}.\nWe are here to assist you with the best prices, instant EMI options, and fast doorstep delivery. Let us know how we can help you today! — ${company}`;
+        return `Hello ${name},\nFollowing up from ${company} regarding ${product}.\nWe can assist you with best prices, SFEMI / Rent / Lease plans & doorstep delivery. Let us know how we can help! — ${company}`;
       }
 
       // --- Vendor Templates ---
       case "VENDOR_PO": {
         const dDate = deliveryDate.trim() || date;
         const items = productName.trim() ? `\nItems: ${productName.trim()}` : "";
-        return `Dear ${name},\nPlease find Purchase Order #${ref} from ${company}.\nOrder Date: ${date}\nTotal Amount: ₹${amt}\nExpected Delivery: ${dDate}${items}${docLinkText}\n\nPlease confirm receipt and dispatch schedule. Thank you! — ${company}`;
+        return `Dear ${name},\nPlease find Purchase Order #${ref} from ${company}.\nOrder Date: ${date}\nTotal Amount: ₹${amt}\nExpected Delivery: ${dDate}${items}${docLinkText}\n\nPlease confirm dispatch schedule. Thank you! — ${company}`;
+      }
+
+      case "VENDOR_PURCHASE_BILL": {
+        const poLine = poRef.trim() ? ` | PO Ref: ${poRef.trim()}` : "";
+        return `Dear ${name},\nPurchase Bill #${ref} dated ${date} has been recorded by ${company}.\nBill Total: ₹${amt}${poLine}${docLinkText}\n\nFor reconciliation queries, reply directly. Thank you! — ${company}`;
       }
 
       case "VENDOR_LEDGER": {
         const note = refNo.trim() ? `\nRef: ${refNo.trim()}` : "";
-        return `Dear ${name},\nHere is your account ledger & outstanding statement from ${company} as of ${date}.\nTotal Outstanding Payable: ₹${amt}${note}${docLinkText}\n\nFor reconciliation or payment inquiries, please reply directly to this chat. Thank you! — ${company}`;
+        return `Dear ${name},\nYour supplier ledger & payable statement from ${company} as of ${date}:\nTotal Outstanding Payable: ₹${amt}${note}${docLinkText}\n\nThank you! — ${company}`;
       }
 
       case "VENDOR_PAYMENT": {
         const mode = paymentMode.trim() || "NEFT / UPI";
         const utr = receiptNo.trim() ? `\nUTR / Ref: ${receiptNo.trim()}` : "";
-        return `Dear ${name},\nWe have processed a payment of ₹${amt} against Voucher #${ref} via ${mode} on ${date}.${utr}${docLinkText}\n\nThank you for your business! — ${company}`;
+        return `Dear ${name},\nPayment of ₹${amt} processed against Voucher #${ref} via ${mode} on ${date}.${utr}${docLinkText}\n\nThank you for your business! — ${company}`;
       }
 
       // --- Partner Templates ---
-      case "PARTNER_COMMISSION": {
-        const pMonth = period.trim() || date;
-        const voucher = refNo.trim() ? `\nVoucher: #${refNo.trim()}` : "";
-        return `Dear Partner ${name},\nYour commission payout statement for ${pMonth} from ${company} has been generated.\nNet Commission Payable: ₹${amt}${voucher}${docLinkText}\n\nThank you for your active partnership! — ${company}`;
+      case "PARTNER_CUSTOMER_LIST": {
+        const cnt = customerCount.trim() || "0";
+        const act = activeContracts.trim() || "0";
+        const summary = customerSummary.trim() || "View full customer list in your Partner Portal.";
+        return `Dear Partner ${name},\nAttached Customer List Summary with ${company} (as of ${date}):\nTotal Attached Customers: ${cnt} | Active Contracts: ${act}\n\n${summary}${docLinkText}\n\nThank you for your partnership! — ${company}`;
       }
 
-      case "PARTNER_LEDGER": {
-        return `Dear Partner ${name},\nHere is your current partner ledger summary from ${company} as of ${date}.\nCurrent Ledger Balance: ₹${amt}${docLinkText}\n\nPlease reply if you have any questions or reconciliation queries. Thank you! — ${company}`;
+      case "PARTNER_CUSTOMER_PAYMENT": {
+        const cust = referredCustomerName.trim() || "Customer";
+        const pAmt = paidAmount.trim() || amt;
+        const rcpt = receiptNo.trim() || "Confirmed";
+        return `Dear Partner ${name},\nLinked customer payment receipt notification from ${company}:\nCustomer: ${cust}\nContract / Ref: #${ref}\nPaid Amount: ₹${pAmt} on ${date} (Receipt: ${rcpt})\nYour Commission: ₹${amt}${docLinkText}\n\nKeep up the great work! — ${company}`;
       }
+
+      case "PARTNER_COMMISSION": {
+        const pMonth = period.trim() || date;
+        const voucher = refNo.trim() ? `\nRef: #${refNo.trim()}` : "";
+        return `Dear Partner ${name},\nYour commission payout statement for ${pMonth} from ${company} is ready.\nNet Commission Payable: ₹${amt}${voucher}${docLinkText}\n\nThank you for your partnership! — ${company}`;
+      }
+
+      case "PARTNER_LEDGER":
+        return `Dear Partner ${name},\nPartner ledger summary from ${company} as of ${date}:\nCurrent Balance: ₹${amt}${docLinkText}\n\nReply for any reconciliation queries. Thank you! — ${company}`;
 
       case "PARTNER_REFERRAL": {
         const cust = referredCustomerName.trim() || "New Customer";
         const plan = productName.trim() || "SFEMI Advance EMI";
-        const lucky = receiptNo.trim() ? `\nSFEMI ID: ${receiptNo.trim()}` : "";
-        return `Dear Partner ${name},\nCustomer enrollment update under your code from ${company}:\nCustomer: ${cust}\nPlan: ${plan}\nContract: #${ref}${lucky}\nMonthly Installment: ₹${amt}\n\nKeep up the great work! — ${company}`;
+        const sId = receiptNo.trim() ? `\nSFEMI ID: ${receiptNo.trim()}` : "";
+        return `Dear Partner ${name},\nNew customer enrollment recorded under your code at ${company}:\nCustomer: ${cust}\nPlan: ${plan}\nContract: #${ref}${sId}\nMonthly Installment: ₹${amt}${docLinkText}\n\nThank you! — ${company}`;
       }
 
       // --- Staff Templates ---
       case "STAFF_SALARY": {
         const sMonth = period.trim() || date;
-        const outBal = balance.trim() ? `\nOutstanding Balance: ₹${balance.trim()}` : "";
-        return `Dear ${name},\nYour salary statement for ${sMonth} from ${company} is ready.\nNet Salary: ₹${amt}${outBal}${docLinkText}\n\nFor payroll inquiries, please contact HR/Accounts. Thank you! — ${company}`;
+        const outBal = balance.trim() ? `\nPending Balance: ₹${balance.trim()}` : "";
+        return `Dear ${name},\nYour salary slip for ${sMonth} from ${company} is ready.\nNet Salary: ₹${amt}${outBal}${docLinkText}\n\nThank you! — ${company}`;
+      }
+
+      case "STAFF_SALARY_PAYMENT": {
+        const sMonth = period.trim() || date;
+        const mode = paymentMode.trim() || "Bank / Cash";
+        const rcpt = receiptNo.trim() || ref;
+        const outBal = balance.trim() ? `\nBalance Pending: ₹${balance.trim()}` : "";
+        return `Dear ${name},\nYour salary payment of ₹${amt} for ${sMonth} has been paid on ${date}.\nMode: ${mode} | Ref: ${rcpt}${outBal}${docLinkText}\n\nThank you for your service! — ${company}`;
       }
 
       case "STAFF_ATTENDANCE": {
@@ -1028,13 +1433,19 @@ export default function WhatsAppDirectSenderModal({
         const pDays = presentDays.trim() || "0";
         const aDays = absentDays.trim() || "0";
         const ot = overtimeHours.trim() ? ` | Overtime: ${overtimeHours.trim()} hrs` : "";
-        return `Dear ${name},\nMonthly attendance report for ${sMonth} from ${company}:\nPresent Days: ${pDays} | Absent Days: ${aDays}${ot}${docLinkText}\n\nPlease verify with the HR desk if there are any discrepancies. Thank you! — ${company}`;
+        return `Dear ${name},\nAttendance report for ${sMonth} (${company}):\nPresent: ${pDays} days | Absent: ${aDays} days${ot}${docLinkText}\n\nThank you! — ${company}`;
       }
 
       case "STAFF_ADVANCE": {
-        const rec = recoveredAmount.trim() ? `\nRecovered this cycle: ₹${recoveredAmount.trim()}` : "";
-        const rem = balance.trim() ? `\nRemaining Advance Balance: ₹${balance.trim()}` : "";
-        return `Dear ${name},\nStaff advance ledger update from ${company} as of ${date}:\nSanctioned Advance: ₹${amt}${rec}${rem}${docLinkText}\n\nThank you! — ${company}`;
+        const rec = recoveredAmount.trim() ? `\nRecovered: ₹${recoveredAmount.trim()}` : "";
+        const rem = balance.trim() ? `\nRemaining Balance: ₹${balance.trim()}` : "";
+        return `Dear ${name},\nStaff advance update from ${company} (${date}):\nSanctioned Advance: ₹${amt}${rec}${rem}${docLinkText}\n\nThank you! — ${company}`;
+      }
+
+      case "STAFF_JOINING_WELCOME": {
+        const uid = username.trim() || phone.trim() || ref;
+        const pHint = passwordHint.trim() || "Use your staff login password / PIN";
+        return `Welcome to ${company}, ${name}!\nEmployee Code: ${ref}\nPortal Login: ${defaultLoginUrl}\nLogin ID: ${uid}\nAccess Note: ${pHint}\nAgreed Base / Rate: ₹${amt}${docLinkText}\n\nGlad to have you on the team! — ${company}`;
       }
 
       case "CUSTOM":
@@ -1062,17 +1473,28 @@ export default function WhatsAppDirectSenderModal({
     overtimeHours,
     referredCustomerName,
     period,
+    username,
+    passwordHint,
+    portalUrl,
+    phone,
+    tenure,
+    sfemiId,
+    statusLabel,
+    reasonText,
+    poRef,
+    customerCount,
+    activeContracts,
+    customerSummary,
+    paidAmount,
+    benefitMonth,
+    planLabel,
   ]);
 
-  // Actual editable text in preview
   const [editableBody, setEditableBody] = useState("");
   const [isBodyManuallyEdited, setIsBodyManuallyEdited] = useState(false);
 
-  // Synchronize generated body into editableBody unless manually modified
   useEffect(() => {
-    if (!isBodyManuallyEdited) {
-      setEditableBody(generatedBody);
-    }
+    if (!isBodyManuallyEdited) setEditableBody(generatedBody);
   }, [generatedBody, isBodyManuallyEdited]);
 
   const handleBodyChange = (newText: string) => {
@@ -1086,16 +1508,15 @@ export default function WhatsAppDirectSenderModal({
   };
 
   const normalizedPhone = useMemo(() => normalizePhone(phone), [phone]);
+  const isValidPhone = useMemo(
+    () => normalizedPhone.length >= 10 && normalizedPhone.length <= 15,
+    [normalizedPhone]
+  );
 
-  const isValidPhone = useMemo(() => {
-    return normalizedPhone.length >= 10 && normalizedPhone.length <= 15;
-  }, [normalizedPhone]);
-
-  // Log message to backend Outbox for audit trail
   const logMessageToOutbox = useCallback(async () => {
     const payload: DirectWhatsAppComposePayload = {
       phone: normalizedPhone,
-      customer: partyCategory === "CUSTOMER" && selectedParty ? selectedParty.id : null,
+      customer: partyCategory === "CUSTOMER" && selectedParty?.customerId ? selectedParty.customerId : null,
       name: recipientName.trim(),
       event_type: eventType,
       text: editableBody.trim(),
@@ -1115,13 +1536,26 @@ export default function WhatsAppDirectSenderModal({
       overtime_hours: overtimeHours || undefined,
       customer_name: referredCustomerName || undefined,
       period: period || undefined,
+      username: username || undefined,
+      password_hint: passwordHint || undefined,
+      portal_url: portalUrl || undefined,
+      tenure: tenure || undefined,
+      sfemi_id: sfemiId || undefined,
+      status: statusLabel || undefined,
+      reason: reasonText || undefined,
+      po_ref: poRef || undefined,
+      customer_count: customerCount || undefined,
+      active_contracts: activeContracts || undefined,
+      customer_summary: customerSummary || undefined,
+      paid_amount: paidAmount || undefined,
+      month: benefitMonth || undefined,
+      plan_label: planLabel || undefined,
       source_model: sourceModel,
       source_id: sourceId,
     };
 
     try {
-      const msg = await composeWhatsAppDirect(payload);
-      return msg;
+      return await composeWhatsAppDirect(payload);
     } catch (err) {
       console.warn("Could not log WhatsApp message into outbox:", err);
       return null;
@@ -1149,24 +1583,31 @@ export default function WhatsAppDirectSenderModal({
     overtimeHours,
     referredCustomerName,
     period,
+    username,
+    passwordHint,
+    portalUrl,
+    tenure,
+    sfemiId,
+    statusLabel,
+    reasonText,
+    poRef,
+    customerCount,
+    activeContracts,
+    customerSummary,
+    paidAmount,
+    benefitMonth,
+    planLabel,
     sourceModel,
     sourceId,
   ]);
 
-  // Handler: Open in WhatsApp Web directly
   const handleOpenWhatsAppWeb = () => {
     if (!isValidPhone) {
-      setStatusMessage({
-        type: "error",
-        text: "Please enter a valid 10-digit mobile number.",
-      });
+      setStatusMessage({ type: "error", text: "Please enter a valid 10-digit mobile number." });
       return;
     }
     if (!editableBody.trim()) {
-      setStatusMessage({
-        type: "error",
-        text: "Please enter message text before sending.",
-      });
+      setStatusMessage({ type: "error", text: "Please enter message text before sending." });
       return;
     }
 
@@ -1175,38 +1616,24 @@ export default function WhatsAppDirectSenderModal({
       text: editableBody,
       target: "web",
     });
-
-    const tab = typeof window !== "undefined" ? window.open("", "_blank") : null;
-    if (tab) {
-      tab.opener = null;
-      tab.location.href = webUrl;
-    } else if (typeof window !== "undefined") {
-      window.open(webUrl, "_blank");
-    }
+    openWhatsAppUrl(webUrl);
 
     startLoggingTransition(async () => {
       await logMessageToOutbox();
       setStatusMessage({
         type: "success",
-        text: `Opened in WhatsApp Web for +${normalizedPhone} and logged into Outbox!`,
+        text: `Opened WhatsApp Web for +${normalizedPhone} and logged into Outbox!`,
       });
     });
   };
 
-  // Handler: Open in WhatsApp App (wa.me)
   const handleOpenWhatsAppApp = () => {
     if (!isValidPhone) {
-      setStatusMessage({
-        type: "error",
-        text: "Please enter a valid 10-digit mobile number.",
-      });
+      setStatusMessage({ type: "error", text: "Please enter a valid 10-digit mobile number." });
       return;
     }
     if (!editableBody.trim()) {
-      setStatusMessage({
-        type: "error",
-        text: "Please enter message text before sending.",
-      });
+      setStatusMessage({ type: "error", text: "Please enter message text before sending." });
       return;
     }
 
@@ -1215,14 +1642,7 @@ export default function WhatsAppDirectSenderModal({
       text: editableBody,
       target: "app",
     });
-
-    const tab = typeof window !== "undefined" ? window.open("", "_blank") : null;
-    if (tab) {
-      tab.opener = null;
-      tab.location.href = appUrl;
-    } else if (typeof window !== "undefined") {
-      window.open(appUrl, "_blank");
-    }
+    openWhatsAppUrl(appUrl);
 
     startLoggingTransition(async () => {
       await logMessageToOutbox();
@@ -1233,26 +1653,36 @@ export default function WhatsAppDirectSenderModal({
     });
   };
 
-  // Handler: Copy message
   const handleCopyMessage = async () => {
     if (!editableBody.trim()) return;
     try {
       await navigator.clipboard.writeText(editableBody);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-      setStatusMessage({
-        type: "success",
-        text: "Message text copied to clipboard!",
-      });
     } catch {
-      setStatusMessage({
-        type: "error",
-        text: "Failed to copy text. Please select and copy manually.",
-      });
+      setStatusMessage({ type: "error", text: "Clipboard copy failed. Please copy text manually." });
     }
   };
 
   if (!isOpen) return null;
+
+  const filterLabelMap: Record<string, string> = {
+    ALL: "All",
+    INVOICES: "Bills / Invoices",
+    RECEIPTS: "Receipts",
+    CONTRACTS: "Contracts",
+    DELIVERIES: "Deliveries",
+    SERVICE: "Warranty / Service",
+    OUTSTANDINGS: "Outstandings",
+    VENDOR_POS: "POs",
+    VENDOR_BILLS: "Purchase Bills",
+    VENDOR_PAYMENTS: "Payments",
+    PARTNER_PAYMENTS: "Customer Payments",
+    PARTNER_COMMISSIONS: "Commissions",
+    STAFF_SLIPS: "Salary Slips",
+    STAFF_PAYMENTS: "Salary Receipts",
+    STAFF_ADVANCES: "Advances",
+  };
 
   return (
     <ModalShell
@@ -1261,7 +1691,7 @@ export default function WhatsAppDirectSenderModal({
       title="Universal Party WhatsApp Communicator"
       panelClassName="w-full max-w-5xl xl:max-w-6xl max-h-[92dvh] flex flex-col p-0 overflow-hidden bg-background border border-border shadow-2xl rounded-2xl"
     >
-      {/* Modal Header */}
+      {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-border bg-[linear-gradient(180deg,color-mix(in_oklab,var(--surface-muted)_95%,#25D366_5%),var(--surface-card))] px-3.5 sm:px-5 py-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#25D366]/15 text-[#25D366]">
@@ -1269,13 +1699,13 @@ export default function WhatsAppDirectSenderModal({
           </div>
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-semibold text-foreground flex flex-wrap items-center gap-2">
-              WhatsApp Direct Connect · Party Hub
+              WhatsApp Web Direct · Universal Party Hub
               <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                100% Free · No API Fees
+                100% Free · WhatsApp Web Ready
               </span>
             </h2>
             <p className="text-xs text-muted-foreground">
-              Instant communication for Customers, Vendors, Partners, and Staff without saving contacts.
+              Registered &amp; walk-in snapshot customers, vendors, partners, and staff — bills, contracts, credentials &amp; slips.
             </p>
           </div>
         </div>
@@ -1289,115 +1719,63 @@ export default function WhatsAppDirectSenderModal({
         </button>
       </div>
 
-      {/* Main Content Layout: Two-Column Workbench */}
+      {/* Two-Column Workbench */}
       <div className="grid grid-cols-1 md:grid-cols-12 flex-1 overflow-y-auto divide-y md:divide-y-0 md:divide-x divide-border">
-        {/* Left Column: Party Selector, Directory Search & Template Form (7 cols) */}
+        {/* Left Column */}
         <div className="md:col-span-7 p-4 sm:p-5 space-y-4 md:overflow-y-auto md:max-h-[82dvh]">
-          {/* Party Category Tabs */}
+          {/* Party Tabs */}
           <div>
             <label className="block text-xs font-semibold text-foreground uppercase tracking-wider mb-1.5">
               Select Recipient Party Category
             </label>
             <div className="grid grid-cols-5 gap-1 rounded-lg border border-border bg-muted/40 p-1">
-              <button
-                type="button"
-                onClick={() => handleSelectPartyCategory("CUSTOMER")}
-                className={cn(
-                  "flex items-center justify-center gap-1.5 rounded-md py-1.5 px-2 text-xs font-medium transition",
-                  partyCategory === "CUSTOMER"
-                    ? "bg-background text-foreground shadow-sm font-semibold"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Users className="size-3.5 text-blue-500" />
-                <span className="hidden sm:inline">Customer</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSelectPartyCategory("VENDOR")}
-                className={cn(
-                  "flex items-center justify-center gap-1.5 rounded-md py-1.5 px-2 text-xs font-medium transition",
-                  partyCategory === "VENDOR"
-                    ? "bg-background text-foreground shadow-sm font-semibold"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Building2 className="size-3.5 text-amber-500" />
-                <span className="hidden sm:inline">Vendor</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSelectPartyCategory("PARTNER")}
-                className={cn(
-                  "flex items-center justify-center gap-1.5 rounded-md py-1.5 px-2 text-xs font-medium transition",
-                  partyCategory === "PARTNER"
-                    ? "bg-background text-foreground shadow-sm font-semibold"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Handshake className="size-3.5 text-purple-500" />
-                <span className="hidden sm:inline">Partner</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSelectPartyCategory("STAFF")}
-                className={cn(
-                  "flex items-center justify-center gap-1.5 rounded-md py-1.5 px-2 text-xs font-medium transition",
-                  partyCategory === "STAFF"
-                    ? "bg-background text-foreground shadow-sm font-semibold"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Briefcase className="size-3.5 text-emerald-500" />
-                <span className="hidden sm:inline">Staff</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSelectPartyCategory("DIRECT")}
-                className={cn(
-                  "flex items-center justify-center gap-1.5 rounded-md py-1.5 px-2 text-xs font-medium transition",
-                  partyCategory === "DIRECT"
-                    ? "bg-background text-foreground shadow-sm font-semibold"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Phone className="size-3.5 text-sky-500" />
-                <span className="hidden sm:inline">Direct</span>
-              </button>
+              {(
+                [
+                  ["CUSTOMER", "Customer", Users, "text-blue-500"],
+                  ["VENDOR", "Vendor", Building2, "text-amber-500"],
+                  ["PARTNER", "Partner", Handshake, "text-purple-500"],
+                  ["STAFF", "Staff", Briefcase, "text-emerald-500"],
+                  ["DIRECT", "Direct", Phone, "text-rose-500"],
+                ] as const
+              ).map(([cat, lbl, Icon, clr]) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => handleSelectPartyCategory(cat)}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 rounded-md py-1.5 px-2 text-xs font-medium transition",
+                    partyCategory === cat
+                      ? "bg-background text-foreground shadow-sm font-semibold"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <Icon className={cn("size-3.5", clr)} />
+                  <span className="hidden sm:inline">{lbl}</span>
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Recipient Inputs / Directory Search */}
+          {/* Search or Direct Phone */}
           {partyCategory === "DIRECT" ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-border bg-muted/20 p-3">
               <div>
                 <label className="block text-xs font-medium text-foreground mb-1">
                   Mobile Number <span className="text-destructive">*</span>
                 </label>
                 <div className="relative">
-                  <div className="absolute inset-y-0 left-0 pl-2.5 flex items-center pointer-events-none text-xs text-muted-foreground font-mono">
-                    🇮🇳 +91
-                  </div>
+                  <span className="absolute left-2.5 top-2 text-xs text-muted-foreground font-mono">+91</span>
                   <input
                     type="tel"
-                    placeholder="98765 43210"
+                    placeholder="e.g. 9876543210"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    className="w-full pl-16 pr-3 py-1.5 text-sm rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none font-mono"
+                    className="w-full pl-10 pr-3 py-1.5 text-sm rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none font-mono"
                   />
                 </div>
-                <p className="mt-1 text-[11px] text-muted-foreground">
-                  Works even if unsaved in contacts!
-                </p>
               </div>
               <div>
-                <label className="block text-xs font-medium text-foreground mb-1">
-                  Recipient Name (Optional)
-                </label>
+                <label className="block text-xs font-medium text-foreground mb-1">Recipient Name</label>
                 <input
                   type="text"
                   placeholder="e.g. Rahul Sharma"
@@ -1410,58 +1788,61 @@ export default function WhatsAppDirectSenderModal({
           ) : (
             <div className="space-y-2">
               <label className="block text-xs font-medium text-foreground">
-                Search{" "}
                 {partyCategory === "CUSTOMER"
-                  ? "Customer Directory (Name, Phone, Code)"
+                  ? "Search Customers (DB Profile, Walk-in Snapshot Bills, or Legacy Receivables)"
                   : partyCategory === "VENDOR"
-                  ? "Vendor / Supplier (Name, Code, Contact)"
-                  : partyCategory === "PARTNER"
-                  ? "Partner / Franchise (Name, Phone, Code)"
-                  : "Staff / Employee (Name, Employee ID, Role)"}
+                    ? "Search Vendors / Suppliers (Name, Code, Phone)"
+                    : partyCategory === "PARTNER"
+                      ? "Search Partners (Name, Username, Phone)"
+                      : "Search Staff / Employees (Name, Code, Phone)"}
               </label>
 
               <div className="relative">
                 <Search className="size-3.5 absolute left-3 top-2.5 text-muted-foreground" />
                 <input
                   type="text"
-                  placeholder={`Search ${partyCategory.toLowerCase()}...`}
+                  placeholder={`Type name, phone, bill no, or code...`}
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-3 py-1.5 text-sm rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+                  onFocus={() => setSearchFocused(true)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSearchFocused(true);
+                  }}
+                  className="w-full pl-9 pr-20 py-1.5 text-sm rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
                 />
                 {isSearching && (
-                  <div className="absolute right-3 top-2.5 text-xs text-muted-foreground">
-                    Searching…
-                  </div>
+                  <div className="absolute right-3 top-2 text-xs text-muted-foreground">Searching…</div>
                 )}
               </div>
 
-              {/* Search results dropdown */}
               {searchResults.length > 0 && (
-                <div className="rounded-lg border border-border bg-background shadow-lg max-h-48 overflow-y-auto divide-y divide-border">
-                  {searchResults.map((item) => (
+                <div className="rounded-lg border border-border bg-background shadow-lg max-h-52 overflow-y-auto divide-y divide-border">
+                  {searchResults.map((item, idx) => (
                     <button
-                      key={`${item.role}-${item.id}`}
+                      key={`${item.role}-${item.id ?? "snap"}-${idx}`}
                       type="button"
                       onClick={() => handleSelectParty(item)}
-                      className="w-full text-left px-3 py-2 text-xs hover:bg-muted/60 flex items-center justify-between"
+                      className="w-full text-left px-3 py-2 text-xs hover:bg-muted/60 flex items-center justify-between gap-2"
                     >
-                      <div>
-                        <span className="font-semibold text-foreground">{item.name}</span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-foreground">{item.name}</span>
+                          {item.sourceLabel ? (
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                              {item.sourceLabel}
+                            </span>
+                          ) : null}
+                        </div>
                         {item.subtitle ? (
-                          <span className="ml-2 text-[11px] text-muted-foreground">
-                            ({item.subtitle})
-                          </span>
+                          <div className="text-[11px] text-muted-foreground truncate">{item.subtitle}</div>
                         ) : null}
                       </div>
-                      <div className="text-right">
+                      <div className="text-right shrink-0">
                         <span className="font-mono text-xs text-foreground/80">
-                          {item.phone ? `+${item.phone}` : "No phone"}
+                          {item.phone || "No phone"}
                         </span>
                         {item.code ? (
-                          <div className="text-[10px] text-muted-foreground font-mono">
-                            {item.code}
-                          </div>
+                          <div className="text-[10px] text-muted-foreground font-mono">{item.code}</div>
                         ) : null}
                       </div>
                     </button>
@@ -1469,42 +1850,51 @@ export default function WhatsAppDirectSenderModal({
                 </div>
               )}
 
-              {/* Selected Party Banner */}
-              {selectedParty ? (
-                <div className="flex items-center justify-between rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs">
+              {selectedParty || phone.trim() ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs">
                   <div>
                     <span className="font-semibold text-emerald-800 dark:text-emerald-300">
-                      {recipientName}
+                      {recipientName || selectedParty?.name || "Recipient"}
                     </span>
-                    {selectedParty.code ? (
+                    {selectedParty?.code ? (
                       <span className="ml-1.5 font-mono text-[10px] text-muted-foreground">
                         [{selectedParty.code}]
                       </span>
                     ) : null}
                     <span className="ml-2 font-mono text-muted-foreground">
-                      {phone ? `+${phone}` : "No number specified"}
+                      {phone ? phone : "No phone"}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedParty(null);
-                      setRecipientName("");
-                      setPhone("");
-                    }}
-                    className="text-xs text-destructive hover:underline font-medium"
-                  >
-                    Change
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="tel"
+                      placeholder="Edit phone"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      className="w-28 px-2 py-0.5 text-xs rounded border border-border bg-background font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedParty(null);
+                        setRecipientName("");
+                        setPhone("");
+                        setCustomerDocs([]);
+                        setPartyRawPayload(null);
+                      }}
+                      className="text-xs text-destructive hover:underline font-medium"
+                    >
+                      Clear
+                    </button>
+                  </div>
                 </div>
               ) : null}
             </div>
           )}
 
-          {/* Customer Documents, Bills, Contracts & Outstandings Workbench */}
-          {partyCategory === "CUSTOMER" && selectedParty ? (
+          {/* Auto-Loaded Party Quick Actions & Documents */}
+          {partyCategory !== "DIRECT" && (selectedParty || phone.trim()) && (
             <div className="rounded-xl border border-border bg-card p-3.5 space-y-3 shadow-xs">
-              {/* Header with counts and refresh */}
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <div className="flex size-7 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600">
@@ -1512,156 +1902,193 @@ export default function WhatsAppDirectSenderModal({
                   </div>
                   <div>
                     <span className="text-xs font-semibold text-foreground">
-                      Customer Bills, Contracts &amp; Outstandings
+                      {partyCategory === "CUSTOMER"
+                        ? "Customer Bills, Contracts, Deliveries, Service & Dues"
+                        : partyCategory === "VENDOR"
+                          ? "Vendor POs, Purchase Bills, Payments & Ledger"
+                          : partyCategory === "PARTNER"
+                            ? "Partner Customers, Linked Payments & Commissions"
+                            : "Staff Salary Slips, Receipts, Attendance & Advances"}
                     </span>
                     <span className="ml-2 text-[10px] rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground font-mono">
-                      {customerDocs.length} Total
+                      {customerDocs.length} Docs
                     </span>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => void fetchCustomerDocuments()}
+                  onClick={() => void fetchPartyDocuments()}
                   disabled={isLoadingDocs}
-                  className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground transition disabled:opacity-50"
-                  title="Refresh customer bills and documents"
+                  className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground transition"
                 >
                   <RefreshCw className={cn("size-3", isLoadingDocs && "animate-spin")} />
-                  <span>{isLoadingDocs ? "Fetching…" : "Refresh"}</span>
+                  <span>{isLoadingDocs ? "Loading…" : "Refresh"}</span>
                 </button>
               </div>
 
-              {/* Active Selection Banner if any */}
-              {activeSelectedDoc ? (
-                <div className="flex items-center justify-between rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs">
-                  <div className="flex items-center gap-2 min-w-0 pr-2">
-                    <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
-                    <div className="truncate">
-                      <span className="font-semibold text-foreground">
-                        {activeSelectedDoc.categoryLabel}: {activeSelectedDoc.documentNo}
-                      </span>
-                      <span className="ml-2 text-emerald-800 dark:text-emerald-300 font-mono font-medium">
-                        ₹{activeSelectedDoc.amount}
-                      </span>
-                      {activeSelectedDoc.balance ? (
-                        <span className="ml-2 text-amber-700 dark:text-amber-400 font-mono text-[11px]">
-                          (Due: ₹{activeSelectedDoc.balance})
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {activeSelectedDoc.previewUrl ? (
-                      <a
-                        href={activeSelectedDoc.previewUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-                        title="View printable PDF document in a new tab"
-                      >
-                        <Eye className="size-3" />
-                        <span>View PDF</span>
-                      </a>
-                    ) : null}
+              {/* Role-specific Quick-Fill Shortcut Strips */}
+              {partyRawPayload?.role === "CUSTOMER" && partyRawPayload.credentials && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-500/20 bg-blue-500/5 px-2.5 py-2 text-xs">
+                  <span className="text-blue-900 dark:text-blue-300">
+                    User ID: <strong className="font-mono">{partyRawPayload.credentials.username}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEventType("CUSTOMER_WELCOME");
+                      setUsername(partyRawPayload.credentials?.username || "");
+                      setRefNo(partyRawPayload.credentials?.code || "");
+                      setPortalUrl(resolveOriginUrl(partyRawPayload.credentials?.portal_url));
+                      setIsBodyManuallyEdited(false);
+                    }}
+                    className="rounded-md bg-blue-600 text-white px-2.5 py-1 text-[11px] font-semibold hover:bg-blue-700"
+                  >
+                    Fill Login Welcome
+                  </button>
+                </div>
+              )}
+
+              {partyRawPayload?.role === "VENDOR" && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 px-2.5 py-2 text-xs">
+                  <span>
+                    Payable Balance: <strong className="font-mono">₹{partyRawPayload.outstanding || "0.00"}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEventType("VENDOR_LEDGER");
+                      setAmount(partyRawPayload.outstanding || "0.00");
+                      setDocUrl(resolveOriginUrl(partyRawPayload.ledger_url));
+                      setIsBodyManuallyEdited(false);
+                    }}
+                    className="rounded-md bg-amber-600 text-white px-2.5 py-1 text-[11px] font-semibold hover:bg-amber-700"
+                  >
+                    Fill Vendor Ledger
+                  </button>
+                </div>
+              )}
+
+              {partyRawPayload?.role === "PARTNER" && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-purple-500/25 bg-purple-500/5 px-2.5 py-2 text-xs">
+                  <span>
+                    Attached: <strong>{partyRawPayload.customer_count || 0}</strong> customers ·{" "}
+                    <strong>{partyRawPayload.active_contracts || 0}</strong> active contracts · Pending Comm:{" "}
+                    <strong className="font-mono">₹{partyRawPayload.pending_commission || "0.00"}</strong>
+                  </span>
+                  <div className="flex gap-1.5">
                     <button
                       type="button"
-                      onClick={handleClearSelectedDoc}
-                      className="text-[11px] text-muted-foreground hover:text-destructive underline"
+                      onClick={() => {
+                        setEventType("PARTNER_CUSTOMER_LIST");
+                        setCustomerCount(String(partyRawPayload.customer_count || 0));
+                        setActiveContracts(String(partyRawPayload.active_contracts || 0));
+                        setCustomerSummary(partyRawPayload.customer_summary || "");
+                        setDocUrl(resolveOriginUrl(partyRawPayload.customers_url));
+                        setIsBodyManuallyEdited(false);
+                      }}
+                      className="rounded-md bg-purple-600 text-white px-2.5 py-1 text-[11px] font-semibold hover:bg-purple-700"
                     >
-                      Clear
+                      Fill Customer List
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEventType("PARTNER_LEDGER");
+                        setAmount(partyRawPayload.pending_commission || "0.00");
+                        setDocUrl(resolveOriginUrl(partyRawPayload.ledger_url));
+                        setIsBodyManuallyEdited(false);
+                      }}
+                      className="rounded-md border border-purple-500/40 bg-background px-2 py-1 text-[11px] font-semibold hover:bg-muted"
+                    >
+                      Ledger
                     </button>
                   </div>
                 </div>
-              ) : null}
+              )}
+
+              {partyRawPayload?.role === "STAFF" && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-2.5 py-2 text-xs">
+                  <span>
+                    Code: <strong className="font-mono">{partyRawPayload.credentials?.code}</strong>
+                    {partyRawPayload.attendance_summary ? (
+                      <>
+                        {" "}
+                        · {partyRawPayload.attendance_summary.period}:{" "}
+                        <strong>{partyRawPayload.attendance_summary.present_days}P</strong> /{" "}
+                        <strong>{partyRawPayload.attendance_summary.absent_days}A</strong>
+                      </>
+                    ) : null}
+                  </span>
+                  <div className="flex gap-1.5">
+                    {partyRawPayload.attendance_summary && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEventType("STAFF_ATTENDANCE");
+                          setPeriod(partyRawPayload.attendance_summary?.period || "");
+                          setPresentDays(partyRawPayload.attendance_summary?.present_days || "0");
+                          setAbsentDays(partyRawPayload.attendance_summary?.absent_days || "0");
+                          setOvertimeHours(partyRawPayload.attendance_summary?.overtime_hours || "0");
+                          setIsBodyManuallyEdited(false);
+                        }}
+                        className="rounded-md bg-emerald-600 text-white px-2 py-1 text-[11px] font-semibold hover:bg-emerald-700"
+                      >
+                        Fill Attendance
+                      </button>
+                    )}
+                    {partyRawPayload.credentials && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEventType("STAFF_JOINING_WELCOME");
+                          setRefNo(partyRawPayload.credentials?.code || "");
+                          setUsername(partyRawPayload.credentials?.username || "");
+                          setAmount(partyRawPayload.credentials?.base_rate || "0");
+                          setPortalUrl(resolveOriginUrl(partyRawPayload.credentials?.portal_url));
+                          setDocUrl(resolveOriginUrl(partyRawPayload.credentials?.doc_url));
+                          setIsBodyManuallyEdited(false);
+                        }}
+                        className="rounded-md border border-emerald-500/40 bg-background px-2 py-1 text-[11px] font-semibold hover:bg-muted"
+                      >
+                        Welcome &amp; Agreement
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Filter Tabs */}
-              <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => setDocFilter("ALL")}
-                  className={cn(
-                    "rounded-md px-2 py-1 font-medium transition",
-                    docFilter === "ALL"
-                      ? "bg-primary text-primary-foreground font-semibold"
-                      : "text-muted-foreground hover:bg-muted"
-                  )}
-                >
-                  All ({customerDocs.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDocFilter("INVOICES")}
-                  className={cn(
-                    "rounded-md px-2 py-1 font-medium transition",
-                    docFilter === "INVOICES"
-                      ? "bg-primary text-primary-foreground font-semibold"
-                      : "text-muted-foreground hover:bg-muted"
-                  )}
-                >
-                  Bills &amp; Invoices ({invoicesCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDocFilter("RECEIPTS")}
-                  className={cn(
-                    "rounded-md px-2 py-1 font-medium transition",
-                    docFilter === "RECEIPTS"
-                      ? "bg-primary text-primary-foreground font-semibold"
-                      : "text-muted-foreground hover:bg-muted"
-                  )}
-                >
-                  Receipts ({receiptsCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDocFilter("RENT_LEASE")}
-                  className={cn(
-                    "rounded-md px-2 py-1 font-medium transition",
-                    docFilter === "RENT_LEASE"
-                      ? "bg-primary text-primary-foreground font-semibold"
-                      : "text-muted-foreground hover:bg-muted"
-                  )}
-                >
-                  Rent &amp; Lease ({rentLeaseCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDocFilter("EMI")}
-                  className={cn(
-                    "rounded-md px-2 py-1 font-medium transition",
-                    docFilter === "EMI"
-                      ? "bg-primary text-primary-foreground font-semibold"
-                      : "text-muted-foreground hover:bg-muted"
-                  )}
-                >
-                  EMI Plans ({emiCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDocFilter("OUTSTANDINGS")}
-                  className={cn(
-                    "rounded-md px-2 py-1 font-medium transition",
-                    docFilter === "OUTSTANDINGS"
-                      ? "bg-amber-500 text-slate-950 font-semibold"
-                      : "text-amber-600 dark:text-amber-400 hover:bg-muted font-medium"
-                  )}
-                >
-                  Outstandings ({outstandingsCount})
-                </button>
-              </div>
+              {customerDocs.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2 text-[11px]">
+                  {Array.from(filterGroups.entries()).map(([key, count]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setDocFilter(key)}
+                      className={cn(
+                        "rounded-md px-2 py-1 font-medium transition",
+                        docFilter === key
+                          ? "bg-primary text-primary-foreground font-semibold"
+                          : "text-muted-foreground hover:bg-muted"
+                      )}
+                    >
+                      {filterLabelMap[key] || key} ({count})
+                    </button>
+                  ))}
+                </div>
+              )}
 
-              {/* Document List */}
               {isLoadingDocs ? (
-                <div className="py-6 text-center text-xs text-muted-foreground flex flex-col items-center justify-center gap-2">
-                  <RefreshCw className="size-4 animate-spin text-primary" />
-                  <span>Fetching bills, receipts, contracts &amp; outstandings from system...</span>
+                <div className="py-4 text-center text-xs text-muted-foreground flex items-center justify-center gap-2">
+                  <RefreshCw className="size-3.5 animate-spin text-primary" />
+                  <span>Loading bills, receipts, contracts &amp; records…</span>
                 </div>
               ) : filteredDocs.length === 0 ? (
-                <div className="py-4 text-center text-xs text-muted-foreground bg-muted/20 rounded-lg border border-dashed border-border p-3">
-                  No documents found in this category for {recipientName}. You can type details manually below or attach a PDF / image.
+                <div className="py-3 text-center text-xs text-muted-foreground bg-muted/20 rounded-lg border border-dashed border-border p-2.5">
+                  No matching documents found yet. Fill details below or attach a PDF / image.
                 </div>
               ) : (
-                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
                   {filteredDocs.map((doc) => {
                     const isSelected = selectedDocId === doc.id;
                     return (
@@ -1669,101 +2096,47 @@ export default function WhatsAppDirectSenderModal({
                         key={doc.id}
                         onClick={() => handleSelectCustomerDoc(doc)}
                         className={cn(
-                          "group relative flex items-center justify-between p-2.5 rounded-lg border text-xs cursor-pointer transition",
+                          "group flex items-center justify-between p-2 rounded-lg border text-xs cursor-pointer transition",
                           isSelected
                             ? "border-emerald-500 bg-emerald-500/10 shadow-sm"
                             : "border-border bg-background hover:border-primary/50 hover:bg-muted/40"
                         )}
                       >
-                        <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                          <div
-                            className={cn(
-                              "flex size-7 shrink-0 items-center justify-center rounded-md font-semibold text-[11px]",
-                              doc.kind === "INVOICE"
-                                ? "bg-blue-500/10 text-blue-600"
-                                : doc.kind === "RECEIPT"
-                                ? "bg-emerald-500/10 text-emerald-600"
-                                : doc.kind === "OUTSTANDING"
-                                ? "bg-amber-500/10 text-amber-600"
-                                : "bg-purple-500/10 text-purple-600"
-                            )}
-                          >
-                            {doc.kind === "INVOICE" ? (
-                              <FileText className="size-3.5" />
-                            ) : doc.kind === "RECEIPT" ? (
-                              <Receipt className="size-3.5" />
-                            ) : doc.kind === "OUTSTANDING" ? (
-                              <AlertCircle className="size-3.5" />
-                            ) : (
-                              <Coins className="size-3.5" />
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-semibold text-foreground truncate">
-                                {doc.documentNo}
+                        <div className="min-w-0 pr-2">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-foreground">{doc.documentNo}</span>
+                            <span className="text-[10px] rounded px-1.5 py-0.5 bg-muted text-muted-foreground uppercase font-mono">
+                              {doc.categoryLabel}
+                            </span>
+                            {doc.status ? (
+                              <span className="text-[9px] rounded px-1.5 py-0.5 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-semibold uppercase">
+                                {doc.status}
                               </span>
-                              <span className="text-[10px] rounded px-1.5 py-0.5 bg-muted text-muted-foreground uppercase font-mono">
-                                {doc.categoryLabel}
-                              </span>
-                              {doc.status ? (
-                                <span
-                                  className={cn(
-                                    "text-[9px] rounded px-1.5 py-0.2 font-semibold uppercase",
-                                    doc.status === "POSTED" || doc.status === "ACTIVE" || doc.status === "PAID"
-                                      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                                      : doc.status === "OVERDUE"
-                                      ? "bg-red-500/10 text-red-600"
-                                      : "bg-amber-500/10 text-amber-700"
-                                  )}
-                                >
-                                  {doc.status}
-                                </span>
-                              ) : null}
-                            </div>
-                            <p className="text-[11px] text-muted-foreground truncate max-w-[280px]">
-                              {doc.title} {doc.date ? `· ${doc.date}` : ""}
-                            </p>
+                            ) : null}
                           </div>
+                          <p className="text-[11px] text-muted-foreground truncate max-w-[290px]">
+                            {doc.title} {doc.date ? `· ${doc.date}` : ""}
+                          </p>
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
                           <div className="text-right">
-                            <div className="font-semibold font-mono text-foreground text-xs">
-                              ₹{doc.amount}
-                            </div>
-                            {doc.balance ? (
-                              <div className="text-[10px] text-amber-600 dark:text-amber-400 font-mono font-medium">
-                                Due: ₹{doc.balance}
-                              </div>
+                            <div className="font-semibold font-mono text-foreground text-xs">₹{doc.amount}</div>
+                            {doc.balance && Number(doc.balance) > 0 ? (
+                              <div className="text-[10px] text-amber-600 font-mono">Due: ₹{doc.balance}</div>
                             ) : null}
                           </div>
-
-                          <div className="flex items-center gap-1">
-                            {doc.previewUrl ? (
-                              <a
-                                href={doc.previewUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted"
-                                title="View PDF / Printable Document"
-                              >
-                                <Eye className="size-3.5" />
-                              </a>
-                            ) : null}
-                            <button
-                              type="button"
-                              className={cn(
-                                "rounded px-2 py-1 text-[11px] font-semibold transition",
-                                isSelected
-                                  ? "bg-emerald-600 text-white"
-                                  : "bg-muted text-muted-foreground group-hover:bg-primary group-hover:text-primary-foreground"
-                              )}
-                            >
-                              {isSelected ? "Selected" : "Select"}
-                            </button>
-                          </div>
+                          <button
+                            type="button"
+                            className={cn(
+                              "rounded px-2 py-1 text-[11px] font-semibold transition",
+                              isSelected
+                                ? "bg-emerald-600 text-white"
+                                : "bg-muted text-muted-foreground group-hover:bg-primary group-hover:text-primary-foreground"
+                            )}
+                          >
+                            {isSelected ? "Applied" : "Use"}
+                          </button>
                         </div>
                       </div>
                     );
@@ -1771,12 +2144,12 @@ export default function WhatsAppDirectSenderModal({
                 </div>
               )}
             </div>
-          ) : null}
+          )}
 
           {/* Template Selection */}
           <div>
             <label className="block text-xs font-semibold text-foreground uppercase tracking-wider mb-1.5">
-              Select Message Preset
+              Select Message Template
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {availableTemplates.map((opt) => {
@@ -1806,553 +2179,296 @@ export default function WhatsAppDirectSenderModal({
             </div>
           </div>
 
-          {/* Dynamic Template Details Form */}
+          {/* Dynamic Contextual Input Fields */}
           <div className="rounded-xl border border-border bg-muted/20 p-3.5 space-y-3">
             <div className="text-xs font-semibold text-foreground flex items-center justify-between">
               <span>Template Details</span>
-              <span className="text-[11px] font-normal text-muted-foreground">
-                Auto-generates message body
-              </span>
+              <span className="text-[11px] font-normal text-muted-foreground">Auto-updates message body</span>
             </div>
 
-            {/* Customer Bill / Receipt / Due / Outstanding */}
-            {(eventType === "BILL_INVOICE" ||
-              eventType === "PAYMENT_RECEIPT" ||
-              eventType === "OUTSTANDING_REMINDER" ||
-              eventType === "DUE_REMINDER") && (
+            {eventType === "CUSTOM" ? (
+              <textarea
+                rows={4}
+                placeholder="Type any custom message..."
+                value={customText}
+                onChange={(e) => setCustomText(e.target.value)}
+                className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none resize-none"
+              />
+            ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Amount (₹)
-                  </label>
+                  <label className="block text-[11px] font-medium text-foreground mb-1">Reference / ID / Bill No</label>
                   <input
                     type="text"
-                    placeholder="e.g. 5,000"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    {eventType === "PAYMENT_RECEIPT"
-                      ? "Receipt Number"
-                      : eventType === "BILL_INVOICE"
-                      ? "Invoice / Bill Number"
-                      : "Account / Contract Ref"}
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. INV-2026-0042"
-                    value={eventType === "PAYMENT_RECEIPT" ? receiptNo || refNo : refNo}
-                    onChange={(e) => {
-                      setRefNo(e.target.value);
-                      if (eventType === "PAYMENT_RECEIPT") setReceiptNo(e.target.value);
-                    }}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Document / PDF Link
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="https://.../portal/receipt/123 or invoice link"
-                    value={docUrl}
-                    onChange={(e) => setDocUrl(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none font-mono"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Vendor Purchase Order (PO) */}
-            {eventType === "VENDOR_PO" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    PO Number / Ref
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. PO-2026-081"
                     value={refNo}
                     onChange={(e) => setRefNo(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+                    placeholder="e.g. INV-001 / SUB-12"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Total Order Value (₹)
-                  </label>
+                  <label className="block text-[11px] font-medium text-foreground mb-1">Amount (₹)</label>
                   <input
                     type="text"
-                    placeholder="e.g. 85,000"
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+                    placeholder="e.g. 2500.00"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Expected Delivery Date
-                  </label>
-                  <input
-                    type="date"
-                    value={deliveryDate}
-                    onChange={(e) => setDeliveryDate(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Items / Remarks
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 5x Teak Dining Sets (4-seater)"
-                    value={productName}
-                    onChange={(e) => setProductName(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
+
+                {(eventType === "CUSTOMER_WELCOME" || eventType === "STAFF_JOINING_WELCOME") && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-medium text-foreground mb-1">User ID / Username</label>
+                      <input
+                        type="text"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        placeholder="Login ID"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-foreground mb-1">Password / Access Note</label>
+                      <input
+                        type="text"
+                        value={passwordHint}
+                        onChange={(e) => setPasswordHint(e.target.value)}
+                        placeholder="Password or OTP hint"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {(eventType === "CONTRACT_CREATED" || eventType === "CONTRACT_ACTIVATED") && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-medium text-foreground mb-1">Product / Plan</label>
+                      <input
+                        type="text"
+                        value={productName}
+                        onChange={(e) => setProductName(e.target.value)}
+                        placeholder="e.g. Teak Wood Bed"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-foreground mb-1">SFEMI ID / Tenure</label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <input
+                          type="text"
+                          value={sfemiId}
+                          onChange={(e) => setSfemiId(e.target.value)}
+                          placeholder="SFEMI ID"
+                          className="w-full px-2 py-1.5 text-xs rounded-lg border border-border bg-background"
+                        />
+                        <input
+                          type="text"
+                          value={tenure}
+                          onChange={(e) => setTenure(e.target.value)}
+                          placeholder="Months"
+                          className="w-full px-2 py-1.5 text-xs rounded-lg border border-border bg-background"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {(eventType === "PAYMENT_RECEIPT" ||
+                  eventType === "VENDOR_PAYMENT" ||
+                  eventType === "PARTNER_CUSTOMER_PAYMENT" ||
+                  eventType === "STAFF_SALARY_PAYMENT") && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-medium text-foreground mb-1">Receipt / UTR Ref</label>
+                      <input
+                        type="text"
+                        value={receiptNo}
+                        onChange={(e) => setReceiptNo(e.target.value)}
+                        placeholder="Receipt or UTR No"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-foreground mb-1">Payment Mode / Date</label>
+                      <input
+                        type="text"
+                        value={paymentMode}
+                        onChange={(e) => setPaymentMode(e.target.value)}
+                        placeholder="UPI / Bank / Cash"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {(eventType === "PARTNER_CUSTOMER_PAYMENT" || eventType === "PARTNER_REFERRAL") && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-medium text-foreground mb-1">Linked Customer Name</label>
+                      <input
+                        type="text"
+                        value={referredCustomerName}
+                        onChange={(e) => setReferredCustomerName(e.target.value)}
+                        placeholder="Customer Name"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-foreground mb-1">Customer Paid Amount (₹)</label>
+                      <input
+                        type="text"
+                        value={paidAmount}
+                        onChange={(e) => setPaidAmount(e.target.value)}
+                        placeholder="Paid Amount"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {eventType === "PARTNER_CUSTOMER_LIST" && (
+                  <div className="sm:col-span-2 space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={customerCount}
+                        onChange={(e) => setCustomerCount(e.target.value)}
+                        placeholder="Customer Count"
+                        className="px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                      <input
+                        type="text"
+                        value={activeContracts}
+                        onChange={(e) => setActiveContracts(e.target.value)}
+                        placeholder="Active Contracts"
+                        className="px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={customerSummary}
+                      onChange={(e) => setCustomerSummary(e.target.value)}
+                      placeholder="Customer list summary..."
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background resize-none"
+                    />
+                  </div>
+                )}
+
+                {(eventType === "WARRANTY_CLAIM" ||
+                  eventType === "SERVICE_UPDATE" ||
+                  eventType === "DELIVERY_SCHEDULED" ||
+                  eventType === "OUT_FOR_DELIVERY" ||
+                  eventType === "DELIVERED" ||
+                  eventType === "HANDOVER_RETURNED" ||
+                  eventType === "VENDOR_PO" ||
+                  eventType === "VENDOR_PURCHASE_BILL" ||
+                  eventType === "CRM_FOLLOW_UP") && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-medium text-foreground mb-1">Product / Item</label>
+                      <input
+                        type="text"
+                        value={productName}
+                        onChange={(e) => setProductName(e.target.value)}
+                        placeholder="Product / Furniture Item"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-foreground mb-1">
+                        {eventType === "VENDOR_PURCHASE_BILL"
+                          ? "PO Reference"
+                          : eventType === "DELIVERY_SCHEDULED" || eventType === "VENDOR_PO"
+                            ? "Scheduled / Expected Date"
+                            : "Status / Notes"}
+                      </label>
+                      <input
+                        type="text"
+                        value={
+                          eventType === "VENDOR_PURCHASE_BILL"
+                            ? poRef
+                            : eventType === "DELIVERY_SCHEDULED" || eventType === "VENDOR_PO"
+                              ? deliveryDate
+                              : statusLabel
+                        }
+                        onChange={(e) => {
+                          if (eventType === "VENDOR_PURCHASE_BILL") setPoRef(e.target.value);
+                          else if (eventType === "DELIVERY_SCHEDULED" || eventType === "VENDOR_PO")
+                            setDeliveryDate(e.target.value);
+                          else setStatusLabel(e.target.value);
+                        }}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {(eventType === "STAFF_SALARY" ||
+                  eventType === "STAFF_SALARY_PAYMENT" ||
+                  eventType === "STAFF_ATTENDANCE" ||
+                  eventType === "STAFF_ADVANCE") && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-medium text-foreground mb-1">Salary Period / Month</label>
+                      <input
+                        type="text"
+                        value={period}
+                        onChange={(e) => setPeriod(e.target.value)}
+                        placeholder="e.g. 2026-12"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-foreground mb-1">Balance / Overtime</label>
+                      <input
+                        type="text"
+                        value={balance}
+                        onChange={(e) => setBalance(e.target.value)}
+                        placeholder="e.g. 0.00"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {eventType === "OFFER_PROMOTION" && (
+                  <div className="sm:col-span-2">
+                    <label className="block text-[11px] font-medium text-foreground mb-1">Offer Details</label>
+                    <input
+                      type="text"
+                      value={offerText}
+                      onChange={(e) => setOfferText(e.target.value)}
+                      placeholder="Festive discount details..."
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                    />
+                  </div>
+                )}
+
                 <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    PO Document / PDF Link
-                  </label>
+                  <label className="block text-[11px] font-medium text-foreground mb-1">Document / Portal Link</label>
                   <input
                     type="text"
-                    placeholder="https://.../portal/purchases/po/81 or document link"
                     value={docUrl}
                     onChange={(e) => setDocUrl(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none font-mono"
+                    placeholder="https://.../customer/contracts or document link"
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background font-mono"
                   />
                 </div>
-              </div>
-            )}
-
-            {/* Vendor Ledger & Outstanding */}
-            {eventType === "VENDOR_LEDGER" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Outstanding Payable (₹)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 45,200"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Statement Date
-                  </label>
-                  <input
-                    type="date"
-                    value={dateStr}
-                    onChange={(e) => setDateStr(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Ledger Statement / Reconciliation Link
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="https://.../portal/ledger/vendor/12 or statement PDF"
-                    value={docUrl}
-                    onChange={(e) => setDocUrl(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none font-mono"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Vendor Payment Advice */}
-            {eventType === "VENDOR_PAYMENT" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Amount Paid (₹)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 35,000"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Payment Mode
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. NEFT / RTGS / UPI"
-                    value={paymentMode}
-                    onChange={(e) => setPaymentMode(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Voucher / Bill Ref
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. VCH-2026-104"
-                    value={refNo}
-                    onChange={(e) => setRefNo(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    UTR / Cheque Ref No
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. UTR-HDFC98427189"
-                    value={receiptNo}
-                    onChange={(e) => setReceiptNo(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Partner Commission Payout */}
-            {eventType === "PARTNER_COMMISSION" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Commission Period / Month
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. October 2026"
-                    value={period}
-                    onChange={(e) => setPeriod(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Net Commission Payable (₹)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 14,500"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Commission Statement / Payout Slip Link
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="https://.../portal/partner/payouts/52 or statement link"
-                    value={docUrl}
-                    onChange={(e) => setDocUrl(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none font-mono"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Partner Ledger & Balance */}
-            {eventType === "PARTNER_LEDGER" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Current Partner Balance (₹)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 22,800"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Statement Date
-                  </label>
-                  <input
-                    type="date"
-                    value={dateStr}
-                    onChange={(e) => setDateStr(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Partner Ledger Statement Link
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="https://.../portal/partner/ledger or statement PDF"
-                    value={docUrl}
-                    onChange={(e) => setDocUrl(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none font-mono"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Partner Customer Referral */}
-            {eventType === "PARTNER_REFERRAL" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Referred Customer Name
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Amit Sengupta"
-                    value={referredCustomerName}
-                    onChange={(e) => setReferredCustomerName(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Contract / Subscription No
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. SUB-2026-089"
-                    value={refNo}
-                    onChange={(e) => setRefNo(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Plan / Scheme Name
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. SFEMI Diamond (₹5,000/mo)"
-                    value={productName}
-                    onChange={(e) => setProductName(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    SFEMI ID / Unit No
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. #042"
-                    value={receiptNo}
-                    onChange={(e) => setReceiptNo(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Staff Salary Slip & Outstanding */}
-            {eventType === "STAFF_SALARY" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Salary Period / Month
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. October 2026"
-                    value={period}
-                    onChange={(e) => setPeriod(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Net Salary Amount (₹)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 24,000"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Pending / Outstanding Salary (₹)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 0 or pending amount"
-                    value={balance}
-                    onChange={(e) => setBalance(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Pay Slip Link (Online)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="https://.../portal/staff/payroll/12 or slip PDF"
-                    value={docUrl}
-                    onChange={(e) => setDocUrl(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none font-mono"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Staff Attendance Report */}
-            {eventType === "STAFF_ATTENDANCE" && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Present Days
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 26"
-                    value={presentDays}
-                    onChange={(e) => setPresentDays(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Absent Days
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 2"
-                    value={absentDays}
-                    onChange={(e) => setAbsentDays(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Overtime (Hours)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 8.5"
-                    value={overtimeHours}
-                    onChange={(e) => setOvertimeHours(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Attendance Calendar / Sheet Link
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="https://.../portal/staff/attendance or report link"
-                    value={docUrl}
-                    onChange={(e) => setDocUrl(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none font-mono"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Staff Advance & Balance */}
-            {eventType === "STAFF_ADVANCE" && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Sanctioned Advance (₹)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 10,000"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Recovered This Cycle (₹)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 2,500"
-                    value={recoveredAmount}
-                    onChange={(e) => setRecoveredAmount(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Remaining Balance (₹)
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g. 7,500"
-                    value={balance}
-                    onChange={(e) => setBalance(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-medium text-foreground mb-1">
-                    Advance Ledger Link
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="https://.../portal/staff/advances or statement link"
-                    value={docUrl}
-                    onChange={(e) => setDocUrl(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none font-mono"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Custom Message Field */}
-            {eventType === "CUSTOM" && (
-              <div>
-                <label className="block text-[11px] font-medium text-foreground mb-1">
-                  Custom Message Content
-                </label>
-                <textarea
-                  rows={4}
-                  placeholder="Type any message here..."
-                  value={customText}
-                  onChange={(e) => setCustomText(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none resize-none"
-                />
               </div>
             )}
           </div>
 
-          {/* Attach & Send PDF / Image / Document Hub */}
+          {/* Attachment Hub */}
           <div className="rounded-xl border border-border bg-card p-3.5 space-y-3 shadow-xs">
             <div className="text-xs font-semibold text-foreground flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <Paperclip className="size-3.5 text-primary" />
                 <span>Attach PDF, Bill Scan or Image</span>
               </div>
-              <span className="text-[11px] font-normal text-muted-foreground">
-                Fast WhatsApp Web integration
-              </span>
+              <span className="text-[11px] font-normal text-muted-foreground">Fast WhatsApp Web attach</span>
             </div>
 
             {!attachedFile ? (
@@ -2368,10 +2484,10 @@ export default function WhatsAppDirectSenderModal({
                 />
                 <UploadCloud className="size-6 text-muted-foreground group-hover:text-primary transition mb-1.5" />
                 <span className="text-xs font-medium text-foreground">
-                  Click or drag &amp; drop to attach Bill, Receipt, or Doc
+                  Click or drop PDF, Bill, Receipt, or Photo
                 </span>
                 <span className="text-[10px] text-muted-foreground mt-0.5">
-                  Supports PDF, PNG, JPG, JPEG, WEBP (Max 15MB)
+                  PDF, PNG, JPG, WEBP supported
                 </span>
               </label>
             ) : (
@@ -2383,7 +2499,7 @@ export default function WhatsAppDirectSenderModal({
                       <img
                         src={attachedFilePreview}
                         alt="Preview"
-                        className="size-11 rounded-lg object-cover border border-border shrink-0 shadow-xs"
+                        className="size-11 rounded-lg object-cover border border-border shrink-0"
                       />
                     ) : (
                       <div className="flex size-11 items-center justify-center rounded-lg bg-red-500/10 text-red-600 font-bold text-xs shrink-0">
@@ -2395,44 +2511,38 @@ export default function WhatsAppDirectSenderModal({
                         {attachedFile.name}
                       </div>
                       <div className="text-[11px] text-muted-foreground font-mono">
-                        {(attachedFile.size / 1024).toFixed(1)} KB · {attachedFile.type || "Document"}
+                        {(attachedFile.size / 1024).toFixed(1)} KB
                       </div>
                     </div>
                   </div>
-
                   <button
                     type="button"
                     onClick={handleRemoveAttachment}
                     className="p-1 rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition"
-                    title="Remove attachment"
                   >
                     <Trash2 className="size-4" />
                   </button>
                 </div>
 
-                {/* Action buttons for attached file */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pt-1 border-t border-border">
-                  {/* If image, offer Copy Image (Ctrl+V) */}
                   {attachedFile.type.startsWith("image/") ? (
                     <button
                       type="button"
                       onClick={handleCopyImageToClipboard}
                       disabled={isCopyingImage}
-                      className="flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 py-1.5 px-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300 transition cursor-pointer"
-                      title="Copies image to clipboard so you can press Ctrl+V directly in WhatsApp Web to attach it"
+                      className="flex items-center justify-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 py-1.5 px-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300"
                     >
                       <Copy className="size-3" />
-                      <span>{imageCopiedNotice ? "Copied! (Ctrl+V)" : "Copy Image"}</span>
+                      <span>{imageCopiedNotice ? "Copied! Ctrl+V" : "Copy Image"}</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={handleDownloadLocalAttachment}
-                      className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-1.5 px-2 text-xs font-medium text-foreground transition cursor-pointer"
-                      title="Download locally to drag & drop into WhatsApp Web"
+                      className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-1.5 px-2 text-xs font-medium"
                     >
                       <ExternalLink className="size-3" />
-                      <span>Save / Drag</span>
+                      <span>Save File</span>
                     </button>
                   )}
 
@@ -2440,40 +2550,30 @@ export default function WhatsAppDirectSenderModal({
                     type="button"
                     onClick={handleUploadAttachment}
                     disabled={isUploadingFile || Boolean(uploadedDoc)}
-                    className="sm:col-span-2 flex items-center justify-center gap-1.5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground py-1.5 px-2 text-xs font-semibold transition disabled:opacity-50 cursor-pointer"
-                    title="Uploads to system documents and sets public link into WhatsApp message text"
+                    className="sm:col-span-2 flex items-center justify-center gap-1.5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground py-1.5 px-2 text-xs font-semibold disabled:opacity-50"
                   >
                     <UploadCloud className="size-3.5" />
                     <span>
                       {isUploadingFile
                         ? "Uploading…"
                         : uploadedDoc
-                        ? "✓ Uploaded & Linked"
-                        : "Upload & Insert Link in Chat"}
+                          ? "✓ Linked in Chat"
+                          : "Upload & Insert Link"}
                     </span>
                   </button>
-                </div>
-
-                <div className="rounded-lg bg-emerald-500/5 border border-emerald-500/20 px-2.5 py-1.5 text-[11px] text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
-                  <Sparkles className="size-3 shrink-0 text-emerald-600" />
-                  <span>
-                    <strong>WhatsApp Web Tip:</strong> You can click <em>Copy Image</em> and press <kbd className="rounded bg-black/10 dark:bg-white/10 px-1 py-0.2 font-mono">Ctrl+V</kbd> directly inside your WhatsApp Web chat, or drag &amp; drop PDFs!
-                  </span>
                 </div>
               </div>
             )}
           </div>
         </div>
 
-        {/* Right Column: Live Message Preview & Send Actions (5 cols) */}
+        {/* Right Column: Preview & Send Actions */}
         <div className="md:col-span-5 p-4 sm:p-5 bg-muted/10 flex flex-col justify-between space-y-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <span className="size-2 rounded-full bg-[#25D366] animate-pulse" />
-                <span className="text-xs font-semibold text-foreground">
-                  Live Message Preview
-                </span>
+                <span className="text-xs font-semibold text-foreground">Live Message Preview</span>
               </div>
               {isBodyManuallyEdited ? (
                 <button
@@ -2488,15 +2588,14 @@ export default function WhatsAppDirectSenderModal({
               )}
             </div>
 
-            {/* WhatsApp Chat Bubble Mockup */}
             <div className="rounded-xl border border-emerald-900/10 bg-[linear-gradient(180deg,#E5DDD5_0%,#ECE5DD_100%)] dark:bg-[linear-gradient(180deg,#0B141A_0%,#111B21_100%)] p-3 shadow-inner">
-              <div className="flex items-center gap-2 border-b border-black/5 dark:border-white/5 pb-2 mb-2 text-xs text-foreground/80">
+              <div className="flex items-center gap-2 border-b border-black/5 dark:border-white/5 pb-2 mb-2 text-xs">
                 <div className="size-6 rounded-full bg-emerald-600 text-white flex items-center justify-center text-[10px] font-bold">
                   SF
                 </div>
                 <div className="leading-none">
                   <div className="font-semibold text-xs text-foreground">
-                    {recipientName || (partyCategory === "VENDOR" ? "Vendor / Supplier" : partyCategory === "PARTNER" ? "Partner / Franchise" : partyCategory === "STAFF" ? "Staff / Employee" : "Customer")}
+                    {recipientName || "Recipient"}
                   </div>
                   <div className="text-[10px] text-muted-foreground font-mono">
                     {normalizedPhone ? `+${normalizedPhone}` : "No number specified"}
@@ -2504,10 +2603,9 @@ export default function WhatsAppDirectSenderModal({
                 </div>
               </div>
 
-              {/* Message text area */}
               <div className="rounded-lg bg-white dark:bg-[#202C33] p-2.5 shadow-sm border border-black/5">
                 <textarea
-                  rows={8}
+                  rows={9}
                   value={editableBody}
                   onChange={(e) => handleBodyChange(e.target.value)}
                   className="w-full text-xs text-foreground bg-transparent focus:outline-none resize-none leading-relaxed"
@@ -2515,59 +2613,28 @@ export default function WhatsAppDirectSenderModal({
                 />
                 <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5 text-[10px] text-muted-foreground">
                   <span>{editableBody.length} characters</span>
-                  <span>Now · ✓✓</span>
+                  <span>WhatsApp Web · Ready</span>
                 </div>
               </div>
             </div>
 
-            {/* Active Attachment / Link Info Box */}
-            {(docUrl || attachedFile || activeSelectedDoc) ? (
-              <div className="rounded-xl border border-border bg-card p-2.5 text-xs space-y-1.5 shadow-xs">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-                  <span>Linked Document &amp; Media</span>
-                  {activeSelectedDoc ? (
-                    <span className="text-emerald-600 font-mono text-[10px]">Active Record</span>
-                  ) : null}
+            {activeSelectedDoc && (
+              <div className="rounded-xl border border-border bg-card p-2.5 text-xs space-y-1 shadow-xs">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
+                  <span>Selected Record</span>
+                  <CheckCircle2 className="size-3.5 text-emerald-600" />
                 </div>
-
-                {activeSelectedDoc ? (
-                  <div className="flex items-center justify-between text-xs font-medium">
-                    <span className="truncate text-foreground font-semibold">
-                      {activeSelectedDoc.documentNo} ({activeSelectedDoc.categoryLabel})
-                    </span>
-                    <span className="font-mono text-emerald-700 dark:text-emerald-300">
-                      ₹{activeSelectedDoc.amount}
-                    </span>
-                  </div>
-                ) : null}
-
-                {docUrl ? (
-                  <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground font-mono truncate">
-                    <FileText className="size-3 shrink-0 text-primary" />
-                    <span className="truncate">{docUrl}</span>
-                  </div>
-                ) : null}
-
-                {attachedFile ? (
-                  <div className="flex items-center justify-between text-[11px] pt-1 border-t border-border">
-                    <span className="text-foreground truncate max-w-[180px]">
-                      📎 {attachedFile.name}
-                    </span>
-                    {imageCopiedNotice ? (
-                      <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-500/10 rounded px-1.5 py-0.5">
-                        Copied to Clipboard! (Ctrl+V)
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-muted-foreground font-mono">
-                        {(attachedFile.size / 1024).toFixed(0)} KB
-                      </span>
-                    )}
-                  </div>
-                ) : null}
+                <div className="flex items-center justify-between font-medium">
+                  <span className="truncate">
+                    {activeSelectedDoc.documentNo} ({activeSelectedDoc.categoryLabel})
+                  </span>
+                  <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                    ₹{activeSelectedDoc.amount}
+                  </span>
+                </div>
               </div>
-            ) : null}
+            )}
 
-            {/* Status / Feedback Alert */}
             {statusMessage && (
               <div
                 className={cn(
@@ -2587,15 +2654,7 @@ export default function WhatsAppDirectSenderModal({
             )}
           </div>
 
-          {/* Action Buttons */}
           <div className="space-y-2 pt-2 border-t border-border">
-            {imageCopiedNotice ? (
-              <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 p-2 text-center text-xs text-emerald-800 dark:text-emerald-300 font-semibold animate-pulse">
-                📸 Image ready on clipboard! Once WhatsApp Web opens, press <kbd className="rounded bg-black/10 dark:bg-white/10 px-1 py-0.5 font-mono">Ctrl+V</kbd> to attach it.
-              </div>
-            ) : null}
-
-            {/* Primary Action: WhatsApp Web Direct */}
             <button
               type="button"
               onClick={handleOpenWhatsAppWeb}
@@ -2609,14 +2668,12 @@ export default function WhatsAppDirectSenderModal({
               </span>
             </button>
 
-            {/* Secondary Actions: wa.me and Copy */}
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={handleOpenWhatsAppApp}
                 disabled={!isValidPhone || !editableBody.trim()}
-                className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-2 text-xs font-semibold text-foreground transition disabled:opacity-50"
-                title="Open directly in WhatsApp Desktop or Mobile App"
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-2 text-xs font-semibold transition disabled:opacity-50"
               >
                 <MessageCircle className="size-3.5 text-[#25D366]" />
                 <span>WhatsApp App</span>
@@ -2626,7 +2683,7 @@ export default function WhatsAppDirectSenderModal({
                 type="button"
                 onClick={handleCopyMessage}
                 disabled={!editableBody.trim()}
-                className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-2 text-xs font-semibold text-foreground transition disabled:opacity-50"
+                className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-2 text-xs font-semibold transition disabled:opacity-50"
               >
                 {copied ? (
                   <>
@@ -2643,7 +2700,7 @@ export default function WhatsAppDirectSenderModal({
             </div>
 
             <p className="text-[11px] text-center text-muted-foreground pt-1">
-              Zero paid API charges. Logs into Outbox automatically.
+              Zero paid API charges · Logs to Outbox automatically.
             </p>
           </div>
         </div>

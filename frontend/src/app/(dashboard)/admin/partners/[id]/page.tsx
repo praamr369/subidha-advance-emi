@@ -20,6 +20,7 @@ import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
 import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import { Party360Embed, UniversalQuickWidgetsEmbed } from "@/components/profile/Profile360";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
 import { WorkbenchFilterChips } from "@/components/workbench/WorkbenchFilterChips";
 import {
   DetailItem as DetailValue,
@@ -194,6 +195,25 @@ export default function AdminPartnerDetailPage() {
           label: "Commissions",
           variant: "secondary",
         },
+        ...(partner
+          ? [
+              {
+                onClick: () =>
+                  openWhatsAppDirectModal({
+                    partyType: "PARTNER",
+                    partyId: partner.id,
+                    phone: partner.phone || "",
+                    name: partner.username,
+                    customerCount: partner.referred_customers,
+                    activeContracts: partner.active_subscriptions,
+                    amount: String(partner.total_commission || "0"),
+                    eventType: "PARTNER_CUSTOMER_LIST",
+                  }),
+                label: "💬 WhatsApp Partner",
+                variant: "secondary" as const,
+              },
+            ]
+          : []),
       ]}
       stats={[
         { label: "Partner ID", value: partner?.id ?? "—" },

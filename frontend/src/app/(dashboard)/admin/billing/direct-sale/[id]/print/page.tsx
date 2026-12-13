@@ -192,13 +192,14 @@ export default function DirectSaleInvoicePrintPage() {
         onUpiQrClick={() => setUpiQrModalOpen(true)}
         onWhatsAppShare={() => {
           openWhatsAppDirectModal({
+            partyType: sale.customer ? "CUSTOMER" : "DIRECT",
             phone: sale.customer_phone_snapshot || "",
             name: sale.customer_name_snapshot || sale.customer_name || "",
             customerId: sale.customer || null,
             eventType: "BILL_INVOICE",
             amount: sale.grand_total,
             ref: sale.billing_invoice_no || sale.sale_no || `Sale #${sale.id}`,
-            docUrl: typeof window !== "undefined" ? window.location.href : "",
+            docUrl: sale.customer ? `/customer/direct-sales/${sale.id}` : "",
             date: sale.sale_date || "",
             sourceModel: "DirectSale",
             sourceId: String(sale.id),

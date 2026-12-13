@@ -10,10 +10,10 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import HRFlowable, Image as RLImage, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from service_desk.models import MONEY_ZERO, MaintenanceLocationMode, MaintenanceOrder
-from subscriptions.services.pdf_branding_service import get_branding_context
+from subscriptions.services.pdf_branding_service import get_branding_context, make_platypus_page_decorator
 
 
 def _esc(val) -> str:
@@ -52,36 +52,43 @@ def render_maintenance_document_pdf(order: MaintenanceOrder, doc_type: str = "CH
     doc = SimpleDocTemplate(
         buf,
         pagesize=A4,
-        leftMargin=16 * mm,
-        rightMargin=16 * mm,
-        topMargin=16 * mm,
-        bottomMargin=16 * mm,
+        leftMargin=15 * mm,
+        rightMargin=15 * mm,
+        topMargin=42 * mm,
+        bottomMargin=18 * mm,
         title=f"{norm} - {order.order_no}",
     )
 
     story = []
-    brand_lines = [f"<b>{_esc(branding.business_name)}</b>"]
-    if branding.address:
-        brand_lines.append(_esc(branding.address))
-    if branding.phone or branding.email:
-        brand_lines.append(f"Phone: {_esc(branding.phone or '—')} | Email: {_esc(branding.email or '—')}")
-
-    right_lines = [
-        f"<b>{_esc(title_map[norm])}</b>",
-        f"Order #: {_esc(order.order_no)}",
-        f"Type: {_esc(order.get_source_type_display())}",
-        f"Status: {_esc(order.get_status_display())}",
-        f"Date: {timezone.localdate().isoformat()}",
-    ]
-    ht = Table(
-        [[Paragraph("<br/>".join(brand_lines), small), Paragraph("<br/>".join(right_lines), ParagraphStyle("r", parent=small, alignment=2))]],
-        colWidths=[102 * mm, 76 * mm],
+    title_strip = Table(
+        [
+            [
+                Paragraph(
+                    f"<font color='#fefce8'><b>{_esc(title_map[norm])}</b></font>",
+                    ParagraphStyle("mnt_t", parent=styles["Normal"], fontSize=11, leading=14),
+                ),
+                Paragraph(
+                    f"<font color='#fde68a'><b>{_esc(order.get_status_display())}</b></font><br/><font color='#fefce8' size='8'>Order #: {_esc(order.order_no)} · {_esc(order.get_source_type_display())}</font>",
+                    ParagraphStyle("mnt_r", parent=styles["Normal"], fontSize=8.5, leading=11, alignment=2),
+                ),
+            ]
+        ],
+        colWidths=[106 * mm, 74 * mm],
     )
-    ht.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
-    story.append(ht)
-    story.append(Spacer(1, 3 * mm))
-    story.append(HRFlowable(width="100%", thickness=1, color=colors.HexColor("#334155")))
-    story.append(Spacer(1, 3 * mm))
+    title_strip.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#543310")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 7),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ]
+        )
+    )
+    story.append(title_strip)
+    story.append(Spacer(1, 3.5 * mm))
 
     dest_label = (
         f"Vendor Warehouse: {_esc(order.vendor_name or (order.maintenance_location.name if order.maintenance_location_id else '—'))} "
@@ -190,13 +197,40 @@ def render_maintenance_document_pdf(order: MaintenanceOrder, doc_type: str = "CH
         )
         story.append(vt)
 
-    story.append(Spacer(1, 8 * mm))
+    story.append(Spacer(1, 6 * mm))
+    auth_sig_flowable = Paragraph("______________________", small)
+    if getattr(branding, "authorized_signature_path", ""):
+        try:
+            auth_sig_flowable = RLImage(branding.authorized_signature_path, width=38 * mm, height=13 * mm)
+            auth_sig_flowable.hAlign = "LEFT"
+        except Exception:
+            auth_sig_flowable = Paragraph("______________________", small)
+
     sig = Table(
-        [["Prepared / Dispatched By: ___________________", "Receiver / Vendor Sign: ___________________"]],
+        [
+            [auth_sig_flowable, ""],
+            [
+                f"Prepared / Authorised ({_esc(branding.authorized_signatory_label or branding.business_name)})",
+                "Receiver / Vendor Sign: ___________________",
+            ],
+        ],
         colWidths=[90 * mm, 88 * mm],
     )
-    sig.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 8.5), ("ALIGN", (1, 0), (1, 0), "RIGHT")]))
+    sig.setStyle(
+        TableStyle(
+            [
+                ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+                ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+                ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
+            ]
+        )
+    )
     story.append(sig)
 
-    doc.build(story)
+    page_decorator = make_platypus_page_decorator(
+        branding=branding,
+        document_no=order.order_no,
+        doc_badge=f"MAINTENANCE {norm}",
+    )
+    doc.build(story, onFirstPage=page_decorator, onLaterPages=page_decorator)
     return buf.getvalue(), order.order_no

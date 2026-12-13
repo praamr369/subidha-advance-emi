@@ -36,6 +36,7 @@ import AdminKycPersonalVerificationPanel, {
   type LocalKycChecklistState,
 } from "@/components/kyc/AdminKycPersonalVerificationPanel";
 import MobileHandoverModal from "@/components/handover/MobileHandoverModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
 import { dataUrlToFile, type HandoverSessionType } from "@/services/mobile-handover";
 import { approveCustomerKycProfile } from "@/services/kyc";
 import {
@@ -1438,6 +1439,27 @@ export default function AdminCustomerCreatePage({
               >
                 Create Subscription
               </Link>
+
+              <button
+                type="button"
+                onClick={() =>
+                  openWhatsAppDirectModal({
+                    partyType: "CUSTOMER",
+                    customerId: success.id,
+                    phone: success.phone || trimmedPhone,
+                    name: success.name || trimmedName,
+                    username: success.user_username || trimmedUsername,
+                    passwordHint: password.trim()
+                      ? `Initial password set (${password.trim()})`
+                      : "Created with registered login password",
+                    ref: `CUST-${success.id}`,
+                    eventType: "CUSTOMER_WELCOME",
+                  })
+                }
+                className="inline-flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-sm font-semibold text-emerald-900 transition hover:bg-emerald-100"
+              >
+                💬 Send ID &amp; Welcome via WhatsApp Web
+              </button>
 
               {accessResetIdentifier ? (
                 <Link

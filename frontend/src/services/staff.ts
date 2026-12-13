@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/api";
+import { downloadAuthenticatedFile } from "@/lib/export/auth-download";
 import { request } from "@/services/api";
 
 export type StaffUser = {
@@ -289,4 +290,8 @@ export function cancelStaffLeaveRequest(id: number, reason?: string) {
 
 export function getStaffLeaveBalance() {
   return request<{ year: number; results: StaffLeaveBalanceRow[] }>("/staff/leave-balance/");
+}
+
+export function downloadStaffPayslipPdf(payslipId: number, fallbackFilename = "payslip.pdf") {
+  return downloadAuthenticatedFile(`/staff/payslips/${payslipId}/pdf/`, fallbackFilename);
 }

@@ -343,14 +343,19 @@ export default function AdminSubscriptionContractPrintPage() {
         onUpiQrClick={() => setUpiQrModalOpen(true)}
         onWhatsAppShare={() => {
           openWhatsAppDirectModal({
+            partyType: "CUSTOMER",
             phone: customerDisplayPhone,
             name: customerDisplayName,
             customerId: subscription.customer || null,
-            eventType: "CUSTOM",
-            text: `Dear ${customerDisplayName || "Customer"},\nHere is your SFEMI Subscription Agreement (${reference}) from Subidha Furniture:\n📄 View Agreement: ${typeof window !== "undefined" ? window.location.href : ""}\n\nThank you for choosing Subidha Furniture!`,
+            eventType: String(status || "").toUpperCase() === "ACTIVE" ? "CONTRACT_ACTIVATED" : "CONTRACT_CREATED",
             ref: reference,
+            product: subscription.product_name || "SFEMI Plan",
             amount: subscription.monthly_amount ?? undefined,
-            docUrl: typeof window !== "undefined" ? window.location.href : "",
+            tenure: subscription.tenure_months ?? undefined,
+            sfemiId: luckyNumber ? String(luckyNumber) : undefined,
+            status,
+            planLabel: planType,
+            docUrl: "/customer/contracts",
             sourceModel: "Subscription",
             sourceId: String(subscription.id),
           });

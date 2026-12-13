@@ -1347,19 +1347,20 @@ export default function ProductCatalogShareModal({
 
     if (isMassive) {
       setStatusNotification(
-        `📋 Full ${activeItems.length}-item price list copied to clipboard! Opening WhatsApp with overview summary...`
+        `📋 Full ${activeItems.length}-item price list copied to clipboard! Opening WhatsApp Web with overview summary...`
       );
       setTimeout(() => setStatusNotification(null), 5000);
     }
 
-    const cleanNumber = customerPhone.replace(/[^0-9]/g, "");
-    let url = "";
-    if (cleanNumber.length >= 10) {
-      const formatted = cleanNumber.length === 10 ? `91${cleanNumber}` : cleanNumber;
-      url = `https://wa.me/${formatted}?text=${finalEncoded}`;
-    } else {
-      url = `https://wa.me/?text=${finalEncoded}`;
-    }
+    const digits = customerPhone.replace(/[^0-9]/g, "");
+    const normPhone = digits.length === 10 ? `91${digits}` : digits.length === 11 && digits.startsWith("0") ? `91${digits.slice(1)}` : digits;
+    const params = new URLSearchParams();
+    if (normPhone) params.set("phone", normPhone);
+    params.set("text", messageToSend);
+    params.set("type", "phone_number");
+    params.set("app_absent", "0");
+    const url = `https://web.whatsapp.com/send/?${params.toString()}`;
+    void finalEncoded;
     window.open(url, "_blank", "noopener,noreferrer");
   };
 

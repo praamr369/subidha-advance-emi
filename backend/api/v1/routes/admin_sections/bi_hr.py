@@ -16,7 +16,9 @@ from api.v1.views.admin_hr import AdminHrLeaveRequestPatchView
 from api.v1.views.admin_hr import AdminHrLeaveRequestsListCreateView
 from api.v1.views.admin_hr import AdminHrPayrollView
 from api.v1.views.admin_hr import AdminHrSalaryAgreementPdfView
+from api.v1.views.admin_hr import AdminHrSalaryPaymentReceiptPdfView
 from api.v1.views.admin_hr import AdminHrSalaryPaymentsListCreateView
+from api.v1.views.admin_hr import AdminHrSalarySheetPayslipPdfView
 from api.v1.views.admin_hr import AdminHrStaffDocumentPatchView
 from api.v1.views.admin_hr import AdminHrStaffDocumentReviewView
 from api.v1.views.admin_hr import AdminHrStaffDocumentsListCreateView
@@ -56,7 +58,9 @@ urlpatterns = [
     path("hr/expense-claims/", AdminHrExpenseClaimsListCreateView.as_view()),
     path("hr/expense-claims/<int:expense_claim_id>/", AdminHrExpenseClaimPatchView.as_view()),
     path("hr/payroll/", AdminHrPayrollView.as_view()),
+    path("hr/payroll/<int:sheet_id>/payslip-pdf/", AdminHrSalarySheetPayslipPdfView.as_view()),
     path("hr/salary-payments/", AdminHrSalaryPaymentsListCreateView.as_view()),
+    path("hr/salary-payments/<int:payment_id>/receipt-pdf/", AdminHrSalaryPaymentReceiptPdfView.as_view()),
     # Session 4 Consolidation (2026-06-24): HR ViewSet routes (attendance, leave, payroll, expense-claims)
     path("hr/", include(admin_hr_complete.urlpatterns)),
 ]

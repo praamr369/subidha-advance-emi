@@ -205,89 +205,126 @@ def render_commission_statement_pdf(payload) -> bytes:
         return _render_simple_pdf(payload)
 
     try:
-        buffer = BytesIO()
-        pdf = canvas.Canvas(buffer, pagesize=A4)
-        width, height = A4
-        y = height - 18 * mm
+        from django.utils import timezone
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.units import mm
+        from reportlab.pdfgen import canvas
 
-        def ensure_page(next_height=8 * mm):
-            nonlocal y
-            if y < 18 * mm + next_height:
-                pdf.showPage()
-                y = height - 18 * mm
-
-        pdf.setFont("Helvetica-Bold", 14)
-        pdf.drawString(18 * mm, y, "SUBIDHA FURNITURE")
-        y -= 6 * mm
-        pdf.setFont("Helvetica", 10)
-        pdf.drawString(18 * mm, y, "Partner Commission Earnings Statement")
-        y -= 8 * mm
-
-        pdf.setFont("Helvetica", 9)
-        pdf.drawString(18 * mm, y, f"Scope: {payload['filters']['partner_label']}")
-        y -= 5 * mm
-        pdf.drawString(
-            18 * mm,
-            y,
-            f"Status: {payload['filters']['status'] or 'All'} | Date: {payload['filters']['date_from'] or '—'} to {payload['filters']['date_to'] or '—'}",
+        from subscriptions.services.pdf_branding_service import (
+            draw_brand_header_footer,
+            draw_brand_watermark,
+            draw_modern_kv_card,
+            draw_modern_signature_block,
+            draw_modern_table,
+            draw_modern_title_strip,
+            get_branding_context,
         )
-        y -= 7 * mm
 
-        summary_rows = [
-            ("Total Commission", payload["summary"]["total_commission"]),
-            ("Pending", payload["summary"]["pending_commission"]),
-            ("Settled", payload["summary"]["settled_commission"]),
-            ("Reversed", payload["summary"]["reversed_commission"]),
-            ("Rows", str(payload["row_count"])),
+        branding = get_branding_context()
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=A4, pageCompression=0)
+        width, height = A4
+        mx = 15 * mm
+        usable_w = width - (2 * mx)
+        generated_label = timezone.localdate().strftime("%d %b %Y")
+        statement_no = f"CMS-{payload['filters'].get('partner_id') or 'ALL'}"
+
+        def _new_page() -> float:
+            pdf.showPage()
+            draw_brand_watermark(canvas=pdf, width=width, height=height, branding=branding)
+            draw_brand_header_footer(
+                canvas=pdf,
+                width=width,
+                height=height,
+                margin_x=mx,
+                branding=branding,
+                document_no=statement_no,
+                generated_at=generated_label,
+                doc_badge="COMMISSION STATEMENT",
+            )
+            return height - (42 * mm)
+
+        pdf.setTitle(f"Partner Commission Statement {statement_no}")
+        draw_brand_watermark(canvas=pdf, width=width, height=height, branding=branding)
+        draw_brand_header_footer(
+            canvas=pdf,
+            width=width,
+            height=height,
+            margin_x=mx,
+            branding=branding,
+            document_no=statement_no,
+            generated_at=generated_label,
+            doc_badge="COMMISSION STATEMENT",
+        )
+
+        y = height - (42 * mm)
+        y = draw_modern_title_strip(
+            pdf,
+            x=mx,
+            y=y,
+            width=usable_w,
+            title="PARTNER COMMISSION EARNINGS STATEMENT",
+            subtitle=f"Scope: {payload['filters']['partner_label']} · Period: {payload['filters']['date_from'] or 'Start'} to {payload['filters']['date_to'] or 'Today'}",
+            status_badge=str(payload["filters"]["status"] or "ALL"),
+        )
+
+        y = draw_modern_kv_card(
+            pdf,
+            x=mx,
+            y=y,
+            width=usable_w,
+            title="Earnings Summary",
+            rows=[
+                ("Total Commission", f"INR {payload['summary']['total_commission']}"),
+                ("Pending", f"INR {payload['summary']['pending_commission']}"),
+                ("Settled", f"INR {payload['summary']['settled_commission']}"),
+                ("Reversed", f"INR {payload['summary']['reversed_commission']}"),
+                ("Record Count", str(payload["row_count"])),
+                ("Scope", str(payload["filters"]["partner_label"])),
+            ],
+            cols=3,
+        )
+
+        table_rows = [
+            [
+                str(row["commission_id"]),
+                row["partner_username"][:18],
+                str(row["payment_reference_no"] or row["payment_id"])[:16],
+                row["subscription_number"][:15],
+                row["amount"],
+                row["status"][:10],
+                str(row["payout_batch_code"] or "—")[:12],
+            ]
+            for row in payload["rows"]
         ]
+        if not table_rows:
+            table_rows = [["—", "No commission entries for selected filters.", "", "", "0.00", "—", "—"]]
 
-        pdf.setFont("Helvetica-Bold", 10)
-        pdf.drawString(18 * mm, y, "Summary")
-        y -= 5 * mm
-        pdf.setFont("Helvetica", 9)
-        for label, value in summary_rows:
-            ensure_page()
-            pdf.drawString(20 * mm, y, f"{label}: {value}")
-            y -= 4.5 * mm
+        y = draw_modern_table(
+            pdf,
+            x=mx,
+            y=y,
+            width=usable_w,
+            headers=["ID", "Partner", "Payment Ref", "Contract", "Amount", "Status", "Batch"],
+            rows=table_rows,
+            col_widths=[14 * mm, 32 * mm, 36 * mm, 30 * mm, 24 * mm, 22 * mm, 22 * mm],
+            alignments=["LEFT", "LEFT", "LEFT", "LEFT", "RIGHT", "LEFT", "LEFT"],
+            page_break_fn=_new_page,
+        )
 
-        y -= 2 * mm
-        pdf.setFont("Helvetica-Bold", 9)
-        pdf.drawString(18 * mm, y, "Rows")
-        y -= 6 * mm
-
-        headers = ["Commission", "Partner", "Payment", "Subscription", "Amount", "Status", "Batch"]
-        positions = [18 * mm, 42 * mm, 78 * mm, 108 * mm, 138 * mm, 158 * mm, 178 * mm]
-
-        def draw_headers():
-            nonlocal y
-            pdf.setFont("Helvetica-Bold", 7)
-            for index, header in enumerate(headers):
-                pdf.drawString(positions[index], y, header)
-            y -= 4 * mm
-
-        draw_headers()
-        pdf.setFont("Helvetica", 7)
-
-        for row in payload["rows"]:
-            ensure_page(12 * mm)
-            if y > height - 22 * mm:
-                draw_headers()
-                pdf.setFont("Helvetica", 7)
-
-            pdf.drawString(positions[0], y, str(row["commission_id"]))
-            pdf.drawString(positions[1], y, row["partner_username"][:18])
-            pdf.drawString(positions[2], y, str(row["payment_reference_no"] or row["payment_id"])[:18])
-            pdf.drawString(positions[3], y, row["subscription_number"][:16])
-            pdf.drawRightString(156 * mm, y, row["amount"])
-            pdf.drawString(positions[5], y, row["status"][:10])
-            pdf.drawString(positions[6], y, str(row["payout_batch_code"] or "-")[:10])
-            y -= 4 * mm
-
-        pdf.setFont("Helvetica", 7)
-        pdf.drawString(
-            18 * mm,
-            12 * mm,
-            "System-generated commission statement based on commission and payout batch truth.",
+        if y < 48 * mm:
+            y = _new_page()
+        draw_modern_signature_block(
+            pdf,
+            x=mx,
+            y=y,
+            width=usable_w,
+            branding=branding,
+            left_label="Partner Acknowledgement",
+            left_subtitle=str(payload["filters"]["partner_label"]),
+            right_label=branding.authorized_signatory_label or f"For {branding.business_name}",
+            right_sig_source=branding.authorized_signature_path,
+            right_subtitle="Authorised Signatory",
         )
         pdf.save()
         buffer.seek(0)

@@ -1134,12 +1134,19 @@ export default function AdminDeliveryDetailPage() {
                               const fullUrl = `${window.location.origin}${handoverData.handover_url}`;
                               const recipient = delivery.receiver_name || "Customer";
                               const text = `Subidha Furniture Delivery Handover Link for ${recipient}: ${fullUrl}\n\nPlease tap the link to take product quality photos and complete digital signature.`;
-                              window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
+                              const digits = (delivery.receiver_phone || "").replace(/\D/g, "");
+                              const norm = digits.length === 10 ? `91${digits}` : digits;
+                              const params = new URLSearchParams();
+                              if (norm) params.set("phone", norm);
+                              params.set("text", text);
+                              params.set("type", "phone_number");
+                              params.set("app_absent", "0");
+                              window.open(`https://web.whatsapp.com/send/?${params.toString()}`, "_blank", "noopener,noreferrer");
                             }
                           }}
                           className="inline-flex h-8 items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-3 text-xs font-semibold text-emerald-800 transition"
                         >
-                          <span>💬</span> Share on WhatsApp
+                          <span>💬</span> Share on WhatsApp Web
                         </button>
 
                         <a

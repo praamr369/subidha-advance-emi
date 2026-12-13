@@ -7,8 +7,13 @@ import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import ERPSectionShell from "@/components/erp/ERPSectionShell";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
 import { ROUTES } from "@/lib/routes";
-import { listHrSalaryPayments, type HrSalaryPayment } from "@/services/admin-hr";
+import {
+  downloadHrSalaryPaymentReceiptPdf,
+  listHrSalaryPayments,
+  type HrSalaryPayment,
+} from "@/services/admin-hr";
 
 const inr = new Intl.NumberFormat("en-IN", {
   style: "currency",
@@ -96,6 +101,7 @@ export default function AdminHrSalaryPaymentsPage() {
                   <th className="px-3 py-2">Paid From</th>
                   <th className="px-3 py-2">Reference</th>
                   <th className="px-3 py-2">Journal Entry</th>
+                  <th className="px-3 py-2">Receipt / WhatsApp</th>
                 </tr>
               </thead>
               <tbody>
@@ -109,6 +115,41 @@ export default function AdminHrSalaryPaymentsPage() {
                     <td className="px-3 py-2">{fieldValue(row.finance_account_name)}</td>
                     <td className="px-3 py-2">{fieldValue(row.reference_no)}</td>
                     <td className="px-3 py-2 text-xs text-muted-foreground">{fieldValue(row.posted_journal_entry_no)}</td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void downloadHrSalaryPaymentReceiptPdf(row.id, `salary-receipt-${row.id}.pdf`)}
+                          className="rounded-md border border-border px-2 py-1 text-xs font-semibold hover:bg-muted"
+                        >
+                          📄 Receipt PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openWhatsAppDirectModal({
+                              partyType: "STAFF",
+                              partyId: row.salary_sheet_employee_id ?? null,
+                              phone: row.salary_sheet_employee_phone || "",
+                              name: row.salary_sheet_employee_name || "Staff",
+                              period:
+                                row.salary_sheet_year && row.salary_sheet_month
+                                  ? `${row.salary_sheet_year}-${String(row.salary_sheet_month).padStart(2, "0")}`
+                                  : row.payment_date,
+                              amount: String(row.amount || "0"),
+                              date: row.payment_date,
+                              paymentMode: row.finance_account_name || "Cash / Bank",
+                              receipt: row.reference_no || `SPR-${row.id}`,
+                              docUrl: `/staff/payslips/${row.salary_sheet}`,
+                              eventType: "STAFF_SALARY_PAYMENT",
+                            })
+                          }
+                          className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                        >
+                          💬 WhatsApp
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -38,6 +38,7 @@ import {
 import { buildAdminSubscriptionRoute } from "@/lib/route-builders";
 import QRCode from "react-qr-code";
 import DynamicUpiQrModal from "@/components/payments/DynamicUpiQrModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
 
 type PlanType = "RENT" | "LEASE";
 
@@ -375,6 +376,24 @@ export default function AdminRentLeaseContractPrintPage() {
         onCopyLabelChange={setCopyLabel}
         backHref={buildAdminSubscriptionRoute(subscription.id)}
         onUpiQrClick={() => setUpiQrModalOpen(true)}
+        onWhatsAppShare={() => {
+          openWhatsAppDirectModal({
+            partyType: "CUSTOMER",
+            customerId: subscription.customer ?? null,
+            phone: subscription.customer_phone || customer?.phone || "",
+            name: subscription.customer_name || customer?.name || "Customer",
+            eventType: String(status || "").toUpperCase() === "ACTIVE" ? "CONTRACT_ACTIVATED" : "CONTRACT_CREATED",
+            ref: reference,
+            product: subscription.product_name || `${planType} Contract`,
+            amount: String(subscription.monthly_amount || "0"),
+            tenure: subscription.tenure_months ?? undefined,
+            status,
+            planLabel: planType,
+            docUrl: "/customer/contracts",
+            sourceModel: "Subscription",
+            sourceId: String(subscription.id),
+          });
+        }}
       />
       <DocumentPage watermark={watermark} theme={docTheme}>
         <DocumentHeader

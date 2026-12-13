@@ -55,6 +55,8 @@ from api.v1.serializers.accounting import (
 )
 from accounting.services.staff_pdf_service import (
     render_salary_agreement_pdf,
+    render_salary_payment_receipt_pdf,
+    render_salary_sheet_payslip_pdf,
     render_staff_profile_pdf,
 )
 
@@ -559,6 +561,44 @@ class AdminHrSalaryAgreementPdfView(_AdminBase):
         pdf_bytes = render_salary_agreement_pdf(employee=employee)
         response = HttpResponse(pdf_bytes, content_type="application/pdf")
         response["Content-Disposition"] = f'attachment; filename="salary-agreement-{employee.employee_code or employee.id}.pdf"'
+        return response
+
+
+class AdminHrSalarySheetPayslipPdfView(_AdminBase):
+    def get(self, request, sheet_id: int):
+        sheet = get_object_or_404(
+            SalarySheet.objects.select_related(
+                "employee",
+                "employee__branch",
+                "payroll_period",
+                "posted_journal_entry",
+            ).prefetch_related("lines", "salary_payments"),
+            pk=sheet_id,
+        )
+        pdf_bytes = render_salary_sheet_payslip_pdf(salary_sheet=sheet)
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        code = sheet.employee.employee_code or sheet.employee_id
+        response["Content-Disposition"] = (
+            f'attachment; filename="salary-slip-{code}-{sheet.year}-{int(sheet.month):02d}.pdf"'
+        )
+        return response
+
+
+class AdminHrSalaryPaymentReceiptPdfView(_AdminBase):
+    def get(self, request, payment_id: int):
+        payment = get_object_or_404(
+            SalaryPayment.objects.select_related(
+                "salary_sheet",
+                "salary_sheet__employee",
+                "branch",
+                "finance_account",
+                "posted_journal_entry",
+            ).prefetch_related("salary_sheet__salary_payments"),
+            pk=payment_id,
+        )
+        pdf_bytes = render_salary_payment_receipt_pdf(salary_payment=payment)
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="salary-receipt-{payment.id}.pdf"'
         return response
 
 

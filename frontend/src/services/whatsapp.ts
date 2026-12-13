@@ -1,8 +1,25 @@
 import { apiFetch } from "@/lib/api";
 
+async function apiGet<T>(path: string, options?: { params?: Record<string, string | number | boolean | null | undefined> }): Promise<T> {
+  const sp = new URLSearchParams();
+  if (options?.params) {
+    for (const [k, v] of Object.entries(options.params)) {
+      if (v !== undefined && v !== null && String(v) !== "") {
+        sp.set(k, String(v));
+      }
+    }
+  }
+  const qs = sp.toString();
+  return apiFetch<T>(qs ? `${path}?${qs}` : path);
+}
+
+async function apiPost<T>(path: string, body?: object): Promise<T> {
+  return apiFetch<T>(path, { method: "POST", body: (body ?? {}) as Record<string, unknown> });
+}
+
 export type WhatsAppMessageStatus = "QUEUED" | "OPENED" | "SENT" | "SKIPPED";
 
-export type WhatsAppMessage = {
+export type WhatsAppOutboxMessage = {
   id: number;
   event_type: string;
   event_label: string;
@@ -15,8 +32,8 @@ export type WhatsAppMessage = {
   phone: string;
   phone_e164: string;
   body: string;
-  wa_link?: string;
-  web_link?: string;
+  wa_link: string;
+  web_link: string;
   opted_in_snapshot: boolean;
   source_model: string;
   source_id: string;
@@ -27,78 +44,23 @@ export type WhatsAppMessage = {
   created_at: string;
 };
 
-export type WhatsAppOutboxSummary = {
+export interface WhatsAppOutboxSummary {
   queued: number;
   opened: number;
   sent: number;
   skipped: number;
   pending: number;
   event_types: { value: string; label: string }[];
-};
-
-export type WhatsAppOpenResult = {
-  id: number;
-  link: string;
-  web_link?: string;
-  phone_e164: string;
-  body: string;
-  status: WhatsAppMessageStatus;
-};
-
-type Paginated<T> = { count: number; results: T[] };
-
-export async function listWhatsAppMessages(params: {
-  status?: string;
-  event_type?: string;
-  search?: string;
-  page?: number;
-  page_size?: number;
-}): Promise<Paginated<WhatsAppMessage>> {
-  const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== null && value !== "") query.set(key, String(value));
-  }
-  const qs = query.toString();
-  const payload = await apiFetch<Paginated<WhatsAppMessage> | WhatsAppMessage[]>(
-    qs ? `/reminders/whatsapp/?${qs}` : "/reminders/whatsapp/",
-  );
-  if (Array.isArray(payload)) return { count: payload.length, results: payload };
-  return { count: payload?.count ?? 0, results: payload?.results ?? [] };
-}
-
-export function getWhatsAppOutboxSummary() {
-  return apiFetch<WhatsAppOutboxSummary>("/reminders/whatsapp/summary/");
-}
-
-export function openWhatsAppMessage(id: number) {
-  return apiFetch<WhatsAppOpenResult>(`/reminders/whatsapp/${id}/open/`, { method: "POST" });
-}
-
-export function markWhatsAppMessageSent(id: number) {
-  return apiFetch<WhatsAppMessage>(`/reminders/whatsapp/${id}/mark-sent/`, { method: "POST" });
-}
-
-export function skipWhatsAppMessage(id: number, reason: string) {
-  return apiFetch<WhatsAppMessage>(`/reminders/whatsapp/${id}/skip/`, {
-    method: "POST",
-    body: JSON.stringify({ reason }),
-  });
-}
-
-export function composeWhatsAppMessage(customerId: number, text: string) {
-  return apiFetch<WhatsAppMessage>("/reminders/whatsapp/compose/", {
-    method: "POST",
-    body: JSON.stringify({ customer: customerId, text }),
-  });
 }
 
 export type DirectWhatsAppComposePayload = {
   customer?: number | null;
+  subscription?: number | null;
   phone?: string;
   name?: string;
-  event_type?: string;
+  event_type: string;
   text?: string;
-  amount?: string | number;
+  amount?: string;
   ref?: string;
   receipt?: string;
   date?: string;
@@ -107,27 +69,304 @@ export type DirectWhatsAppComposePayload = {
   offer_text?: string;
   delivery_date?: string;
   payment_mode?: string;
-  balance?: string | number;
-  recovered_amount?: string | number;
-  present_days?: string | number;
-  absent_days?: string | number;
-  overtime_hours?: string | number;
+  balance?: string;
+  recovered_amount?: string;
+  present_days?: string;
+  absent_days?: string;
+  overtime_hours?: string;
   customer_name?: string;
   period?: string;
+  username?: string;
+  password_hint?: string;
+  portal_url?: string;
+  tenure?: string;
+  sfemi_id?: string;
+  status?: string;
+  reason?: string;
+  po_ref?: string;
+  customer_count?: string;
+  active_contracts?: string;
+  customer_summary?: string;
+  paid_amount?: string;
+  month?: string;
+  plan_label?: string;
   source_model?: string;
   source_id?: string;
 };
 
+export interface WhatsAppPartySearchItem {
+  id: number | null;
+  customer_id?: number | null;
+  direct_sale_id?: number | null;
+  opening_outstanding_id?: number | null;
+  party_role: "CUSTOMER" | "VENDOR" | "PARTNER" | "STAFF";
+  source_kind: string;
+  source_label: string;
+  name: string;
+  phone: string;
+  username?: string;
+  code: string;
+  customer_count?: number;
+  subtitle: string;
+}
+
+export interface WhatsAppPartyDocumentsResponse {
+  role: "CUSTOMER" | "VENDOR" | "PARTNER" | "STAFF";
+  credentials?: {
+    username?: string;
+    code?: string;
+    base_rate?: string;
+    portal_url?: string;
+    doc_url?: string;
+  } | null;
+  bills_invoices?: Array<{
+    id: number;
+    direct_sale_id?: number | null;
+    document_no: string;
+    date: string;
+    amount: string;
+    balance: string;
+    status: string;
+    doc_url: string;
+  }>;
+  receipts?: Array<{
+    id: number;
+    receipt_no: string;
+    date: string;
+    amount: string;
+    payment_mode: string;
+    ref: string;
+    doc_url: string;
+  }>;
+  contracts?: Array<{
+    id: number;
+    ref: string;
+    plan_type: string;
+    product: string;
+    monthly_amount: string;
+    total_amount: string;
+    tenure: string;
+    status: string;
+    sfemi_id: string;
+    start_date: string;
+    doc_url: string;
+  }>;
+  emis_due?: Array<{
+    id: number;
+    ref: string;
+    month_no: number;
+    due_date: string;
+    amount: string;
+    status: string;
+    doc_url: string;
+  }>;
+  deliveries?: Array<{
+    id: number;
+    delivery_reference: string;
+    status: string;
+    product: string;
+    scheduled_date: string;
+    doc_url: string;
+  }>;
+  service_warranty?: Array<{
+    id: number;
+    request_no: string;
+    status: string;
+    service_mode: string;
+    product: string;
+    issue_title: string;
+    total_charge: string;
+    doc_url: string;
+  }>;
+  outstandings?: Array<{
+    id: number;
+    ref: string;
+    customer_name: string;
+    balance: string;
+    due_date: string;
+    doc_url: string;
+  }>;
+  vendor_pos?: Array<{
+    id: number;
+    po_no: string;
+    date: string;
+    expected_date: string;
+    amount: string;
+    status: string;
+    doc_url: string;
+  }>;
+  vendor_bills?: Array<{
+    id: number;
+    bill_no: string;
+    date: string;
+    amount: string;
+    status: string;
+    po_ref: string;
+    doc_url: string;
+  }>;
+  vendor_payments?: Array<{
+    id: number;
+    payment_no: string;
+    date: string;
+    amount: string;
+    payment_mode: string;
+    receipt: string;
+    status: string;
+    doc_url: string;
+  }>;
+  outstanding?: string;
+  ledger_url?: string;
+  customers_url?: string;
+  partner_customers?: Array<{
+    id: number;
+    name: string;
+    phone: string;
+    kyc_status: string;
+    active_contracts: number;
+  }>;
+  customer_count?: number;
+  active_contracts?: number;
+  customer_summary?: string;
+  partner_customer_payments?: Array<{
+    id: number;
+    customer_name: string;
+    ref: string;
+    date: string;
+    paid_amount: string;
+    commission_amount: string;
+    receipt: string;
+    doc_url: string;
+  }>;
+  partner_commissions?: Array<{
+    id: number;
+    amount: string;
+    status: string;
+    date: string;
+    customer_name: string;
+    ref: string;
+    doc_url: string;
+  }>;
+  pending_commission?: string;
+  staff_payslips?: Array<{
+    id: number;
+    period: string;
+    net_amount: string;
+    paid_amount: string;
+    balance: string;
+    status: string;
+    doc_url: string;
+  }>;
+  staff_salary_payments?: Array<{
+    id: number;
+    sheet_id: number;
+    period: string;
+    date: string;
+    amount: string;
+    balance: string;
+    payment_mode: string;
+    receipt: string;
+    doc_url: string;
+  }>;
+  staff_advances?: Array<{
+    id: number;
+    date: string;
+    amount: string;
+    recovered_amount: string;
+    balance: string;
+    status: string;
+  }>;
+  attendance_summary?: {
+    period: string;
+    present_days: string;
+    absent_days: string;
+    overtime_hours: string;
+  } | null;
+}
+
+export function listWhatsAppMessages(params: {
+  status?: string;
+  event_type?: string;
+  search?: string;
+  page?: number;
+  page_size?: number;
+}) {
+  return apiGet<{ count?: number; results: WhatsAppOutboxMessage[] }>(
+    "/reminders/whatsapp/",
+    { params },
+  );
+}
+
+export function getWhatsAppSummary() {
+  return apiGet<WhatsAppOutboxSummary>("/reminders/whatsapp/summary/");
+}
+
+export function openWhatsAppMessage(id: number) {
+  return apiPost<{
+    id: number;
+    status: WhatsAppMessageStatus;
+    link: string;
+    web_link: string;
+    phone_e164: string;
+    body: string;
+  }>(`/reminders/whatsapp/${id}/open/`, {});
+}
+
+export function markWhatsAppMessageSent(id: number) {
+  return apiPost<WhatsAppOutboxMessage>(`/reminders/whatsapp/${id}/mark-sent/`, {});
+}
+
+export function skipWhatsAppMessage(id: number, reason = "") {
+  return apiPost<WhatsAppOutboxMessage>(`/reminders/whatsapp/${id}/skip/`, { reason });
+}
+
 export function composeWhatsAppDirect(payload: DirectWhatsAppComposePayload) {
-  return apiFetch<WhatsAppMessage & { link?: string; web_link?: string }>("/reminders/whatsapp/compose/", {
-    method: "POST",
-    body: JSON.stringify(payload),
+  return apiPost<
+    WhatsAppOutboxMessage & {
+      link: string;
+      web_link: string;
+    }
+  >("/reminders/whatsapp/compose/", payload);
+}
+
+export function searchWhatsAppParties(params: {
+  role?: "CUSTOMER" | "VENDOR" | "PARTNER" | "STAFF" | "ALL";
+  q?: string;
+}) {
+  return apiGet<{
+    role: string;
+    count: number;
+    results: WhatsAppPartySearchItem[];
+  }>("/reminders/whatsapp/party-search/", { params });
+}
+
+export function listWhatsAppPartyDocuments(params: {
+  role: "CUSTOMER" | "VENDOR" | "PARTNER" | "STAFF";
+  party_id?: number | null;
+  phone?: string;
+  name?: string;
+  origin?: string;
+}) {
+  return apiGet<WhatsAppPartyDocumentsResponse>("/reminders/whatsapp/party-documents/", {
+    params,
   });
 }
 
-export function normalizePhone(raw: string | undefined | null): string {
-  if (!raw) return "";
-  const digits = raw.replace(/\D/g, "");
+export type WhatsAppMessage = WhatsAppOutboxMessage;
+
+export function getWhatsAppOutboxSummary() {
+  return getWhatsAppSummary();
+}
+
+export function composeWhatsAppMessage(customerId: number, text: string) {
+  return composeWhatsAppDirect({
+    customer: customerId,
+    event_type: "CUSTOM",
+    text,
+  });
+}
+
+export function normalizePhone(raw: string): string {
+  const digits = (raw || "").replace(/\D/g, "");
   if (digits.length === 10) return `91${digits}`;
   if (digits.length === 11 && digits.startsWith("0")) return `91${digits.slice(1)}`;
   return digits;
@@ -138,14 +377,36 @@ export function buildClientDirectWhatsAppUrl({
   text,
   target = "web",
 }: {
-  phone: string;
+  phone?: string | null;
   text: string;
   target?: "web" | "app";
 }): string {
-  const norm = normalizePhone(phone);
-  const encoded = encodeURIComponent(text.trim());
+  const norm = normalizePhone(phone || "");
   if (target === "web") {
-    return `https://web.whatsapp.com/send?phone=${norm}&text=${encoded}`;
+    const params = new URLSearchParams();
+    if (norm) params.set("phone", norm);
+    params.set("text", text || "");
+    params.set("type", "phone_number");
+    params.set("app_absent", "0");
+    return `https://web.whatsapp.com/send/?${params.toString()}`;
   }
-  return `https://wa.me/${norm}?text=${encoded}`;
+  const encoded = encodeURIComponent(text || "");
+  if (norm) {
+    return `https://wa.me/${norm}?text=${encoded}`;
+  }
+  return `https://wa.me/?text=${encoded}`;
+}
+
+export function openWhatsAppUrl(url: string): boolean {
+  if (typeof window === "undefined" || !url) return false;
+  const opened = window.open(url, "_blank", "noopener,noreferrer");
+  if (opened) return true;
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.target = "_blank";
+  anchor.rel = "noopener noreferrer";
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  return true;
 }

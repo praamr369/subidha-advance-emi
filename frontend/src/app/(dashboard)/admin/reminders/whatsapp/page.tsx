@@ -17,6 +17,7 @@ import {
   listWhatsAppMessages,
   markWhatsAppMessageSent,
   openWhatsAppMessage,
+  openWhatsAppUrl,
   skipWhatsAppMessage,
 } from "@/services/whatsapp";
 import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
@@ -92,28 +93,25 @@ export default function WhatsAppOutboxPage() {
   }
 
   async function handleOpen(row: WhatsAppMessage, target: "web" | "app" = "web") {
-    // Open the tab synchronously so the browser does not treat it as a popup.
-    const tab = typeof window !== "undefined" ? window.open("", "_blank") : null;
-    setBusyId(row.id);
-    setError(null);
-    try {
-      const result = await openWhatsAppMessage(row.id);
-      let targetUrl = result.link;
-      if (target === "web") {
-        targetUrl =
-          result.web_link ||
+    const syncUrl =
+      target === "web"
+        ? row.web_link ||
           buildClientDirectWhatsAppUrl({
             phone: row.phone_e164,
             text: row.body,
             target: "web",
+          })
+        : row.wa_link ||
+          buildClientDirectWhatsAppUrl({
+            phone: row.phone_e164,
+            text: row.body,
+            target: "app",
           });
-      }
-      if (tab) {
-        tab.opener = null;
-        tab.location.href = targetUrl;
-      } else {
-        window.location.href = targetUrl;
-      }
+    openWhatsAppUrl(syncUrl);
+    setBusyId(row.id);
+    setError(null);
+    try {
+      await openWhatsAppMessage(row.id);
       setMessage(
         target === "web"
           ? "Opened in WhatsApp Web. Send the message there, then mark as sent."
@@ -121,7 +119,6 @@ export default function WhatsAppOutboxPage() {
       );
       await load();
     } catch (err) {
-      tab?.close();
       setError(err instanceof Error ? err.message : "Could not open WhatsApp.");
     } finally {
       setBusyId(null);

@@ -139,6 +139,7 @@ export default function BillingReceiptPrintPage() {
         onFormatChange={setPrintFormat}
         onWhatsAppShare={() => {
           openWhatsAppDirectModal({
+            partyType: receipt.customer ? "CUSTOMER" : "DIRECT",
             phone: receipt.customer_phone_snapshot || "",
             name: receipt.customer_name_snapshot || "",
             customerId: receipt.customer || null,
@@ -146,7 +147,7 @@ export default function BillingReceiptPrintPage() {
             amount: receipt.amount,
             receipt: receipt.receipt_no || `#${receipt.id}`,
             ref: receipt.receipt_no || `#${receipt.id}`,
-            docUrl: typeof window !== "undefined" ? window.location.href : "",
+            docUrl: receipt.customer ? "/customer/payments" : "",
             date: receipt.receipt_date || "",
             sourceModel: "ReceiptDocument",
             sourceId: String(receipt.id),

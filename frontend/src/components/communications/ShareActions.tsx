@@ -4,27 +4,10 @@ import { useMemo, useState } from "react";
 import { Copy, Mail, MessageCircle, Share2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-
-function normalizeDigits(raw: string): string {
-  return Array.from(raw || "")
-    .filter((ch) => ch >= "0" && ch <= "9")
-    .join("");
-}
+import { buildClientDirectWhatsAppUrl } from "@/services/whatsapp";
 
 function buildWhatsAppHref(message: string, phone?: string | null): string {
-  const encoded = encodeURIComponent(message);
-  const digits = normalizeDigits(phone || "");
-
-  if (digits) {
-    let normalized = digits;
-    if (normalized.length === 12 && normalized.startsWith("91")) normalized = normalized.slice(2);
-    if (normalized.length === 10) {
-      return `https://wa.me/91${normalized}?text=${encoded}`;
-    }
-    return `https://wa.me/${normalized}?text=${encoded}`;
-  }
-
-  return `https://api.whatsapp.com/send?text=${encoded}`;
+  return buildClientDirectWhatsAppUrl({ phone, text: message, target: "web" });
 }
 
 function buildMailtoHref(subject: string, body: string): string {
@@ -134,7 +117,7 @@ export default function ShareActions({
       <a
         href={whatsappHref}
         target="_blank"
-        rel="noreferrer"
+        rel="noopener noreferrer"
         className="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-background px-4 text-sm font-medium text-foreground transition hover:bg-muted"
       >
         <MessageCircle className="h-4 w-4" />

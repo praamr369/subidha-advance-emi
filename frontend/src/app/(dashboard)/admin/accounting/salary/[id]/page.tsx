@@ -15,6 +15,8 @@ import {
 } from "@/components/accounting/shared";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import { DetailItem, WorkspaceSection } from "@/components/ui/workspace";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { downloadHrSalarySheetPayslipPdf } from "@/services/admin-hr";
 import { ROUTES } from "@/lib/routes";
 import {
   approveSalarySheetSafe as approveSalarySheet,
@@ -177,6 +179,37 @@ export default function AdminSalarySheetDetailPage() {
                     {saving ? "Posting..." : "Post Salary Sheet"}
                   </button>
                 ) : null}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void downloadHrSalarySheetPayslipPdf(
+                      salarySheet.id,
+                      `payslip-${salarySheet.employee_code || salarySheet.employee}-${salarySheet.year}-${String(salarySheet.month).padStart(2, "0")}.pdf`,
+                    )
+                  }
+                  className="rounded-xl border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition hover:bg-muted"
+                >
+                  📄 Download Modern Payslip PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openWhatsAppDirectModal({
+                      partyType: "STAFF",
+                      partyId: salarySheet.employee,
+                      phone: salarySheet.employee_phone || "",
+                      name: salarySheet.employee_name || "Staff",
+                      period: `${salarySheet.year}-${String(salarySheet.month).padStart(2, "0")}`,
+                      amount: String(salarySheet.net_amount || "0"),
+                      balance: String(salarySheet.outstanding_amount || "0"),
+                      docUrl: `/staff/payslips/${salarySheet.id}`,
+                      eventType: "STAFF_SALARY",
+                    })
+                  }
+                  className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-900 transition hover:bg-emerald-100"
+                >
+                  💬 Send Payslip on WhatsApp Web
+                </button>
               </div>
             </WorkspaceSection>
 

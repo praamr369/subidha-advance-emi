@@ -18,6 +18,7 @@ import {
   type DocumentLineItem,
 } from "@/components/documents/document-shell";
 import { PrintToolbar } from "@/components/documents/print-toolbar";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
 import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import { apiFetch } from "@/lib/api";
@@ -207,7 +208,28 @@ export default function AdminVendorPaymentVoucherPrintPage() {
 
   return (
     <>
-      <PrintToolbar copyLabel={copyLabel} onCopyLabelChange={setCopyLabel} backHref={ROUTES.admin.purchaseVendorPayments} />
+      <PrintToolbar
+        copyLabel={copyLabel}
+        onCopyLabelChange={setCopyLabel}
+        backHref={ROUTES.admin.purchaseVendorPayments}
+        onWhatsAppShare={() => {
+          openWhatsAppDirectModal({
+            partyType: "VENDOR",
+            partyId: payment.vendor ?? null,
+            phone: vendor?.phone || "",
+            name: vendorName || "",
+            eventType: "VENDOR_PAYMENT",
+            amount: String(payment.amount || "0"),
+            ref: payment.payment_no || `VPAY-${payment.id}`,
+            receipt: payment.reference_no || payment.payment_no || `#${payment.id}`,
+            paymentMode: payment.finance_account_name || "Bank / Cash",
+            date: payment.payment_date || "",
+            docUrl: "/vendor/outstanding",
+            sourceModel: "VendorPayment",
+            sourceId: String(payment.id),
+          });
+        }}
+      />
       <DocumentPage watermark={watermark} theme={docTheme}>
         <DocumentHeader copyLabel={copyLabel} documentNo={payment.payment_no || `Vendor Payment ${payment.id}`} documentDate={formatDocumentDate(payment.payment_date)} />
         <DocumentTitleStrip title="VENDOR PAYMENT VOUCHER" subtitle="Read-only payment voucher generated from existing vendor payment records." status={status} />

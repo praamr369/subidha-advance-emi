@@ -1,7 +1,11 @@
 "use client";
 
 import Image from "next/image";
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  DOCUMENT_SIGNATURE_EVENT,
+  type DocumentSignatureApplyPayload,
+} from "@/components/documents/DocumentCounterSignModal";
 
 import {
   subidhaDocumentTheme,
@@ -59,7 +63,25 @@ export function DocumentPage({
   watermark?: string | null;
   theme?: DocumentBrandTheme;
 }) {
-  const theme = useLiveDocumentTheme(themeOverride);
+  const baseTheme = useLiveDocumentTheme(themeOverride);
+  const [liveAuthorizedSig, setLiveAuthorizedSig] = useState<string | null>(null);
+  const [liveCustomerSig, setLiveCustomerSig] = useState<string | null>(null);
+
+  useEffect(() => {
+    function onSignatureEvent(evt: Event) {
+      const custom = evt as CustomEvent<DocumentSignatureApplyPayload>;
+      const detail = custom.detail;
+      if (!detail) return;
+      if (detail.role === "authorized") setLiveAuthorizedSig(detail.dataUrl);
+      if (detail.role === "customer") setLiveCustomerSig(detail.dataUrl);
+    }
+    window.addEventListener(DOCUMENT_SIGNATURE_EVENT, onSignatureEvent);
+    return () => window.removeEventListener(DOCUMENT_SIGNATURE_EVENT, onSignatureEvent);
+  }, []);
+
+  const theme: DocumentBrandTheme = liveAuthorizedSig
+    ? { ...baseTheme, authorizedSignatureUrl: liveAuthorizedSig }
+    : baseTheme;
 
   const resolvedWatermark = theme.showWatermark ? watermark : null;
   const padding = theme.layoutDensity === "COMPACT" ? "p-3.5 sm:p-6 print:p-0" : "p-4 sm:p-8 print:p-0";
@@ -85,9 +107,28 @@ export function DocumentPage({
             .document-card, .document-amount-summary, .document-signature { background: #fff !important; border-color: #d9c39c !important; }
             .document-print-footer { position: fixed; bottom: 0; left: 0; right: 0; background: #fff !important; }
             .document-watermark { color: rgba(185, 28, 28, 0.12) !important; border-color: rgba(254, 202, 202, 0.35) !important; }
+            .document-brand-logo-watermark { opacity: 0.08 !important; }
           }
         `}</style>
-        <section className="print-document relative mx-auto w-full max-w-[210mm] overflow-x-auto sm:overflow-hidden rounded-[18px] border border-[#e6d6bd] bg-[#fffaf0] text-[#2f2418] shadow-2xl print:max-w-none print:rounded-none print:border-0 print:bg-card print:shadow-none">
+        <section
+          data-live-customer-sig={liveCustomerSig || ""}
+          className="print-document relative mx-auto w-full max-w-[210mm] overflow-x-auto sm:overflow-hidden rounded-[18px] border border-[#e6d6bd] bg-[#fffaf0] text-[#2f2418] shadow-2xl print:max-w-none print:rounded-none print:border-0 print:bg-card print:shadow-none"
+        >
+          {theme.showWatermark && theme.logoPath ? (
+            <div className="pointer-events-none absolute inset-0 z-0 flex flex-col items-center justify-center gap-3 overflow-hidden" aria-hidden="true">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={theme.logoPath}
+                alt=""
+                className="document-brand-logo-watermark h-64 w-64 rotate-[-24deg] select-none object-contain opacity-[0.06]"
+              />
+              {!resolvedWatermark ? (
+                <div className="rotate-[-24deg] select-none text-3xl font-black uppercase tracking-[0.26em] text-[#7b4c1f]/10">
+                  {theme.businessName}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {resolvedWatermark ? (
             <div className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden" aria-hidden="true">
               <div className="document-watermark rotate-[-28deg] select-none border-[6px] border-red-200 px-12 py-5 text-7xl font-black uppercase tracking-[0.22em] text-red-200/40 print:text-red-200/30">{resolvedWatermark}</div>
@@ -197,7 +238,7 @@ export function DocumentTermsBlock({ terms, termsKey }: { terms?: string[]; term
     if (terms?.length) return terms;
     return theme.defaultTerms;
   }, [terms, termsKey, theme]);
-  return <section className="document-card my-5 rounded-xl border border-[#e6d6bd] bg-[#fff6e4] p-4"><div className="text-xs font-black uppercase tracking-[0.12em] text-[#6f4e27]">Terms & Notes</div><ol className="mt-2 list-decimal space-y-1 pl-5 text-xs leading-5 text-[#6f5c46]">{finalTerms.map((term) => <li key={term}>{term}</li>)}</ol></section>;
+  return <section className="document-card my-5 rounded-xl border border-[#e6d6bd] bg-[#fff6e4] p-4"><div className="text-xs font-black uppercase tracking-[0.12em] text-[#6f4e27]">Terms & Notes</div><ol className="mt-2 list-decimal space-y-1 pl-5 text-xs leading-5 text-[#6f5c46]">{finalTerms.map((term: string) => <li key={term}>{term}</li>)}</ol></section>;
 }
 
 export function DocumentSignatureBlock({
@@ -216,6 +257,17 @@ export function DocumentSignatureBlock({
   signatures?: Record<string, string | null | undefined>;
 }) {
   const theme = useDocumentTheme();
+  const [liveCounterpartySig, setLiveCounterpartySig] = useState<string | null>(null);
+  useEffect(() => {
+    function onSig(evt: Event) {
+      const detail = (evt as CustomEvent<DocumentSignatureApplyPayload>).detail;
+      if (detail && detail.role === "customer") {
+        setLiveCounterpartySig(detail.dataUrl);
+      }
+    }
+    window.addEventListener(DOCUMENT_SIGNATURE_EVENT, onSig);
+    return () => window.removeEventListener(DOCUMENT_SIGNATURE_EVENT, onSig);
+  }, []);
   const finalLabels = labels.map((label) =>
     /Authorized/i.test(label)
       ? theme.signatureLabels.authorized
@@ -228,9 +280,10 @@ export function DocumentSignatureBlock({
     <section className="document-no-break mt-8 grid gap-6 sm:grid-cols-2">
       {finalLabels.map((label, idx) => {
         const rawLabel = labels[idx] || label;
-        const isCustomer = /Customer/i.test(label) || /Receiver/i.test(label);
+        const isCustomer = /Customer/i.test(label) || /Receiver/i.test(label) || /Vendor/i.test(label);
         const isAuthorized =
           /Authorized/i.test(label) ||
+          /Authorised/i.test(label) ||
           /Staff/i.test(label) ||
           /Manager/i.test(label) ||
           /Prepared/i.test(label);
@@ -238,10 +291,10 @@ export function DocumentSignatureBlock({
         const sigImg =
           signatures?.[label] ??
           signatures?.[rawLabel] ??
-          (isCustomer
-            ? customerSignatureUrl ?? signatures?.customer
-            : isAuthorized
+          (isAuthorized
             ? authorizedSignatureUrl ?? theme.authorizedSignatureUrl ?? signatures?.authorized
+            : isCustomer
+            ? liveCounterpartySig ?? customerSignatureUrl ?? signatures?.customer
             : null);
 
         return (

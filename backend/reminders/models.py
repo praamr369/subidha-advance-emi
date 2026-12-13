@@ -242,14 +242,19 @@ class WhatsAppEventType(models.TextChoices):
     OUT_FOR_DELIVERY = "OUT_FOR_DELIVERY", "Out for delivery"
     DELIVERED = "DELIVERED", "Delivered / handed over"
     HANDOVER_RETURNED = "HANDOVER_RETURNED", "Rental returned"
-    DRAW_WINNER = "DRAW_WINNER", "Lucky draw winner"
+    DRAW_WINNER = "DRAW_WINNER", "SFEMI monthly promotional benefit"
     KYC_VERIFIED = "KYC_VERIFIED", "KYC verified"
     KYC_REJECTED = "KYC_REJECTED", "KYC needs attention"
+    CUSTOMER_WELCOME = "CUSTOMER_WELCOME", "Customer account & login credentials"
+    CONTRACT_CREATED = "CONTRACT_CREATED", "Contract created"
     CONTRACT_ACTIVATED = "CONTRACT_ACTIVATED", "Contract activated"
+    WARRANTY_CLAIM = "WARRANTY_CLAIM", "Warranty / repair update"
+    SERVICE_UPDATE = "SERVICE_UPDATE", "Service desk job update"
     CUSTOM = "CUSTOM", "Custom message"
 
     # Vendor events
     VENDOR_PO = "VENDOR_PO", "Vendor purchase order"
+    VENDOR_PURCHASE_BILL = "VENDOR_PURCHASE_BILL", "Vendor purchase bill"
     VENDOR_LEDGER = "VENDOR_LEDGER", "Vendor ledger & outstanding"
     VENDOR_PAYMENT = "VENDOR_PAYMENT", "Vendor payment advice"
 
@@ -257,11 +262,15 @@ class WhatsAppEventType(models.TextChoices):
     PARTNER_COMMISSION = "PARTNER_COMMISSION", "Partner commission payout"
     PARTNER_LEDGER = "PARTNER_LEDGER", "Partner ledger & balance"
     PARTNER_REFERRAL = "PARTNER_REFERRAL", "Partner customer enrollment"
+    PARTNER_CUSTOMER_LIST = "PARTNER_CUSTOMER_LIST", "Partner attached customers summary"
+    PARTNER_CUSTOMER_PAYMENT = "PARTNER_CUSTOMER_PAYMENT", "Partner linked customer payment receipt"
 
     # Staff events
     STAFF_SALARY = "STAFF_SALARY", "Staff salary slip"
+    STAFF_SALARY_PAYMENT = "STAFF_SALARY_PAYMENT", "Staff salary payment receipt"
     STAFF_ATTENDANCE = "STAFF_ATTENDANCE", "Staff attendance record"
     STAFF_ADVANCE = "STAFF_ADVANCE", "Staff advance balance"
+    STAFF_JOINING_WELCOME = "STAFF_JOINING_WELCOME", "Staff onboarding & salary agreement"
 
 
 class WhatsAppMessage(ReminderTimeStampedModel):

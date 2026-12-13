@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Sum
+from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.crypto import get_random_string
 from rest_framework import permissions, serializers, status
@@ -309,6 +310,35 @@ class StaffPayslipDetailView(APIView):
         if sheet is None:
             raise NotFound("Payslip not found.")
         return Response(SalarySheetSerializer(sheet).data, status=status.HTTP_200_OK)
+
+
+class StaffPayslipPdfView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsStaff]
+
+    def get(self, request, pk: int):
+        from accounting.services.staff_pdf_service import render_salary_sheet_payslip_pdf
+
+        identity = staff_identity_for_user(request.user)
+        sheet = (
+            identity.employee.salary_sheets.select_related(
+                "employee",
+                "employee__branch",
+                "payroll_period",
+                "posted_journal_entry",
+            )
+            .prefetch_related("lines", "salary_payments")
+            .filter(pk=pk)
+            .first()
+        )
+        if sheet is None:
+            raise NotFound("Payslip not found.")
+        pdf_bytes = render_salary_sheet_payslip_pdf(salary_sheet=sheet)
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        code = sheet.employee.employee_code or sheet.employee_id
+        response["Content-Disposition"] = (
+            f'attachment; filename="payslip-{code}-{sheet.year}-{int(sheet.month):02d}.pdf"'
+        )
+        return response
 
 
 class StaffSalarySummaryView(APIView):

@@ -12,6 +12,7 @@ import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
 import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
 import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import { Party360Embed, UniversalQuickWidgetsEmbed } from "@/components/profile/Profile360";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
 import ActionButton from "@/components/ui/ActionButton";
 import {
   DataTableShell,
@@ -36,6 +37,8 @@ import {
   createHrStaffDocument,
   disburseHrStaffAdvance,
   downloadHrSalaryAgreementPdf,
+  downloadHrSalaryPaymentReceiptPdf,
+  downloadHrSalarySheetPayslipPdf,
   downloadHrStaffProfilePdf,
   getAdminAuditTimeline,
   getHrPayroll,
@@ -902,6 +905,23 @@ export default function AdminHrStaffProfilePage() {
             )}
             <ActionButton onClick={() => void downloadHrStaffProfilePdf(staff.id, `staff-${staff.employee_code || staff.id}.pdf`)}>Profile PDF</ActionButton>
             <ActionButton onClick={() => void downloadHrSalaryAgreementPdf(staff.id, `salary-agreement-${staff.employee_code || staff.id}.pdf`)}>Salary Agreement</ActionButton>
+            <ActionButton
+              variant="secondary"
+              onClick={() =>
+                openWhatsAppDirectModal({
+                  partyType: "STAFF",
+                  partyId: staff.id,
+                  phone: staff.phone || "",
+                  name: staff.name,
+                  ref: staff.employee_code || `STAFF-${staff.id}`,
+                  username: identity?.username || staff.phone || staff.employee_code,
+                  amount: String(staff.base_salary || staff.daily_wage_rate || staff.hourly_wage_rate || "0"),
+                  eventType: "STAFF_JOINING_WELCOME",
+                })
+              }
+            >
+              💬 WhatsApp Staff
+            </ActionButton>
           </div>
         </div>
 
@@ -1253,12 +1273,58 @@ export default function AdminHrStaffProfilePage() {
                     {r.status === "DRAFT" && <button type="button" disabled={payrollSaving === r.id} onClick={() => void approveSheet(r.id)} className="rounded-md border border-border px-2 py-0.5 text-xs font-semibold disabled:opacity-50 hover:bg-muted transition">Approve</button>}
                     {r.status === "APPROVED" && <button type="button" disabled={payrollSaving === r.id} onClick={() => void postSheet(r.id)} className="rounded-md border border-border px-2 py-0.5 text-xs font-semibold disabled:opacity-50 hover:bg-muted transition">Post</button>}
                     {(r.status === "POSTED" || r.status === "PAID_PARTIAL") && <button type="button" disabled={payrollSaving === r.id} onClick={() => setPayForm({ salarySheetId: r.id, amount: r.outstanding_amount || r.net_amount, financeAccount: financeAccounts[0] ? String(financeAccounts[0].id) : "", referenceNo: "", paymentDate: new Date().toISOString().slice(0, 10) })} className="rounded-md border border-emerald-500 px-2 py-0.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 transition">Pay</button>}
-                    {r.status === "PAID" && <span className="text-xs text-muted-foreground">Fully paid</span>}
+                    <button type="button" onClick={() => void downloadHrSalarySheetPayslipPdf(r.id, `payslip-${staff.employee_code || staff.id}-${r.year}-${String(r.month).padStart(2, "0")}.pdf`)} className="rounded-md border border-border px-2 py-0.5 text-xs font-semibold hover:bg-muted transition">Payslip PDF</button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openWhatsAppDirectModal({
+                          partyType: "STAFF",
+                          partyId: staff.id,
+                          phone: staff.phone || "",
+                          name: staff.name,
+                          period: `${r.year}-${String(r.month).padStart(2, "0")}`,
+                          amount: String(r.net_amount || "0"),
+                          balance: String(r.outstanding_amount || "0"),
+                          docUrl: `/staff/payslips/${r.id}`,
+                          eventType: "STAFF_SALARY",
+                        })
+                      }
+                      className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition"
+                    >
+                      WhatsApp
+                    </button>
                   </div>,
                 ])} />
 
-              <TinyTable empty="No salary payments" columns={["Date", "Amount", "Account", "Reference"]}
-                rows={salaryPayments.slice(0, 10).map((r) => [fmt(r.payment_date), fmtCur(r.amount), r.finance_account_name, r.reference_no])} />
+              <TinyTable empty="No salary payments" columns={["Date", "Amount", "Account", "Reference", "Receipt / Share"]}
+                rows={salaryPayments.slice(0, 10).map((r) => [
+                  fmt(r.payment_date),
+                  fmtCur(r.amount),
+                  r.finance_account_name,
+                  r.reference_no,
+                  <div key="sp" className="flex flex-wrap gap-1.5">
+                    <button type="button" onClick={() => void downloadHrSalaryPaymentReceiptPdf(r.id, `salary-receipt-${r.id}.pdf`)} className="rounded-md border border-border px-2 py-0.5 text-xs font-semibold hover:bg-muted transition">Receipt PDF</button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openWhatsAppDirectModal({
+                          partyType: "STAFF",
+                          partyId: staff.id,
+                          phone: staff.phone || "",
+                          name: staff.name,
+                          amount: String(r.amount || "0"),
+                          date: r.payment_date,
+                          paymentMode: r.finance_account_name || "Cash / Bank",
+                          receipt: r.reference_no || `SPR-${r.id}`,
+                          eventType: "STAFF_SALARY_PAYMENT",
+                        })
+                      }
+                      className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition"
+                    >
+                      WhatsApp
+                    </button>
+                  </div>,
+                ])} />
             </div>
 
             {payForm && (

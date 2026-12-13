@@ -5,6 +5,7 @@ import QRCode from "react-qr-code";
 
 import SignatureCanvas from "@/components/forms/SignatureCanvas";
 import { formatDocumentDateTime } from "@/lib/documents/formatters";
+import { buildClientDirectWhatsAppUrl } from "@/services/whatsapp";
 import {
   getAdminContractSigningLink,
   submitPublicContractSignature,
@@ -82,11 +83,14 @@ export default function CustomerSignatureLinkModal({
   };
 
   const cleanPhone = (data?.customer_phone || "").replace(/\D/g, "");
-  const whatsappPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
 
   const whatsappMessage = `Dear ${data?.customer_name || "Customer"},\n\nAs a registered customer of Subidha Furniture, your ${data?.plan_type || "contract"} (${data?.contract_ref}) for ${data?.product_name || "your order"} is ready for digital signature on our webapp.\n\nPlease open this secure link on your smartphone to review and sign:\n${fullUrl}\n\nOnce signed, your contract will be securely saved in your Subidha customer account.\n\nThank you,\nSubidha Furniture, Asansol`;
 
-  const whatsappHref = `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(whatsappMessage)}`;
+  const whatsappHref = buildClientDirectWhatsAppUrl({
+    phone: data?.customer_phone,
+    text: whatsappMessage,
+    target: "web",
+  });
 
   const supportPhone = data?.support_phone || "+91 94764 90946";
   const emailSubject = `Subidha Furniture Webapp — Digital Signature Required for Contract ${data?.contract_ref}`;
@@ -233,11 +237,11 @@ export default function CustomerSignatureLinkModal({
                 <a
                   href={whatsappHref}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="flex flex-col items-center justify-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50/80 p-2.5 text-center transition hover:bg-emerald-100"
                 >
                   <span className="text-lg">💬</span>
-                  <span className="text-xs font-bold text-emerald-900">WhatsApp</span>
+                  <span className="text-xs font-bold text-emerald-900">WhatsApp Web</span>
                 </a>
 
                 <a

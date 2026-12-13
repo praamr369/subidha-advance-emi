@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import QRCode from "react-qr-code";
 import { Check, CheckCircle2, Copy, Mail, MessageSquare, Share2, Smartphone, X } from "lucide-react";
+import { buildClientDirectWhatsAppUrl } from "@/services/whatsapp";
 import {
   createHandoverSession,
   getHandoverSession,
@@ -161,7 +162,6 @@ export default function MobileHandoverModal({
 
   const mobileUrl = sessionId ? `${origin}/mobile-handover/${sessionId}` : "";
   const cleanPhone = (customerPhone || "").replace(/\D/g, "");
-  const whatsappPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
 
   const actionDescription =
     sessionType === "PASSPORT_PHOTO"
@@ -173,9 +173,11 @@ export default function MobileHandoverModal({
           : "link your customer ID";
 
   const shareText = `Hello ${customerName || "Customer"}, please open this secure Subidha Furniture link on your phone to ${actionDescription}:\n${mobileUrl}`;
-  const whatsappHref = whatsappPhone
-    ? `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(shareText)}`
-    : `https://wa.me/?text=${encodeURIComponent(shareText)}`;
+  const whatsappHref = buildClientDirectWhatsAppUrl({
+    phone: customerPhone,
+    text: shareText,
+    target: "web",
+  });
   const smsHref = cleanPhone
     ? `sms:${cleanPhone}?body=${encodeURIComponent(shareText)}`
     : `sms:?body=${encodeURIComponent(shareText)}`;
@@ -295,11 +297,11 @@ export default function MobileHandoverModal({
                     <a
                       href={whatsappHref}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
                     >
                       <span>💬</span>
-                      <span>WhatsApp</span>
+                      <span>WhatsApp Web</span>
                     </a>
                     <a
                       href={smsHref}
