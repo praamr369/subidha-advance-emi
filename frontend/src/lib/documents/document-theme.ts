@@ -30,6 +30,9 @@ export type DocumentBrandTheme = {
   panLabel: string;
   gstLabel: string;
   taxLabel: string;
+  legalMeta: string;
+  businessHours: string;
+  socialSummary: string;
   defaultTerms: string[];
   terms: Partial<Record<DocumentTermsKey, string[]>>;
   reportFooterNote: string;
@@ -84,6 +87,9 @@ export const subidhaDocumentTheme: DocumentBrandTheme = {
   panLabel: "",
   gstLabel: "",
   taxLabel: "",
+  legalMeta: "",
+  businessHours: "",
+  socialSummary: "",
   defaultTerms: [
     "All amounts and balances are shown from posted business records only.",
     "This document is system generated and valid with authorized signature/stamp where required.",
@@ -110,7 +116,8 @@ export const subidhaDocumentTheme: DocumentBrandTheme = {
 
 export function documentThemeFromSettings(settings?: DocumentPrintSettings | null): DocumentBrandTheme {
   if (!settings) return subidhaDocumentTheme;
-  const taxLabel = settings.tax_label?.trim() || "";
+  const taxLabel =
+    settings.statutory_summary?.trim() || settings.tax_label?.trim() || "";
   const logoPath = settings.business_logo_url?.trim() || subidhaDocumentTheme.logoPath;
   return {
     ...subidhaDocumentTheme,
@@ -122,12 +129,16 @@ export function documentThemeFromSettings(settings?: DocumentPrintSettings | nul
     showUpiQr: settings.show_upi_qr !== false,
     upiId: settings.upi_id?.trim() || "",
     layoutDensity: settings.document_layout_density || subidhaDocumentTheme.layoutDensity,
-    phone: settings.print_phone?.trim() || "",
-    email: settings.print_email?.trim() || "",
+    phone: settings.all_phones?.trim() || settings.print_phone?.trim() || "",
+    email: settings.all_emails?.trim() || settings.print_email?.trim() || "",
     website: settings.print_website?.trim() || "",
     addressLines: splitAddress(settings.print_address),
     taxLabel,
-    gstLabel: taxLabel,
+    gstLabel: settings.gstin?.trim() ? `GST: ${settings.gstin.trim()}` : taxLabel,
+    panLabel: settings.pan_number?.trim() ? `PAN: ${settings.pan_number.trim()}` : "",
+    legalMeta: settings.legal_meta?.trim() || "",
+    businessHours: settings.business_hours?.trim() || "",
+    socialSummary: settings.social_summary?.trim() || "",
     defaultTerms: splitTerms(settings.invoice_terms).length
       ? splitTerms(settings.invoice_terms)
       : subidhaDocumentTheme.defaultTerms,

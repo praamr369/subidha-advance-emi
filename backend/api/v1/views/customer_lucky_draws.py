@@ -186,19 +186,37 @@ class CustomerLuckyDrawCertificateView(APIView):
 
 
 def _render_lucky_draw_certificate(*, draw, customer) -> bytes:
-    """Render a minimal winner certificate PDF using reportlab."""
+    """Render a branded winner/benefit certificate PDF using reportlab."""
     import io
 
+    from django.utils import timezone
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
     from reportlab.pdfgen import canvas
 
-    buffer = io.BytesIO()
-    pdf = canvas.Canvas(buffer, pagesize=A4)
-    width, height = A4
+    from subscriptions.services.pdf_branding_service import (
+        draw_brand_header_footer,
+        get_branding_context,
+    )
 
-    pdf.setFont("Helvetica-Bold", 24)
-    pdf.drawCentredString(width / 2, height - 50 * mm, "Lucky Draw Winner Certificate")
+    branding = get_branding_context()
+    buffer = io.BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=A4, pageCompression=0)
+    width, height = A4
+    doc_no = (draw.batch.batch_code if draw.batch_id else None) or str(draw.draw_month or "CERT")
+    draw_brand_header_footer(
+        canvas=pdf,
+        width=width,
+        height=height,
+        margin_x=15 * mm,
+        branding=branding,
+        document_no=doc_no,
+        generated_at=timezone.now().strftime("%d %b %Y %H:%M"),
+        doc_badge="BENEFIT CERTIFICATE",
+    )
+
+    pdf.setFont("Helvetica-Bold", 22)
+    pdf.drawCentredString(width / 2, height - 56 * mm, "SFEMI Promotional Benefit Certificate")
 
     pdf.setFont("Helvetica", 12)
     customer_name = getattr(customer, "name", None) or getattr(customer, "full_name", "") or "Customer"
@@ -208,21 +226,21 @@ def _render_lucky_draw_certificate(*, draw, customer) -> bytes:
     lines = [
         f"Awarded to: {customer_name}",
         f"Batch: {draw.batch.batch_code if draw.batch_id else '—'}",
-        f"Draw month: {draw.draw_month}",
-        f"Lucky number: {lucky_number}",
+        f"Benefit month: {draw.draw_month}",
+        f"SFEMI ID: {lucky_number}",
         f"EMIs waived: {draw.waived_emi_count}",
         f"Amount waived: {draw.waived_amount}",
-        f"Draw date: {draw.draw_date.strftime('%d %b %Y') if draw.draw_date else '—'}",
+        f"Benefit date: {draw.draw_date.strftime('%d %b %Y') if draw.draw_date else '—'}",
         f"Verification hash: {draw.committed_hash[:32]}...",
     ]
-    y = height - 80 * mm
+    y = height - 76 * mm
     for line in lines:
         pdf.drawCentredString(width / 2, y, line)
         y -= 10 * mm
 
     pdf.setFont("Helvetica-Oblique", 10)
     pdf.drawCentredString(
-        width / 2, 30 * mm, "This certificate confirms a provably-fair lucky draw win."
+        width / 2, 30 * mm, "This certificate confirms a provably-fair verified promotional waiver benefit."
     )
 
     pdf.showPage()

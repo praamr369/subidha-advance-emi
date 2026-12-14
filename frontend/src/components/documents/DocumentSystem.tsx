@@ -113,10 +113,10 @@ export function BrandMasthead({
     branchLabel ||
     (theme.addressLines.length > 0 ? theme.addressLines.join(", ") : "");
   const contactLine = [
-    theme.phone ? `Ph: ${theme.phone}` : "",
-    theme.email ? `Email: ${theme.email}` : "",
+    theme.phone ? (theme.phone.includes(":") ? theme.phone : `Ph: ${theme.phone}`) : "",
+    theme.email ? (theme.email.includes(":") ? theme.email : `Email: ${theme.email}`) : "",
     theme.website ? `Web: ${theme.website}` : "",
-    theme.taxLabel || "",
+    theme.businessHours ? `Hours: ${theme.businessHours}` : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -131,10 +131,15 @@ export function BrandMasthead({
           className="h-12 w-12 rounded-xl border border-border bg-card object-contain p-1.5"
         />
       ) : null}
-      <div className="min-w-0">
+      <div className="min-w-0 space-y-0.5">
         <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-foreground">
           {resolvedName}
         </div>
+        {theme.legalMeta ? (
+          <div className="text-[10px] font-medium text-muted-foreground">
+            {theme.legalMeta}
+          </div>
+        ) : null}
         {resolvedTagline ? (
           <div className="text-[12px] font-medium text-muted-foreground">
             {resolvedTagline}
@@ -148,6 +153,16 @@ export function BrandMasthead({
         {contactLine ? (
           <div className="text-[10px] text-muted-foreground">
             {contactLine}
+          </div>
+        ) : null}
+        {theme.taxLabel ? (
+          <div className="text-[10px] font-semibold text-foreground/85">
+            {theme.taxLabel}
+          </div>
+        ) : null}
+        {theme.socialSummary ? (
+          <div className="text-[9.5px] text-muted-foreground">
+            {theme.socialSummary}
           </div>
         ) : null}
       </div>
@@ -573,15 +588,29 @@ export function DocumentFooter({
   rightText?: ReactNode;
   className?: string;
 }) {
+  const theme = useLiveDocumentTheme();
+  const stampBits = [
+    theme.taxLabel,
+    theme.businessHours ? `Hours: ${theme.businessHours}` : "",
+    theme.upiId ? `UPI: ${theme.upiId}` : "",
+  ].filter(Boolean);
+
   return (
     <footer
       className={cn(
-        "print-doc-section flex items-end justify-between gap-3 border-t border-border pt-3 text-[11px] text-muted-foreground",
+        "print-doc-section space-y-1.5 border-t border-border pt-3 text-[11px] text-muted-foreground",
         className
       )}
     >
-      <span>{leftText}</span>
-      <span>{rightText}</span>
+      {stampBits.length ? (
+        <div className="text-[10px] font-medium text-foreground/80">
+          {stampBits.join(" · ")}
+        </div>
+      ) : null}
+      <div className="flex items-end justify-between gap-3">
+        <span>{leftText}</span>
+        <span>{rightText}</span>
+      </div>
     </footer>
   );
 }

@@ -33,6 +33,27 @@ export type DocumentPrintSettings = {
   upi_id?: string;
   is_active?: boolean;
   clear_logo?: boolean;
+  legal_name?: string;
+  legal_meta?: string;
+  all_phones?: string;
+  all_emails?: string;
+  statutory_summary?: string;
+  gstin?: string;
+  pan_number?: string;
+  udyam_number?: string;
+  enterprise_type?: string;
+  enterprise_name?: string;
+  nic_code?: string;
+  cin_number?: string;
+  tan_number?: string;
+  trade_license_number?: string;
+  shop_act_number?: string;
+  support_phone?: string;
+  whatsapp_phone?: string;
+  alternate_phone?: string;
+  support_email?: string;
+  business_hours?: string;
+  social_summary?: string;
 };
 
 export type BusinessProfile = {

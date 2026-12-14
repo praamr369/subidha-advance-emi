@@ -60,8 +60,24 @@ def build_reports_center_pdf_summary_response(
     actor,
     max_rows: int = 80,
 ) -> HttpResponse:
+    from reportlab.lib.units import mm
+    from subscriptions.services.pdf_branding_service import (
+        get_branding_context,
+        make_platypus_page_decorator,
+    )
+
+    branding = get_branding_context()
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), title=title[:80])
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=landscape(A4),
+        leftMargin=14 * mm,
+        rightMargin=14 * mm,
+        topMargin=43 * mm,
+        bottomMargin=18 * mm,
+        title=title[:80],
+        author=branding.business_name,
+    )
     styles = getSampleStyleSheet()
     story = [
         Paragraph(f"<b>{title}</b>", styles["Title"]),
@@ -92,7 +108,12 @@ def build_reports_center_pdf_summary_response(
             )
         )
         story.append(tbl)
-    doc.build(story)
+    decorator = make_platypus_page_decorator(
+        branding=branding,
+        document_no=report_key.upper()[:24],
+        doc_badge="MANAGEMENT REPORT",
+    )
+    doc.build(story, onFirstPage=decorator, onLaterPages=decorator)
     pdf = buf.getvalue()
     response = HttpResponse(pdf, content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="reports-center-{report_key}-summary.pdf"'

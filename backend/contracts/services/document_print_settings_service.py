@@ -1,4 +1,4 @@
-from subscriptions.models_business_setup import BusinessProfile
+from subscriptions.models_business_setup import BusinessProfile, PublicBusinessProfile, SocialLink
 from subscriptions.models_document_print_settings import DocumentPrintSettings
 from subscriptions.services.business_setup_service import get_active_business_profile
 
@@ -48,10 +48,344 @@ def _tax_label(profile: BusinessProfile | None) -> str:
     if not profile:
         return ""
     if profile.gstin:
-        return f"GSTIN: {profile.gstin}"
+        return f"GSTIN: {profile.gstin}"[:120]
+    if getattr(profile, "udyam_number", ""):
+        return f"MSME/Udyam: {profile.udyam_number}"[:120]
     if profile.pan_number:
-        return f"PAN: {profile.pan_number}"
+        return f"PAN: {profile.pan_number}"[:120]
+    if getattr(profile, "cin_number", ""):
+        return f"CIN: {profile.cin_number}"[:120]
     return ""
+
+
+def _canonical_phone_digits(value: str) -> str:
+    digits = "".join(ch for ch in (value or "") if ch.isdigit())
+    if len(digits) == 12 and digits.startswith("91"):
+        return digits[2:]
+    return digits
+
+
+def _get_active_public_profile() -> PublicBusinessProfile | None:
+    try:
+        return PublicBusinessProfile.objects.filter(is_active=True).order_by("-updated_at", "-id").first()
+    except Exception:
+        return None
+
+
+def _get_active_tax_profile():
+    try:
+        from accounting.models import BusinessTaxProfile
+
+        return BusinessTaxProfile.objects.filter(is_active=True).order_by("-updated_at", "-id").first()
+    except Exception:
+        return None
+
+
+def _compact_url_display(url: str) -> str:
+    cleaned = (url or "").strip().rstrip("/")
+    for prefix in ("https://www.", "http://www.", "https://", "http://"):
+        if cleaned.lower().startswith(prefix):
+            return cleaned[len(prefix) :]
+    return cleaned
+
+
+def _collect_phone_entries(
+    *,
+    primary_phone: str,
+    support_phone: str,
+    whatsapp_phone: str,
+    alternate_phone: str,
+) -> tuple[list[dict[str, str]], str]:
+    raw_candidates = [
+        ("Ph", (primary_phone or "").strip()),
+        ("Support", (support_phone or "").strip()),
+        ("WA", (whatsapp_phone or "").strip()),
+        ("Alt", (alternate_phone or "").strip()),
+    ]
+    grouped: list[dict[str, object]] = []
+    index_by_key: dict[str, int] = {}
+
+    for role, raw in raw_candidates:
+        if not raw:
+            continue
+        key = _canonical_phone_digits(raw) or raw.lower()
+        if key in index_by_key:
+            entry = grouped[index_by_key[key]]
+            roles: list[str] = entry["roles"]  # type: ignore[assignment]
+            if role not in roles:
+                roles.append(role)
+        else:
+            index_by_key[key] = len(grouped)
+            grouped.append({"roles": [role], "number": raw})
+
+    if not grouped:
+        return [], ""
+
+    phones_list = [
+        {"label": " / ".join(item["roles"]), "number": str(item["number"])}
+        for item in grouped
+    ]
+    if len(phones_list) == 1 and phones_list[0]["label"] == "Ph":
+        return phones_list, phones_list[0]["number"]
+
+    formatted = " | ".join(f"{item['label']}: {item['number']}" for item in phones_list)
+    return phones_list, formatted
+
+
+def _collect_email_entries(*, primary_email: str, support_email: str) -> tuple[list[dict[str, str]], str]:
+    raw_candidates = [
+        ("Email", (primary_email or "").strip()),
+        ("Support", (support_email or "").strip()),
+    ]
+    seen: set[str] = set()
+    emails_list: list[dict[str, str]] = []
+    for role, raw in raw_candidates:
+        if not raw:
+            continue
+        lowered = raw.lower()
+        if lowered in seen:
+            continue
+        seen.add(lowered)
+        emails_list.append({"label": role, "email": raw})
+
+    if not emails_list:
+        return [], ""
+    if len(emails_list) == 1:
+        return emails_list, emails_list[0]["email"]
+    formatted = " | ".join(
+        item["email"] if idx == 0 else f"{item['label']}: {item['email']}"
+        for idx, item in enumerate(emails_list)
+    )
+    return emails_list, formatted
+
+
+def assemble_comprehensive_business_identity(
+    *,
+    profile: BusinessProfile | None = None,
+    public_profile: PublicBusinessProfile | None = None,
+    tax_profile=None,
+    settings_obj: DocumentPrintSettings | None = None,
+    resolved_core: dict[str, str] | None = None,
+) -> dict[str, object]:
+    """
+    Assemble complete non-truncated business identity, all phone numbers, all emails,
+    MSME/GST/PAN/CIN/TAN/Trade License/Shop Act statutory details, and public profile info.
+    Used for API read payloads and all PDF letterheads/footers without exceeding DB column lengths.
+    """
+    resolved_profile = profile or (getattr(settings_obj, "business_profile", None) if settings_obj else None) or get_active_business_profile()
+    resolved_public = public_profile if public_profile is not None else _get_active_public_profile()
+    resolved_tax = tax_profile if tax_profile is not None else _get_active_tax_profile()
+
+    core = resolved_core or {}
+    legal_name = (
+        getattr(resolved_profile, "legal_name", "")
+        or getattr(resolved_tax, "legal_name", "")
+        or ""
+    ).strip()
+    trade_name = (getattr(resolved_profile, "trade_name", "") or "").strip()
+    display_name = (getattr(resolved_public, "display_name", "") or "").strip()
+    business_name = (core.get("business_name") or trade_name or legal_name or display_name or "").strip()
+
+    primary_phone = (core.get("print_phone") or getattr(resolved_profile, "primary_phone", "") or "").strip()
+    support_phone = (getattr(resolved_public, "support_phone", "") or "").strip()
+    whatsapp_phone = (getattr(resolved_public, "whatsapp_phone", "") or "").strip()
+    alternate_phone = (getattr(resolved_profile, "alternate_phone", "") or "").strip()
+
+    phones_list, all_phones = _collect_phone_entries(
+        primary_phone=primary_phone,
+        support_phone=support_phone,
+        whatsapp_phone=whatsapp_phone,
+        alternate_phone=alternate_phone,
+    )
+
+    primary_email = (core.get("print_email") or getattr(resolved_profile, "primary_email", "") or "").strip()
+    support_email = (getattr(resolved_public, "support_email", "") or "").strip()
+    emails_list, all_emails = _collect_email_entries(
+        primary_email=primary_email,
+        support_email=support_email,
+    )
+
+    address = (core.get("print_address") or _profile_address(resolved_profile) or "").strip()
+    public_address = (getattr(resolved_public, "address_text", "") or "").strip()
+    if not address and public_address:
+        address = public_address
+
+    website = (core.get("print_website") or getattr(resolved_profile, "website_url", "") or "").strip()
+
+    gstin = (getattr(resolved_profile, "gstin", "") or getattr(resolved_tax, "gstin", "") or "").strip()
+    pan_number = (getattr(resolved_profile, "pan_number", "") or getattr(resolved_tax, "pan", "") or "").strip()
+    udyam_number = (getattr(resolved_profile, "udyam_number", "") or "").strip()
+    enterprise_type = (
+        resolved_profile.get_enterprise_type_display()
+        if resolved_profile and getattr(resolved_profile, "enterprise_type", "")
+        else ""
+    ).strip()
+    enterprise_name = (getattr(resolved_profile, "enterprise_name", "") or "").strip()
+    nic_code = (getattr(resolved_profile, "nic_code", "") or "").strip()
+    cin_number = (getattr(resolved_profile, "cin_number", "") or "").strip()
+    tan_number = (getattr(resolved_profile, "tan_number", "") or "").strip()
+    trade_license_number = (getattr(resolved_profile, "trade_license_number", "") or "").strip()
+    shop_act_number = (getattr(resolved_profile, "shop_act_number", "") or "").strip()
+    business_type_label = (
+        resolved_profile.get_business_type_display()
+        if resolved_profile and getattr(resolved_profile, "business_type", "")
+        else ""
+    ).strip()
+    year_of_establishment = getattr(resolved_profile, "year_of_establishment", None)
+
+    statutory_parts: list[str] = []
+    if gstin:
+        statutory_parts.append(f"GST: {gstin}")
+    if udyam_number:
+        msme_str = f"MSME/Udyam: {udyam_number}"
+        if enterprise_type:
+            msme_str = f"{msme_str} ({enterprise_type})"
+        if enterprise_name and enterprise_name.lower() not in {business_name.lower(), legal_name.lower()}:
+            msme_str = f"{msme_str} [{enterprise_name}]"
+        statutory_parts.append(msme_str)
+    elif enterprise_type and enterprise_name:
+        statutory_parts.append(f"MSME ({enterprise_type}): {enterprise_name}")
+    if pan_number:
+        statutory_parts.append(f"PAN: {pan_number}")
+    if cin_number:
+        statutory_parts.append(f"CIN: {cin_number}")
+    if tan_number:
+        statutory_parts.append(f"TAN: {tan_number}")
+    if trade_license_number:
+        statutory_parts.append(f"Trade Lic: {trade_license_number}")
+    if shop_act_number:
+        statutory_parts.append(f"Shop Act: {shop_act_number}")
+    if nic_code:
+        statutory_parts.append(f"NIC: {nic_code}")
+
+    if not statutory_parts and (core.get("tax_label") or "").strip():
+        statutory_parts.append((core.get("tax_label") or "").strip())
+
+    statutory_summary = " | ".join(statutory_parts)
+
+    legal_meta_parts: list[str] = []
+    if legal_name and business_name and legal_name.lower() != business_name.lower():
+        legal_meta_parts.append(f"Legal: {legal_name}")
+    if business_type_label and (udyam_number or gstin or cin_number or year_of_establishment):
+        legal_meta_parts.append(business_type_label)
+    if year_of_establishment:
+        legal_meta_parts.append(f"Est. {year_of_establishment}")
+    legal_meta = " | ".join(legal_meta_parts)
+
+    tagline = (
+        (getattr(settings_obj, "business_tagline", "") or "").strip()
+        or (getattr(resolved_public, "tagline", "") or "").strip()
+    )
+    business_hours = (getattr(resolved_public, "business_hours", "") or "").strip()
+    whatsapp_link = (getattr(resolved_public, "whatsapp_link", "") or "").strip()
+    facebook_url = (getattr(resolved_public, "facebook_url", "") or "").strip()
+    instagram_url = (getattr(resolved_public, "instagram_url", "") or "").strip()
+    youtube_url = (getattr(resolved_public, "youtube_url", "") or "").strip()
+    map_url = (getattr(resolved_public, "map_url", "") or "").strip()
+    public_logo_url = (getattr(resolved_public, "public_logo_url", "") or "").strip()
+
+    justdial_url = ""
+    extra_social: list[tuple[str, str]] = []
+    try:
+        for link in SocialLink.objects.filter(is_active=True, is_public=True).order_by("platform", "id"):
+            if link.platform == SocialLink.Platform.JUSTDIAL and not justdial_url:
+                justdial_url = link.url
+            elif link.platform == SocialLink.Platform.FACEBOOK and not facebook_url:
+                facebook_url = link.url
+            elif link.platform == SocialLink.Platform.INSTAGRAM and not instagram_url:
+                instagram_url = link.url
+            elif link.platform == SocialLink.Platform.YOUTUBE and not youtube_url:
+                youtube_url = link.url
+            elif link.platform == SocialLink.Platform.WHATSAPP and not whatsapp_link:
+                whatsapp_link = link.url
+            elif link.platform == SocialLink.Platform.OTHER and link.url:
+                extra_social.append((link.label or "Web", link.url))
+    except Exception:
+        pass
+
+    social_items: list[str] = []
+    if facebook_url:
+        social_items.append(f"FB: {_compact_url_display(facebook_url)}")
+    if instagram_url:
+        social_items.append(f"IG: {_compact_url_display(instagram_url)}")
+    if youtube_url:
+        social_items.append(f"YT: {_compact_url_display(youtube_url)}")
+    if justdial_url:
+        social_items.append(f"JD: {_compact_url_display(justdial_url)}")
+    if whatsapp_link:
+        social_items.append(f"WA: {_compact_url_display(whatsapp_link)}")
+    for lbl, link_url in extra_social[:2]:
+        social_items.append(f"{lbl}: {_compact_url_display(link_url)}")
+
+    social_summary = " | ".join(social_items)
+
+    public_extra_parts: list[str] = []
+    if business_hours:
+        public_extra_parts.append(f"Hours: {business_hours}")
+    if public_address and address and " ".join(public_address.split()).lower() != " ".join(address.split()).lower():
+        public_extra_parts.append(f"Showroom: {' '.join(public_address.split())}")
+    public_extra_line = " | ".join(public_extra_parts)
+
+    upi_id = (getattr(resolved_profile, "upi_id", "") or "").strip()
+    bank_name = (getattr(resolved_profile, "bank_name", "") or "").strip()
+    bank_account_number = (getattr(resolved_profile, "bank_account_number", "") or "").strip()
+    bank_ifsc_code = (getattr(resolved_profile, "bank_ifsc_code", "") or "").strip()
+    bank_branch = (getattr(resolved_profile, "bank_branch", "") or "").strip()
+
+    bank_parts: list[str] = []
+    if bank_name:
+        bank_parts.append(f"Bank: {bank_name}")
+    if bank_account_number:
+        bank_parts.append(f"A/C: {bank_account_number}")
+    if bank_ifsc_code:
+        bank_parts.append(f"IFSC: {bank_ifsc_code}")
+    if bank_branch:
+        bank_parts.append(f"Branch: {bank_branch}")
+    bank_summary = " | ".join(bank_parts)
+
+    return {
+        "business_name": business_name,
+        "legal_name": legal_name,
+        "trade_name": trade_name,
+        "legal_meta": legal_meta,
+        "business_type_label": business_type_label,
+        "year_of_establishment": year_of_establishment,
+        "print_address": address,
+        "public_address": public_address,
+        "print_website": website,
+        "all_phones": all_phones,
+        "phones_list": phones_list,
+        "all_emails": all_emails,
+        "emails_list": emails_list,
+        "statutory_summary": statutory_summary,
+        "gstin": gstin,
+        "pan_number": pan_number,
+        "udyam_number": udyam_number,
+        "enterprise_type": enterprise_type,
+        "enterprise_name": enterprise_name,
+        "nic_code": nic_code,
+        "cin_number": cin_number,
+        "tan_number": tan_number,
+        "trade_license_number": trade_license_number,
+        "shop_act_number": shop_act_number,
+        "support_phone": support_phone,
+        "whatsapp_phone": whatsapp_phone,
+        "alternate_phone": alternate_phone,
+        "support_email": support_email,
+        "business_tagline": tagline,
+        "business_hours": business_hours,
+        "whatsapp_link": whatsapp_link,
+        "facebook_url": facebook_url,
+        "instagram_url": instagram_url,
+        "youtube_url": youtube_url,
+        "justdial_url": justdial_url,
+        "map_url": map_url,
+        "public_logo_url": public_logo_url,
+        "social_summary": social_summary,
+        "public_extra_line": public_extra_line,
+        "upi_id": upi_id,
+        "bank_summary": bank_summary,
+    }
 
 
 IDENTITY_FIELDS = (
@@ -78,12 +412,12 @@ def build_profile_print_identity(profile: BusinessProfile | None) -> dict[str, s
     if not profile:
         return {field: "" for field in IDENTITY_FIELDS}
     return {
-        "business_name": (profile.trade_name or profile.legal_name or "").strip(),
+        "business_name": (profile.trade_name or profile.legal_name or "").strip()[:255],
         "print_address": _profile_address(profile).strip(),
-        "print_phone": (profile.primary_phone or profile.alternate_phone or "").strip(),
+        "print_phone": (profile.primary_phone or profile.alternate_phone or "").strip()[:40],
         "print_email": (profile.primary_email or "").strip(),
         "print_website": (profile.website_url or "").strip(),
-        "tax_label": _tax_label(profile).strip(),
+        "tax_label": _tax_label(profile).strip()[:120],
     }
 
 
@@ -112,14 +446,17 @@ def _is_stale_bootstrap_or_diverged(
 def resolve_document_print_identity(
     settings_obj: DocumentPrintSettings | None = None,
     profile: BusinessProfile | None = None,
-) -> dict[str, str]:
+) -> dict[str, object]:
     """
-    Resolve effective print/PDF business identity strictly from active BusinessProfile
-    and DocumentPrintSettings without falling back to stale hardcoded defaults.
+    Resolve effective print/PDF business identity strictly from active BusinessProfile,
+    PublicBusinessProfile, BusinessTaxProfile, and DocumentPrintSettings without falling back
+    to stale hardcoded defaults.
+    Preserves DB-safe primary values on the 6 editable Print Settings fields while exposing
+    full multi-phone, multi-email, and complete statutory fields for API consumers and PDFs.
     """
     resolved_profile = profile or (getattr(settings_obj, "business_profile", None) if settings_obj else None) or get_active_business_profile()
     profile_identity = build_profile_print_identity(resolved_profile)
-    resolved: dict[str, str] = {}
+    resolved_core: dict[str, str] = {}
 
     for field in IDENTITY_FIELDS:
         s_val = (getattr(settings_obj, field, "") or "").strip() if settings_obj else ""
@@ -131,12 +468,27 @@ def resolve_document_print_identity(
                 settings_obj=settings_obj,
                 profile=resolved_profile,
             ):
-                resolved[field] = p_val
+                resolved_core[field] = p_val
             else:
-                resolved[field] = s_val or p_val
+                resolved_core[field] = s_val or p_val
         else:
-            resolved[field] = s_val
-    return resolved
+            resolved_core[field] = s_val
+
+    comprehensive = assemble_comprehensive_business_identity(
+        profile=resolved_profile,
+        settings_obj=settings_obj,
+        resolved_core=resolved_core,
+    )
+    return {
+        **comprehensive,
+        # Keep the 6 DocumentPrintSettings form fields exact & DB-valid
+        "business_name": resolved_core["business_name"] or comprehensive["business_name"],
+        "print_address": resolved_core["print_address"] or comprehensive["print_address"],
+        "print_phone": resolved_core["print_phone"],
+        "print_email": resolved_core["print_email"],
+        "print_website": resolved_core["print_website"],
+        "tax_label": resolved_core["tax_label"],
+    }
 
 
 def sync_document_print_settings_from_profile(
@@ -210,11 +562,13 @@ def get_resolved_document_print_payload(
     logo_url = _build_media_url(getattr(resolved_settings, "business_logo", None), request=request) if resolved_settings else ""
     if not logo_url and resolved_profile and getattr(resolved_profile, "logo_url", ""):
         logo_url = (resolved_profile.logo_url or "").strip()
+    if not logo_url and identity.get("public_logo_url"):
+        logo_url = str(identity["public_logo_url"])
     signature_url = _build_media_url(getattr(resolved_settings, "authorized_signature", None), request=request) if resolved_settings else ""
 
-    return {
+    payload = {
         **identity,
-        "business_tagline": (getattr(resolved_settings, "business_tagline", "") or "").strip() if resolved_settings else "",
+        "business_tagline": str(identity.get("business_tagline") or ""),
         "business_logo_url": logo_url,
         "authorized_signature_url": signature_url,
         "upi_id": ((getattr(resolved_profile, "upi_id", "") or "").strip() if resolved_profile else ""),
@@ -236,6 +590,9 @@ def get_resolved_document_print_payload(
         "account_statement_terms": getattr(resolved_settings, "account_statement_terms", DEFAULT_PRINT_TERMS["account_statement_terms"]) if resolved_settings else DEFAULT_PRINT_TERMS["account_statement_terms"],
         "report_footer_note": getattr(resolved_settings, "report_footer_note", DEFAULT_PRINT_TERMS["report_footer_note"]) if resolved_settings else DEFAULT_PRINT_TERMS["report_footer_note"],
     }
+    # Keep bank account details out of unauthenticated/public document branding snapshots unless needed internally.
+    payload.pop("bank_summary", None)
+    return payload
 
 
 def get_or_create_document_print_settings() -> DocumentPrintSettings:

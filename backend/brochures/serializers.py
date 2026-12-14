@@ -1005,7 +1005,14 @@ class PublicBrochureQuotationSerializer(serializers.ModelSerializer):
         branding = get_branding_context()
         return {
             "business_name": branding.business_name,
+            "legal_name": getattr(branding, "legal_name", ""),
+            "legal_meta": getattr(branding, "legal_meta", ""),
+            "tagline": getattr(branding, "tagline", ""),
             "phone": branding.phone,
             "email": branding.email,
+            "website": getattr(branding, "website", ""),
             "address": branding.address,
+            "business_hours": getattr(branding, "business_hours", ""),
+            "tax_line": branding.tax_line,
+            "social_summary": getattr(branding, "social_summary", ""),
         }

@@ -181,3 +181,304 @@ class RentContractPdfWithBrandingTests(TestCase):
             "grand_total": 1000.0,
         })
         self.assertTrue(pdf_bytes.startswith(b"%PDF"))
+
+
+def _extract_pdf_text(pdf_bytes: bytes) -> str:
+    """Decode raw, ASCII85, and zlib FlateDecode ReportLab PDF streams for text assertions."""
+    import base64
+    import re
+    import zlib
+
+    chunks: list[str] = [pdf_bytes.decode("latin-1", errors="ignore")]
+    for match in re.finditer(rb"stream\r?\n(.*?)endstream", pdf_bytes, flags=re.DOTALL):
+        raw_stream = match.group(1).strip()
+        candidates = [raw_stream]
+        for adobe_flag in (raw_stream.endswith(b"~>"), False):
+            try:
+                candidates.append(
+                    base64.a85decode(raw_stream, adobe=adobe_flag, ignorechars=b" \t\r\n")
+                )
+            except Exception:
+                pass
+        for candidate in candidates:
+            try:
+                decoded = zlib.decompress(candidate)
+                chunks.append(decoded.decode("latin-1", errors="ignore"))
+            except Exception:
+                chunks.append(candidate.decode("latin-1", errors="ignore"))
+    combined = "\n".join(chunks)
+    # Extract PDF literal string tokens (...) and unescape common sequences
+    literals = re.findall(r"\(([^()\\]*(?:\\.[^()\\]*)*)\)", combined)
+    normalized_literals = " ".join(literals).replace("\\(", "(").replace("\\)", ")").replace("\\\\", "\\")
+    return combined + "\n" + normalized_literals
+
+
+class AllPdfsComprehensiveBusinessIdentityTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        from subscriptions.models_business_setup import (
+            PublicBusinessProfile,
+            SocialLink,
+        )
+        from subscriptions.models_document_print_settings import DocumentPrintSettings
+
+        BusinessProfile.objects.all().delete()
+        PublicBusinessProfile.objects.all().delete()
+        SocialLink.objects.all().delete()
+        DocumentPrintSettings.objects.all().delete()
+
+        self.profile = BusinessProfile.objects.create(
+            legal_name="Subidha Furniture Enterprise Pvt Ltd",
+            trade_name="Subidha Furniture",
+            business_type="PRIVATE_LIMITED",
+            year_of_establishment=2018,
+            primary_phone="+919476490946",
+            alternate_phone="03414063199",
+            primary_email="subidhafurnitureofficial@gmail.com",
+            website_url="https://subidhafurniture.example.in",
+            address_line_1="South Dhadka Sukantapally",
+            address_line_2="Near Rupkatha Cinema Hall",
+            city="Dakhin Dhadka",
+            district="Paschim Bardhaman",
+            state="West Bengal",
+            postal_code="713302",
+            country="India",
+            gstin="19ABCDE1234F1Z5",
+            pan_number="ABCDE1234F",
+            udyam_number="UDYAM-WB-19-0012345",
+            enterprise_type="MICRO",
+            enterprise_name="Subidha Furniture MSME Unit",
+            nic_code="31001",
+            cin_number="U31000WB2020PTC123456",
+            tan_number="CALB12345C",
+            trade_license_number="TL-2026-991",
+            shop_act_number="SA-2026-882",
+            upi_id="subidha.live@okaxis",
+            is_active=True,
+        )
+        self.public_profile = PublicBusinessProfile.objects.create(
+            display_name="Subidha Furniture",
+            tagline="Quality Furniture Direct & SFEMI Showroom",
+            support_phone="03414063199",
+            support_email="support@subidhafurniture.test",
+            whatsapp_phone="9832000099",
+            whatsapp_link="https://wa.me/919832000099",
+            facebook_url="https://www.facebook.com/subidhafurniture",
+            instagram_url="https://www.instagram.com/subidha_furniture",
+            youtube_url="https://www.youtube.com/@SubidhaFurniture",
+            business_hours="Mon-Sat 10:00 AM - 08:00 PM",
+            is_active=True,
+        )
+        SocialLink.objects.create(
+            platform=SocialLink.Platform.JUSTDIAL,
+            label="Justdial",
+            url="https://www.justdial.com/Asansol/Subidha-Furniture",
+            is_active=True,
+            is_public=True,
+        )
+
+    def tearDown(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        super().tearDown()
+
+    def test_branding_context_and_print_settings_sync_include_all_public_and_statutory_details(self):
+        from contracts.services.document_print_settings_service import (
+            get_resolved_document_print_payload,
+            sync_document_print_settings_from_profile,
+        )
+
+        # DB sync must succeed within max_length=40 / EmailField / max_length=120 limits
+        settings_obj = sync_document_print_settings_from_profile(self.profile, force=True)
+        self.assertIsNotNone(settings_obj)
+
+        payload = get_resolved_document_print_payload(settings_obj=settings_obj, profile=self.profile)
+        self.assertIn("+919476490946", str(payload["all_phones"]))
+        self.assertIn("03414063199", str(payload["all_phones"]))
+        self.assertIn("9832000099", str(payload["all_phones"]))
+        self.assertIn("subidhafurnitureofficial@gmail.com", str(payload["all_emails"]))
+        self.assertIn("support@subidhafurniture.test", str(payload["all_emails"]))
+        self.assertIn("UDYAM-WB-19-0012345", str(payload["statutory_summary"]))
+        self.assertIn("19ABCDE1234F1Z5", str(payload["statutory_summary"]))
+        self.assertIn("U31000WB2020PTC123456", str(payload["statutory_summary"]))
+        self.assertIn("TL-2026-991", str(payload["statutory_summary"]))
+        self.assertIn("SA-2026-882", str(payload["statutory_summary"]))
+        self.assertIn("Mon-Sat 10:00 AM - 08:00 PM", str(payload["business_hours"]))
+
+        branding = get_branding_context()
+        self.assertIn("+919476490946", branding.phone)
+        self.assertIn("03414063199", branding.phone)
+        self.assertIn("9832000099", branding.phone)
+        self.assertIn("support@subidhafurniture.test", branding.email)
+        self.assertIn("MSME/Udyam: UDYAM-WB-19-0012345", branding.tax_line)
+        self.assertIn("GST: 19ABCDE1234F1Z5", branding.tax_line)
+        self.assertIn("PAN: ABCDE1234F", branding.tax_line)
+        self.assertIn("CIN: U31000WB2020PTC123456", branding.tax_line)
+        self.assertIn("Trade Lic: TL-2026-991", branding.tax_line)
+        self.assertIn("Shop Act: SA-2026-882", branding.tax_line)
+        self.assertIn("Est. 2018", branding.legal_meta)
+        self.assertEqual(branding.business_hours, "Mon-Sat 10:00 AM - 08:00 PM")
+
+    def test_all_pdf_generators_render_all_phones_msme_gst_and_public_details(self):
+        if importlib.util.find_spec("reportlab") is None:
+            self.skipTest("reportlab is not installed in this environment.")
+
+        import io
+        from types import SimpleNamespace
+        from api.v1.views.customer_lucky_draws import _render_lucky_draw_certificate
+        from brochures.services.brochure_pdf_service import build_brochure_pdf
+        from brochures.services.brochure_quotation_pdf_service import build_brochure_quotation_pdf
+        from documents.services.pdf_service import generate_invoice_pdf, generate_receipt_pdf
+        from payments.services.statement_service import generate_subscription_statement_pdf
+        from subscriptions.services.reports_center_export_service import (
+            build_reports_center_pdf_summary_response,
+        )
+
+        admin = create_admin_user(username="pdf_all_admin", phone="9000050901")
+        customer = create_customer_profile(name="PDF Audit Customer", phone="9000050902")
+        product = create_product(
+            name="Royal Heritage Wardrobe",
+            product_code="PDF-ALL-001",
+            base_price=Decimal("36000.00"),
+        )
+        product.is_rent_enabled = True
+        product.save(update_fields=["is_rent_enabled"])
+
+        rent_sub = create_rent_contract(
+            customer=customer,
+            product=product,
+            tenure_months=6,
+            start_date=timezone.localdate().replace(day=1),
+            security_deposit_percent=Decimal("20.00"),
+            performed_by=admin,
+        )
+        rent_doc = generate_contract_pdf_for_subscription(subscription=rent_sub, performed_by=admin)
+        with rent_doc.file.open("rb") as handle:
+            contract_pdf_bytes = handle.read()
+
+        invoice_pdf_bytes = generate_invoice_pdf(
+            {
+                "ref_no": "INV/2026/001",
+                "date": "2026-12-14",
+                "customer_name": customer.name,
+                "customer_address": "Dakhin Dhadka, Asansol",
+                "items": [{"description": "Bed", "qty": 1, "rate": 15000.0, "amount": 15000.0}],
+                "total": 15000.0,
+                "tax": 0.0,
+                "grand_total": 15000.0,
+            }
+        )
+        receipt_pdf_bytes = generate_receipt_pdf(
+            {
+                "ref_no": "RCT/2026/001",
+                "date": "2026-12-14",
+                "customer_name": customer.name,
+                "payment_mode": "UPI",
+                "amount": 5000.0,
+                "for_description": "Advance EMI Installment",
+            }
+        )
+
+        stmt_buf = io.BytesIO()
+        generate_subscription_statement_pdf(rent_sub, stmt_buf)
+        stmt_pdf_bytes = stmt_buf.getvalue()
+
+        brochure_pdf_bytes = build_brochure_pdf(
+            brochure_no="BR-2026-001",
+            brochure_type="GENERAL_CATALOGUE",
+            title="Subidha Furniture Collection",
+            products=[{"name": "King Bed", "category": "Beds", "sale_price": "25000.00"}],
+            generated_at=timezone.now(),
+        )
+
+        fake_quotation = SimpleNamespace(
+            quotation_no="QT-2026-001",
+            created_at=timezone.now(),
+            validity_date="2026-12-31",
+            get_quotation_type_display=lambda: "Rent & Direct Sale",
+            customer_name=customer.name,
+            phone=customer.phone,
+            location="Asansol",
+            status="DRAFT",
+            lines=SimpleNamespace(
+                all=lambda: [
+                    SimpleNamespace(
+                        product_name="King Bed",
+                        plan_type="DIRECT_SALE",
+                        get_plan_type_display=lambda: "Direct Sale",
+                        quantity=1,
+                        unit_price=Decimal("25000.00"),
+                        monthly_amount=Decimal("0.00"),
+                        security_deposit=Decimal("0.00"),
+                        discount_amount=Decimal("0.00"),
+                        line_total=Decimal("25000.00"),
+                    )
+                ]
+            ),
+            subtotal_amount=Decimal("25000.00"),
+            discount_amount=Decimal("0.00"),
+            delivery_charge=Decimal("0.00"),
+            security_deposit_total=Decimal("0.00"),
+            total_payable_now=Decimal("25000.00"),
+            recurring_monthly_total=Decimal("0.00"),
+            grand_total=Decimal("25000.00"),
+            terms_text="Standard quotation terms apply.",
+        )
+        quotation_pdf_bytes = build_brochure_quotation_pdf(quotation=fake_quotation)
+
+        report_resp = build_reports_center_pdf_summary_response(
+            report_key="inventory_summary",
+            title="Live Stock Summary",
+            summary=[{"label": "Total Products", "value": "12"}],
+            columns=[{"header": "Product", "key": "name"}],
+            rows=[{"name": "King Bed"}],
+            filters={},
+            actor=admin,
+        )
+        report_pdf_bytes = report_resp.content
+
+        fake_draw = SimpleNamespace(
+            batch=SimpleNamespace(batch_code="B-2026-01"),
+            batch_id=1,
+            draw_month="2026-12",
+            winner_lucky_id=SimpleNamespace(lucky_number="SFEMI-001"),
+            winner_lucky_id_id=1,
+            waived_emi_count=2,
+            waived_amount=Decimal("3000.00"),
+            draw_date=timezone.now(),
+            committed_hash="abcdef1234567890abcdef1234567890abcdef1234567890",
+        )
+        cert_pdf_bytes = _render_lucky_draw_certificate(draw=fake_draw, customer=customer)
+
+        expected_tokens = [
+            "+919476490946",
+            "03414063199",
+            "9832000099",
+            "UDYAM-WB-19-0012345",
+            "19ABCDE1234F1Z5",
+            "ABCDE1234F",
+            "U31000WB2020PTC123456",
+            "TL-2026-991",
+            "SA-2026-882",
+            "support@subidhafurniture.test",
+        ]
+
+        samples = {
+            "contract_pdf": contract_pdf_bytes,
+            "invoice_pdf": invoice_pdf_bytes,
+            "receipt_pdf": receipt_pdf_bytes,
+            "statement_pdf": stmt_pdf_bytes,
+            "brochure_pdf": brochure_pdf_bytes,
+            "quotation_pdf": quotation_pdf_bytes,
+            "reports_center_pdf": report_pdf_bytes,
+            "benefit_certificate_pdf": cert_pdf_bytes,
+        }
+
+        for name, raw in samples.items():
+            self.assertTrue(raw.startswith(b"%PDF"), msg=f"{name} did not produce PDF header")
+            text = _extract_pdf_text(raw)
+            for token in expected_tokens:
+                self.assertIn(token, text, msg=f"{name} missing business detail token: {token}")

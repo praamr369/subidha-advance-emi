@@ -38,19 +38,29 @@ def _subscription_number(subscription: Subscription) -> str:
 
 def _business_header_lines() -> list[str]:
     branding = get_branding_context()
-    if not branding or (not branding.address and not branding.phone and not branding.email):
+    if not branding or (not branding.address and not branding.phone and not branding.email and not branding.tax_line):
         profile = BusinessProfile.get_current()
         if not profile:
             return ["Subidha Furniture", "Subidha EMI (SFEMI)"]
     lines = [branding.business_name]
+    if getattr(branding, "legal_meta", ""):
+        lines.append(branding.legal_meta)
+    if getattr(branding, "tagline", ""):
+        lines.append(branding.tagline)
     if branding.address:
         lines.append(branding.address)
     if branding.phone:
-        lines.append(f"Phone: {branding.phone}")
+        lines.append(branding.phone if ":" in branding.phone else f"Phone: {branding.phone}")
     if branding.email:
-        lines.append(f"Email: {branding.email}")
+        lines.append(branding.email if ":" in branding.email else f"Email: {branding.email}")
     if getattr(branding, "website", ""):
         lines.append(f"Website: {branding.website}")
+    if getattr(branding, "business_hours", ""):
+        lines.append(f"Hours: {branding.business_hours}")
+    if getattr(branding, "tax_line", ""):
+        lines.append(branding.tax_line)
+    if getattr(branding, "social_summary", ""):
+        lines.append(branding.social_summary)
     return lines
 
 

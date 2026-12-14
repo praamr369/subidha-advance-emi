@@ -28,6 +28,13 @@ class PdfBrandingContext:
     show_logo: bool = True
     show_watermark: bool = True
     footer_note: str = "Computer generated document for business & audit records."
+    legal_name: str = ""
+    legal_meta: str = ""
+    business_hours: str = ""
+    social_summary: str = ""
+    public_extra_line: str = ""
+    upi_id: str = ""
+    bank_summary: str = ""
 
 
 # Warm Subidha Furniture print palette (matches frontend document-shell.tsx)
@@ -80,9 +87,20 @@ def _default_brand_logo_path() -> str:
 
 
 def get_branding_context() -> PdfBrandingContext:
+    from contracts.services.document_print_settings_service import (
+        _get_active_public_profile,
+        _get_active_tax_profile,
+        assemble_comprehensive_business_identity,
+        resolve_document_print_identity,
+    )
+    from subscriptions.models_document_print_settings import DocumentPrintSettings
+
     profile = BusinessProfile.get_current()
+    public_profile = _get_active_public_profile()
+    tax_profile = _get_active_tax_profile()
     default_logo = _default_brand_logo_path()
-    if not profile:
+
+    if not profile and not public_profile and not tax_profile:
         return PdfBrandingContext(
             business_name="Subidha Furniture",
             address="",
@@ -100,52 +118,25 @@ def get_branding_context() -> PdfBrandingContext:
             show_watermark=True,
         )
 
-    from contracts.services.document_print_settings_service import resolve_document_print_identity
-    from subscriptions.models_document_print_settings import DocumentPrintSettings
-
     settings_obj = DocumentPrintSettings.objects.filter(is_active=True).select_related("business_profile").first()
-    resolved = resolve_document_print_identity(settings_obj, profile=profile) if settings_obj else None
-
-    address_bits = [
-        _first_branding_value(profile, ("address_line_1",)),
-        _first_branding_value(profile, ("address_line_2",)),
-        _first_branding_value(profile, ("landmark",)),
-        _first_branding_value(profile, ("city",)),
-        _first_branding_value(profile, ("district",)),
-        _first_branding_value(profile, ("state",)),
-        _first_branding_value(profile, ("postal_code",)),
-        _first_branding_value(profile, ("country",)),
-    ]
-    profile_address = ", ".join([bit for bit in address_bits if bit])
-    if resolved and resolved.get("print_address"):
-        address = ", ".join([line.strip() for line in resolved["print_address"].splitlines() if line.strip()])
-    else:
-        address = profile_address
-
-    gst_value = _first_branding_value(profile, ("gstin", "gst", "gst_number", "tax_id"))
-    pan_value = _first_branding_value(
-        profile, ("pan", "pan_number", "owner_pan", "business_pan")
+    resolved = resolve_document_print_identity(settings_obj, profile=profile) if (settings_obj or profile) else None
+    comprehensive = assemble_comprehensive_business_identity(
+        profile=profile,
+        public_profile=public_profile,
+        tax_profile=tax_profile,
+        settings_obj=settings_obj,
+        resolved_core=resolved if isinstance(resolved, dict) else None,  # type: ignore[arg-type]
     )
-    tax_bits = []
-    if gst_value:
-        tax_bits.append(f"GST: {gst_value}")
-    if pan_value:
-        tax_bits.append(f"PAN: {pan_value}")
-    tax_line = " | ".join(tax_bits) or (resolved.get("tax_label", "") if resolved else "")
 
-    legal_name = _first_branding_value(profile, ("legal_name",))
-    trade_name = _first_branding_value(profile, ("trade_name",))
-    business_name = (resolved.get("business_name") if resolved else "") or trade_name or legal_name or "Subidha Furniture"
-    phone = (resolved.get("print_phone") if resolved else None)
-    if phone is None:
-        phone = _first_branding_value(profile, ("primary_phone", "phone"))
-    email = (resolved.get("print_email") if resolved else None)
-    if email is None:
-        email = _first_branding_value(profile, ("primary_email", "email"))
-    website = (resolved.get("print_website") if resolved else None)
-    if website is None:
-        website = _first_branding_value(profile, ("website_url",))
-    tagline = (getattr(settings_obj, "business_tagline", "") or "").strip() if settings_obj else ""
+    raw_addr = str(comprehensive.get("print_address") or "")
+    address = ", ".join([line.strip() for line in raw_addr.splitlines() if line.strip()])
+
+    business_name = str(comprehensive.get("business_name") or "").strip() or "Subidha Furniture"
+    phone = str(comprehensive.get("all_phones") or "").strip()
+    email = str(comprehensive.get("all_emails") or "").strip()
+    website = str(comprehensive.get("print_website") or "").strip()
+    tax_line = str(comprehensive.get("statutory_summary") or "").strip()
+    tagline = str(comprehensive.get("business_tagline") or "").strip()
 
     show_logo = getattr(settings_obj, "show_logo", True) if settings_obj else True
     show_watermark = getattr(settings_obj, "show_watermark", True) if settings_obj else True
@@ -185,6 +176,13 @@ def get_branding_context() -> PdfBrandingContext:
         show_logo=bool(show_logo),
         show_watermark=bool(show_watermark),
         footer_note=footer_note,
+        legal_name=str(comprehensive.get("legal_name") or ""),
+        legal_meta=str(comprehensive.get("legal_meta") or ""),
+        business_hours=str(comprehensive.get("business_hours") or ""),
+        social_summary=str(comprehensive.get("social_summary") or ""),
+        public_extra_line=str(comprehensive.get("public_extra_line") or ""),
+        upi_id=str(comprehensive.get("upi_id") or ""),
+        bank_summary=str(comprehensive.get("bank_summary") or ""),
     )
 
 
@@ -320,11 +318,11 @@ def draw_brand_header_footer(
     # Watermark behind page content
     draw_brand_watermark(canvas=canvas, width=width, height=height, branding=branding)
 
-    # Top warm header card
+    # Top warm header card (keeps bottom at height - 41.0mm so y = height - 42mm always clears cleanly)
     content_w = width - (2 * margin_x)
-    badge_w = 50 * mm
-    header_top = height - (10 * mm)
-    header_h = 30 * mm
+    badge_w = 46 * mm
+    header_top = height - (6.5 * mm)
+    header_h = 34.5 * mm
     header_bottom = header_top - header_h
 
     canvas.saveState()
@@ -335,15 +333,15 @@ def draw_brand_header_footer(
 
     # Bottom accent bar under header
     canvas.setStrokeColor(colors.HexColor(PALETTE_GOLD))
-    canvas.setLineWidth(2.0)
-    canvas.line(margin_x, header_bottom - 1.5, width - margin_x, header_bottom - 1.5)
+    canvas.setLineWidth(1.8)
+    canvas.line(margin_x, header_bottom - 1.2, width - margin_x, header_bottom - 1.2)
 
     # Logo box on left
-    text_left = margin_x + (4 * mm)
+    text_left = margin_x + (3.5 * mm)
     logo_reader = load_reportlab_image_reader(branding.logo_path, bg_rgb=(255, 250, 240)) if branding.show_logo else None
     if branding.show_logo:
         logo_box = 20 * mm
-        logo_x = margin_x + (4 * mm)
+        logo_x = margin_x + (3.5 * mm)
         logo_y = header_bottom + ((header_h - logo_box) / 2.0)
         canvas.setFillColor(colors.white)
         canvas.setStrokeColor(colors.HexColor(PALETTE_BORDER))
@@ -369,51 +367,77 @@ def draw_brand_header_footer(
             canvas.setFillColor(colors.HexColor(PALETTE_BROWN))
             canvas.setFont("Helvetica-Bold", 14)
             canvas.drawCentredString(logo_x + logo_box / 2.0, logo_y + logo_box / 2.0 - 5, initials)
-        text_left = logo_x + logo_box + (4 * mm)
+        text_left = logo_x + logo_box + (3.5 * mm)
 
-    # Business details in middle
-    info_max_w = max(45 * mm, (width - margin_x - badge_w - (6 * mm)) - text_left)
-    ty = header_top - (6.5 * mm)
+    # Business details in middle (full address, ALL phones, ALL emails, hours, website, MSME/GST/PAN/CIN/etc.)
+    info_max_w = max(45 * mm, (width - margin_x - badge_w - (5 * mm)) - text_left)
+    min_ty = header_bottom + (1.6 * mm)
+    ty = header_top - (4.3 * mm)
+
+    title_text = (branding.business_name or "Subidha Furniture").upper()
+    title_size = 11.0 if canvas.stringWidth(title_text, "Helvetica-Bold", 11.0) <= info_max_w else 9.6
     canvas.setFillColor(colors.HexColor(PALETTE_BROWN))
-    canvas.setFont("Helvetica-Bold", 12)
-    canvas.drawString(text_left, ty, (branding.business_name or "Subidha Furniture").upper()[:46])
-    ty -= 3.8 * mm
+    canvas.setFont("Helvetica-Bold", title_size)
+    canvas.drawString(text_left, ty, title_text[:68])
+    ty -= 3.1 * mm
 
+    meta_header_parts = []
+    if branding.legal_meta:
+        meta_header_parts.append(branding.legal_meta)
     if branding.tagline:
+        meta_header_parts.append(branding.tagline)
+    if meta_header_parts and ty >= min_ty:
+        meta_line = "  |  ".join(meta_header_parts)
         canvas.setFillColor(colors.HexColor(PALETTE_GOLD))
-        canvas.setFont("Helvetica-Bold", 7.2)
-        canvas.drawString(text_left, ty, branding.tagline.upper()[:65])
-        ty -= 3.5 * mm
+        canvas.setFont("Helvetica-Bold", 6.6)
+        for line_txt in _wrap_text_lines(canvas, meta_line, info_max_w, "Helvetica-Bold", 6.6)[:1]:
+            canvas.drawString(text_left, ty, line_txt)
+            ty -= 2.6 * mm
 
     canvas.setFillColor(colors.HexColor(PALETTE_MUTED))
-    if branding.address:
-        addr_lines = _wrap_text_lines(canvas, branding.address, info_max_w, "Helvetica", 7.6)[:2]
-        canvas.setFont("Helvetica", 7.6)
+    if branding.address and ty >= min_ty:
+        addr_lines = _wrap_text_lines(canvas, branding.address, info_max_w, "Helvetica", 6.9)[:2]
+        canvas.setFont("Helvetica", 6.9)
         for line_txt in addr_lines:
+            if ty < min_ty:
+                break
             canvas.drawString(text_left, ty, line_txt)
-            ty -= 3.3 * mm
+            ty -= 2.55 * mm
 
     contact_parts = []
     if branding.phone:
-        contact_parts.append(f"Ph: {branding.phone}")
+        contact_parts.append(branding.phone if ":" in branding.phone else f"Ph: {branding.phone}")
     if branding.email:
-        contact_parts.append(f"Email: {branding.email}")
+        contact_parts.append(branding.email if ":" in branding.email else f"Email: {branding.email}")
     if branding.website:
         contact_parts.append(f"Web: {branding.website}")
-    if contact_parts:
-        canvas.setFont("Helvetica", 7.5)
-        canvas.drawString(text_left, ty, "  |  ".join(contact_parts)[:92])
-        ty -= 3.3 * mm
+    if branding.business_hours:
+        contact_parts.append(f"Hours: {branding.business_hours}")
+    if contact_parts and ty >= min_ty:
+        contact_line = "  |  ".join(contact_parts)
+        contact_lines = _wrap_text_lines(canvas, contact_line, info_max_w, "Helvetica", 6.7)
+        canvas.setFont("Helvetica", 6.7)
+        max_contact_lines = 3 if not branding.tax_line else 2
+        for line_txt in contact_lines[:max_contact_lines]:
+            if ty < min_ty:
+                break
+            canvas.drawString(text_left, ty, line_txt)
+            ty -= 2.5 * mm
 
-    if branding.tax_line:
+    if branding.tax_line and ty >= min_ty:
+        tax_lines = _wrap_text_lines(canvas, branding.tax_line, info_max_w, "Helvetica-Bold", 6.7)
         canvas.setFillColor(colors.HexColor(PALETTE_BROWN))
-        canvas.setFont("Helvetica-Bold", 7.5)
-        canvas.drawString(text_left, ty, branding.tax_line[:85])
+        canvas.setFont("Helvetica-Bold", 6.7)
+        for line_txt in tax_lines[:2]:
+            if ty < min_ty:
+                break
+            canvas.drawString(text_left, ty, line_txt)
+            ty -= 2.45 * mm
 
     # Document ref card on right
-    ref_x = width - margin_x - badge_w - (3 * mm)
-    ref_y = header_bottom + (3 * mm)
-    ref_h = header_h - (6 * mm)
+    ref_x = width - margin_x - badge_w - (2.5 * mm)
+    ref_y = header_bottom + (2.5 * mm)
+    ref_h = header_h - (5.0 * mm)
     canvas.setFillColor(colors.white)
     canvas.setStrokeColor(colors.HexColor(PALETTE_BORDER))
     canvas.setLineWidth(0.7)
@@ -427,34 +451,67 @@ def draw_brand_header_footer(
     canvas.setStrokeColor(colors.HexColor("#c99a47"))
     canvas.roundRect(pill_x, pill_y, pill_w, pill_h, 2.5, fill=1, stroke=1)
     canvas.setFillColor(colors.HexColor(PALETTE_HEADER_BG))
-    canvas.setFont("Helvetica-Bold", 7.0)
+    canvas.setFont("Helvetica-Bold", 6.8)
     canvas.drawCentredString(pill_x + pill_w / 2.0, pill_y + 1.6 * mm, doc_badge[:26].upper())
 
     canvas.setFillColor(colors.HexColor(PALETTE_MUTED))
-    canvas.setFont("Helvetica", 6.8)
+    canvas.setFont("Helvetica", 6.6)
     canvas.drawRightString(ref_x + badge_w - (3 * mm), pill_y - (3.6 * mm), "DOCUMENT NO.")
     canvas.setFillColor(colors.HexColor(PALETTE_INK))
-    canvas.setFont("Helvetica-Bold", 8.2)
+    canvas.setFont("Helvetica-Bold", 8.0)
     doc_no_short = str(document_no or "—")
-    if canvas.stringWidth(doc_no_short, "Helvetica-Bold", 8.2) > (badge_w - 6 * mm):
+    if canvas.stringWidth(doc_no_short, "Helvetica-Bold", 8.0) > (badge_w - 6 * mm):
         doc_no_short = doc_no_short[:22]
     canvas.drawRightString(ref_x + badge_w - (3 * mm), pill_y - (7.2 * mm), doc_no_short)
 
     canvas.setFillColor(colors.HexColor(PALETTE_MUTED))
-    canvas.setFont("Helvetica", 6.8)
+    canvas.setFont("Helvetica", 6.6)
     canvas.drawRightString(ref_x + badge_w - (3 * mm), ref_y + (5.2 * mm), "GENERATED")
     canvas.setFillColor(colors.HexColor(PALETTE_INK))
-    canvas.setFont("Helvetica", 7.6)
+    canvas.setFont("Helvetica", 7.4)
     canvas.drawRightString(ref_x + badge_w - (3 * mm), ref_y + (2.0 * mm), str(generated_at)[:24])
 
-    # Modern bottom footer
+    # Modern multi-line bottom footer (statutory registrations, public hours/social/UPI, audit trail)
     canvas.setStrokeColor(colors.HexColor(PALETTE_BORDER_SOFT))
     canvas.setLineWidth(0.7)
-    canvas.line(margin_x, 12.5 * mm, width - margin_x, 12.5 * mm)
-    canvas.setFillColor(colors.HexColor(PALETTE_MUTED))
-    canvas.setFont("Helvetica", 7.3)
-    footer = f"Generated: {generated_at}  |  Document: {document_no}  |  {branding.footer_note}"
-    canvas.drawString(margin_x, 8.2 * mm, footer[:155])
+    canvas.line(margin_x, 14.2 * mm, width - margin_x, 14.2 * mm)
+
+    footer_public_parts = []
+    if branding.legal_meta:
+        footer_public_parts.append(branding.legal_meta)
+    if branding.tax_line:
+        footer_public_parts.append(branding.tax_line)
+    if branding.business_hours:
+        footer_public_parts.append(f"Hours: {branding.business_hours}")
+    if branding.upi_id:
+        footer_public_parts.append(f"UPI: {branding.upi_id}")
+    if branding.social_summary:
+        footer_public_parts.append(branding.social_summary)
+
+    footer_audit = f"Generated: {generated_at}  |  Document: {document_no}  |  {branding.footer_note}"
+
+    if footer_public_parts:
+        full_info_strip = "  |  ".join(footer_public_parts)
+        info_lines = _wrap_text_lines(canvas, full_info_strip, content_w, "Helvetica", 6.2)
+        if len(info_lines) >= 2:
+            canvas.setFillColor(colors.HexColor(PALETTE_BROWN))
+            canvas.setFont("Helvetica", 6.2)
+            canvas.drawString(margin_x, 11.4 * mm, info_lines[0])
+            canvas.drawString(margin_x, 8.7 * mm, info_lines[1])
+            canvas.setFillColor(colors.HexColor(PALETTE_MUTED))
+            canvas.setFont("Helvetica", 6.4)
+            canvas.drawString(margin_x, 5.7 * mm, _wrap_text_lines(canvas, footer_audit, content_w, "Helvetica", 6.4)[0])
+        else:
+            canvas.setFillColor(colors.HexColor(PALETTE_BROWN))
+            canvas.setFont("Helvetica", 6.3)
+            canvas.drawString(margin_x, 10.8 * mm, info_lines[0])
+            canvas.setFillColor(colors.HexColor(PALETTE_MUTED))
+            canvas.setFont("Helvetica", 6.7)
+            canvas.drawString(margin_x, 7.2 * mm, _wrap_text_lines(canvas, footer_audit, content_w, "Helvetica", 6.7)[0])
+    else:
+        canvas.setFillColor(colors.HexColor(PALETTE_MUTED))
+        canvas.setFont("Helvetica", 7.0)
+        canvas.drawString(margin_x, 8.8 * mm, _wrap_text_lines(canvas, footer_audit, content_w, "Helvetica", 7.0)[0])
     canvas.restoreState()
 
 
@@ -747,27 +804,22 @@ def make_platypus_page_decorator(
     generated_at: str = "",
     doc_badge: str = "OFFICIAL RECORD",
 ):
-    """Return a ReportLab Platypus onFirstPage/onLaterPages callback adding logo, watermark, and footer."""
+    """Return a ReportLab Platypus onFirstPage/onLaterPages callback adding full brand letterhead, watermark, and footer."""
     gen_txt = generated_at or timezone.now().strftime("%d %b %Y %H:%M")
 
     def _decorate(canvas, doc):
         width, height = doc.pagesize
-        draw_brand_watermark(canvas=canvas, width=width, height=height, branding=branding)
-        from reportlab.lib import colors
-        from reportlab.lib.units import mm
-
-        canvas.saveState()
-        canvas.setStrokeColor(colors.HexColor(PALETTE_BORDER_SOFT))
-        canvas.setLineWidth(0.7)
-        canvas.line(doc.leftMargin, 12 * mm, width - doc.rightMargin, 12 * mm)
-        canvas.setFillColor(colors.HexColor(PALETTE_MUTED))
-        canvas.setFont("Helvetica", 7.5)
-        canvas.drawString(
-            doc.leftMargin,
-            8 * mm,
-            f"Generated: {gen_txt}  |  {doc_badge}: {document_no}  |  {branding.footer_note}"[:150],
+        margin_x = min(getattr(doc, "leftMargin", 40.0), getattr(doc, "rightMargin", 40.0))
+        draw_brand_header_footer(
+            canvas=canvas,
+            width=width,
+            height=height,
+            margin_x=margin_x,
+            branding=branding,
+            document_no=document_no,
+            generated_at=gen_txt,
+            doc_badge=doc_badge,
         )
-        canvas.restoreState()
 
     return _decorate
 

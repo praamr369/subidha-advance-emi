@@ -9,7 +9,10 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from subscriptions.services.pdf_branding_service import get_branding_context
+from subscriptions.services.pdf_branding_service import (
+    get_branding_context,
+    make_platypus_page_decorator,
+)
 
 DISCLAIMER = (
     "This quotation is not an invoice, receipt, contract, subscription, or stock "
@@ -28,10 +31,10 @@ def build_brochure_quotation_pdf(*, quotation, public_url="") -> bytes:
     document = SimpleDocTemplate(
         buffer,
         pagesize=A4,
-        rightMargin=16 * mm,
-        leftMargin=16 * mm,
-        topMargin=16 * mm,
-        bottomMargin=16 * mm,
+        rightMargin=15 * mm,
+        leftMargin=15 * mm,
+        topMargin=43 * mm,
+        bottomMargin=18 * mm,
         title=quotation.quotation_no,
         author=branding.business_name,
     )
@@ -46,12 +49,8 @@ def build_brochure_quotation_pdf(*, quotation, public_url="") -> bytes:
         )
     )
     story = [
-        Paragraph(
-            escape(branding.business_name or "Subidha Furniture"),
-            styles["Title"],
-        ),
         Paragraph("Customer Quotation", styles["Heading1"]),
-        Spacer(1, 4 * mm),
+        Spacer(1, 3 * mm),
         Table(
             [
                 ["Quotation No", quotation.quotation_no, "Date", quotation.created_at.date()],
@@ -150,5 +149,10 @@ def build_brochure_quotation_pdf(*, quotation, public_url="") -> bytes:
                 Paragraph(f"<b>Public quotation link:</b> {escape(public_url)}", styles["QuoteSmall"]),
             ]
         )
-    document.build(story)
+    decorator = make_platypus_page_decorator(
+        branding=branding,
+        document_no=quotation.quotation_no,
+        doc_badge="QUOTATION",
+    )
+    document.build(story, onFirstPage=decorator, onLaterPages=decorator)
     return buffer.getvalue()

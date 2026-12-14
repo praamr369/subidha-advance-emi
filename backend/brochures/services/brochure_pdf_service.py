@@ -32,16 +32,20 @@ def _money(label: str, value: str | None) -> str | None:
     return f"{label}: INR {value}" if value else None
 
 
-def _draw_page(canvas, doc, *, brochure_no: str, generated_at: str, business_name: str):
+def _draw_page(canvas, doc, *, brochure_no: str, generated_at: str, branding):
     canvas.saveState()
     canvas.setStrokeColor(colors.HexColor("#D8C8B6"))
-    canvas.line(16 * mm, 14 * mm, A4[0] - 16 * mm, 14 * mm)
+    canvas.line(16 * mm, 15.5 * mm, A4[0] - 16 * mm, 15.5 * mm)
     canvas.setFillColor(MUTED)
-    canvas.setFont("Helvetica", 7.5)
+    footer_meta_parts = [part for part in [branding.tax_line, branding.phone, branding.website] if part]
+    if footer_meta_parts:
+        canvas.setFont("Helvetica", 6.5)
+        canvas.drawString(16 * mm, 11.8 * mm, " | ".join(footer_meta_parts)[:132])
+    canvas.setFont("Helvetica", 7.3)
     canvas.drawString(
-        16 * mm, 9 * mm, f"{business_name} | {brochure_no} | Generated {generated_at}"
+        16 * mm, 7.8 * mm, f"{branding.business_name} | {brochure_no} | Generated {generated_at}"[:118]
     )
-    canvas.drawRightString(A4[0] - 16 * mm, 9 * mm, f"Page {doc.page}")
+    canvas.drawRightString(A4[0] - 16 * mm, 7.8 * mm, f"Page {doc.page}")
     canvas.restoreState()
 
 
@@ -200,17 +204,36 @@ def build_brochure_pdf(
         )
     )
 
-    contact_bits = [branding.address, branding.phone, branding.email]
-    contact = (
-        " · ".join(escape(bit) for bit in contact_bits if bit)
+    cover_details = []
+    if branding.legal_meta:
+        cover_details.append(branding.legal_meta)
+    if branding.tagline:
+        cover_details.append(branding.tagline)
+    if branding.address:
+        cover_details.append(f"Address: {branding.address}")
+    if branding.phone:
+        cover_details.append(branding.phone if ":" in branding.phone else f"Phone: {branding.phone}")
+    if branding.email:
+        cover_details.append(branding.email if ":" in branding.email else f"Email: {branding.email}")
+    if branding.website:
+        cover_details.append(f"Website: {branding.website}")
+    if branding.business_hours:
+        cover_details.append(f"Hours: {branding.business_hours}")
+    if branding.tax_line:
+        cover_details.append(branding.tax_line)
+    if branding.social_summary:
+        cover_details.append(branding.social_summary)
+
+    contact_html = (
+        "<br/>".join(escape(bit) for bit in cover_details if bit)
         or "Contact details available from our store team."
     )
     story = [
-        Spacer(1, 18 * mm),
+        Spacer(1, 14 * mm),
         Paragraph(
             escape(branding.business_name or "Subidha Furniture"), styles["CoverBrand"]
         ),
-        Spacer(1, 8 * mm),
+        Spacer(1, 6 * mm),
         Paragraph(escape(title), styles["CoverTitle"]),
         Spacer(1, 7 * mm),
         Table(
@@ -226,11 +249,11 @@ def build_brochure_pdf(
                 ]
             ),
         ),
-        Spacer(1, 10 * mm),
+        Spacer(1, 8 * mm),
         Paragraph(f"Generated on {escape(generated_text)}", styles["Body"]),
         Spacer(1, 4 * mm),
-        Paragraph(contact, styles["Body"]),
-        Spacer(1, 12 * mm),
+        Paragraph(contact_html, styles["Body"]),
+        Spacer(1, 10 * mm),
         Table(
             [
                 [
@@ -286,7 +309,7 @@ def build_brochure_pdf(
             current_doc,
             brochure_no=brochure_no,
             generated_at=generated_text,
-            business_name=branding.business_name,
+            branding=branding,
         )
 
     doc.build(story, onFirstPage=page_callback, onLaterPages=page_callback)
