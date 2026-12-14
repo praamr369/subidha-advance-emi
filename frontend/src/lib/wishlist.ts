@@ -237,5 +237,11 @@ export function getProductWhatsappShareUrl(product: {
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const shareUrl = `${origin}/products/${product.product_code}`;
   const text = `Hello! Check out this product on Subidha Furniture:\n${product.name}\n${shareUrl}`;
-  return `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
+  const isMobile =
+    typeof navigator !== "undefined" &&
+    /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || "");
+  if (isMobile) {
+    return `https://wa.me/?text=${encodeURIComponent(text)}`;
+  }
+  return `https://web.whatsapp.com/send?text=${encodeURIComponent(text)}`;
 }

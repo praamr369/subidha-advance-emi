@@ -21,19 +21,19 @@ function resolveFilename(
   headerValue: string | null,
   fallback: string
 ): string {
-  if (!headerValue) return fallback;
+  if (!headerValue) return fallback.replace(/\//g, "-");
 
   const utf8Match = headerValue.match(/filename\*=UTF-8''([^;]+)/i);
   if (utf8Match?.[1]) {
     try {
-      return decodeURIComponent(utf8Match[1]);
+      return decodeURIComponent(utf8Match[1]).replace(/\//g, "-");
     } catch {
-      return utf8Match[1];
+      return utf8Match[1].replace(/\//g, "-");
     }
   }
 
   const basicMatch = headerValue.match(/filename="?([^"]+)"?/i);
-  return basicMatch?.[1] || fallback;
+  return (basicMatch?.[1] || fallback).replace(/\//g, "-");
 }
 
 async function refreshAccessToken(): Promise<string | null> {
@@ -196,7 +196,9 @@ export async function downloadAuthenticatedFile(
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 15000);
 }
 
 export async function openAuthenticatedFile(

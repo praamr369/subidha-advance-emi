@@ -536,9 +536,10 @@ class AdminInvoicePdfView(APIView):
         if invoice is None:
             return Response({"detail": "Invoice not found."}, status=status.HTTP_404_NOT_FOUND)
         pdf_bytes = render_invoice_pdf(invoice=invoice)
+        safe_no = str(invoice.document_no or invoice.id).replace("/", "-")
         response = HttpResponse(pdf_bytes, content_type="application/pdf")
         response["Content-Disposition"] = (
-            f'attachment; filename="invoice-{invoice.document_no or invoice.id}.pdf"'
+            f'attachment; filename="invoice-{safe_no}.pdf"'
         )
         return response
 
@@ -566,9 +567,10 @@ class AdminReceiptPdfView(APIView):
         if receipt is None:
             return Response({"detail": "Receipt not found."}, status=status.HTTP_404_NOT_FOUND)
         pdf_bytes = render_receipt_pdf(receipt=receipt)
+        safe_no = str(receipt.receipt_no or receipt.id).replace("/", "-")
         response = HttpResponse(pdf_bytes, content_type="application/pdf")
         response["Content-Disposition"] = (
-            f'attachment; filename="receipt-{receipt.receipt_no or receipt.id}.pdf"'
+            f'attachment; filename="receipt-{safe_no}.pdf"'
         )
         return response
 
@@ -690,9 +692,10 @@ class CustomerInvoicePdfView(APIView):
         if invoice is None:
             return Response({"detail": "Invoice not found."}, status=status.HTTP_404_NOT_FOUND)
         pdf_bytes = render_invoice_pdf(invoice=invoice)
+        safe_no = str(invoice.document_no or invoice.id).replace("/", "-")
         response = HttpResponse(pdf_bytes, content_type="application/pdf")
         response["Content-Disposition"] = (
-            f'attachment; filename="invoice-{invoice.document_no or invoice.id}.pdf"'
+            f'attachment; filename="invoice-{safe_no}.pdf"'
         )
         return response
 
@@ -771,8 +774,9 @@ class CustomerReceiptPdfView(APIView):
         if receipt is None:
             return Response({"detail": "Receipt not found."}, status=status.HTTP_404_NOT_FOUND)
         pdf_bytes = render_receipt_pdf(receipt=receipt)
+        safe_no = str(receipt.receipt_no or receipt.id).replace("/", "-")
         response = HttpResponse(pdf_bytes, content_type="application/pdf")
         response["Content-Disposition"] = (
-            f'attachment; filename="receipt-{receipt.receipt_no or receipt.id}.pdf"'
+            f'attachment; filename="receipt-{safe_no}.pdf"'
         )
         return response

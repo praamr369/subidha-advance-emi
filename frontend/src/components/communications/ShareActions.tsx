@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { Copy, Mail, MessageCircle, Share2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -100,7 +100,11 @@ export default function ShareActions({
     () => buildMailtoHref(title, resolvedMessage),
     [title, resolvedMessage]
   );
-  const canWebShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+  const canWebShare = useSyncExternalStore(
+    () => () => {},
+    () => typeof navigator !== "undefined" && typeof navigator.share === "function",
+    () => false
+  );
 
   return (
     <div className={cn("flex flex-wrap items-center gap-2", className)}>

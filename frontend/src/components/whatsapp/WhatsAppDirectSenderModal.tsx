@@ -1,7 +1,7 @@
 // frontend/src/components/whatsapp/WhatsAppDirectSenderModal.tsx
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 import {
   AlertCircle,
   Award,
@@ -59,7 +59,6 @@ import {
   type WhatsAppPartySearchItem,
 } from "@/services/whatsapp";
 import {
-  documentDownloadUrl,
   uploadDocument,
   type DocumentCategory,
   type DocumentRecord,
@@ -502,6 +501,28 @@ export default function WhatsAppDirectSenderModal({
   const [pdfApiPath, setPdfApiPath] = useState("");
   const [pdfFilename, setPdfFilename] = useState("");
   const [isPreparingPdf, setIsPreparingPdf] = useState(false);
+  const isLinuxDesktop = useSyncExternalStore(
+    () => () => {},
+    () => {
+      if (typeof navigator === "undefined") return false;
+      const platform = `${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
+      return platform.includes("linux") && !platform.includes("android");
+    },
+    () => false
+  );
+  const canNativeFileShare = useSyncExternalStore(
+    () => () => {},
+    () => {
+      if (typeof navigator === "undefined" || typeof navigator.share !== "function") return false;
+      try {
+        const probe = new File([""], "probe.pdf", { type: "application/pdf" });
+        return !navigator.canShare || navigator.canShare({ files: [probe] });
+      } catch {
+        return false;
+      }
+    },
+    () => false
+  );
 
   const [sourceModel, setSourceModel] = useState("Customer");
   const [sourceId, setSourceId] = useState("");
@@ -1035,15 +1056,9 @@ export default function WhatsAppDirectSenderModal({
       }
       const created = await uploadDocument(formData);
       setUploadedDoc(created);
-      const rawUrl = documentDownloadUrl(created.id);
-      const finalUrl = rawUrl.startsWith("http")
-        ? rawUrl
-        : `${typeof window !== "undefined" ? window.location.origin : ""}${rawUrl}`;
-      setDocUrl(finalUrl);
-      setIsBodyManuallyEdited(false);
       setStatusMessage({
         type: "success",
-        text: `File "${attachedFile.name}" uploaded & link inserted into WhatsApp message!`,
+        text: `Archived "${attachedFile.name}" in Admin Document Vault. Use "Save PDF + WhatsApp Web" to send the PDF directly to the customer's chat.`,
       });
     } catch (err) {
       setStatusMessage({
@@ -1108,7 +1123,9 @@ export default function WhatsAppDirectSenderModal({
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 15000);
   };
 
   const availableTemplates = useMemo(() => {
@@ -1726,26 +1743,30 @@ export default function WhatsAppDirectSenderModal({
       setStatusMessage({ type: "error", text: "Please enter message text before sending." });
       return;
     }
-    openWhatsAppUrl(webUrl);
 
+    const safeDownloadName = (pdfFilename || `${refNo || "document"}.pdf`).replace(/\//g, "-");
     if (attachedFile) {
       handleDownloadLocalAttachment();
+      openWhatsAppUrl(webUrl);
     } else if (pdfApiPath) {
+      openWhatsAppUrl(webUrl);
       setIsPreparingPdf(true);
       try {
-        await downloadAuthenticatedFile(pdfApiPath, pdfFilename || `${refNo || "document"}.pdf`);
+        await downloadAuthenticatedFile(pdfApiPath, safeDownloadName);
       } catch (err) {
         console.warn("Could not auto-download PDF before opening WhatsApp Web:", err);
       } finally {
         setIsPreparingPdf(false);
       }
+    } else {
+      openWhatsAppUrl(webUrl);
     }
 
     startLoggingTransition(async () => {
       await logMessageToOutbox();
       setStatusMessage({
         type: "success",
-        text: "PDF saved & WhatsApp Web opened! Drop or attach the downloaded PDF in that WhatsApp chat.",
+        text: `Saved ${attachedFile?.name || safeDownloadName} to Downloads & opened WhatsApp Web! Drag it from Downloads (↓) or click + → Document in that chat.`,
       });
     });
   };
@@ -2790,14 +2811,15 @@ export default function WhatsAppDirectSenderModal({
                     onClick={handleUploadAttachment}
                     disabled={isUploadingFile || Boolean(uploadedDoc)}
                     className="sm:col-span-2 flex items-center justify-center gap-1.5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground py-1.5 px-2 text-xs font-semibold disabled:opacity-50"
+                    title="Archive this file into the internal Admin Document Vault"
                   >
                     <UploadCloud className="size-3.5" />
                     <span>
                       {isUploadingFile
-                        ? "Uploading…"
+                        ? "Saving…"
                         : uploadedDoc
-                          ? "✓ Linked in Chat"
-                          : "Upload & Insert Link"}
+                          ? "✓ Saved to Vault"
+                          : "Save to Admin Vault"}
                     </span>
                   </button>
                 </div>
@@ -2933,16 +2955,38 @@ export default function WhatsAppDirectSenderModal({
                   <FileDown className="size-3.5" />
                   <span>{isPreparingPdf ? "Preparing PDF…" : "Save PDF + WhatsApp Web"}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void handleNativeSharePdf()}
-                  disabled={!editableBody.trim() || isPreparingPdf}
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-2 px-3 text-xs font-semibold transition disabled:opacity-50 cursor-pointer"
-                  title="Send PDF directly via OS / Browser Share sheet"
-                >
-                  <Share2 className="size-3.5 text-primary" />
-                  <span>Share PDF Direct</span>
-                </button>
+                {canNativeFileShare ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleNativeSharePdf()}
+                    disabled={!editableBody.trim() || isPreparingPdf}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-2 px-3 text-xs font-semibold transition disabled:opacity-50 cursor-pointer"
+                    title="Send PDF directly via OS / Mobile Share sheet"
+                  >
+                    <Share2 className="size-3.5 text-primary" />
+                    <span>Share PDF Direct</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (attachedFile) {
+                        handleDownloadLocalAttachment();
+                      } else if (pdfApiPath) {
+                        void downloadAuthenticatedFile(
+                          pdfApiPath,
+                          (pdfFilename || `${refNo || "document"}.pdf`).replace(/\//g, "-")
+                        );
+                      }
+                    }}
+                    disabled={isPreparingPdf}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-2 px-3 text-xs font-semibold transition disabled:opacity-50 cursor-pointer"
+                    title="Download PDF to attach in WhatsApp Web (Chrome on Linux does not support OS Share Sheet)"
+                  >
+                    <FileDown className="size-3.5 text-primary" />
+                    <span>Download PDF File</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -2953,10 +2997,15 @@ export default function WhatsAppDirectSenderModal({
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={handleOpenWhatsAppAppClick}
+                  title={
+                    isLinuxDesktop
+                      ? "Linux Ubuntu uses WhatsApp Web in Chrome (wa.me opens WhatsApp Web redirect)"
+                      : "Open in installed WhatsApp App"
+                  }
                   className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-2 text-xs font-semibold transition text-foreground no-underline"
                 >
                   <MessageCircle className="size-3.5 text-[#25D366]" />
-                  <span>WhatsApp App</span>
+                  <span>{isLinuxDesktop ? "wa.me Redirect (Web)" : "WhatsApp App"}</span>
                 </a>
               ) : (
                 <button
