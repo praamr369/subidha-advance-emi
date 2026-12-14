@@ -141,6 +141,10 @@ const WhatsAppDirectSenderModal = dynamic(
   () => import("@/components/whatsapp/WhatsAppDirectSenderModal"),
   { ssr: false }
 );
+const DynamicUpiQrModalHost = dynamic(
+  () => import("@/components/payments/DynamicUpiQrModal").then((mod) => ({ default: mod.DynamicUpiQrModalHost })),
+  { ssr: false }
+);
 const AdminHelpDrawer = dynamic(
   () => import("@/components/admin/help/AdminHelpDrawer"),
   { ssr: false }
@@ -2146,6 +2150,7 @@ export default function DashboardShell({ children }: DashboardShellProps) {
             sessionId={sessionId}
             currentPathname={pathname}
           />
+          <DynamicUpiQrModalHost />
           {role === "ADMIN" ? (
             <>
               <WhatsAppDirectSenderModal />

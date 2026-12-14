@@ -4,7 +4,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { MessageCircle } from "lucide-react";
+import { MessageCircle, QrCode } from "lucide-react";
+
+import { openDynamicUpiQrModal } from "@/components/payments/DynamicUpiQrModal";
 
 import type { EnterpriseColumnDef } from "@/components/enterprise/columns";
 import EnterpriseDataTable from "@/components/enterprise/EnterpriseDataTable";
@@ -242,6 +244,46 @@ export default function BillingInvoicesPage() {
             <MessageCircle className="size-3.5 text-emerald-600 dark:text-emerald-400" />
             <span>WhatsApp</span>
           </button>
+          {!["VOID", "CANCELLED", "REVERSED", "CREDITED_FULLY"].includes(String(row.status || "").toUpperCase()) &&
+          Number(row.balance_total || 0) > 0 ? (
+            <button
+              type="button"
+              onClick={() =>
+                openDynamicUpiQrModal({
+                  title: "Invoice Payment QR",
+                  subtitle: `${row.document_no || `INV-${row.id}`} · ${row.customer_name_snapshot || "Customer"}`,
+                  referenceNo: row.document_no || `INV-${row.id}`,
+                  customerName: row.customer_name_snapshot || "",
+                  customerPhone: row.customer_phone_snapshot || "",
+                  customerId: row.customer || null,
+                  defaultAmount: Number(row.balance_total || 0),
+                  presets: [
+                    {
+                      label: "Invoice Balance Due",
+                      amount: Number(row.balance_total || 0),
+                      defaultNote: `Invoice ${row.document_no || `INV-${row.id}`}`,
+                    },
+                    ...(Number(row.grand_total || 0) > Number(row.balance_total || 0)
+                      ? [
+                          {
+                            label: "Full Invoice Total",
+                            amount: Number(row.grand_total || 0),
+                            defaultNote: `Invoice ${row.document_no || `INV-${row.id}`} Full`,
+                          },
+                        ]
+                      : []),
+                  ],
+                  sourceType: row.direct_sale ? "DIRECT_SALE" : "BILLING_INVOICE",
+                  sourceId: row.direct_sale || row.id,
+                })
+              }
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 px-3 text-xs font-semibold text-indigo-800 dark:text-indigo-300 transition cursor-pointer"
+              title="Generate and send UPI Payment QR for this invoice"
+            >
+              <QrCode className="size-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span>Payment QR</span>
+            </button>
+          ) : null}
           {row.direct_sale &&
           row.status === "POSTED" &&
           !["VOID", "CANCELLED", "REVERSED", "CREDITED_FULLY"].includes(String(row.status || "").toUpperCase()) &&

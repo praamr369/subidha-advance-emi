@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BellRing, CalendarClock, CheckCircle2, Gavel, ShieldAlert, X } from "lucide-react";
+import { BellRing, CalendarClock, CheckCircle2, Gavel, QrCode, ShieldAlert, X } from "lucide-react";
 
+import { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
 import { formatRupee } from "@/lib/utils/currency";
 import { lookupSettlementFinanceAccounts } from "@/services/settlement-lookups";
 type FinanceAccountLookupOption = Awaited<ReturnType<typeof lookupSettlementFinanceAccounts>>[number];
@@ -48,6 +49,9 @@ type Props = {
   sourceId: number | null;
   titleLabel?: string;
   customerLabel?: string;
+  customerName?: string;
+  customerPhone?: string;
+  customerId?: number | null;
   onClose: () => void;
   onUpdated?: () => void;
 };
@@ -66,6 +70,9 @@ export default function OutstandingSchedulePenaltyDrawer({
   sourceId,
   titleLabel,
   customerLabel,
+  customerName,
+  customerPhone,
+  customerId,
   onClose,
   onUpdated,
 }: Props) {
@@ -724,7 +731,7 @@ export default function OutstandingSchedulePenaltyDrawer({
                     Queue an immediate {sourceType === "DIRECT_SALE" ? "strict Direct Sale" : "Legacy"} reminder including due date & unpaid penalty balance.
                   </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <select
                     value={reminderChannel}
                     onChange={(e) =>
@@ -750,6 +757,56 @@ export default function OutstandingSchedulePenaltyDrawer({
                   >
                     {reminding ? "Queuing..." : "Create Strict Reminder"}
                   </button>
+                  {Number(summary.principal_balance) + Number(summary.penalty_totals.outstanding_total) > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const principal = Number(summary.principal_balance || 0);
+                        const penalty = Number(summary.penalty_totals.outstanding_total || 0);
+                        const nextDue = Number(summary.collection_plan?.next_due_amount || 0);
+                        const totalDue = principal + penalty;
+                        const ref = titleLabel || `${sourceType}-${sourceId}`;
+                        const presets: UpiQrPreset[] = [];
+                        if (nextDue > 0 && nextDue < principal) {
+                          presets.push({
+                            label: "Next Installment",
+                            amount: nextDue,
+                            defaultNote: `Installment for ${ref}`,
+                          });
+                        }
+                        if (principal > 0) {
+                          presets.push({
+                            label: "Principal Due",
+                            amount: principal,
+                            defaultNote: `${ref} Principal Due`,
+                          });
+                        }
+                        if (penalty > 0) {
+                          presets.push({
+                            label: "Principal + Penalty",
+                            amount: totalDue,
+                            defaultNote: `${ref} Principal & Penalty`,
+                          });
+                        }
+                        openDynamicUpiQrModal({
+                          title: sourceType === "DIRECT_SALE" ? "Direct Sale Payment QR" : "Legacy Balance Payment QR",
+                          subtitle: customerLabel || ref,
+                          referenceNo: ref,
+                          customerName: customerName || "",
+                          customerPhone: customerPhone || "",
+                          customerId: customerId ?? null,
+                          defaultAmount: totalDue,
+                          presets,
+                          sourceType,
+                          sourceId: sourceId ?? undefined,
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                    >
+                      <QrCode className="h-3.5 w-3.5" />
+                      <span>Send Payment QR</span>
+                    </button>
+                  ) : null}
                 </div>
               </div>
 

@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { Search } from "lucide-react";
+import { QrCode, Search } from "lucide-react";
 import { type FormEvent } from "react";
 
+import { openDynamicUpiQrModal, type DynamicUpiQrSourceType, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
 import { TableSkeleton } from "@/components/feedback/Skeleton";
 import { WorkspaceSection as SectionCard } from "@/components/ui/workspace";
 import { EmptyState, ErrorState } from "@/components/admin-workbench";
@@ -269,6 +270,55 @@ export default function UnifiedReceivableSearchPanel({
                   {canRentLeaseRoute ? <Link href={route} data-testid="unified-receivable-open-rent-lease-link" className="inline-flex h-10 items-center justify-center rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white transition hover:bg-blue-800">Open rent/lease collection</Link> : null}
                   {canOpenSaleRoute ? <Link href={route} data-testid="unified-receivable-open-sale-link" className="inline-flex h-10 items-center justify-center rounded-xl bg-orange-700 px-4 text-sm font-semibold text-white transition hover:bg-orange-800">Open sale</Link> : null}
                   {canViewReceiptsRoute ? <Link href={route} data-testid="unified-receivable-open-receipts-link" className="inline-flex h-10 items-center justify-center rounded-xl bg-slate-700 px-4 text-sm font-semibold text-white transition hover:bg-slate-800">View receipts</Link> : null}
+
+                  {Number(row.due_amount || 0) > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const dueAmt = Number(row.due_amount || 0);
+                        const overdueAmt = Number(row.overdue_amount || 0);
+                        const refLabel = row.display_reference || row.reference_no || `REC-${row.source_id ?? ""}`;
+                        const qrSourceMap: Record<string, DynamicUpiQrSourceType> = {
+                          ADVANCE_EMI: "EMI",
+                          RENT: "RENT",
+                          LEASE: "LEASE",
+                          DIRECT_SALE: "DIRECT_SALE",
+                          LEGACY_RECEIVABLE: "LEGACY_RECEIVABLE",
+                        };
+                        const presets: UpiQrPreset[] = [];
+                        if (overdueAmt > 0 && overdueAmt < dueAmt) {
+                          presets.push({
+                            label: "Overdue Portion",
+                            amount: overdueAmt,
+                            defaultNote: `Overdue for ${refLabel}`,
+                            description: "Immediately overdue balance",
+                          });
+                        }
+                        presets.push({
+                          label: "Total Amount Due",
+                          amount: dueAmt,
+                          defaultNote: `${refLabel} Payment`,
+                          description: row.product_summary || row.source_type,
+                        });
+                        openDynamicUpiQrModal({
+                          title: `${badgeLabel(primaryBadge) || row.source_type} Payment QR`,
+                          subtitle: `${refLabel} · ${row.customer_name || "Customer"}`,
+                          referenceNo: refLabel,
+                          customerName: row.customer_name || "",
+                          customerPhone: row.phone_masked || "",
+                          customerId: row.customer_id ?? null,
+                          defaultAmount: dueAmt,
+                          presets,
+                          sourceType: qrSourceMap[row.source_type] || "OUTSTANDING",
+                          sourceId: row.source_id ?? undefined,
+                        });
+                      }}
+                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/10 px-4 text-sm font-semibold text-indigo-800 transition hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                    >
+                      <QrCode className="h-4 w-4" />
+                      <span>Send Payment QR</span>
+                    </button>
+                  ) : null}
 
                   {noAction ? (
                     <button type="button" disabled title={disabledReason} data-testid="unified-receivable-disabled-action" className="inline-flex h-10 cursor-not-allowed items-center justify-center rounded-xl border border-border bg-muted px-4 text-sm font-semibold text-muted-foreground">

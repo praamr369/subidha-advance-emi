@@ -3,7 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 
 import Link from "next/link";
 import { useEffect, useMemo, useState, useCallback } from "react";
-import { Filter, Search } from "lucide-react";
+import { Filter, QrCode, Search } from "lucide-react";
+
+import { openDynamicUpiQrModal } from "@/components/payments/DynamicUpiQrModal";
 
 import EmptyState from "@/components/feedback/EmptyState";
 import ErrorState from "@/components/feedback/ErrorState";
@@ -461,8 +463,39 @@ export default function OverdueEmiPage() {
                   columns={columns}
                   emptyText="No overdue EMI rows."
                   pageSize={12}
-                  rowActions={(row) => (
+                  rowActions={(row) => {
+                    const rowBalance = Number(row.balance_amount ?? row.outstanding_amount ?? row.amount ?? 0);
+                    return (
                     <div className="flex flex-col items-end gap-2">
+                      {rowBalance > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openDynamicUpiQrModal({
+                              title: "Overdue EMI Payment QR",
+                              subtitle: `SUB-${row.subscription} · Month ${row.month_no} · ${row.customer_name || "Customer"}`,
+                              referenceNo: `SUB-${row.subscription}-M${row.month_no}`,
+                              customerName: row.customer_name || "",
+                              customerPhone: row.customer_phone || "",
+                              customerId: row.customer ?? null,
+                              defaultAmount: rowBalance,
+                              presets: [
+                                {
+                                  label: `Overdue Month ${row.month_no}`,
+                                  amount: rowBalance,
+                                  defaultNote: `Overdue EMI SUB-${row.subscription} M${row.month_no}`,
+                                },
+                              ],
+                              sourceType: "EMI",
+                              sourceId: row.subscription,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 text-sm font-semibold text-indigo-800 shadow-sm transition hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                        >
+                          <QrCode className="h-3.5 w-3.5" />
+                          <span>Send Payment QR</span>
+                        </button>
+                      ) : null}
                       <Link
                         href={`/admin/finance/collect?subscription=${row.subscription}`}
                         className="inline-flex items-center rounded-md border border-foreground bg-foreground px-3 py-1.5 text-sm font-medium text-background shadow-sm transition hover:opacity-90"
@@ -491,7 +524,8 @@ export default function OverdueEmiPage() {
                         Payments
                       </Link>
                     </div>
-                  )}
+                    );
+                  }}
                 />
                 </DataTableShell>
               </FormSection>

@@ -12,6 +12,7 @@ import DataTable, { type Column } from "@/components/ui/DataTable";
 import { DataTableShell, DetailPanel } from "@/components/ui/operations";
 import StatusBadge from "@/components/ui/status-badge";
 import OutstandingSchedulePenaltyDrawer from "@/components/outstandings/OutstandingSchedulePenaltyDrawer";
+import { openDynamicUpiQrModal, type DynamicUpiQrSourceType, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
 import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
 import { ROUTES } from "@/lib/routes";
 import { formatRupee } from "@/lib/utils/currency";
@@ -57,6 +58,9 @@ export default function AdminOutstandingsPage() {
     sourceId: number;
     titleLabel: string;
     customerLabel: string;
+    customerName?: string;
+    customerPhone?: string;
+    customerId?: number | null;
   } | null>(null);
 
   const filters = useMemo<OutstandingFilters>(
@@ -253,9 +257,78 @@ export default function AdminOutstandingsPage() {
               : "View Contract";
           const supportsSchedulePenalty =
             row.operation_type === "direct_sale" || row.operation_type === "legacy_receivable";
+          const principalAmt = Number(row.outstanding_amount || 0);
+          const penaltyAmt = Number(row.penalty_outstanding || 0);
+          const totalWithPenalty = Number(row.total_with_penalty || principalAmt + penaltyAmt);
+          const nextPlanAmt = Number(row.collection_plan?.next_due_amount || 0);
+
+          const qrSourceMap: Record<OutstandingOperation, DynamicUpiQrSourceType> = {
+            advance_emi: "EMI",
+            rent: "RENT",
+            lease: "LEASE",
+            direct_sale: "DIRECT_SALE",
+            billing_invoice: "BILLING_INVOICE",
+            legacy_receivable: "LEGACY_RECEIVABLE",
+          };
+          const qrTitleMap: Record<OutstandingOperation, string> = {
+            advance_emi: "SFEMI Payment QR",
+            rent: "Rent Due Payment QR",
+            lease: "Lease Due Payment QR",
+            direct_sale: "Direct Sale Payment QR",
+            billing_invoice: "Invoice Payment QR",
+            legacy_receivable: "Legacy Receivable Payment QR",
+          };
+          const refLabel = row.contract_reference || row.document_no || `OUT-${row.source_id}`;
+          const qrPresets: UpiQrPreset[] = [];
+          if (nextPlanAmt > 0 && nextPlanAmt < principalAmt) {
+            qrPresets.push({
+              label: `Part Installment`,
+              amount: nextPlanAmt,
+              defaultNote: `Part Payment ${refLabel}`,
+              description: `Scheduled installment part ${row.collection_plan?.next_installment_no || ""}`.trim(),
+            });
+          }
+          if (principalAmt > 0) {
+            qrPresets.push({
+              label: `Principal Due`,
+              amount: principalAmt,
+              defaultNote: `${refLabel} Due`,
+              description: row.product_summary || "Outstanding balance",
+            });
+          }
+          if (penaltyAmt > 0 && totalWithPenalty > principalAmt) {
+            qrPresets.push({
+              label: `Total with Penalty`,
+              amount: totalWithPenalty,
+              defaultNote: `${refLabel} Due + Penalty`,
+              description: `Principal (${formatRupee(principalAmt)}) + Penalty (${formatRupee(penaltyAmt)})`,
+            });
+          }
 
           return (
             <div className="flex flex-col gap-1.5">
+              {totalWithPenalty > 0 ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openDynamicUpiQrModal({
+                      title: qrTitleMap[row.operation_type] || "Outstanding Payment QR",
+                      subtitle: `${refLabel} · ${row.customer_name || "Customer"}`,
+                      referenceNo: refLabel,
+                      customerName: row.customer_name || "",
+                      customerPhone: row.customer_phone || "",
+                      customerId: row.customer_id ?? null,
+                      defaultAmount: totalWithPenalty,
+                      presets: qrPresets,
+                      sourceType: qrSourceMap[row.operation_type] || "OUTSTANDING",
+                      sourceId: row.source_id,
+                    })
+                  }
+                  className="inline-flex items-center justify-center gap-1 rounded-md border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                >
+                  📲 Payment QR
+                </button>
+              ) : null}
               {row.collection_allowed && row.payment_url ? (
                 <Link
                   className="inline-flex items-center rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition hover:opacity-90"
@@ -273,6 +346,9 @@ export default function AdminOutstandingsPage() {
                       sourceId: row.source_id,
                       titleLabel: `${row.contract_reference || row.document_no || row.id}`,
                       customerLabel: `${row.customer_name}${row.customer_phone ? ` · ${row.customer_phone}` : ""}`,
+                      customerName: row.customer_name || "",
+                      customerPhone: row.customer_phone || "",
+                      customerId: row.customer_id ?? null,
                     })
                   }
                   className="inline-flex items-center justify-center rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-800 transition hover:bg-amber-500/20 dark:text-amber-300"
@@ -532,6 +608,9 @@ export default function AdminOutstandingsPage() {
         sourceId={drawerTarget?.sourceId ?? null}
         titleLabel={drawerTarget?.titleLabel}
         customerLabel={drawerTarget?.customerLabel}
+        customerName={drawerTarget?.customerName}
+        customerPhone={drawerTarget?.customerPhone}
+        customerId={drawerTarget?.customerId}
         onClose={() => setDrawerTarget(null)}
         onUpdated={() => setRefreshTick((n) => n + 1)}
       />

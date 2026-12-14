@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { QrCode } from "lucide-react";
 
+import { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
 import ActionButton from "@/components/ui/ActionButton";
 import ConfirmActionButton from "@/components/ui/ConfirmActionButton";
 import EmptyState from "@/components/feedback/EmptyState";
@@ -549,6 +551,47 @@ export default function CashierDirectSaleCollectPanel({
                 <div className="mt-1 text-base font-semibold text-foreground">{money(lookup.total_outstanding_amount)}</div>
               </div>
             </div>
+            {Number(lookup.total_outstanding_amount || 0) > 0 ? (
+              <div className="mt-4 flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const selectedSale = directSales.find((s) => s.direct_sale_id === selectedDirectSaleId) || directSales[0];
+                    const totalOutstanding = Number(lookup.total_outstanding_amount || 0);
+                    const presets: UpiQrPreset[] = directSales
+                      .filter((s) => Number(s.balance_total || 0) > 0)
+                      .map((s) => ({
+                        label: `${s.billing_invoice_no || s.sale_no || `SALE-${s.direct_sale_id}`}`,
+                        amount: Number(s.balance_total || 0),
+                        defaultNote: `Direct Sale ${s.billing_invoice_no || s.sale_no || s.direct_sale_id}`,
+                      }));
+                    if (presets.length > 1) {
+                      presets.push({
+                        label: "Total Outstanding",
+                        amount: totalOutstanding,
+                        defaultNote: `Direct Sale Balance ${lookup.customer_name || ""}`,
+                      });
+                    }
+                    openDynamicUpiQrModal({
+                      title: "Direct Sale Payment QR",
+                      subtitle: `${lookup.customer_name || "Customer"}${lookup.phone ? ` · ${lookup.phone}` : ""}`,
+                      referenceNo: selectedSale?.billing_invoice_no || selectedSale?.sale_no || `CUST-${lookup.customer_id}`,
+                      customerName: lookup.customer_name || "",
+                      customerPhone: lookup.phone || "",
+                      customerId: lookup.customer_id ?? null,
+                      defaultAmount: Number(selectedSale?.balance_total || totalOutstanding || 0),
+                      presets,
+                      sourceType: "DIRECT_SALE",
+                      sourceId: selectedSale?.direct_sale_id,
+                    });
+                  }}
+                  className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                >
+                  <QrCode className="h-3.5 w-3.5" />
+                  <span>Send Direct-Sale Payment QR</span>
+                </button>
+              </div>
+            ) : null}
           </SectionCard>
 
           <SectionCard

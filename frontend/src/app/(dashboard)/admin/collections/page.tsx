@@ -7,12 +7,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Download,
+  QrCode,
   Search,
   TrendingUp,
   TrendingDown,
   X,
   RefreshCw,
 } from "lucide-react";
+
+import { openDynamicUpiQrModal } from "@/components/payments/DynamicUpiQrModal";
 
 import ERPEmptyState from "@/components/erp/ERPEmptyState";
 import ERPErrorState from "@/components/erp/ERPErrorState";
@@ -330,6 +333,35 @@ function DueTodayTable({ rows }: { rows: EmiRow[] }) {
 
                   <td className="border-b border-border px-4 py-3 text-sm text-foreground">
                     <div className="flex flex-col items-start gap-2">
+                      {Number(balance || 0) > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openDynamicUpiQrModal({
+                              title: "EMI Payment QR",
+                              subtitle: `SUB-${row.subscription} · Month ${row.month_no} · ${row.customer_name || "Customer"}`,
+                              referenceNo: `SUB-${row.subscription}-M${row.month_no}`,
+                              customerName: row.customer_name || "",
+                              customerPhone: row.customer_phone || "",
+                              customerId: row.customer_id ?? null,
+                              defaultAmount: Number(balance || 0),
+                              presets: [
+                                {
+                                  label: `Month ${row.month_no} Balance`,
+                                  amount: Number(balance || 0),
+                                  defaultNote: `EMI SUB-${row.subscription} M${row.month_no}`,
+                                },
+                              ],
+                              sourceType: "EMI",
+                              sourceId: row.subscription,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 text-sm font-semibold text-indigo-800 shadow-sm transition hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                        >
+                          <QrCode className="h-3.5 w-3.5" />
+                          <span>Send Payment QR</span>
+                        </button>
+                      ) : null}
                       <Link
                         href={`/admin/subscriptions/${row.subscription}`}
                         className="inline-flex items-center rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-sm transition hover:bg-muted"
@@ -614,13 +646,36 @@ function OverduePreview({ rows }: { rows: EmiRow[] }) {
                 </div>
               </div>
 
-              <div className="flex items-center gap-4">
+              <div className="flex flex-wrap items-center gap-3">
                 <div className="text-right">
                   <div className="text-sm font-semibold text-foreground">
                     {formatRupee(balance)}
                   </div>
                   <div className="text-xs text-muted-foreground">Balance</div>
                 </div>
+
+                {Number(balance || 0) > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openDynamicUpiQrModal({
+                        title: "Overdue EMI Payment QR",
+                        subtitle: `SUB-${row.subscription} · Month ${row.month_no} · ${row.customer_name || "Customer"}`,
+                        referenceNo: `SUB-${row.subscription}-M${row.month_no}`,
+                        customerName: row.customer_name || "",
+                        customerPhone: row.customer_phone || "",
+                        customerId: row.customer_id ?? null,
+                        defaultAmount: Number(balance || 0),
+                        sourceType: "EMI",
+                        sourceId: row.subscription,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 text-sm font-semibold text-indigo-800 shadow-sm transition hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    <span>Payment QR</span>
+                  </button>
+                ) : null}
 
                 <Link
                   href={`/admin/subscriptions/${row.subscription}`}
@@ -1128,6 +1183,28 @@ export default function AdminCollectionsPage() {
                           <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
                             Outstanding {formatRupee(sale.balance_total)}
                           </div>
+                          {Number(sale.balance_total || 0) > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openDynamicUpiQrModal({
+                                  title: "Direct Sale Payment QR",
+                                  subtitle: `${sale.billing_invoice_no || sale.sale_no || `SALE-${sale.id}`} · ${sale.customer_name || sale.customer_name_snapshot || "Customer"}`,
+                                  referenceNo: sale.billing_invoice_no || sale.sale_no || `SALE-${sale.id}`,
+                                  customerName: sale.customer_name || sale.customer_name_snapshot || "",
+                                  customerPhone: sale.customer_phone_snapshot || "",
+                                  customerId: sale.customer ?? null,
+                                  defaultAmount: Number(sale.balance_total || 0),
+                                  sourceType: "DIRECT_SALE",
+                                  sourceId: sale.id,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 text-sm font-semibold text-indigo-800 shadow-sm transition hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                            >
+                              <QrCode className="h-3.5 w-3.5" />
+                              <span>Payment QR</span>
+                            </button>
+                          ) : null}
                           <Link
                             href={`/admin/finance/collect?workflow=direct-sale&sale_id=${sale.id}`}
                             className="inline-flex items-center rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-sm transition hover:bg-muted"

@@ -48,7 +48,7 @@ import ProductPostureCard, {
 } from "@/components/customers/ProductPostureCard";
 import type { CollectionPrimaryAction } from "@/services/receivables";
 import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
-import DynamicUpiQrModal, { type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
+import DynamicUpiQrModal, { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
 
 // =====================================================
 // TYPES
@@ -2882,6 +2882,32 @@ export default function AdminCustomerDetailPage() {
                           </div>
                           {!row.is_settled && Number(row.balance_remaining || 0) > 0 && (
                             <div className="mt-4 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openDynamicUpiQrModal({
+                                    title: "Legacy Receivable Payment QR",
+                                    subtitle: `LEGACY-${row.id} · ${customer?.name || row.customer_name || "Customer"}`,
+                                    referenceNo: `LEGACY-${row.id}`,
+                                    customerName: customer?.name || row.customer_name || "",
+                                    customerPhone: customer?.phone || row.phone || "",
+                                    customerId: customer?.id ?? null,
+                                    defaultAmount: Number(row.balance_remaining || 0),
+                                    presets: [
+                                      {
+                                        label: "Remaining Legacy Due",
+                                        amount: Number(row.balance_remaining || 0),
+                                        defaultNote: `Legacy LEGACY-${row.id}`,
+                                      },
+                                    ],
+                                    sourceType: "LEGACY_RECEIVABLE",
+                                    sourceId: row.id,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-sm font-semibold text-indigo-800 shadow-sm transition hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                              >
+                                📲 Send Payment QR
+                              </button>
                               <Link
                                 href={`/admin/finance/collect?workflow=legacy-receivable&outstanding=${row.id}`}
                                 className="inline-flex items-center rounded-md border border-amber-900 bg-amber-900 px-3 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-amber-800"

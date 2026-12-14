@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Clock3, RefreshCw, Wallet } from "lucide-react";
+import { AlertTriangle, Clock3, QrCode, RefreshCw, Wallet } from "lucide-react";
+
+import { openDynamicUpiQrModal } from "@/components/payments/DynamicUpiQrModal";
 
 import EmptyState from "@/components/feedback/EmptyState";
 import ErrorState from "@/components/feedback/ErrorState";
@@ -320,8 +322,32 @@ export default function OverdueReportPage() {
                       ),
                     },
                   ]}
-                  rowActions={(row) => (
+                  rowActions={(row) => {
+                    const rowBalance = Number(row.balance_amount ?? row.outstanding_amount ?? row.amount ?? 0);
+                    return (
                     <div className="flex flex-wrap gap-2">
+                      {rowBalance > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openDynamicUpiQrModal({
+                              title: "Overdue EMI Payment QR",
+                              subtitle: `SUB-${row.subscription} · Month ${row.month_no} · ${row.customer_name || "Customer"}`,
+                              referenceNo: `SUB-${row.subscription}-M${row.month_no}`,
+                              customerName: row.customer_name || "",
+                              customerPhone: row.customer_phone || "",
+                              customerId: row.customer ?? null,
+                              defaultAmount: rowBalance,
+                              sourceType: "EMI",
+                              sourceId: row.subscription,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-md border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 text-sm font-semibold text-indigo-800 shadow-sm transition hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                        >
+                          <QrCode className="h-3.5 w-3.5" />
+                          <span>Payment QR</span>
+                        </button>
+                      ) : null}
                       <Link
                         href={`/admin/subscriptions/${row.subscription}`}
                         className="inline-flex items-center rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground shadow-sm transition hover:bg-muted"
@@ -335,7 +361,8 @@ export default function OverdueReportPage() {
                         Payments
                       </Link>
                     </div>
-                  )}
+                    );
+                  }}
                 />
               )}
             </WorkspaceSection>

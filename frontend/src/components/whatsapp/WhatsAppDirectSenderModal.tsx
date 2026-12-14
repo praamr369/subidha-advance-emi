@@ -28,6 +28,7 @@ import {
   PackageCheck,
   Paperclip,
   Phone,
+  QrCode,
   Receipt,
   RefreshCw,
   Search,
@@ -44,6 +45,7 @@ import {
   X,
 } from "lucide-react";
 
+import { openDynamicUpiQrModal } from "@/components/payments/DynamicUpiQrModal";
 import ModalShell from "@/components/ui/ModalShell";
 import { downloadAuthenticatedFile, fetchAuthenticatedFile } from "@/lib/export/auth-download";
 import { cn } from "@/lib/utils";
@@ -3037,6 +3039,30 @@ export default function WhatsAppDirectSenderModal({
                 )}
               </button>
             </div>
+
+            {(Number(balance || amount || 0) > 0 || partyCategory === "CUSTOMER") ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const qrAmt = Number(balance || amount || 0) || 0;
+                  handleClose();
+                  openDynamicUpiQrModal({
+                    title: "Customer Payment QR",
+                    subtitle: refNo ? `Ref ${refNo} · ${recipientName || "Customer"}` : recipientName || undefined,
+                    referenceNo: refNo || "",
+                    customerName: recipientName || "",
+                    customerPhone: phone || "",
+                    customerId: selectedParty?.id ?? null,
+                    defaultAmount: qrAmt > 0 ? qrAmt : undefined,
+                    sourceType: "CUSTOM",
+                  });
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 py-2 text-xs font-semibold text-indigo-800 dark:text-indigo-300 transition cursor-pointer"
+              >
+                <QrCode className="size-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>Send UPI Payment QR{Number(balance || amount || 0) > 0 ? ` (₹${Number(balance || amount).toLocaleString("en-IN")})` : ""}</span>
+              </button>
+            ) : null}
 
             <p className="text-[11px] text-center text-muted-foreground pt-1">
               Zero paid API charges · Logs to Outbox automatically.

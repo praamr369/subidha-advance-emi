@@ -12,7 +12,9 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from "react";
-import { Download, MessageCircle, RefreshCw, Search, ShieldCheck, UserPlus, Users } from "lucide-react";
+import { Download, MessageCircle, QrCode, RefreshCw, Search, ShieldCheck, UserPlus, Users } from "lucide-react";
+
+import { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
 
 import { ControlLaneGrid } from "@/components/admin/control-center/ControlLanes";
 import ERPEmptyState from "@/components/erp/ERPEmptyState";
@@ -767,21 +769,72 @@ export default function AdminCustomersPage() {
         key: "actions",
         title: "Actions",
         render: (row) => {
+          const subDue = Number(row.active_subscription_due || 0);
+          const rentLeaseDue = Number(row.rent_lease_due || 0);
           const directInvoiceDue =
             Number(row.active_direct_sale_outstanding || 0) +
             Number(row.active_invoice_outstanding || 0);
-          const totalDue =
-            Number(row.active_subscription_due || 0) +
-            Number(row.rent_lease_due || 0) +
-            directInvoiceDue;
+          const totalDue = subDue + rentLeaseDue + directInvoiceDue;
+          const customerQrPresets: UpiQrPreset[] = [];
+          if (subDue > 0) {
+            customerQrPresets.push({
+              label: "Advance EMI Due",
+              amount: subDue,
+              defaultNote: `SFEMI Due for ${row.name}`,
+            });
+          }
+          if (rentLeaseDue > 0) {
+            customerQrPresets.push({
+              label: "Rent / Lease Due",
+              amount: rentLeaseDue,
+              defaultNote: `Rent/Lease Due for ${row.name}`,
+            });
+          }
+          if (directInvoiceDue > 0) {
+            customerQrPresets.push({
+              label: "Direct / Invoice Due",
+              amount: directInvoiceDue,
+              defaultNote: `Invoice/Sale Due for ${row.name}`,
+            });
+          }
+          if (totalDue > 0 && customerQrPresets.length > 1) {
+            customerQrPresets.push({
+              label: "Total All Dues",
+              amount: totalDue,
+              defaultNote: `Total Outstanding Clearance for ${row.name}`,
+            });
+          }
+
           return (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Link
                 href={`/admin/customers/${row.id}`}
                 className="inline-flex items-center rounded-lg border border-border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted transition"
               >
                 Profile
               </Link>
+              <button
+                type="button"
+                onClick={() =>
+                  openDynamicUpiQrModal({
+                    title: totalDue > 0 ? "Customer Outstanding QR" : "Customer Payment QR",
+                    subtitle: `${row.name}${row.phone ? ` · ${row.phone}` : ""}`,
+                    referenceNo: `CUST-${row.id}`,
+                    customerName: row.name,
+                    customerPhone: row.phone,
+                    customerId: row.id,
+                    defaultAmount: totalDue > 0 ? totalDue : undefined,
+                    presets: customerQrPresets,
+                    sourceType: "OUTSTANDING",
+                    sourceId: row.id,
+                  })
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 px-2 py-1 text-xs font-semibold text-indigo-800 dark:text-indigo-300 transition cursor-pointer"
+                title="Generate and send UPI Payment QR for customer dues"
+              >
+                <QrCode className="size-3.5 text-indigo-600 dark:text-indigo-400" />
+                <span>Payment QR</span>
+              </button>
               <button
                 type="button"
                 onClick={() => {

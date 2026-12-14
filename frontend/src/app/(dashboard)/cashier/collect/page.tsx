@@ -4,7 +4,9 @@ import { formatRupee } from "@/lib/utils/currency";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { QrCode } from "lucide-react";
 
+import { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
 import EmptyState from "@/components/feedback/EmptyState";
 import ErrorState from "@/components/feedback/ErrorState";
 import LoadingBlock from "@/components/feedback/LoadingBlock";
@@ -1049,7 +1051,7 @@ export default function CashierCollectPage() {
                 </div>
               </div>
 
-              <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge
                     status={(lookup?.overdue_emi_count ?? 0) > 0 ? "OVERDUE" : "PENDING"}
@@ -1066,6 +1068,42 @@ export default function CashierCollectPage() {
                       : "No pending EMI available"}
                   </span>
                 </div>
+                {Number(lookup?.total_pending_amount || lookup?.next_due_amount || 0) > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextAmt = Number(lookup?.next_due_amount || 0);
+                      const overdueAmt = Number(lookup?.overdue_amount || 0);
+                      const pendingAmt = Number(lookup?.total_pending_amount || 0);
+                      const presets: UpiQrPreset[] = [];
+                      if (nextAmt > 0) {
+                        presets.push({ label: "Next Due EMI", amount: nextAmt, defaultNote: `EMI Due for ${lookup?.customer_name || "Customer"}` });
+                      }
+                      if (overdueAmt > 0 && overdueAmt !== nextAmt) {
+                        presets.push({ label: "Overdue EMI Total", amount: overdueAmt, defaultNote: `Overdue EMI for ${lookup?.customer_name || "Customer"}` });
+                      }
+                      if (pendingAmt > 0 && pendingAmt !== nextAmt && pendingAmt !== overdueAmt) {
+                        presets.push({ label: "Total Pending", amount: pendingAmt, defaultNote: `Total Pending for ${lookup?.customer_name || "Customer"}` });
+                      }
+                      openDynamicUpiQrModal({
+                        title: "EMI Payment QR",
+                        subtitle: `${lookup?.customer_name || "Customer"}${lookup?.phone ? ` · ${lookup.phone}` : ""}`,
+                        referenceNo: selectedEmi ? `SUB-${selectedEmi.subscription}-M${selectedEmi.month_no}` : `CUST-${lookup?.customer_id || ""}`,
+                        customerName: lookup?.customer_name || "",
+                        customerPhone: lookup?.phone || "",
+                        customerId: lookup?.customer_id ?? null,
+                        defaultAmount: overdueAmt > 0 ? overdueAmt : nextAmt || pendingAmt,
+                        presets,
+                        sourceType: "EMI",
+                        sourceId: selectedEmi?.subscription,
+                      });
+                    }}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 text-xs font-semibold text-indigo-800 transition hover:bg-indigo-500/20 cursor-pointer"
+                  >
+                    <QrCode className="h-3.5 w-3.5" />
+                    <span>Send Payment QR</span>
+                  </button>
+                ) : null}
               </div>
             </FormSection>
 

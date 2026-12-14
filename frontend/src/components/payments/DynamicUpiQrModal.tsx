@@ -20,11 +20,23 @@ import {
 import { formatRupee } from "@/lib/utils/currency";
 import { getPublicBusinessProfile, type PublicBusinessProfile } from "@/services/public";
 import { useLiveDocumentTheme } from "@/lib/documents/document-theme";
+import { getCustomer } from "@/services/customers";
 import {
   buildClientDirectWhatsAppUrl,
   normalizePhone,
 } from "@/services/whatsapp";
 import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+
+export type DynamicUpiQrSourceType =
+  | "DIRECT_SALE"
+  | "SUBSCRIPTION"
+  | "EMI"
+  | "RENT"
+  | "LEASE"
+  | "BILLING_INVOICE"
+  | "LEGACY_RECEIVABLE"
+  | "OUTSTANDING"
+  | "CUSTOM";
 
 export type UpiQrPreset = {
   label: string;
@@ -44,8 +56,23 @@ export interface DynamicUpiQrModalProps {
   customerId?: number | null;
   defaultAmount?: number | string;
   presets?: UpiQrPreset[];
-  sourceType?: "DIRECT_SALE" | "SUBSCRIPTION" | "EMI" | "CUSTOM";
+  sourceType?: DynamicUpiQrSourceType;
   sourceId?: number | string;
+}
+
+export type DynamicUpiQrLaunchPayload = Omit<DynamicUpiQrModalProps, "isOpen" | "onClose">;
+
+export const DYNAMIC_UPI_QR_EVENT_NAME = "subidha:open-dynamic-upi-qr";
+
+/** Dispatch global event so any outstanding, collection, billing, or customer workbench can open the Payment QR modal. */
+export function openDynamicUpiQrModal(payload: DynamicUpiQrLaunchPayload): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent<DynamicUpiQrLaunchPayload>(DYNAMIC_UPI_QR_EVENT_NAME, {
+        detail: payload,
+      })
+    );
+  }
 }
 
 export default function DynamicUpiQrModal({
@@ -87,27 +114,54 @@ export default function DynamicUpiQrModal({
         : "";
 
     setAmountInput(initialAmt);
-    setPhoneInput(customerPhone || "");
+    const rawPhone = (customerPhone || "").trim();
+    const isMaskedPhone = rawPhone.includes("*");
+    setPhoneInput(isMaskedPhone ? "" : rawPhone);
     setNameInput(customerName || "");
 
     const initialPreset =
       presets.find((p) => Number(p.amount) === Number(initialAmt)) || presets[0];
 
-    const defaultNote =
-      initialPreset?.defaultNote ||
-      (sourceType === "DIRECT_SALE"
-        ? `Invoice ${referenceNo}`.trim()
-        : sourceType === "SUBSCRIPTION"
-        ? `SFEMI ${referenceNo}`.trim()
-        : `Payment ${referenceNo}`.trim());
+    const refSuffix = referenceNo ? ` ${referenceNo}` : "";
+    const defaultNoteBySource: Record<DynamicUpiQrSourceType, string> = {
+      DIRECT_SALE: `Direct Sale${refSuffix}`,
+      BILLING_INVOICE: `Invoice${refSuffix}`,
+      RENT: `Rent${refSuffix}`,
+      LEASE: `Lease${refSuffix}`,
+      EMI: `EMI${refSuffix}`,
+      LEGACY_RECEIVABLE: `Legacy Balance${refSuffix}`,
+      OUTSTANDING: `Outstanding Due${refSuffix}`,
+      SUBSCRIPTION: `SFEMI${refSuffix}`,
+      CUSTOM: `Payment${refSuffix}`,
+    };
+    const defaultNote = (initialPreset?.defaultNote || defaultNoteBySource[sourceType] || `Payment${refSuffix}`).trim();
     setNoteInput(defaultNote);
+
+    let cancelled = false;
+    if ((isMaskedPhone || !rawPhone) && customerId) {
+      getCustomer(customerId)
+        .then((cust) => {
+          if (cancelled || !cust) return;
+          if (cust.phone && !cust.phone.includes("*")) {
+            setPhoneInput((prev) => prev || cust.phone);
+          }
+          if (cust.name) {
+            setNameInput((prev) => prev || cust.name);
+          }
+        })
+        .catch(() => {});
+    }
 
     getPublicBusinessProfile()
       .then((data) => {
-        if (data) setProfile(data);
+        if (!cancelled && data) setProfile(data);
       })
       .catch(() => {});
-  }, [isOpen, defaultAmount, presets, customerPhone, customerName, referenceNo, sourceType]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, defaultAmount, presets, customerPhone, customerName, customerId, referenceNo, sourceType]);
 
   // Fallback to configured or standard Subidha UPI
   const resolvedUpiId =
@@ -318,6 +372,14 @@ export default function DynamicUpiQrModal({
 
   // Open Subidha's full-featured WhatsApp sender modal
   function handleOpenWhatsAppHub() {
+    const sourceModel =
+      sourceType === "DIRECT_SALE"
+        ? "DirectSale"
+        : sourceType === "BILLING_INVOICE"
+        ? "BillingInvoice"
+        : sourceType === "LEGACY_RECEIVABLE"
+        ? "CustomerOpeningOutstanding"
+        : "Subscription";
     openWhatsAppDirectModal({
       phone: phoneInput || "",
       name: nameInput || "",
@@ -326,7 +388,7 @@ export default function DynamicUpiQrModal({
       text: whatsappMessageText,
       amount: numAmount > 0 ? numAmount : undefined,
       ref: referenceNo || undefined,
-      sourceModel: sourceType === "DIRECT_SALE" ? "DirectSale" : "Subscription",
+      sourceModel,
       sourceId: sourceId ? String(sourceId) : undefined,
     });
     onClose();
@@ -694,5 +756,33 @@ export default function DynamicUpiQrModal({
         </div>
       </div>
     </div>
+  );
+}
+
+/** Global listener host mounted in DashboardShell so any screen can open DynamicUpiQrModal. */
+export function DynamicUpiQrModalHost() {
+  const [payload, setPayload] = useState<DynamicUpiQrLaunchPayload | null>(null);
+
+  useEffect(() => {
+    function handleOpen(event: Event) {
+      const customEvent = event as CustomEvent<DynamicUpiQrLaunchPayload>;
+      if (customEvent.detail) {
+        setPayload(customEvent.detail);
+      }
+    }
+    window.addEventListener(DYNAMIC_UPI_QR_EVENT_NAME, handleOpen);
+    return () => {
+      window.removeEventListener(DYNAMIC_UPI_QR_EVENT_NAME, handleOpen);
+    };
+  }, []);
+
+  if (!payload) return null;
+
+  return (
+    <DynamicUpiQrModal
+      isOpen={Boolean(payload)}
+      onClose={() => setPayload(null)}
+      {...payload}
+    />
   );
 }
