@@ -520,7 +520,7 @@ export default function SubscriptionCreatePage({
   const [contractItems, setContractItems] = useState<ContractBasketItem[]>([]);
   const [contractServices, setContractServices] = useState<ContractServiceBasketItem[]>([]);
   const [emiAccessoriesConfigured, setEmiAccessoriesConfigured] = useState(false);
-  const [addingProduct, setAddingProduct] = useState(false);
+  const [addProductSlot, setAddProductSlot] = useState<"top" | "bottom" | null>(null);
   const [basketRefillMsg, setBasketRefillMsg] = useState<Record<number, string>>({});
   const [basketRefillBusyId, setBasketRefillBusyId] = useState<number | null>(null);
 
@@ -676,7 +676,7 @@ export default function SubscriptionCreatePage({
     if (!product) {
       setProduct(item);
     }
-    setAddingProduct(false);
+    setAddProductSlot(null);
 
     void fetchBillingAccessoryOptions(item.id)
       .then((res) => {
@@ -2922,419 +2922,506 @@ export default function SubscriptionCreatePage({
                 placeholder="Search customer by phone, name, or code…"
               />
             </div>
-            {isRentPlan || isLeasePlan ? (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="text-sm font-medium text-foreground">
-                      Attached Furniture Items ({contractItems.length})
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      Attach single or multiple furniture items under this {isRentPlan ? "Rental" : "Lease"} contract.
-                    </div>
-                  </div>
-                  {!addingProduct && contractItems.length > 0 && (
+
+            <div className="rounded-xl border border-border bg-background p-4">
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold text-foreground">Plan Type <span className="text-destructive">*</span></h3>
+                <p className="text-xs text-muted-foreground">
+                  Choose the subscription plan. Each type has different payment and contract structure.
+                </p>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {(["EMI", "RENT", "LEASE"] as const).map((pt) => {
+                  const labels: Record<typeof pt, { title: string; desc: string }> = {
+                    EMI: { title: "Advance EMI", desc: "Batch + SFEMI ID benefit system" },
+                    RENT: { title: "Rent", desc: "Monthly rental contract" },
+                    LEASE: { title: "Lease", desc: "Long-term lease agreement" },
+                  };
+                  const selected = planType === pt;
+                  return (
                     <button
+                      key={pt}
                       type="button"
-                      onClick={() => setAddingProduct(true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20 transition-colors"
-                    >
-                      <span>+ Add Another Product</span>
-                    </button>
-                  )}
-                </div>
-
-                {contractItems.length > 0 ? (
-                  <div className="space-y-2">
-                    <div className="overflow-x-auto rounded-xl border border-border bg-card/60">
-                      <table className="w-full text-left text-xs">
-                        <thead>
-                          <tr className="border-b border-border bg-muted/40 font-medium text-muted-foreground">
-                            <th className="px-3 py-2.5">Product</th>
-                            <th className="px-3 py-2.5 w-20">Qty</th>
-                            <th className="px-3 py-2.5 w-28">Unit Base (₹)</th>
-                            <th className="px-3 py-2.5 w-28">Line Base</th>
-                            <th className="px-3 py-2.5 w-24">Yield %</th>
-                            <th className="px-3 py-2.5 w-28">Monthly {isRentPlan ? "Rent" : "Lease"}</th>
-                            <th className="px-3 py-2.5 w-24">Deposit %</th>
-                            <th className="px-3 py-2.5 w-28">Deposit (₹)</th>
-                            <th className="px-3 py-2.5 text-right w-12">Remove</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border">
-                          {contractItems.map((itm) => {
-                            const lineBase = itm.quantity * (Number(itm.unit_base_price) || 0);
-                            const yieldPct =
-                              Number(itm.monthly_yield_percent) || Number(yieldRatePercent) || 5.0;
-                            const lineMonthly = (lineBase * yieldPct) / 100;
-                            const depPct =
-                              Number(itm.security_deposit_percent) || Number(securityDepositPercent) || 20.0;
-                            const lineDeposit = itm.security_deposit_amount
-                              ? Number(itm.security_deposit_amount)
-                              : (lineBase * depPct) / 100;
-                            return (
-                              <tr key={itm.id} className="hover:bg-muted/20 transition-colors">
-                                <td className="px-3 py-2.5">
-                                  <div className="font-semibold text-foreground flex items-center gap-2 flex-wrap">
-                                    {itm.is_accessory && (
-                                      <span className="inline-flex items-center rounded border border-purple-300 bg-purple-50 dark:border-purple-700 dark:bg-purple-950/50 px-1.5 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
-                                        ↳ Accessory{itm.charge_mode ? ` · ${itm.charge_mode}` : ""}
-                                      </span>
-                                    )}
-                                    <span>{itm.product.name}</span>
-                                    {!itm.is_accessory && isRentPlan && !itm.product.is_rent_enabled && (
-                                      <span className="inline-flex items-center gap-1 rounded bg-amber-100 dark:bg-amber-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
-                                        ⚠ Not Rent Enabled
-                                      </span>
-                                    )}
-                                    {!itm.is_accessory && isLeasePlan && !itm.product.is_lease_enabled && (
-                                      <span className="inline-flex items-center gap-1 rounded bg-amber-100 dark:bg-amber-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
-                                        ⚠ Not Lease Enabled
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="text-[11px] text-muted-foreground font-mono flex flex-wrap items-center gap-2">
-                                    <span>
-                                      {itm.product.product_code || "—"}{" "}
-                                      {itm.product.category ? `· ${itm.product.category}` : ""}
-                                    </span>
-                                    {!itm.is_accessory && (
-                                      <div className="inline-flex items-center gap-1">
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setContractAccPanel({
-                                              basketItemId: itm.id,
-                                              productId: itm.product.id,
-                                              parentQuantity: itm.quantity,
-                                              defaultOpenSetup: false,
-                                            })
-                                          }
-                                          className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/5 px-1.5 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/15"
-                                          title="Select product variant, accessory variants, and services for this contract item"
-                                        >
-                                          Variants &amp; Accessories
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setContractAccPanel({
-                                              basketItemId: itm.id,
-                                              productId: itm.product.id,
-                                              parentQuantity: itm.quantity,
-                                              defaultOpenSetup: true,
-                                            })
-                                          }
-                                          className="inline-flex items-center gap-1 rounded border border-blue-400/50 bg-blue-50/70 dark:bg-blue-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/40"
-                                          title="Link or quick-create accessories & services for this finished good"
-                                        >
-                                          + Setup Accessories
-                                        </button>
-                                      </div>
-                                    )}
-                                    {itm.product.available_qty !== undefined || itm.product.on_hand_qty !== undefined ? (
-                                      <span className="text-[10px] text-muted-foreground">
-                                        Stock:{" "}
-                                        <strong
-                                          className={
-                                            Number(itm.product.available_qty ?? itm.product.on_hand_qty ?? 0) <= 0
-                                              ? "text-rose-600"
-                                              : itm.product.is_low_stock
-                                                ? "text-amber-600"
-                                                : "text-emerald-700 dark:text-emerald-400"
-                                          }
-                                        >
-                                          {itm.product.available_qty ?? itm.product.on_hand_qty ?? "0"}
-                                        </strong>
-                                        {Number(itm.product.available_qty ?? itm.product.on_hand_qty ?? 0) <= 0
-                                          ? " (Out of Stock)"
-                                          : itm.product.is_low_stock
-                                            ? " (Low Stock)"
-                                            : ""}
-                                      </span>
-                                    ) : null}
-                                    {((itm.product.available_qty !== undefined &&
-                                      Number(itm.product.available_qty) < itm.quantity) ||
-                                      Boolean(itm.product.is_low_stock) ||
-                                      (itm.is_accessory &&
-                                        itm.product.available_qty === undefined &&
-                                        itm.product.on_hand_qty === undefined)) && (
-                                      <button
-                                        type="button"
-                                        disabled={basketRefillBusyId === itm.product.id}
-                                        onClick={() => void handleRequestBasketRefill(itm.product, itm.quantity)}
-                                        className="inline-flex items-center gap-0.5 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
-                                        title="Send stock refill / purchase request to Admin Dashboard"
-                                      >
-                                        <BellRing className="h-2.5 w-2.5" />
-                                        {basketRefillBusyId === itm.product.id
-                                          ? "Sending…"
-                                          : basketRefillMsg[itm.product.id]
-                                            ? "Refill Sent"
-                                            : "Request Refill"}
-                                      </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setStockDrawer({
-                                          open: true,
-                                          product: {
-                                            id: itm.product.id,
-                                            name: itm.product.name,
-                                            product_code: itm.product.product_code,
-                                            sku: itm.product.product_code,
-                                            unit_of_measure: "PCS",
-                                            current_stock_qty: itm.product.available_qty ?? itm.product.on_hand_qty ?? 0,
-                                            base_price: itm.product.base_price,
-                                          },
-                                        })
-                                      }
-                                      className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
-                                      title="Open stock intake for this product"
-                                    >
-                                      <PackagePlus className="h-3 w-3" />
-                                      + Stock
-                                    </button>
-                                    {!itm.is_accessory && ((isRentPlan && !itm.product.is_rent_enabled) || (isLeasePlan && !itm.product.is_lease_enabled)) && (
-                                      <a
-                                        href={`/admin/products/${itm.product.id}/edit`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-primary hover:underline text-[10px] font-medium"
-                                      >
-                                        Enable in Products ↗
-                                      </a>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="px-3 py-2.5">
-                                  <div className="flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      onClick={() => updateBasketQuantity(itm.id, itm.quantity - 1)}
-                                      className="h-6 w-6 rounded border border-border bg-background text-center text-xs font-bold hover:bg-muted"
-                                    >
-                                      -
-                                    </button>
-                                    <span className="w-7 text-center font-semibold">{itm.quantity}</span>
-                                    <button
-                                      type="button"
-                                      onClick={() => updateBasketQuantity(itm.id, itm.quantity + 1)}
-                                      className="h-6 w-6 rounded border border-border bg-background text-center text-xs font-bold hover:bg-muted"
-                                    >
-                                      +
-                                    </button>
-                                  </div>
-                                </td>
-                                <td className="px-3 py-2.5">
-                                  <input
-                                    type="number"
-                                    step="0.01"
-                                    value={itm.unit_base_price}
-                                    onChange={(e) => updateBasketUnitPrice(itm.id, e.target.value)}
-                                    className="h-7 w-24 rounded border border-border bg-background px-2 text-xs font-mono"
-                                  />
-                                </td>
-                                <td className="px-3 py-2.5 font-semibold font-mono text-foreground">
-                                  ₹
-                                  {lineBase.toLocaleString("en-IN", {
-                                    minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2,
-                                  })}
-                                </td>
-                                <td className="px-3 py-2.5">
-                                  <div className="flex items-center gap-1">
-                                    <input
-                                      type="number"
-                                      step="0.1"
-                                      min="0.01"
-                                      value={itm.monthly_yield_percent}
-                                      onChange={(e) => updateBasketYield(itm.id, e.target.value)}
-                                      className="h-7 w-16 rounded border border-border bg-background px-1.5 text-xs font-mono"
-                                      title="Custom yield rate % for this product"
-                                    />
-                                    <span className="text-[11px] text-muted-foreground">%</span>
-                                  </div>
-                                </td>
-                                <td className="px-3 py-2.5 font-semibold font-mono text-primary">
-                                  ₹
-                                  {lineMonthly.toLocaleString("en-IN", {
-                                    minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2,
-                                  })}
-                                </td>
-                                <td className="px-3 py-2.5">
-                                  <div className="flex items-center gap-1">
-                                    <input
-                                      type="number"
-                                      step="0.5"
-                                      min="0"
-                                      max="100"
-                                      value={itm.security_deposit_percent}
-                                      onChange={(e) => updateBasketDepositPercent(itm.id, e.target.value)}
-                                      className="h-7 w-16 rounded border border-border bg-background px-1.5 text-xs font-mono"
-                                      title="Custom security deposit % for this product"
-                                    />
-                                    <span className="text-[11px] text-muted-foreground">%</span>
-                                  </div>
-                                </td>
-                                <td className="px-3 py-2.5 font-semibold font-mono text-amber-700 dark:text-amber-400">
-                                  ₹
-                                  {lineDeposit.toLocaleString("en-IN", {
-                                    minimumFractionDigits: 2,
-                                    maximumFractionDigits: 2,
-                                  })}
-                                </td>
-                                <td className="px-3 py-2.5 text-right">
-                                  <button
-                                    type="button"
-                                    onClick={() => removeProductFromBasket(itm.id)}
-                                    className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                                    title="Remove product"
-                                  >
-                                    ✕
-                                  </button>
-                                </td>
-                              </tr>
+                      onClick={() => {
+                        setPlanType(pt);
+                        if (pt === "EMI") {
+                          const primary = contractItems.find((it) => !it.is_accessory) || contractItems[0];
+                          if (primary) {
+                            const attachedAccs = contractItems.filter(
+                              (it) => it.is_accessory && it.parent_item_id === primary.id
                             );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {contractServices.length > 0 && (
-                      <div className="rounded-xl border border-border bg-card/60 p-3 space-y-1.5">
-                        <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                          Attached Services ({contractServices.length})
-                        </div>
-                        {contractServices.map((svc) => (
-                          <div
-                            key={svc.id}
-                            className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/70 px-2.5 py-1.5 text-xs"
-                          >
-                            <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
-                              <span className="inline-flex items-center rounded border border-sky-300 bg-sky-50 dark:border-sky-700 dark:bg-sky-950/50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
-                                Service · {svc.charge_mode === "FREE" ? "Included" : "Chargeable"}
-                              </span>
-                              <span className="font-medium text-foreground truncate">{svc.service_name}</span>
-                              {svc.service_code && (
-                                <span className="font-mono text-[10px] text-muted-foreground">({svc.service_code})</span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className="font-mono text-xs font-semibold text-foreground">
-                                {svc.charge_mode === "FREE" ? "Included (₹0.00)" : money(svc.sale_price)}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => setContractServices((prev) => prev.filter((s) => s.id !== svc.id))}
-                                className="rounded p-1 text-muted-foreground hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30"
-                                title="Remove service"
-                              >
-                                ✕
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 p-2.5 text-xs">
-                      <div className="flex flex-wrap items-center gap-4">
-                        <div>
-                          <span className="text-muted-foreground">Total Base:</span>{" "}
-                          <span className="font-bold text-foreground font-mono">
-                            ₹
-                            {totalProductBaseValue.toLocaleString("en-IN", {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">Monthly Total:</span>{" "}
-                          <span className="font-bold text-primary font-mono">
-                            ₹
-                            {Number(monthlyAmount).toLocaleString("en-IN", {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">Total Deposit:</span>{" "}
-                          <span className="font-bold text-amber-700 dark:text-amber-400 font-mono">
-                            ₹
-                            {Number(securityDepositAmount).toLocaleString("en-IN", {
-                              minimumFractionDigits: 2,
-                              maximumFractionDigits: 2,
-                            })}
-                          </span>
-                          <span className="ml-1 text-[11px] text-muted-foreground">
-                            (effective {effectiveDepositPercent}%)
-                          </span>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] text-muted-foreground">Quick set:</span>
-                        <button
-                          type="button"
-                          onClick={() => applyGlobalYieldToAll(yieldRatePercent)}
-                          className="rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium hover:bg-muted"
-                          title="Apply default yield % to all products"
-                        >
-                          Yield {yieldRatePercent}%
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => applyGlobalDepositToAll(securityDepositPercent)}
-                          className="rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium hover:bg-muted"
-                          title="Apply default deposit % to all products"
-                        >
-                          Deposit {securityDepositPercent}%
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
-
-                {(contractItems.length === 0 || addingProduct) && (
-                  <div className="rounded-xl border border-dashed border-primary/40 bg-primary/5 p-3 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-medium text-primary">
-                      <span>
-                        {contractItems.length === 0
-                          ? "Select Initial Product for Contract"
-                          : "Search & Add Another Product to Contract"}
-                      </span>
-                      {addingProduct && (
-                        <button
-                          type="button"
-                          onClick={() => setAddingProduct(false)}
-                          className="text-xs text-muted-foreground hover:text-foreground"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                    </div>
-                    <ProductSelector
-                      selected={null}
-                      planFilter={planType as "ADVANCE_EMI" | "RENT" | "LEASE"}
-                      onOpenCreateProduct={() => {
-                        if (workflowLauncher) {
-                          workflowLauncher.openWorkflow("admin.createProduct");
+                            setProduct(primary.product);
+                            setContractItems([{ ...primary, quantity: 1 }, ...attachedAccs]);
+                          }
                         } else {
-                          window.open("/admin/pim/products/create", "_blank");
+                          nextLuckyRequestToken();
+                          setBatch(null);
+                          setLuckyId(null);
+                          if (product && contractItems.length === 0) {
+                            setContractItems([
+                              {
+                                id: `item-${product.id}`,
+                                product,
+                                quantity: 1,
+                                unit_base_price: product.base_price || "0.00",
+                                monthly_yield_percent: yieldRatePercent || "5.00",
+                                security_deposit_percent: securityDepositPercent || "20.00",
+                              },
+                            ]);
+                          }
                         }
                       }}
-                      onOpenOpeningStock={() => {
-                        setStockDrawer({ open: true, product: null });
-                      }}
-                      onSelect={(item) => addProductToBasket(item)}
-                      onClear={() => {}}
-                    />
-                  </div>
-                )}
+                      className={[
+                        "flex flex-col gap-0.5 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                        selected
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border bg-background text-foreground hover:border-primary/40 hover:bg-muted/50",
+                      ].join(" ")}
+                    >
+                      <span className="text-sm font-semibold">{labels[pt].title}</span>
+                      <span className={["text-[11px]", selected ? "text-primary/80" : "text-muted-foreground"].join(" ")}>{labels[pt].desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {!planType && (
+                <p className="mt-2 text-[11px] text-destructive">Please select a plan type to continue.</p>
+              )}
+            </div>
+
+            {isRentPlan || isLeasePlan ? (
+              <div className="lg:col-span-2 space-y-3 rounded-xl border border-border bg-card/40 p-4">
+                {(() => {
+                  const renderAddProductPanel = (position: "top" | "bottom") => (
+                    <div className="rounded-xl border border-dashed border-primary/40 bg-primary/5 p-3 space-y-2">
+                      <div className="flex items-center justify-between text-xs font-medium text-primary">
+                        <span>
+                          {contractItems.length === 0
+                            ? "Select Initial Product for Contract"
+                            : "Search & Add Another Product to Contract"}
+                        </span>
+                        {addProductSlot === position && contractItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setAddProductSlot(null)}
+                            className="text-xs text-muted-foreground hover:text-foreground"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </div>
+                      <ProductSelector
+                        selected={null}
+                        planFilter={planType as "ADVANCE_EMI" | "RENT" | "LEASE"}
+                        onOpenCreateProduct={() => {
+                          if (workflowLauncher) {
+                            workflowLauncher.openWorkflow("admin.createProduct");
+                          } else {
+                            window.open("/admin/pim/products/create", "_blank");
+                          }
+                        }}
+                        onOpenOpeningStock={() => {
+                          setStockDrawer({ open: true, product: null });
+                        }}
+                        onSelect={(item) => addProductToBasket(item)}
+                        onClear={() => {}}
+                      />
+                    </div>
+                  );
+
+                  return (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-semibold text-foreground">
+                            Attached Furniture Items ({contractItems.length})
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            Attach single or multiple furniture items under this {isRentPlan ? "Rental" : "Lease"} contract.
+                          </div>
+                        </div>
+                        {addProductSlot !== "top" && contractItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setAddProductSlot("top")}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/20 transition-colors"
+                          >
+                            <span>+ Add Another Product</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {addProductSlot === "top" && contractItems.length > 0 ? renderAddProductPanel("top") : null}
+
+                      {contractItems.length > 0 ? (
+                        <div className="space-y-3">
+                          <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-xs">
+                            <table className="w-full min-w-[860px] text-left text-xs">
+                              <thead>
+                                <tr className="border-b border-border bg-muted/50 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground whitespace-nowrap">
+                                  <th className="px-3 py-2.5 min-w-[250px]">Product</th>
+                                  <th className="px-2.5 py-2.5 w-24 text-center">Qty</th>
+                                  <th className="px-2.5 py-2.5 w-28 text-right">Unit Base (₹)</th>
+                                  <th className="px-2.5 py-2.5 w-28 text-right">Line Base</th>
+                                  <th className="px-2.5 py-2.5 w-24 text-right">Yield %</th>
+                                  <th className="px-2.5 py-2.5 w-28 text-right">Monthly {isRentPlan ? "Rent" : "Lease"}</th>
+                                  <th className="px-2.5 py-2.5 w-24 text-right">Deposit %</th>
+                                  <th className="px-2.5 py-2.5 w-28 text-right">Deposit (₹)</th>
+                                  <th className="px-2.5 py-2.5 w-14 text-center">Remove</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-border">
+                                {contractItems.map((itm) => {
+                                  const lineBase = itm.quantity * (Number(itm.unit_base_price) || 0);
+                                  const yieldPct =
+                                    Number(itm.monthly_yield_percent) || Number(yieldRatePercent) || 5.0;
+                                  const lineMonthly = (lineBase * yieldPct) / 100;
+                                  const depPct =
+                                    Number(itm.security_deposit_percent) || Number(securityDepositPercent) || 20.0;
+                                  const lineDeposit = itm.security_deposit_amount
+                                    ? Number(itm.security_deposit_amount)
+                                    : (lineBase * depPct) / 100;
+                                  return (
+                                    <tr key={itm.id} className="align-top hover:bg-muted/20 transition-colors">
+                                      <td className="px-3 py-2.5">
+                                        <div className="font-semibold text-foreground flex items-center gap-2 flex-wrap">
+                                          {itm.is_accessory && (
+                                            <span className="inline-flex items-center rounded border border-purple-300 bg-purple-50 dark:border-purple-700 dark:bg-purple-950/50 px-1.5 py-0.5 text-[10px] font-bold text-purple-700 dark:text-purple-300">
+                                              ↳ Accessory{itm.charge_mode ? ` · ${itm.charge_mode}` : ""}
+                                            </span>
+                                          )}
+                                          <span className="whitespace-normal break-words">{itm.product.name}</span>
+                                          {!itm.is_accessory && isRentPlan && !itm.product.is_rent_enabled && (
+                                            <span className="inline-flex items-center gap-1 rounded bg-amber-100 dark:bg-amber-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                                              ⚠ Not Rent Enabled
+                                            </span>
+                                          )}
+                                          {!itm.is_accessory && isLeasePlan && !itm.product.is_lease_enabled && (
+                                            <span className="inline-flex items-center gap-1 rounded bg-amber-100 dark:bg-amber-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                                              ⚠ Not Lease Enabled
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="mt-1 text-[11px] text-muted-foreground font-mono flex flex-wrap items-center gap-2">
+                                          <span>
+                                            {itm.product.product_code || "—"}{" "}
+                                            {itm.product.category ? `· ${itm.product.category}` : ""}
+                                          </span>
+                                          {!itm.is_accessory && (
+                                            <div className="inline-flex items-center gap-1">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setContractAccPanel({
+                                                    basketItemId: itm.id,
+                                                    productId: itm.product.id,
+                                                    parentQuantity: itm.quantity,
+                                                    defaultOpenSetup: false,
+                                                  })
+                                                }
+                                                className="inline-flex items-center gap-1 rounded border border-primary/30 bg-primary/5 px-1.5 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/15"
+                                                title="Select product variant, accessory variants, and services for this contract item"
+                                              >
+                                                Variants &amp; Accessories
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setContractAccPanel({
+                                                    basketItemId: itm.id,
+                                                    productId: itm.product.id,
+                                                    parentQuantity: itm.quantity,
+                                                    defaultOpenSetup: true,
+                                                  })
+                                                }
+                                                className="inline-flex items-center gap-1 rounded border border-blue-400/50 bg-blue-50/70 dark:bg-blue-950/40 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/40"
+                                                title="Link or quick-create accessories & services for this finished good"
+                                              >
+                                                + Setup Accessories
+                                              </button>
+                                            </div>
+                                          )}
+                                          {itm.product.available_qty !== undefined || itm.product.on_hand_qty !== undefined ? (
+                                            <span className="text-[10px] text-muted-foreground">
+                                              Stock:{" "}
+                                              <strong
+                                                className={
+                                                  Number(itm.product.available_qty ?? itm.product.on_hand_qty ?? 0) <= 0
+                                                    ? "text-rose-600"
+                                                    : itm.product.is_low_stock
+                                                      ? "text-amber-600"
+                                                      : "text-emerald-700 dark:text-emerald-400"
+                                                }
+                                              >
+                                                {itm.product.available_qty ?? itm.product.on_hand_qty ?? "0"}
+                                              </strong>
+                                              {Number(itm.product.available_qty ?? itm.product.on_hand_qty ?? 0) <= 0
+                                                ? " (Out of Stock)"
+                                                : itm.product.is_low_stock
+                                                  ? " (Low Stock)"
+                                                  : ""}
+                                            </span>
+                                          ) : null}
+                                          {((itm.product.available_qty !== undefined &&
+                                            Number(itm.product.available_qty) < itm.quantity) ||
+                                            Boolean(itm.product.is_low_stock) ||
+                                            (itm.is_accessory &&
+                                              itm.product.available_qty === undefined &&
+                                              itm.product.on_hand_qty === undefined)) && (
+                                            <button
+                                              type="button"
+                                              disabled={basketRefillBusyId === itm.product.id}
+                                              onClick={() => void handleRequestBasketRefill(itm.product, itm.quantity)}
+                                              className="inline-flex items-center gap-0.5 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                                              title="Send stock refill / purchase request to Admin Dashboard"
+                                            >
+                                              <BellRing className="h-2.5 w-2.5" />
+                                              {basketRefillBusyId === itm.product.id
+                                                ? "Sending…"
+                                                : basketRefillMsg[itm.product.id]
+                                                  ? "Refill Sent"
+                                                  : "Request Refill"}
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setStockDrawer({
+                                                open: true,
+                                                product: {
+                                                  id: itm.product.id,
+                                                  name: itm.product.name,
+                                                  product_code: itm.product.product_code,
+                                                  sku: itm.product.product_code,
+                                                  unit_of_measure: "PCS",
+                                                  current_stock_qty: itm.product.available_qty ?? itm.product.on_hand_qty ?? 0,
+                                                  base_price: itm.product.base_price,
+                                                },
+                                              })
+                                            }
+                                            className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                                            title="Open stock intake for this product"
+                                          >
+                                            <PackagePlus className="h-3 w-3" />
+                                            + Stock
+                                          </button>
+                                          {!itm.is_accessory && ((isRentPlan && !itm.product.is_rent_enabled) || (isLeasePlan && !itm.product.is_lease_enabled)) && (
+                                            <a
+                                              href={`/admin/products/${itm.product.id}/edit`}
+                                              target="_blank"
+                                              rel="noopener noreferrer"
+                                              className="text-primary hover:underline text-[10px] font-medium"
+                                            >
+                                              Enable in Products ↗
+                                            </a>
+                                          )}
+                                        </div>
+                                      </td>
+                                      <td className="px-2.5 py-2.5">
+                                        <div className="flex items-center justify-center gap-1">
+                                          <button
+                                            type="button"
+                                            onClick={() => updateBasketQuantity(itm.id, itm.quantity - 1)}
+                                            className="h-6 w-6 rounded border border-border bg-background text-center text-xs font-bold hover:bg-muted"
+                                          >
+                                            -
+                                          </button>
+                                          <span className="w-7 text-center font-semibold tabular-nums">{itm.quantity}</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => updateBasketQuantity(itm.id, itm.quantity + 1)}
+                                            className="h-6 w-6 rounded border border-border bg-background text-center text-xs font-bold hover:bg-muted"
+                                          >
+                                            +
+                                          </button>
+                                        </div>
+                                      </td>
+                                      <td className="px-2.5 py-2.5 text-right">
+                                        <input
+                                          type="number"
+                                          step="0.01"
+                                          value={itm.unit_base_price}
+                                          onChange={(e) => updateBasketUnitPrice(itm.id, e.target.value)}
+                                          className="h-7 w-24 rounded border border-border bg-background px-2 text-right text-xs font-mono tabular-nums"
+                                        />
+                                      </td>
+                                      <td className="px-2.5 py-2.5 text-right font-semibold font-mono tabular-nums whitespace-nowrap text-foreground">
+                                        ₹
+                                        {lineBase.toLocaleString("en-IN", {
+                                          minimumFractionDigits: 2,
+                                          maximumFractionDigits: 2,
+                                        })}
+                                      </td>
+                                      <td className="px-2.5 py-2.5 text-right">
+                                        <div className="inline-flex items-center justify-end gap-1">
+                                          <input
+                                            type="number"
+                                            step="0.1"
+                                            min="0.01"
+                                            value={itm.monthly_yield_percent}
+                                            onChange={(e) => updateBasketYield(itm.id, e.target.value)}
+                                            className="h-7 w-16 rounded border border-border bg-background px-1.5 text-right text-xs font-mono tabular-nums"
+                                            title="Custom yield rate % for this product"
+                                          />
+                                          <span className="text-[11px] text-muted-foreground">%</span>
+                                        </div>
+                                      </td>
+                                      <td className="px-2.5 py-2.5 text-right font-semibold font-mono tabular-nums whitespace-nowrap text-primary">
+                                        ₹
+                                        {lineMonthly.toLocaleString("en-IN", {
+                                          minimumFractionDigits: 2,
+                                          maximumFractionDigits: 2,
+                                        })}
+                                      </td>
+                                      <td className="px-2.5 py-2.5 text-right">
+                                        <div className="inline-flex items-center justify-end gap-1">
+                                          <input
+                                            type="number"
+                                            step="0.5"
+                                            min="0"
+                                            max="100"
+                                            value={itm.security_deposit_percent}
+                                            onChange={(e) => updateBasketDepositPercent(itm.id, e.target.value)}
+                                            className="h-7 w-16 rounded border border-border bg-background px-1.5 text-right text-xs font-mono tabular-nums"
+                                            title="Custom security deposit % for this product"
+                                          />
+                                          <span className="text-[11px] text-muted-foreground">%</span>
+                                        </div>
+                                      </td>
+                                      <td className="px-2.5 py-2.5 text-right font-semibold font-mono tabular-nums whitespace-nowrap text-amber-700 dark:text-amber-400">
+                                        ₹
+                                        {lineDeposit.toLocaleString("en-IN", {
+                                          minimumFractionDigits: 2,
+                                          maximumFractionDigits: 2,
+                                        })}
+                                      </td>
+                                      <td className="px-2.5 py-2.5 text-center">
+                                        <button
+                                          type="button"
+                                          onClick={() => removeProductFromBasket(itm.id)}
+                                          className="inline-flex h-7 w-7 items-center justify-center rounded border border-transparent text-muted-foreground hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+                                          title="Remove product"
+                                        >
+                                          ✕
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+
+                          {contractServices.length > 0 && (
+                            <div className="rounded-xl border border-border bg-card/60 p-3 space-y-1.5">
+                              <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                                Attached Services ({contractServices.length})
+                              </div>
+                              {contractServices.map((svc) => (
+                                <div
+                                  key={svc.id}
+                                  className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/70 px-2.5 py-1.5 text-xs"
+                                >
+                                  <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                                    <span className="inline-flex items-center rounded border border-sky-300 bg-sky-50 dark:border-sky-700 dark:bg-sky-950/50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                                      Service · {svc.charge_mode === "FREE" ? "Included" : "Chargeable"}
+                                    </span>
+                                    <span className="font-medium text-foreground truncate">{svc.service_name}</span>
+                                    {svc.service_code && (
+                                      <span className="font-mono text-[10px] text-muted-foreground">({svc.service_code})</span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    <span className="font-mono text-xs font-semibold text-foreground">
+                                      {svc.charge_mode === "FREE" ? "Included (₹0.00)" : money(svc.sale_price)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setContractServices((prev) => prev.filter((s) => s.id !== svc.id))}
+                                      className="rounded p-1 text-muted-foreground hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30"
+                                      title="Remove service"
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 p-3 text-xs">
+                            <div className="flex flex-wrap items-center gap-4">
+                              <div>
+                                <span className="text-muted-foreground">Total Base:</span>{" "}
+                                <span className="font-bold text-foreground font-mono">
+                                  ₹
+                                  {totalProductBaseValue.toLocaleString("en-IN", {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-muted-foreground">Monthly Total:</span>{" "}
+                                <span className="font-bold text-primary font-mono">
+                                  ₹
+                                  {Number(monthlyAmount).toLocaleString("en-IN", {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-muted-foreground">Total Deposit:</span>{" "}
+                                <span className="font-bold text-amber-700 dark:text-amber-400 font-mono">
+                                  ₹
+                                  {Number(securityDepositAmount).toLocaleString("en-IN", {
+                                    minimumFractionDigits: 2,
+                                    maximumFractionDigits: 2,
+                                  })}
+                                </span>
+                                <span className="ml-1 text-[11px] text-muted-foreground">
+                                  (effective {effectiveDepositPercent}%)
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[11px] text-muted-foreground">Quick set:</span>
+                              <button
+                                type="button"
+                                onClick={() => applyGlobalYieldToAll(yieldRatePercent)}
+                                className="rounded border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted"
+                                title="Apply default yield % to all products"
+                              >
+                                Yield {yieldRatePercent}%
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => applyGlobalDepositToAll(securityDepositPercent)}
+                                className="rounded border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted"
+                                title="Apply default deposit % to all products"
+                              >
+                                Deposit {securityDepositPercent}%
+                              </button>
+                              {addProductSlot !== "bottom" && (
+                                <button
+                                  type="button"
+                                  onClick={() => setAddProductSlot("bottom")}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-primary/90 transition-colors"
+                                >
+                                  <span>+ Add Another Product</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {(contractItems.length === 0 || addProductSlot === "bottom") &&
+                        renderAddProductPanel("bottom")}
+                    </>
+                  );
+                })()}
               </div>
             ) : (
               <div className="space-y-1.5">
@@ -3620,72 +3707,6 @@ export default function SubscriptionCreatePage({
                 />
               </div>
             ) : null}
-
-            <div className="rounded-xl border border-border bg-background p-4">
-              <div className="space-y-1">
-                <h3 className="text-sm font-semibold text-foreground">Plan Type <span className="text-destructive">*</span></h3>
-                <p className="text-xs text-muted-foreground">
-                  Choose the subscription plan. Each type has different payment and contract structure.
-                </p>
-              </div>
-              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {(["EMI", "RENT", "LEASE"] as const).map((pt) => {
-                  const labels: Record<typeof pt, { title: string; desc: string }> = {
-                    EMI: { title: "Advance EMI", desc: "Batch + SFEMI ID benefit system" },
-                    RENT: { title: "Rent", desc: "Monthly rental contract" },
-                    LEASE: { title: "Lease", desc: "Long-term lease agreement" },
-                  };
-                  const selected = planType === pt;
-                  return (
-                    <button
-                      key={pt}
-                      type="button"
-                      onClick={() => {
-                        setPlanType(pt);
-                        if (pt === "EMI") {
-                          const primary = contractItems.find((it) => !it.is_accessory) || contractItems[0];
-                          if (primary) {
-                            const attachedAccs = contractItems.filter(
-                              (it) => it.is_accessory && it.parent_item_id === primary.id
-                            );
-                            setProduct(primary.product);
-                            setContractItems([{ ...primary, quantity: 1 }, ...attachedAccs]);
-                          }
-                        } else {
-                          nextLuckyRequestToken();
-                          setBatch(null);
-                          setLuckyId(null);
-                          if (product && contractItems.length === 0) {
-                            setContractItems([
-                              {
-                                id: `item-${product.id}`,
-                                product,
-                                quantity: 1,
-                                unit_base_price: product.base_price || "0.00",
-                                monthly_yield_percent: yieldRatePercent || "5.00",
-                                security_deposit_percent: securityDepositPercent || "20.00",
-                              },
-                            ]);
-                          }
-                        }
-                      }}
-                      className={[
-                        "flex flex-col gap-0.5 rounded-lg border px-3 py-2.5 text-left transition-colors",
-                        selected
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-background text-foreground hover:border-primary/40 hover:bg-muted/50",
-                      ].join(" ")}
-                    >
-                      <span className="text-sm font-semibold">{labels[pt].title}</span>
-                      <span className={["text-[11px]", selected ? "text-primary/80" : "text-muted-foreground"].join(" ")}>{labels[pt].desc}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              {!planType && (
-                <p className="mt-2 text-[11px] text-destructive">Please select a plan type to continue.</p>
-              )}
-            </div>
           </div>
         </SectionCard>
 
