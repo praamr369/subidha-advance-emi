@@ -413,6 +413,30 @@ export default function AdminLegalControlsPage() {
   const [depositInspection, setDepositInspection] = useState(true);
   const [partnerApproval,  setPartnerApproval]  = useState(true);
   const [hsnSac,           setHsnSac]           = useState(true);
+  const [sfemiEnabled,     setSfemiEnabled]     = useState(true);
+  const [directSaleEnabled, setDirectSaleEnabled] = useState(true);
+  const [rentEnabled,      setRentEnabled]      = useState(true);
+  const [leaseEnabled,     setLeaseEnabled]     = useState(true);
+  const [rentMinDepPct,    setRentMinDepPct]    = useState("20.00");
+  const [rentMaxDepPct,    setRentMaxDepPct]    = useState("30.00");
+  const [rentDefDepPct,    setRentDefDepPct]    = useState("20.00");
+  const [rentDefYieldPct,  setRentDefYieldPct]  = useState("5.00");
+  const [rentMinTenure,    setRentMinTenure]    = useState("1");
+  const [leaseMinTenure,   setLeaseMinTenure]   = useState("6");
+  const [leaseMaxTenure,   setLeaseMaxTenure]   = useState("24");
+  const [rlGraceDays,      setRlGraceDays]      = useState("5");
+  const [rlArrearsDays,    setRlArrearsDays]    = useState("45");
+  const [rlNoticeDays,     setRlNoticeDays]     = useState("30");
+  const [depRefundMinDays, setDepRefundMinDays] = useState("7");
+  const [depRefundMaxDays, setDepRefundMaxDays] = useState("15");
+  const [leaseBuyoutAllowed, setLeaseBuyoutAllowed] = useState(true);
+  const [sublettingProhibited, setSublettingProhibited] = useState(true);
+  const [rlKycPremisesReq, setRlKycPremisesReq] = useState(true);
+  const [dsQuoteDays,      setDsQuoteDays]      = useState("7");
+  const [dsReturnDays,     setDsReturnDays]     = useState("3");
+  const [sfemiAdvMinPct,   setSfemiAdvMinPct]   = useState("60.00");
+  const [sfemiAdvMaxPct,   setSfemiAdvMaxPct]   = useState("80.00");
+  const [sfemiRepoDays,    setSfemiRepoDays]    = useState("30");
   const [notes,            setNotes]            = useState("");
   const [saving,  setSaving]  = useState(false);
   const [saveOk,  setSaveOk]  = useState(false);
@@ -453,6 +477,30 @@ export default function AdminLegalControlsPage() {
     setDepositInspection(p.deposit_refund_requires_inspection);
     setPartnerApproval(p.partner_receipt_admin_approval_required);
     setHsnSac(p.gst_documents_require_hsn_sac);
+    setSfemiEnabled(p.sfemi_enabled ?? true);
+    setDirectSaleEnabled(p.direct_sale_enabled ?? true);
+    setRentEnabled(p.rent_enabled ?? true);
+    setLeaseEnabled(p.lease_enabled ?? true);
+    setRentMinDepPct(String(p.rent_min_security_deposit_percent ?? "20.00"));
+    setRentMaxDepPct(String(p.rent_max_security_deposit_percent ?? "30.00"));
+    setRentDefDepPct(String(p.rent_default_security_deposit_percent ?? "20.00"));
+    setRentDefYieldPct(String(p.rent_default_monthly_yield_percent ?? "5.00"));
+    setRentMinTenure(String(p.rent_min_tenure_months ?? 1));
+    setLeaseMinTenure(String(p.lease_min_tenure_months ?? 6));
+    setLeaseMaxTenure(String(p.lease_max_tenure_months ?? 24));
+    setRlGraceDays(String(p.rent_lease_grace_period_days ?? 5));
+    setRlArrearsDays(String(p.rent_lease_arrears_cutoff_days ?? 45));
+    setRlNoticeDays(String(p.rent_lease_closure_notice_days ?? 30));
+    setDepRefundMinDays(String(p.deposit_refund_min_working_days ?? 7));
+    setDepRefundMaxDays(String(p.deposit_refund_max_working_days ?? 15));
+    setLeaseBuyoutAllowed(p.lease_buyout_allowed ?? true);
+    setSublettingProhibited(p.rent_lease_subletting_prohibited ?? true);
+    setRlKycPremisesReq(p.rent_lease_kyc_and_premises_required ?? true);
+    setDsQuoteDays(String(p.direct_sale_quotation_validity_days ?? 7));
+    setDsReturnDays(String(p.direct_sale_return_window_days ?? 3));
+    setSfemiAdvMinPct(String(p.sfemi_advance_delivery_min_percent ?? "60.00"));
+    setSfemiAdvMaxPct(String(p.sfemi_advance_delivery_max_percent ?? "80.00"));
+    setSfemiRepoDays(String(p.sfemi_default_repossession_days ?? 30));
     setNotes(p.notes || "");
   }
 
@@ -494,6 +542,30 @@ export default function AdminLegalControlsPage() {
       deposit_refund_requires_inspection: depositInspection,
       partner_receipt_admin_approval_required: partnerApproval,
       gst_documents_require_hsn_sac:      hsnSac,
+      sfemi_enabled:                      sfemiEnabled,
+      direct_sale_enabled:                directSaleEnabled,
+      rent_enabled:                       rentEnabled,
+      lease_enabled:                      leaseEnabled,
+      rent_min_security_deposit_percent:  rentMinDepPct,
+      rent_max_security_deposit_percent:  rentMaxDepPct,
+      rent_default_security_deposit_percent: rentDefDepPct,
+      rent_default_monthly_yield_percent: rentDefYieldPct,
+      rent_min_tenure_months:             Number(rentMinTenure) || 1,
+      lease_min_tenure_months:            Number(leaseMinTenure) || 6,
+      lease_max_tenure_months:            Number(leaseMaxTenure) || 24,
+      rent_lease_grace_period_days:       Number(rlGraceDays) || 0,
+      rent_lease_arrears_cutoff_days:     Number(rlArrearsDays) || 45,
+      rent_lease_closure_notice_days:     Number(rlNoticeDays) || 30,
+      deposit_refund_min_working_days:    Number(depRefundMinDays) || 7,
+      deposit_refund_max_working_days:    Number(depRefundMaxDays) || 15,
+      lease_buyout_allowed:               leaseBuyoutAllowed,
+      rent_lease_subletting_prohibited:   sublettingProhibited,
+      rent_lease_kyc_and_premises_required: rlKycPremisesReq,
+      direct_sale_quotation_validity_days: Number(dsQuoteDays) || 7,
+      direct_sale_return_window_days:     Number(dsReturnDays) || 3,
+      sfemi_advance_delivery_min_percent: sfemiAdvMinPct,
+      sfemi_advance_delivery_max_percent: sfemiAdvMaxPct,
+      sfemi_default_repossession_days:    Number(sfemiRepoDays) || 30,
       notes,
     };
     try {
@@ -758,11 +830,32 @@ export default function AdminLegalControlsPage() {
               )}
 
               {/* Policy classification snapshot */}
-              <section className="rounded-xl border border-border bg-card p-5">
-                <h3 className="mb-3 text-sm font-semibold text-foreground">Business model classification</h3>
+              <section className="rounded-xl border border-border bg-card p-5 space-y-4">
+                <div>
+                  <h3 className="text-sm font-semibold text-foreground">Live Business Lines &amp; Model Classification</h3>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {[
+                      { label: "SFEMI Advance EMI", on: data.policy.sfemi_enabled !== false },
+                      { label: "Direct Sale", on: data.policy.direct_sale_enabled !== false },
+                      { label: "Furniture Rent (Live)", on: data.policy.rent_enabled !== false },
+                      { label: "Furniture Lease (Live)", on: data.policy.lease_enabled !== false },
+                    ].map((item) => (
+                      <span
+                        key={item.label}
+                        className={`rounded-full border px-3 py-1 text-xs font-semibold ${
+                          item.on
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                            : "border-border bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {item.on ? "✓" : "○"} {item.label}
+                      </span>
+                    ))}
+                  </div>
+                </div>
                 <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4 text-sm">
                   {[
-                    { label: "Plan type",        value: data.policy.plan_type.replace(/_/g, " ") },
+                    { label: "Primary classification", value: data.policy.plan_type.replace(/_/g, " ") },
                     { label: "Benefit type",     value: data.policy.benefit_type.replace(/_/g, " ") },
                     { label: "Selection method", value: data.policy.selection_method.replace(/_/g, " ") },
                     { label: "Funding source",   value: data.policy.funding_source.replace(/_/g, " "),
@@ -771,6 +864,33 @@ export default function AdminLegalControlsPage() {
                     <div key={label} className={`rounded-xl border px-3 py-2.5 ${warn ? "border-red-200 bg-red-50" : "border-border bg-muted/30"}`}>
                       <p className="text-[11px] text-muted-foreground">{label}</p>
                       <p className={`mt-0.5 text-xs font-bold ${warn ? "text-red-800" : "text-foreground"}`}>{value}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Rent & Lease Business Rules Snapshot */}
+              <section className="rounded-xl border border-border bg-card p-5 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold text-foreground">Rent &amp; Lease Business Rules Snapshot</h3>
+                  <button type="button" onClick={() => setTab("policy")} className="text-xs font-semibold text-primary hover:underline">
+                    Edit in Policy Controls →
+                  </button>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4 text-sm">
+                  {[
+                    { label: "Security Deposit Range", value: `${data.policy.rent_min_security_deposit_percent ?? "20.00"}% – ${data.policy.rent_max_security_deposit_percent ?? "30.00"}% (Default ${data.policy.rent_default_security_deposit_percent ?? "20.00"}%)` },
+                    { label: "Monthly Rental Yield", value: `${data.policy.rent_default_monthly_yield_percent ?? "5.00"}% / month` },
+                    { label: "Rent / Lease Tenure", value: `Rent ≥ ${data.policy.rent_min_tenure_months ?? 1}m · Lease ${data.policy.lease_min_tenure_months ?? 6}–${data.policy.lease_max_tenure_months ?? 24}m` },
+                    { label: "Arrears & Notice Rules", value: `${data.policy.rent_lease_arrears_cutoff_days ?? 45}d cutoff · ${data.policy.rent_lease_closure_notice_days ?? 30}d notice` },
+                    { label: "Deposit Refund Timeline", value: `${data.policy.deposit_refund_min_working_days ?? 7}–${data.policy.deposit_refund_max_working_days ?? 15} working days post-inspection` },
+                    { label: "Grace Period & Direct Sale", value: `${data.policy.rent_lease_grace_period_days ?? 5}d grace · Quote ${data.policy.direct_sale_quotation_validity_days ?? 7}d / Return ${data.policy.direct_sale_return_window_days ?? 3}d` },
+                    { label: "KYC + Premises & Buyout", value: `${data.policy.rent_lease_kyc_and_premises_required === false ? "Optional" : "Mandatory KYC/Premises"} · ${data.policy.lease_buyout_allowed === false ? "No Buyout" : "Buyout Allowed"}` },
+                    { label: "SFEMI Advance Delivery", value: `${data.policy.sfemi_advance_delivery_min_percent ?? "60.00"}%–${data.policy.sfemi_advance_delivery_max_percent ?? "80.00"}% · ${data.policy.sfemi_default_repossession_days ?? 30}d repo` },
+                  ].map((item) => (
+                    <div key={item.label} className="rounded-xl border border-border bg-muted/30 px-3 py-2.5">
+                      <p className="text-[11px] text-muted-foreground">{item.label}</p>
+                      <p className="mt-0.5 text-xs font-bold text-foreground">{item.value}</p>
                     </div>
                   ))}
                 </div>
@@ -920,6 +1040,132 @@ export default function AdminLegalControlsPage() {
                           ⚠ Customer pool is legally blocked — set to Company Margin immediately.
                         </p>
                       )}
+                    </FieldRow>
+                  </div>
+                  <div className="border-t border-border pt-4">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">Active live business lines</p>
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      {[
+                        { label: "SFEMI Advance EMI", checked: sfemiEnabled, onChange: setSfemiEnabled },
+                        { label: "Direct Sale", checked: directSaleEnabled, onChange: setDirectSaleEnabled },
+                        { label: "Furniture Rent", checked: rentEnabled, onChange: setRentEnabled },
+                        { label: "Furniture Lease", checked: leaseEnabled, onChange: setLeaseEnabled },
+                      ].map((line) => (
+                        <label key={line.label} className="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2.5 text-sm">
+                          <span className="font-medium text-foreground">{line.label}</span>
+                          <Toggle checked={line.checked} onChange={line.onChange} />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+
+                {/* Rent & Lease Business Rules */}
+                <section className="rounded-xl border border-border bg-card p-5 space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-foreground">Rent &amp; Lease business details &amp; operating rules</h3>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Configure deposit bounds, monthly rental yield default, tenure windows, arrears cutoff, closure notice, and refund inspection rules.
+                    </p>
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <FieldRow label="Min Security Deposit (%)" hint="Minimum deposit ratio (default 20%).">
+                      <input type="number" step="0.01" min={0} max={100} value={rentMinDepPct} onChange={(e) => setRentMinDepPct(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Max Security Deposit (%)" hint="Maximum deposit ratio (default 30%).">
+                      <input type="number" step="0.01" min={0} max={100} value={rentMaxDepPct} onChange={(e) => setRentMaxDepPct(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Default Security Deposit (%)" hint="Default deposit quote (default 20%).">
+                      <input type="number" step="0.01" min={0} max={100} value={rentDefDepPct} onChange={(e) => setRentDefDepPct(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Default Monthly Yield (%)" hint="Monthly rent/lease rate (default 5%).">
+                      <input type="number" step="0.01" min={0.01} max={100} value={rentDefYieldPct} onChange={(e) => setRentDefYieldPct(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Min Rent Tenure (months)" hint="Minimum months (default 1).">
+                      <input type="number" min={1} max={120} value={rentMinTenure} onChange={(e) => setRentMinTenure(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Lease Min Tenure (months)" hint="Lease minimum (default 6).">
+                      <input type="number" min={1} max={120} value={leaseMinTenure} onChange={(e) => setLeaseMinTenure(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Lease Max Tenure (months)" hint="Lease maximum (default 24).">
+                      <input type="number" min={1} max={120} value={leaseMaxTenure} onChange={(e) => setLeaseMaxTenure(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Monthly Grace Period (days)" hint="Days before late charge applies.">
+                      <input type="number" min={0} max={60} value={rlGraceDays} onChange={(e) => setRlGraceDays(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Arrears Repossession Cutoff (days)" hint="Cutoff for default recovery (default 45d).">
+                      <input type="number" min={1} max={180} value={rlArrearsDays} onChange={(e) => setRlArrearsDays(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Written Closure Notice (days)" hint="Notice window before termination (default 30d).">
+                      <input type="number" min={0} max={180} value={rlNoticeDays} onChange={(e) => setRlNoticeDays(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Deposit Refund Min (working days)" hint="Minimum bank transfer timeline (default 7d).">
+                      <input type="number" min={1} max={60} value={depRefundMinDays} onChange={(e) => setDepRefundMinDays(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Deposit Refund Max (working days)" hint="Maximum bank transfer timeline (default 15d).">
+                      <input type="number" min={1} max={90} value={depRefundMaxDays} onChange={(e) => setDepRefundMaxDays(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                  </div>
+                  <div className="space-y-3 border-t border-border pt-4">
+                    <label className="flex items-start justify-between gap-4">
+                      <div>
+                        <p className="text-sm font-medium text-foreground">Mandatory KYC + premises proof before activation</p>
+                        <p className="text-xs text-muted-foreground">Activation blocked until identity ID, address proof, and tenancy/ownership proof are verified.</p>
+                      </div>
+                      <Toggle checked={rlKycPremisesReq} onChange={setRlKycPremisesReq} />
+                    </label>
+                    <label className="flex items-start justify-between gap-4">
+                      <div>
+                        <p className="text-sm font-medium text-foreground">Prohibit sub-leasing &amp; unauthorised relocation</p>
+                        <p className="text-xs text-muted-foreground">Ownership stays with the business; customer cannot pledge, sublet, or relocate assets without consent.</p>
+                      </div>
+                      <Toggle checked={sublettingProhibited} onChange={setSublettingProhibited} />
+                    </label>
+                    <label className="flex items-start justify-between gap-4">
+                      <div>
+                        <p className="text-sm font-medium text-foreground">Allow lease buyout / ownership transfer option</p>
+                        <p className="text-xs text-muted-foreground">Permits buyout / ownership transfer terms to be enabled on qualifying Lease contracts.</p>
+                      </div>
+                      <Toggle checked={leaseBuyoutAllowed} onChange={setLeaseBuyoutAllowed} />
+                    </label>
+                  </div>
+                </section>
+
+                {/* Direct Sale & SFEMI Operational Rules */}
+                <section className="rounded-xl border border-border bg-card p-5 space-y-4">
+                  <h3 className="text-sm font-semibold text-foreground">Direct Sale &amp; SFEMI operational rules</h3>
+                  <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+                    <FieldRow label="Quote Validity (days)" hint="Direct sale quote expiry.">
+                      <input type="number" min={1} max={90} value={dsQuoteDays} onChange={(e) => setDsQuoteDays(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Delivered Return Window (days)" hint="Manufacturing defect return.">
+                      <input type="number" min={0} max={60} value={dsReturnDays} onChange={(e) => setDsReturnDays(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="SFEMI Adv. Delivery Min (%)" hint="Minimum upfront prepayment %.">
+                      <input type="number" step="0.01" min={0} max={100} value={sfemiAdvMinPct} onChange={(e) => setSfemiAdvMinPct(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="SFEMI Adv. Delivery Max (%)" hint="Maximum upfront prepayment %.">
+                      <input type="number" step="0.01" min={0} max={100} value={sfemiAdvMaxPct} onChange={(e) => setSfemiAdvMaxPct(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="SFEMI Default Repo (days)" hint="Default notice cutoff days.">
+                      <input type="number" min={1} max={180} value={sfemiRepoDays} onChange={(e) => setSfemiRepoDays(e.target.value)}
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
                     </FieldRow>
                   </div>
                 </section>

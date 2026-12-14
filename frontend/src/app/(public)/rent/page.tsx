@@ -37,7 +37,7 @@ export default function RentPolicyPage() {
       <PublicBanner
         eyebrow="Read before applying"
         title="Rent is usage access, not automatic ownership"
-        description="Please read these points before submitting your application so expectations remain transparent. Rent does not create Lucky ID participation, winner eligibility, or EMI waiver benefits."
+        description="Please read these points before submitting your application so expectations remain transparent. Rent does not create SFEMI ID participation, promotional benefit eligibility, or EMI waiver benefits."
       />
 
       <RentLeaseWorkflowPreview mode="rent" />

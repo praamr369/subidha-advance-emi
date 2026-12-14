@@ -9,6 +9,7 @@ StaffOperationalAssignment were NOT moved here — they were dead (0 rows,
 superseded by accounting.FinanceAccount + branch_control.Branch) and are dropped
 in subscriptions/migrations 0142.
 """
+from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -297,35 +298,36 @@ class BusinessRulePolicy(BusinessSetupTimeStampedModel):
     gst_documents_require_hsn_sac = models.BooleanField(default=True)
     non_gst_document_labels = models.JSONField(default=default_non_gst_document_labels, blank=True)
 
-    def clean(self):
-        errors = {}
-        if self.is_active and BusinessRulePolicy.objects.filter(is_active=True).exclude(pk=self.pk).exists():
-            errors["is_active"] = "Only one active business rule policy is allowed at a time."
-        if errors:
-            raise ValidationError(errors)
+    # Active business lines (live multi-channel commerce posture)
+    sfemi_enabled = models.BooleanField(default=True)
+    direct_sale_enabled = models.BooleanField(default=True)
+    rent_enabled = models.BooleanField(default=True)
+    lease_enabled = models.BooleanField(default=True)
 
-    def save(self, *args, **kwargs):
-        self.full_clean()
-        super().save(*args, **kwargs)
-        from django.core.cache import cache
-        if self.is_active:
-            cache.delete("active_business_rule_policy")
+    # Rent & Lease business details and rule defaults
+    rent_min_security_deposit_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("20.00"))
+    rent_max_security_deposit_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("30.00"))
+    rent_default_security_deposit_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("20.00"))
+    rent_default_monthly_yield_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("5.00"))
+    rent_min_tenure_months = models.PositiveSmallIntegerField(default=1)
+    lease_min_tenure_months = models.PositiveSmallIntegerField(default=6)
+    lease_max_tenure_months = models.PositiveSmallIntegerField(default=24)
+    rent_lease_grace_period_days = models.PositiveSmallIntegerField(default=5)
+    rent_lease_arrears_cutoff_days = models.PositiveSmallIntegerField(default=45)
+    rent_lease_closure_notice_days = models.PositiveSmallIntegerField(default=30)
+    deposit_refund_min_working_days = models.PositiveSmallIntegerField(default=7)
+    deposit_refund_max_working_days = models.PositiveSmallIntegerField(default=15)
+    lease_buyout_allowed = models.BooleanField(default=True)
+    rent_lease_subletting_prohibited = models.BooleanField(default=True)
+    rent_lease_kyc_and_premises_required = models.BooleanField(default=True)
 
-    def delete(self, *args, **kwargs):
-        super().delete(*args, **kwargs)
-        from django.core.cache import cache
-        if self.is_active:
-            cache.delete("active_business_rule_policy")
+    # Direct Sale & SFEMI operational rule parameters
+    direct_sale_quotation_validity_days = models.PositiveSmallIntegerField(default=7)
+    direct_sale_return_window_days = models.PositiveSmallIntegerField(default=3)
+    sfemi_advance_delivery_min_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("60.00"))
+    sfemi_advance_delivery_max_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("80.00"))
+    sfemi_default_repossession_days = models.PositiveSmallIntegerField(default=30)
 
-    @classmethod
-    def get_current(cls):
-        from django.core.cache import cache
-        policy = cache.get("active_business_rule_policy")
-        if policy is None:
-            policy = cls.objects.filter(is_active=True).order_by("-effective_from", "-id").first()
-            if policy:
-                cache.set("active_business_rule_policy", policy, timeout=86400)
-        return policy
     notes = models.TextField(blank=True, default="")
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -354,6 +356,16 @@ class BusinessRulePolicy(BusinessSetupTimeStampedModel):
             models.Index(fields=["plan_type", "risk_status"], name="business_ru_plan_ty_1b933e_idx"),
         ]
 
+    @classmethod
+    def get_current(cls):
+        from django.core.cache import cache
+        policy = cache.get("active_business_rule_policy")
+        if policy is None:
+            policy = cls.objects.filter(is_active=True).order_by("-effective_from", "-id").first()
+            if policy:
+                cache.set("active_business_rule_policy", policy, timeout=86400)
+        return policy
+
     def clean(self):
         errors = {}
         self.name = (self.name or "").strip() or "Default legal controls"
@@ -368,6 +380,59 @@ class BusinessRulePolicy(BusinessSetupTimeStampedModel):
             errors["late_payment_charge_label"] = "Use 'Late Payment Charge' wording; penalty/punishment/fine wording is not allowed."
         if self.late_payment_charge_enabled and not self.late_payment_charge_configured:
             errors["late_payment_charge_configured"] = "Late payment charge must be configured before it can be enabled."
+
+        min_dep = self.rent_min_security_deposit_percent
+        max_dep = self.rent_max_security_deposit_percent
+        def_dep = self.rent_default_security_deposit_percent
+        if min_dep is not None and max_dep is not None:
+            if min_dep < Decimal("0.00") or max_dep > Decimal("100.00") or min_dep > max_dep:
+                errors["rent_min_security_deposit_percent"] = (
+                    "Rent/Lease minimum deposit % must be between 0 and max deposit % (<= 100%)."
+                )
+            elif def_dep is not None and (def_dep < min_dep or def_dep > max_dep):
+                errors["rent_default_security_deposit_percent"] = (
+                    "Default security deposit % must sit within configured min/max deposit range."
+                )
+
+        if self.rent_default_monthly_yield_percent is not None and (
+            self.rent_default_monthly_yield_percent <= Decimal("0.00")
+            or self.rent_default_monthly_yield_percent > Decimal("100.00")
+        ):
+            errors["rent_default_monthly_yield_percent"] = "Default monthly rental yield % must be between 0.01 and 100."
+
+        if self.rent_min_tenure_months is not None and self.rent_min_tenure_months < 1:
+            errors["rent_min_tenure_months"] = "Minimum rent tenure must be at least 1 month."
+
+        if (
+            self.lease_min_tenure_months is not None
+            and self.lease_max_tenure_months is not None
+            and (self.lease_min_tenure_months < 1 or self.lease_max_tenure_months < self.lease_min_tenure_months)
+        ):
+            errors["lease_max_tenure_months"] = "Lease max tenure must be >= lease min tenure (>= 1 month)."
+
+        if (
+            self.deposit_refund_min_working_days is not None
+            and self.deposit_refund_max_working_days is not None
+            and (
+                self.deposit_refund_min_working_days < 1
+                or self.deposit_refund_max_working_days < self.deposit_refund_min_working_days
+            )
+        ):
+            errors["deposit_refund_max_working_days"] = (
+                "Deposit refund max working days must be >= min working days (>= 1 day)."
+            )
+
+        if self.rent_lease_arrears_cutoff_days is not None and self.rent_lease_arrears_cutoff_days < 1:
+            errors["rent_lease_arrears_cutoff_days"] = "Arrears repossession cutoff must be at least 1 day."
+
+        min_adv = self.sfemi_advance_delivery_min_percent
+        max_adv = self.sfemi_advance_delivery_max_percent
+        if min_adv is not None and max_adv is not None:
+            if min_adv < Decimal("0.00") or max_adv > Decimal("100.00") or min_adv > max_adv:
+                errors["sfemi_advance_delivery_min_percent"] = (
+                    "SFEMI advance delivery % range must stay within 0% to 100% with min <= max."
+                )
+
         if errors:
             raise ValidationError(errors)
 
@@ -377,6 +442,13 @@ class BusinessRulePolicy(BusinessSetupTimeStampedModel):
         self.late_payment_charge_label = (self.late_payment_charge_label or "").strip() or "Late Payment Charge"
         self.full_clean()
         super().save(*args, **kwargs)
+        from django.core.cache import cache
+        cache.delete("active_business_rule_policy")
+
+    def delete(self, *args, **kwargs):
+        super().delete(*args, **kwargs)
+        from django.core.cache import cache
+        cache.delete("active_business_rule_policy")
 
     def __str__(self):
         return f"{self.name} [{self.risk_status}]"

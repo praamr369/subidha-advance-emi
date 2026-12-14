@@ -32,6 +32,17 @@ class BusinessRulePolicyApiTests(APITestCase):
         self.assertFalse(response.data["derived"]["tax_invoice_enabled"])
         self.assertTrue(response.data["derived"]["waiver_public_launch_blocked"])
         self.assertIn("Retail Bill", response.data["derived"]["document_labels"])
+        self.assertEqual(
+            response.data["derived"]["active_business_lines"],
+            ["SFEMI_ADVANCE_EMI", "DIRECT_SALE", "RENT", "LEASE"],
+        )
+        self.assertEqual(response.data["policy"]["rent_min_security_deposit_percent"], "20.00")
+        self.assertEqual(response.data["policy"]["rent_max_security_deposit_percent"], "30.00")
+        self.assertEqual(response.data["policy"]["rent_default_monthly_yield_percent"], "5.00")
+        self.assertEqual(response.data["policy"]["rent_lease_arrears_cutoff_days"], 45)
+        self.assertEqual(response.data["policy"]["rent_lease_closure_notice_days"], 30)
+        self.assertEqual(response.data["policy"]["deposit_refund_min_working_days"], 7)
+        self.assertEqual(response.data["policy"]["deposit_refund_max_working_days"], 15)
         self.assertEqual(BusinessTaxProfile.objects.filter(is_active=True).count(), 1)
 
     def test_policy_rejects_customer_pool_and_bad_late_charge_wording(self):
@@ -40,6 +51,13 @@ class BusinessRulePolicyApiTests(APITestCase):
 
         with self.assertRaises(ValidationError):
             BusinessRulePolicy(late_payment_charge_label="Penalty").full_clean()
+
+        with self.assertRaises(ValidationError):
+            BusinessRulePolicy(
+                rent_min_security_deposit_percent="25.00",
+                rent_max_security_deposit_percent="30.00",
+                rent_default_security_deposit_percent="15.00",
+            ).full_clean()
 
     def test_patch_updates_launch_controls_without_enabling_unsafe_defaults(self):
         self.client.force_authenticate(self.admin)
@@ -51,6 +69,10 @@ class BusinessRulePolicyApiTests(APITestCase):
                 "late_payment_charge_configured": True,
                 "late_payment_charge_enabled": True,
                 "late_payment_charge_label": "Late Payment Charge",
+                "rent_default_security_deposit_percent": "25.00",
+                "rent_lease_arrears_cutoff_days": 45,
+                "lease_buyout_allowed": True,
+                "direct_sale_quotation_validity_days": 10,
                 "notes": "Internal testing only.",
             },
             format="json",
@@ -61,3 +83,7 @@ class BusinessRulePolicyApiTests(APITestCase):
         self.assertTrue(response.data["derived"]["late_payment_charge_application_enabled"])
         self.assertTrue(response.data["derived"]["waiver_public_launch_blocked"])
         self.assertFalse(response.data["derived"]["tax_invoice_enabled"])
+        self.assertEqual(response.data["policy"]["rent_default_security_deposit_percent"], "25.00")
+        self.assertEqual(response.data["policy"]["direct_sale_quotation_validity_days"], 10)
+        self.assertTrue(response.data["policy"]["rent_enabled"])
+        self.assertTrue(response.data["policy"]["lease_enabled"])

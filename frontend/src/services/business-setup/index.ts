@@ -60,6 +60,9 @@ export type BusinessProfile = {
   cin_number?: string;
   tan_number?: string;
   udyam_number?: string;
+  enterprise_type?: "MICRO" | "SMALL" | "MEDIUM" | "" | null;
+  enterprise_name?: string;
+  nic_code?: string;
   trade_license_number?: string;
   shop_act_number?: string;
   authorized_signatory_name?: string;

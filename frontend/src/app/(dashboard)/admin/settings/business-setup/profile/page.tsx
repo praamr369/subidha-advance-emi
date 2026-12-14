@@ -24,6 +24,8 @@ import {
   type BusinessProfile,
   type DocumentNumberingSequence,
 } from "@/services/business-setup";
+import { getBusinessRulePolicy } from "@/services/compliance";
+import type { BusinessRulePolicyReadiness } from "@/types/compliance";
 
 import {
   getAdminPublicBusinessProfile,
@@ -49,6 +51,9 @@ type UnifiedProfile = {
   cin_number: string;
   tan_number: string;
   udyam_number: string;
+  enterprise_type: string;
+  enterprise_name: string;
+  nic_code: string;
   trade_license_number: string;
   shop_act_number: string;
   logo_url: string;
@@ -114,6 +119,8 @@ type UnifiedProfile = {
   meta_keywords: string;
 
   // Document Settings (BusinessProfile)
+  invoice_prefix: string;
+  receipt_prefix: string;
   default_currency_code: string;
   timezone_name: string;
 
@@ -125,6 +132,7 @@ type UnifiedProfile = {
 const initialForm: UnifiedProfile = {
   legal_name: "", trade_name: "", business_code: "", business_type: "", year_of_establishment: "",
   gstin: "", pan_number: "", cin_number: "", tan_number: "", udyam_number: "",
+  enterprise_type: "", enterprise_name: "", nic_code: "",
   trade_license_number: "", shop_act_number: "", logo_url: "",
   authorized_signatory_name: "", authorized_signatory_designation: "",
   bank_name: "", bank_account_number: "", bank_ifsc_code: "", bank_branch: "", upi_id: "",
@@ -136,6 +144,7 @@ const initialForm: UnifiedProfile = {
   address_text: "", map_url: "", business_hours: "",
   google_analytics_id: "", meta_pixel_id: "", google_search_console_id: "", seo_local_area: "", meta_title: "", meta_description: "", meta_keywords: "",
   default_currency_code: "INR", timezone_name: "Asia/Kolkata",
+  invoice_prefix: "", receipt_prefix: "",
   is_active: true,
   is_legacy_migration: false,
 };
@@ -334,6 +343,7 @@ export default function UnifiedBusinessProfilePage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
   const [docSeqs, setDocSeqs] = useState<DocumentNumberingSequence[]>([]);
+  const [ruleReadiness, setRuleReadiness] = useState<BusinessRulePolicyReadiness | null>(null);
 
   usePincodeAutofill(form.postal_code, (option) => {
     setForm((current) => ({
@@ -349,15 +359,19 @@ export default function UnifiedBusinessProfilePage() {
       setLoading(true);
       setMessage(null);
 
-      const [bp, pub, brand, docState] = await Promise.all([
+      const [bp, pub, brand, docState, rules] = await Promise.all([
         getBusinessProfile().catch(() => null),
         getAdminPublicBusinessProfile().catch(() => null),
         getBrandDirectProfile().catch(() => null),
         getDocumentNumberingState().catch(() => null),
+        getBusinessRulePolicy().catch(() => null),
       ]);
 
       if (docState?.sequences) {
         setDocSeqs(docState.sequences);
+      }
+      if (rules) {
+        setRuleReadiness(rules);
       }
 
       setForm({
@@ -373,6 +387,9 @@ export default function UnifiedBusinessProfilePage() {
         cin_number: bp?.cin_number || "",
         tan_number: bp?.tan_number || "",
         udyam_number: bp?.udyam_number || "",
+        enterprise_type: bp?.enterprise_type || "",
+        enterprise_name: bp?.enterprise_name || "",
+        nic_code: bp?.nic_code || "",
         trade_license_number: bp?.trade_license_number || "",
         shop_act_number: bp?.shop_act_number || "",
         logo_url: bp?.logo_url || "",
@@ -395,6 +412,8 @@ export default function UnifiedBusinessProfilePage() {
         state: bp?.state || "",
         postal_code: bp?.postal_code || "",
         country: bp?.country || "India",
+        invoice_prefix: bp?.invoice_prefix || "",
+        receipt_prefix: bp?.receipt_prefix || "",
         default_currency_code: bp?.default_currency_code || "INR",
         timezone_name: bp?.timezone_name || "Asia/Kolkata",
         is_active: bp?.is_active ?? pub?.is_active ?? true,
@@ -464,6 +483,9 @@ export default function UnifiedBusinessProfilePage() {
         cin_number: form.cin_number,
         tan_number: form.tan_number,
         udyam_number: form.udyam_number,
+        enterprise_type: (form.enterprise_type || "") as BusinessProfile["enterprise_type"],
+        enterprise_name: form.enterprise_name,
+        nic_code: form.nic_code,
         trade_license_number: form.trade_license_number,
         shop_act_number: form.shop_act_number,
         authorized_signatory_name: form.authorized_signatory_name,
@@ -485,6 +507,8 @@ export default function UnifiedBusinessProfilePage() {
         state: form.state,
         postal_code: form.postal_code,
         country: form.country,
+        invoice_prefix: form.invoice_prefix,
+        receipt_prefix: form.receipt_prefix,
         default_currency_code: form.default_currency_code,
         timezone_name: form.timezone_name,
         logo_url: form.logo_url,
@@ -607,6 +631,23 @@ export default function UnifiedBusinessProfilePage() {
               <div className="mt-6 text-base font-semibold text-foreground">Other Registrations</div>
               <div className="mt-4 grid gap-4 md:grid-cols-2">
                 <InputField label="Udyam / MSME Number" name="udyam_number" value={form.udyam_number as string | undefined} onChange={handleChange} disabled={loading || saving} placeholder="UDYAM-MH-00-0000000" hint="MSME registration under Udyam scheme. Helps in priority lending and govt tenders." />
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">MSME Category</label>
+                  <select
+                    name="enterprise_type"
+                    value={form.enterprise_type}
+                    onChange={(e) => setForm((c) => ({ ...c, enterprise_type: e.target.value }))}
+                    disabled={loading || saving}
+                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+                  >
+                    <option value="">— Not declared —</option>
+                    <option value="MICRO">Micro Enterprise</option>
+                    <option value="SMALL">Small Enterprise</option>
+                    <option value="MEDIUM">Medium Enterprise</option>
+                  </select>
+                </div>
+                <InputField label="MSME Registered Enterprise Name" name="enterprise_name" value={form.enterprise_name as string | undefined} onChange={handleChange} disabled={loading || saving} placeholder="Name as printed on Udyam certificate" />
+                <InputField label="NIC Activity Code" name="nic_code" value={form.nic_code as string | undefined} onChange={handleChange} disabled={loading || saving} placeholder="e.g. 47591" hint="NIC code declared on Udyam registration." />
                 <InputField label="Trade License Number" name="trade_license_number" value={form.trade_license_number as string | undefined} onChange={handleChange} disabled={loading || saving} placeholder="Municipal trade license no." hint="Issued by local municipal authority for your shop or showroom." />
                 <InputField label="Shop & Establishment No." name="shop_act_number" value={form.shop_act_number as string | undefined} onChange={handleChange} disabled={loading || saving} placeholder="Shops Act reg. number" hint="State Labour Dept registration (Shops & Establishments Act)." />
                 <InputField label="Internal Business Code" name="business_code" value={form.business_code as string | undefined} onChange={handleChange} disabled={loading || saving} placeholder="E.g., SFP-001" hint="Internal reference code used within this system." />
@@ -843,8 +884,10 @@ export default function UnifiedBusinessProfilePage() {
                   </table>
                 </div>
               )}
-              <div className="mt-6 text-base font-semibold text-foreground">Locale & Currency</div>
+              <div className="mt-6 text-base font-semibold text-foreground">Legacy Fallback Prefixes & Locale</div>
               <div className="mt-4 grid gap-4 md:grid-cols-2">
+                <InputField label="Default Invoice Prefix" name="invoice_prefix" value={form.invoice_prefix as string | undefined} onChange={handleChange} disabled={loading || saving} placeholder="e.g. INV" hint="Fallback invoice prefix stored on BusinessProfile." />
+                <InputField label="Default Receipt Prefix" name="receipt_prefix" value={form.receipt_prefix as string | undefined} onChange={handleChange} disabled={loading || saving} placeholder="e.g. RCPT" hint="Fallback receipt prefix stored on BusinessProfile." />
                 <InputField label="Currency Code" name="default_currency_code" value={form.default_currency_code as string | undefined} onChange={handleChange} disabled={loading || saving} hint="ISO 4217 code. Default: INR." />
                 <InputField label="Timezone" name="timezone_name" value={form.timezone_name as string | undefined} onChange={handleChange} disabled={loading || saving} hint="Default: Asia/Kolkata." />
               </div>
@@ -861,6 +904,81 @@ export default function UnifiedBusinessProfilePage() {
                   </div>
                 </label>
               </div>
+            </FormSection>
+
+            <FormSection
+              title="Rent, Lease & Business Rules Posture"
+              description="Live active business lines, security deposit / monthly yield defaults, and statutory contract rules."
+            >
+              {ruleReadiness ? (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { label: "SFEMI Advance EMI", on: ruleReadiness.policy.sfemi_enabled !== false },
+                      { label: "Direct Sale", on: ruleReadiness.policy.direct_sale_enabled !== false },
+                      { label: "Furniture Rent", on: ruleReadiness.policy.rent_enabled !== false },
+                      { label: "Furniture Lease", on: ruleReadiness.policy.lease_enabled !== false },
+                    ].map((line) => (
+                      <span
+                        key={line.label}
+                        className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${
+                          line.on
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                            : "border-border bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {line.on ? "✓" : "○"} {line.label}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div className="rounded-xl border border-border bg-muted/30 p-3">
+                      <div className="text-muted-foreground">Rent/Lease Deposit Range</div>
+                      <div className="mt-1 font-semibold text-foreground">
+                        {ruleReadiness.policy.rent_min_security_deposit_percent ?? "20.00"}% – {ruleReadiness.policy.rent_max_security_deposit_percent ?? "30.00"}% (Default {ruleReadiness.policy.rent_default_security_deposit_percent ?? "20.00"}%)
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-border bg-muted/30 p-3">
+                      <div className="text-muted-foreground">Default Monthly Yield</div>
+                      <div className="mt-1 font-semibold text-foreground">
+                        {ruleReadiness.policy.rent_default_monthly_yield_percent ?? "5.00"}% / month
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-border bg-muted/30 p-3">
+                      <div className="text-muted-foreground">Arrears Cutoff & Closure Notice</div>
+                      <div className="mt-1 font-semibold text-foreground">
+                        {ruleReadiness.policy.rent_lease_arrears_cutoff_days ?? 45}d cutoff · {ruleReadiness.policy.rent_lease_closure_notice_days ?? 30}d notice
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-border bg-muted/30 p-3">
+                      <div className="text-muted-foreground">Lease Tenure & Refund SLA</div>
+                      <div className="mt-1 font-semibold text-foreground">
+                        {ruleReadiness.policy.lease_min_tenure_months ?? 6}–{ruleReadiness.policy.lease_max_tenure_months ?? 24}m · {ruleReadiness.policy.deposit_refund_min_working_days ?? 7}–{ruleReadiness.policy.deposit_refund_max_working_days ?? 15}w days
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-3 pt-1 text-xs font-semibold">
+                    <a href="/admin/settings/legal-controls" className="text-primary hover:underline">
+                      Configure Business & Rent/Lease Rules →
+                    </a>
+                    <a href="/admin/settings/business" className="text-primary hover:underline">
+                      Open Full Business Hub →
+                    </a>
+                    <a href="/admin/settings/business-setup/print-branding" className="text-primary hover:underline">
+                      Edit Rent/Lease PDF Terms →
+                    </a>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Business rules summary unavailable.{" "}
+                  <a href="/admin/settings/legal-controls" className="font-semibold text-primary hover:underline">
+                    Open Legal & Business Rules →
+                  </a>
+                </p>
+              )}
             </FormSection>
           </section>
 

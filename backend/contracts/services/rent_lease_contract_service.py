@@ -47,15 +47,35 @@ def calculate_security_deposit(*, contract_value: Decimal, percent: Decimal) -> 
 
 def _default_terms_snapshot(*, plan_type: str) -> str:
     today = timezone.localdate().strftime("%d %b %Y")
+    business_name = "SUBIDHA CORE"
+    deposit_range = "20%–30%"
+    arrears_days = 45
+    notice_days = 30
+    refund_window = "7–15 working days"
+    try:
+        from business_setup.models import BusinessProfile, BusinessRulePolicy
+
+        bp = BusinessProfile.get_current()
+        if bp:
+            business_name = (bp.trade_name or bp.legal_name or business_name).strip()
+        policy = BusinessRulePolicy.get_current()
+        if policy:
+            deposit_range = f"{policy.rent_min_security_deposit_percent}%–{policy.rent_max_security_deposit_percent}%"
+            arrears_days = policy.rent_lease_arrears_cutoff_days or 45
+            notice_days = policy.rent_lease_closure_notice_days or 30
+            refund_window = f"{policy.deposit_refund_min_working_days or 7}–{policy.deposit_refund_max_working_days or 15} working days"
+    except Exception:
+        pass
     return (
-        "SUBIDHA CORE\n"
+        f"{business_name}\n"
         f"Operational {plan_type} contract template (generated {today}).\n\n"
         "Key clauses summary:\n"
-        "- Security deposit is refundable subject to return-condition assessment and deductions.\n"
+        f"- Security deposit ({deposit_range} of asset value) is refundable after Grade A–D return inspection within {refund_window}.\n"
+        "- Ownership remains with the business; relocation or sub-leasing without written consent is prohibited.\n"
+        f"- Written closure notice of {notice_days} days applies unless otherwise agreed at contract approval.\n"
+        f"- Rent/lease arrears exceeding {arrears_days} days trigger repossession; unpaid dues and recovery costs are deducted from the security deposit.\n"
         "- Final refund amount depends on documented inspection notes and recorded deductions.\n"
-        "- Rent arrears exceeding 45 days trigger repossession; unpaid rent and recovery costs are deducted from security deposit.\n"
-        "- This document is an operational template for internal use and lawyer review.\n"
-        "- It does not claim legal enforceability.\n"
+        "- This document is an operational template governed by backend contract and legal records.\n"
     )
 
 

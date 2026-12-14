@@ -48,15 +48,17 @@ def business_rule_policy_payload(policy: BusinessRulePolicy | None = None) -> di
     warnings: list[str] = []
 
     if policy.funding_source == BenefitFundingSource.CUSTOMER_POOL_BLOCKED:
-        blockers.append("Customer-pool funding is blocked for Lucky Plan classification.")
+        blockers.append("Customer-pool funding is blocked for SFEMI classification.")
     if waiver_public_launch_blocked:
-        blockers.append("Lucky Plan waiver public launch is blocked until advocate/CA approval is recorded.")
+        blockers.append("SFEMI monthly promotional benefit public launch is blocked until advocate/CA approval is recorded.")
     if not policy.partner_receipt_admin_approval_required:
         blockers.append("Partner receipt finalization must require admin approval.")
     if not policy.kyc_masking_required:
         blockers.append("KYC masking must remain enabled for customer, partner, vendor, and staff document APIs.")
     if not policy.deposit_refund_requires_inspection:
         blockers.append("Deposit refund closure must require approved return inspection.")
+    if (policy.rent_enabled or policy.lease_enabled) and not policy.rent_lease_kyc_and_premises_required:
+        blockers.append("Rent/Lease activation must require verified KYC and premises proof.")
     if policy.late_payment_charge_enabled and not policy.late_payment_charge_configured:
         blockers.append("Late payment charge cannot be enabled until the charge policy is configured.")
 
@@ -67,6 +69,17 @@ def business_rule_policy_payload(policy: BusinessRulePolicy | None = None) -> di
         warnings.append("Legal/CA review is still required before public launch wording is used.")
     if not policy.late_payment_charge_enabled:
         warnings.append("Late payment charges are disabled until an approved policy is configured.")
+
+    active_business_lines = [
+        line
+        for line, enabled in (
+            ("SFEMI_ADVANCE_EMI", policy.sfemi_enabled),
+            ("DIRECT_SALE", policy.direct_sale_enabled),
+            ("RENT", policy.rent_enabled),
+            ("LEASE", policy.lease_enabled),
+        )
+        if enabled
+    ]
 
     return {
         "policy": {
@@ -87,6 +100,30 @@ def business_rule_policy_payload(policy: BusinessRulePolicy | None = None) -> di
             "deposit_refund_requires_inspection": policy.deposit_refund_requires_inspection,
             "gst_documents_require_hsn_sac": policy.gst_documents_require_hsn_sac,
             "non_gst_document_labels": policy.non_gst_document_labels,
+            "sfemi_enabled": policy.sfemi_enabled,
+            "direct_sale_enabled": policy.direct_sale_enabled,
+            "rent_enabled": policy.rent_enabled,
+            "lease_enabled": policy.lease_enabled,
+            "rent_min_security_deposit_percent": str(policy.rent_min_security_deposit_percent),
+            "rent_max_security_deposit_percent": str(policy.rent_max_security_deposit_percent),
+            "rent_default_security_deposit_percent": str(policy.rent_default_security_deposit_percent),
+            "rent_default_monthly_yield_percent": str(policy.rent_default_monthly_yield_percent),
+            "rent_min_tenure_months": policy.rent_min_tenure_months,
+            "lease_min_tenure_months": policy.lease_min_tenure_months,
+            "lease_max_tenure_months": policy.lease_max_tenure_months,
+            "rent_lease_grace_period_days": policy.rent_lease_grace_period_days,
+            "rent_lease_arrears_cutoff_days": policy.rent_lease_arrears_cutoff_days,
+            "rent_lease_closure_notice_days": policy.rent_lease_closure_notice_days,
+            "deposit_refund_min_working_days": policy.deposit_refund_min_working_days,
+            "deposit_refund_max_working_days": policy.deposit_refund_max_working_days,
+            "lease_buyout_allowed": policy.lease_buyout_allowed,
+            "rent_lease_subletting_prohibited": policy.rent_lease_subletting_prohibited,
+            "rent_lease_kyc_and_premises_required": policy.rent_lease_kyc_and_premises_required,
+            "direct_sale_quotation_validity_days": policy.direct_sale_quotation_validity_days,
+            "direct_sale_return_window_days": policy.direct_sale_return_window_days,
+            "sfemi_advance_delivery_min_percent": str(policy.sfemi_advance_delivery_min_percent),
+            "sfemi_advance_delivery_max_percent": str(policy.sfemi_advance_delivery_max_percent),
+            "sfemi_default_repossession_days": policy.sfemi_default_repossession_days,
             "notes": policy.notes,
             "created_at": policy.created_at,
             "updated_at": policy.updated_at,
@@ -105,6 +142,24 @@ def business_rule_policy_payload(policy: BusinessRulePolicy | None = None) -> di
             "partner_final_receipt_blocked_until_admin_approval": policy.partner_receipt_admin_approval_required,
             "deposit_refund_blocked_until_inspection": policy.deposit_refund_requires_inspection,
             "late_payment_charge_application_enabled": policy.late_payment_charge_enabled and policy.late_payment_charge_configured,
+            "active_business_lines": active_business_lines,
+            "rent_lease_rules": {
+                "rent_enabled": policy.rent_enabled,
+                "lease_enabled": policy.lease_enabled,
+                "security_deposit_percent_range": f"{policy.rent_min_security_deposit_percent}%–{policy.rent_max_security_deposit_percent}%",
+                "default_security_deposit_percent": str(policy.rent_default_security_deposit_percent),
+                "default_monthly_yield_percent": str(policy.rent_default_monthly_yield_percent),
+                "rent_min_tenure_months": policy.rent_min_tenure_months,
+                "lease_tenure_months_range": f"{policy.lease_min_tenure_months}–{policy.lease_max_tenure_months}",
+                "grace_period_days": policy.rent_lease_grace_period_days,
+                "arrears_cutoff_days": policy.rent_lease_arrears_cutoff_days,
+                "closure_notice_days": policy.rent_lease_closure_notice_days,
+                "deposit_refund_timeline_days": f"{policy.deposit_refund_min_working_days}–{policy.deposit_refund_max_working_days} working days",
+                "return_inspection_required": policy.deposit_refund_requires_inspection,
+                "buyout_allowed": policy.lease_buyout_allowed,
+                "subletting_prohibited": policy.rent_lease_subletting_prohibited,
+                "kyc_and_premises_required": policy.rent_lease_kyc_and_premises_required,
+            },
             "document_labels": policy.non_gst_document_labels if not gst_registered else [
                 "Tax Invoice",
                 "Receipt Voucher",
@@ -134,8 +189,8 @@ def assert_waiver_launch_permitted() -> None:
         policy = BusinessRulePolicy.get_current()
         status = policy.risk_status if policy else "NONE"
         raise ValidationError(
-            f"Lucky Plan waiver public launch is blocked (current status: {status}). "
-            "An advocate or CA must approve the scheme classification before draws can be executed. "
+            f"SFEMI monthly promotional benefit public launch is blocked (current status: {status}). "
+            "An advocate or CA must approve the scheme classification before benefit events can be executed. "
             "Go to Admin → Settings → Legal & GST Controls and set Waiver launch status to "
             "'Approved for Public Launch'."
         )
@@ -189,6 +244,30 @@ def update_active_business_rule_policy(*, payload: dict[str, Any], performed_by=
         "deposit_refund_requires_inspection",
         "gst_documents_require_hsn_sac",
         "non_gst_document_labels",
+        "sfemi_enabled",
+        "direct_sale_enabled",
+        "rent_enabled",
+        "lease_enabled",
+        "rent_min_security_deposit_percent",
+        "rent_max_security_deposit_percent",
+        "rent_default_security_deposit_percent",
+        "rent_default_monthly_yield_percent",
+        "rent_min_tenure_months",
+        "lease_min_tenure_months",
+        "lease_max_tenure_months",
+        "rent_lease_grace_period_days",
+        "rent_lease_arrears_cutoff_days",
+        "rent_lease_closure_notice_days",
+        "deposit_refund_min_working_days",
+        "deposit_refund_max_working_days",
+        "lease_buyout_allowed",
+        "rent_lease_subletting_prohibited",
+        "rent_lease_kyc_and_premises_required",
+        "direct_sale_quotation_validity_days",
+        "direct_sale_return_window_days",
+        "sfemi_advance_delivery_min_percent",
+        "sfemi_advance_delivery_max_percent",
+        "sfemi_default_repossession_days",
         "notes",
     }
     for field in editable_fields:

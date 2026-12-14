@@ -91,6 +91,9 @@ export default function CompliancePoliciesPage() {
               <SummaryField label="TAN Number" value={bp.tan_number} />
               <SummaryField label="CIN Number" value={bp.cin_number} />
               <SummaryField label="Udyam / MSME" value={bp.udyam_number} />
+              <SummaryField label="MSME Category" value={bp.enterprise_type} />
+              <SummaryField label="MSME Enterprise Name" value={bp.enterprise_name} />
+              <SummaryField label="NIC Activity Code" value={bp.nic_code} />
               <SummaryField label="Trade License" value={bp.trade_license_number} />
               <SummaryField label="Shop Act No." value={bp.shop_act_number} />
               <SummaryField label="Business Code" value={bp.business_code} />
@@ -105,6 +108,7 @@ export default function CompliancePoliciesPage() {
             <div className="mb-3 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Banking & Payments</div>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
               <SummaryField label="Bank Name" value={bp.bank_name} />
+              <SummaryField label="Account No." value={bp.bank_account_number} />
               <SummaryField label="IFSC Code" value={bp.bank_ifsc_code} />
               <SummaryField label="Branch" value={bp.bank_branch} />
               <SummaryField label="UPI ID" value={bp.upi_id} />
@@ -114,6 +118,7 @@ export default function CompliancePoliciesPage() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <SummaryField label="Primary Email" value={bp.primary_email} />
               <SummaryField label="Primary Phone" value={bp.primary_phone} />
+              <SummaryField label="Alternate Phone" value={bp.alternate_phone} />
               <SummaryField label="Website URL" value={websiteUrl} />
               <SummaryField label="Address" value={[bp.city, bp.state, bp.postal_code].filter(Boolean).join(", ")} />
             </div>

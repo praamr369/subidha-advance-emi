@@ -25,6 +25,30 @@ export type BusinessRulePolicy = {
   deposit_refund_requires_inspection: boolean;
   gst_documents_require_hsn_sac: boolean;
   non_gst_document_labels: string[];
+  sfemi_enabled?: boolean;
+  direct_sale_enabled?: boolean;
+  rent_enabled?: boolean;
+  lease_enabled?: boolean;
+  rent_min_security_deposit_percent?: string | number;
+  rent_max_security_deposit_percent?: string | number;
+  rent_default_security_deposit_percent?: string | number;
+  rent_default_monthly_yield_percent?: string | number;
+  rent_min_tenure_months?: number;
+  lease_min_tenure_months?: number;
+  lease_max_tenure_months?: number;
+  rent_lease_grace_period_days?: number;
+  rent_lease_arrears_cutoff_days?: number;
+  rent_lease_closure_notice_days?: number;
+  deposit_refund_min_working_days?: number;
+  deposit_refund_max_working_days?: number;
+  lease_buyout_allowed?: boolean;
+  rent_lease_subletting_prohibited?: boolean;
+  rent_lease_kyc_and_premises_required?: boolean;
+  direct_sale_quotation_validity_days?: number;
+  direct_sale_return_window_days?: number;
+  sfemi_advance_delivery_min_percent?: string | number;
+  sfemi_advance_delivery_max_percent?: string | number;
+  sfemi_default_repossession_days?: number;
   notes: string;
   created_at?: string;
   updated_at?: string;
@@ -48,6 +72,30 @@ export type BusinessRulePolicyPayload = Partial<
     | "deposit_refund_requires_inspection"
     | "gst_documents_require_hsn_sac"
     | "non_gst_document_labels"
+    | "sfemi_enabled"
+    | "direct_sale_enabled"
+    | "rent_enabled"
+    | "lease_enabled"
+    | "rent_min_security_deposit_percent"
+    | "rent_max_security_deposit_percent"
+    | "rent_default_security_deposit_percent"
+    | "rent_default_monthly_yield_percent"
+    | "rent_min_tenure_months"
+    | "lease_min_tenure_months"
+    | "lease_max_tenure_months"
+    | "rent_lease_grace_period_days"
+    | "rent_lease_arrears_cutoff_days"
+    | "rent_lease_closure_notice_days"
+    | "deposit_refund_min_working_days"
+    | "deposit_refund_max_working_days"
+    | "lease_buyout_allowed"
+    | "rent_lease_subletting_prohibited"
+    | "rent_lease_kyc_and_premises_required"
+    | "direct_sale_quotation_validity_days"
+    | "direct_sale_return_window_days"
+    | "sfemi_advance_delivery_min_percent"
+    | "sfemi_advance_delivery_max_percent"
+    | "sfemi_default_repossession_days"
     | "notes"
   >
 >;
@@ -68,6 +116,24 @@ export type BusinessRulePolicyReadiness = {
     partner_final_receipt_blocked_until_admin_approval: boolean;
     deposit_refund_blocked_until_inspection: boolean;
     late_payment_charge_application_enabled: boolean;
+    active_business_lines?: string[];
+    rent_lease_rules?: {
+      rent_enabled: boolean;
+      lease_enabled: boolean;
+      security_deposit_percent_range: string;
+      default_security_deposit_percent: string;
+      default_monthly_yield_percent: string;
+      rent_min_tenure_months: number;
+      lease_tenure_months_range: string;
+      grace_period_days: number;
+      arrears_cutoff_days: number;
+      closure_notice_days: number;
+      deposit_refund_timeline_days: string;
+      return_inspection_required: boolean;
+      buyout_allowed: boolean;
+      subletting_prohibited: boolean;
+      kyc_and_premises_required: boolean;
+    };
     document_labels: string[];
   };
   status: "READY" | "NEEDS_REVIEW" | "BLOCKED";
