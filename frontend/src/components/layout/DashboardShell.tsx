@@ -2151,9 +2151,9 @@ export default function DashboardShell({ children }: DashboardShellProps) {
             currentPathname={pathname}
           />
           <DynamicUpiQrModalHost />
+          {(role === "ADMIN" || role === "CASHIER") ? <WhatsAppDirectSenderModal /> : null}
           {role === "ADMIN" ? (
             <>
-              <WhatsAppDirectSenderModal />
               <AdminHelpDrawer />
               <EodReconciliationDrawer />
               <AdminWorkspaceDock />

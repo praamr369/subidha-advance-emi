@@ -55,3 +55,61 @@ test("adjustment form labels the unit cost field and previews line valuation", (
   assert.ok(adjustmentsPageSource.includes("No standard cost on this item. Enter unit cost before posting."));
   assert.ok(adjustmentsPageSource.includes("Not available"));
 });
+
+test("DynamicUpiQrModal supports all outstanding source types, masked-phone fallback, and global host", () => {
+  const modalSource = readFileSync(
+    join(rootDir, "src/components/payments/DynamicUpiQrModal.tsx"),
+    "utf8"
+  );
+  for (const kind of [
+    "DIRECT_SALE",
+    "SUBSCRIPTION",
+    "EMI",
+    "RENT",
+    "LEASE",
+    "BILLING_INVOICE",
+    "LEGACY_RECEIVABLE",
+    "OUTSTANDING",
+    "CUSTOM",
+  ]) {
+    assert.ok(modalSource.includes(`"${kind}"`), `Missing source type ${kind}`);
+  }
+  assert.ok(modalSource.includes("export function openDynamicUpiQrModal"));
+  assert.ok(modalSource.includes("export function DynamicUpiQrModalHost"));
+  assert.ok(modalSource.includes('rawPhone.includes("*")'));
+  assert.ok(modalSource.includes("function escapeHtml"));
+
+  const shellSource = readFileSync(
+    join(rootDir, "src/components/layout/DashboardShell.tsx"),
+    "utf8"
+  );
+  assert.ok(shellSource.includes("<DynamicUpiQrModalHost />"));
+  assert.ok(shellSource.includes('(role === "ADMIN" || role === "CASHIER") ? <WhatsAppDirectSenderModal />'));
+});
+
+test("UPI Payment QR send action is wired across all outstanding, overdue, invoice, B2B, customer, and cashier pages", () => {
+  const qrWiredFiles = [
+    "src/app/(dashboard)/admin/outstandings/page.tsx",
+    "src/components/outstandings/OutstandingSchedulePenaltyDrawer.tsx",
+    "src/features/receivables/UnifiedReceivableSearchPanel.tsx",
+    "src/features/receivables/ReceivableDetailCard.tsx",
+    "src/app/(dashboard)/admin/collections/page.tsx",
+    "src/app/(dashboard)/admin/emis/overdue/page.tsx",
+    "src/app/(dashboard)/admin/reports/overdue/page.tsx",
+    "src/app/(dashboard)/admin/billing/invoices/page.tsx",
+    "src/app/(dashboard)/admin/billing/b2b-sales/page.tsx",
+    "src/app/(dashboard)/admin/billing/b2b-sales/[id]/page.tsx",
+    "src/app/(dashboard)/admin/customers/page.tsx",
+    "src/app/(dashboard)/admin/customers/[id]/page.tsx",
+    "src/app/(dashboard)/cashier/collect/page.tsx",
+    "src/features/direct-sale/components/CashierDirectSaleCollectPanel.tsx",
+    "src/components/whatsapp/WhatsAppDirectSenderModal.tsx",
+  ];
+  for (const relPath of qrWiredFiles) {
+    const content = readFileSync(join(rootDir, relPath), "utf8");
+    assert.ok(
+      content.includes("openDynamicUpiQrModal"),
+      `${relPath} must wire openDynamicUpiQrModal`
+    );
+  }
+});

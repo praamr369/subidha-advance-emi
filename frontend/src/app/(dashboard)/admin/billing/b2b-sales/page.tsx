@@ -12,11 +12,14 @@ import {
   Package,
   Plus,
   Printer,
+  QrCode,
   RefreshCw,
   Search,
   Trash2,
   Wallet,
 } from "lucide-react";
+
+import { openDynamicUpiQrModal } from "@/components/payments/DynamicUpiQrModal";
 
 import ERPEmptyState from "@/components/erp/ERPEmptyState";
 import ERPErrorState from "@/components/erp/ERPErrorState";
@@ -1812,13 +1815,40 @@ export default function AdminB2bVendorSalesPage() {
                           </button>
                         ) : null}
                         {s.status === "POSTED" && Number(s.balance_total) > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => openCollectDrawer(s)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
-                          >
-                            <Wallet className="h-3 w-3" /> Collect / Offset
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openDynamicUpiQrModal({
+                                  title: "B2B Sale Payment QR",
+                                  subtitle: `${s.bill_no || `B2B-${s.id}`} · ${s.vendor_name_snapshot}`,
+                                  referenceNo: s.bill_no || `B2B-${s.id}`,
+                                  customerName: s.vendor_name_snapshot || "",
+                                  customerPhone: s.vendor_phone_snapshot || "",
+                                  defaultAmount: Number(s.balance_total || 0),
+                                  presets: [
+                                    {
+                                      label: "B2B Balance Due",
+                                      amount: Number(s.balance_total || 0),
+                                      defaultNote: `B2B ${s.bill_no || `B2B-${s.id}`}`,
+                                    },
+                                  ],
+                                  sourceType: "BILLING_INVOICE",
+                                  sourceId: s.id,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/50 bg-indigo-500/10 px-2.5 py-1 font-semibold text-indigo-800 hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                            >
+                              <QrCode className="h-3 w-3" /> Payment QR
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openCollectDrawer(s)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
+                            >
+                              <Wallet className="h-3 w-3" /> Collect / Offset
+                            </button>
+                          </>
                         ) : null}
                         <Link
                           href={buildAdminB2bSaleRoute(s.id)}

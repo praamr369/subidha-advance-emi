@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Printer, Wallet, XCircle } from "lucide-react";
+import { CheckCircle2, Printer, QrCode, Wallet, XCircle } from "lucide-react";
+
+import { openDynamicUpiQrModal } from "@/components/payments/DynamicUpiQrModal";
 
 import ERPDetailGrid from "@/components/erp/ERPDetailGrid";
 import ERPErrorState from "@/components/erp/ERPErrorState";
@@ -220,6 +222,33 @@ export default function AdminB2bVendorSaleDetailPage() {
                     className="inline-flex items-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                   >
                     <XCircle className="h-3.5 w-3.5" /> Cancel / Reverse
+                  </button>
+                ) : null}
+                {sale.status !== "CANCELLED" && Number(sale.balance_total) > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openDynamicUpiQrModal({
+                        title: "B2B Sale Payment QR",
+                        subtitle: `${sale.bill_no || `B2B-${sale.id}`} · ${sale.vendor_name_snapshot}`,
+                        referenceNo: sale.bill_no || `B2B-${sale.id}`,
+                        customerName: sale.vendor_name_snapshot || "",
+                        customerPhone: sale.vendor_phone_snapshot || "",
+                        defaultAmount: Number(sale.balance_total || 0),
+                        presets: [
+                          {
+                            label: "B2B Balance Due",
+                            amount: Number(sale.balance_total || 0),
+                            defaultNote: `B2B ${sale.bill_no || `B2B-${sale.id}`}`,
+                          },
+                        ],
+                        sourceType: "BILLING_INVOICE",
+                        sourceId: sale.id,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/10 px-3 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-500/20 dark:text-indigo-300 cursor-pointer"
+                  >
+                    <QrCode className="h-3.5 w-3.5" /> Send Payment QR
                   </button>
                 ) : null}
                 <Link

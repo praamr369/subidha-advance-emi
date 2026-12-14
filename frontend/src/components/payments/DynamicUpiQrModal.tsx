@@ -10,9 +10,7 @@ import {
   MessageCircle,
   Printer,
   QrCode,
-  RefreshCw,
   Share2,
-  Smartphone,
   Sparkles,
   X,
 } from "lucide-react";
@@ -21,11 +19,17 @@ import { formatRupee } from "@/lib/utils/currency";
 import { getPublicBusinessProfile, type PublicBusinessProfile } from "@/services/public";
 import { useLiveDocumentTheme } from "@/lib/documents/document-theme";
 import { getCustomer } from "@/services/customers";
-import {
-  buildClientDirectWhatsAppUrl,
-  normalizePhone,
-} from "@/services/whatsapp";
+import { buildClientDirectWhatsAppUrl } from "@/services/whatsapp";
 import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+
+function escapeHtml(raw: string): string {
+  return String(raw || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
 export type DynamicUpiQrSourceType =
   | "DIRECT_SALE"
@@ -105,7 +109,6 @@ export default function DynamicUpiQrModal({
   useEffect(() => {
     if (!isOpen) return;
 
-    // Set initial amount from default or first preset
     const initialAmt =
       defaultAmount !== undefined && defaultAmount !== null && Number(defaultAmount) > 0
         ? String(defaultAmount)
@@ -113,11 +116,8 @@ export default function DynamicUpiQrModal({
         ? String(presets[0].amount)
         : "";
 
-    setAmountInput(initialAmt);
     const rawPhone = (customerPhone || "").trim();
     const isMaskedPhone = rawPhone.includes("*");
-    setPhoneInput(isMaskedPhone ? "" : rawPhone);
-    setNameInput(customerName || "");
 
     const initialPreset =
       presets.find((p) => Number(p.amount) === Number(initialAmt)) || presets[0];
@@ -135,9 +135,16 @@ export default function DynamicUpiQrModal({
       CUSTOM: `Payment${refSuffix}`,
     };
     const defaultNote = (initialPreset?.defaultNote || defaultNoteBySource[sourceType] || `Payment${refSuffix}`).trim();
-    setNoteInput(defaultNote);
 
     let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setAmountInput(initialAmt);
+      setPhoneInput(isMaskedPhone ? "" : rawPhone);
+      setNameInput(customerName || "");
+      setNoteInput(defaultNote);
+    });
+
     if ((isMaskedPhone || !rawPhone) && customerId) {
       getCustomer(customerId)
         .then((cust) => {
@@ -346,17 +353,17 @@ export default function DynamicUpiQrModal({
         </head>
         <body>
           <div class="card">
-            <h2>${resolvedMerchantName}</h2>
-            <p>${referenceNo ? `Invoice / Ref: ${referenceNo}` : "Counter Payment"}</p>
+            <h2>${escapeHtml(resolvedMerchantName)}</h2>
+            <p>${referenceNo ? `Invoice / Ref: ${escapeHtml(referenceNo)}` : "Counter Payment"}</p>
             <div class="amt-box">
               <p style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b;">Amount Payable</p>
-              <div class="amt">${formatRupee(numAmount)}</div>
+              <div class="amt">${escapeHtml(formatRupee(numAmount))}</div>
             </div>
             <div class="qr-wrap">
               <img src="${freeApiQrUrl}" alt="UPI QR" />
             </div>
-            <div class="upi">UPI ID: ${resolvedUpiId}</div>
-            ${noteInput ? `<div class="note">Note: ${noteInput}</div>` : ""}
+            <div class="upi">UPI ID: ${escapeHtml(resolvedUpiId)}</div>
+            ${noteInput ? `<div class="note">Note: ${escapeHtml(noteInput)}</div>` : ""}
             <div class="apps">Works with GPay · PhonePe · Paytm · BHIM · Cred · Any UPI App</div>
           </div>
           <script>
@@ -654,7 +661,9 @@ export default function DynamicUpiQrModal({
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white shadow transition"
                 >
                   <MessageCircle className="h-4 w-4" />
-                  <span>Send via WhatsApp (Direct {phoneInput ? `to ${phoneInput}` : ""})</span>
+                  <span>
+                    {phoneInput.trim() ? `Send via WhatsApp (Direct to ${phoneInput.trim()})` : "Send via WhatsApp (Pick Contact)"}
+                  </span>
                   <ExternalLink className="h-3 w-3 ml-1 opacity-70" />
                 </a>
 
