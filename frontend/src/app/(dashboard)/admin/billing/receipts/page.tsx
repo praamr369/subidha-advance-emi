@@ -155,6 +155,7 @@ export default function BillingReceiptsPage() {
             className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50"
             onClick={() => openWhatsAppDirectModal({
               partyType: "CUSTOMER",
+              isRegistered: Boolean(row.customer_id),
               customerId: row.customer_id,
               name: row.customer_name,
               eventType: "PAYMENT_RECEIPT",
@@ -162,7 +163,9 @@ export default function BillingReceiptsPage() {
               ref: row.number || row.receipt_key,
               receipt: row.number || row.receipt_key,
               date: row.payment_date || "",
-              docUrl: `/api/v1/admin/rent-lease-receipts/${encodeURIComponent(row.receipt_key)}/pdf/`,
+              docUrl: row.customer_id ? "/customer/receipts" : "",
+              pdfApiPath: `/admin/rent-lease-receipts/${encodeURIComponent(row.receipt_key)}/pdf/`,
+              pdfFilename: `receipt-${row.receipt_key}.pdf`,
               sourceModel: "RentLeaseReceipt",
               sourceId: row.receipt_key,
             })}
@@ -249,11 +252,9 @@ export default function BillingReceiptsPage() {
           <button
             type="button"
             onClick={() => {
-              const printUrl =
-                typeof window !== "undefined"
-                  ? `${window.location.origin}${buildAdminBillingReceiptPrintRoute(row.id)}`
-                  : "";
               openWhatsAppDirectModal({
+                partyType: "CUSTOMER",
+                isRegistered: Boolean(row.customer),
                 phone: row.customer_phone_snapshot || "",
                 name: row.customer_name_snapshot || "",
                 customerId: row.customer || null,
@@ -261,8 +262,11 @@ export default function BillingReceiptsPage() {
                 amount: row.amount,
                 receipt: row.receipt_no || `#${row.id}`,
                 ref: row.receipt_no || `#${row.id}`,
+                paymentMode: row.finance_account_name || row.receipt_type || "Payment",
                 date: row.receipt_date || "",
-                docUrl: printUrl,
+                docUrl: row.customer ? "/customer/receipts" : "",
+                pdfApiPath: `/admin/receipts/${row.id}/pdf/`,
+                pdfFilename: `receipt-${String(row.receipt_no || row.id).replace(/\//g, "-")}.pdf`,
                 sourceModel: "ReceiptDocument",
                 sourceId: String(row.id),
               });

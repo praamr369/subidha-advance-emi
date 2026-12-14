@@ -17,6 +17,7 @@ import {
   CreditCard,
   ExternalLink,
   FileCheck,
+  FileDown,
   FileSpreadsheet,
   FileText,
   FolderOpen,
@@ -31,6 +32,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Share2,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -43,6 +45,7 @@ import {
 } from "lucide-react";
 
 import ModalShell from "@/components/ui/ModalShell";
+import { downloadAuthenticatedFile, fetchAuthenticatedFile } from "@/lib/export/auth-download";
 import { cn } from "@/lib/utils";
 import {
   buildClientDirectWhatsAppUrl,
@@ -97,6 +100,9 @@ export type CustomerDocItem = {
   amountToApply: string;
   refToApply: string;
   receiptToApply?: string;
+  isRegistered?: boolean;
+  pdfApiPath?: string;
+  pdfFilename?: string;
   extraFields?: Partial<WhatsAppDirectInitialData>;
 };
 
@@ -106,11 +112,15 @@ export type WhatsAppDirectInitialData = {
   phone?: string;
   name?: string;
   customerId?: number | null;
+  isRegistered?: boolean;
   eventType?: string;
   amount?: string | number;
   ref?: string;
   receipt?: string;
   docUrl?: string;
+  pdfApiPath?: string;
+  pdfFilename?: string;
+  itemsSummary?: string;
   product?: string;
   date?: string;
   offerText?: string;
@@ -408,6 +418,7 @@ type UnifiedPartyItem = {
   username?: string;
   sourceKind?: string;
   sourceLabel?: string;
+  isRegistered?: boolean;
   role: PartyCategory;
   subtitle?: string;
 };
@@ -486,6 +497,11 @@ export default function WhatsAppDirectSenderModal({
   const [paidAmount, setPaidAmount] = useState("");
   const [benefitMonth, setBenefitMonth] = useState("");
   const [planLabel, setPlanLabel] = useState("");
+  const [itemsSummary, setItemsSummary] = useState("");
+  const [isRegisteredCustomer, setIsRegisteredCustomer] = useState<boolean | null>(null);
+  const [pdfApiPath, setPdfApiPath] = useState("");
+  const [pdfFilename, setPdfFilename] = useState("");
+  const [isPreparingPdf, setIsPreparingPdf] = useState(false);
 
   const [sourceModel, setSourceModel] = useState("Customer");
   const [sourceId, setSourceId] = useState("");
@@ -564,16 +580,16 @@ export default function WhatsAppDirectSenderModal({
 
   // Fetch unified party documents whenever a party is selected (works for snapshots & all roles)
   const fetchPartyDocuments = useCallback(async () => {
-    if (partyCategory === "DIRECT") {
+    const partyIdToUse =
+      partyCategory === "CUSTOMER" || partyCategory === "DIRECT"
+        ? (selectedParty?.customerId ?? selectedParty?.id ?? null)
+        : (selectedParty?.id ?? null);
+    const hasSearchContext = Boolean(partyIdToUse || phone.trim() || recipientName.trim());
+    if (partyCategory === "DIRECT" && !hasSearchContext) {
       setCustomerDocs([]);
       setPartyRawPayload(null);
       return;
     }
-    const partyIdToUse =
-      partyCategory === "CUSTOMER"
-        ? (selectedParty?.customerId ?? selectedParty?.id ?? null)
-        : (selectedParty?.id ?? null);
-    const hasSearchContext = Boolean(partyIdToUse || phone.trim() || recipientName.trim());
     if (!selectedParty && !hasSearchContext) {
       setCustomerDocs([]);
       setPartyRawPayload(null);
@@ -583,20 +599,24 @@ export default function WhatsAppDirectSenderModal({
     setIsLoadingDocs(true);
     try {
       const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const roleToFetch = partyCategory === "DIRECT" ? "CUSTOMER" : partyCategory;
       const res = await listWhatsAppPartyDocuments({
-        role: partyCategory,
+        role: roleToFetch,
         party_id: partyIdToUse,
         phone: (selectedParty?.phone || phone || "").trim() || undefined,
         name: (selectedParty?.name || recipientName || "").trim() || undefined,
         origin: origin || undefined,
       });
       setPartyRawPayload(res);
+      if (res.role === "CUSTOMER" && typeof res.is_registered === "boolean") {
+        setIsRegisteredCustomer(res.is_registered);
+      }
 
       const items: CustomerDocItem[] = [];
 
       if (res.role === "CUSTOMER") {
         for (const inv of res.bills_invoices || []) {
-          const url = resolveOriginUrl(inv.doc_url);
+          const url = inv.is_registered ? resolveOriginUrl(inv.doc_url) : "";
           items.push({
             id: `inv-${inv.id}-${inv.document_no}`,
             kind: "INVOICE",
@@ -606,16 +626,25 @@ export default function WhatsAppDirectSenderModal({
             amount: inv.amount,
             balance: Number(inv.balance || 0) > 0 ? inv.balance : undefined,
             status: inv.status,
-            title: `Bill ${inv.document_no}`,
+            title: inv.items_summary ? `${inv.document_no} · ${inv.items_summary}` : `Bill ${inv.document_no}`,
             docUrl: url,
             previewUrl: inv.direct_sale_id ? `/admin/billing/direct-sale/${inv.direct_sale_id}/print` : "",
             recommendedTemplate: "BILL_INVOICE",
             amountToApply: inv.amount,
             refToApply: inv.document_no,
+            isRegistered: inv.is_registered,
+            pdfApiPath: inv.pdf_api_path || "",
+            pdfFilename: inv.pdf_filename || "",
+            extraFields: {
+              itemsSummary: inv.items_summary || "",
+              paidAmount: inv.paid_amount || "",
+              balance: inv.balance || "",
+              status: inv.status || "",
+            },
           });
         }
         for (const r of res.receipts || []) {
-          const url = resolveOriginUrl(r.doc_url);
+          const url = r.is_registered ? resolveOriginUrl(r.doc_url) : "";
           items.push({
             id: `rct-${r.id}-${r.receipt_no}`,
             kind: "RECEIPT",
@@ -631,12 +660,15 @@ export default function WhatsAppDirectSenderModal({
             amountToApply: r.amount,
             refToApply: r.ref || r.receipt_no,
             receiptToApply: r.receipt_no,
+            isRegistered: r.is_registered,
+            pdfApiPath: r.pdf_api_path || "",
+            pdfFilename: r.pdf_filename || "",
             extraFields: { paymentMode: r.payment_mode },
           });
         }
         for (const s of res.contracts || []) {
           const isRentLease = s.plan_type === "RENT" || s.plan_type === "LEASE";
-          const url = resolveOriginUrl(s.doc_url);
+          const url = s.is_registered ? resolveOriginUrl(s.doc_url) : "";
           const printRoute = isRentLease
             ? `/admin/rent-lease/contracts/${s.id}/contract/print`
             : `/admin/subscriptions/${s.id}/contract/print`;
@@ -654,6 +686,9 @@ export default function WhatsAppDirectSenderModal({
             recommendedTemplate: s.status === "ACTIVE" ? "CONTRACT_ACTIVATED" : "CONTRACT_CREATED",
             amountToApply: s.monthly_amount || s.total_amount,
             refToApply: s.ref,
+            isRegistered: s.is_registered,
+            pdfApiPath: s.pdf_api_path || "",
+            pdfFilename: s.pdf_filename || "",
             extraFields: {
               product: s.product,
               tenure: s.tenure,
@@ -664,7 +699,7 @@ export default function WhatsAppDirectSenderModal({
           });
         }
         for (const d of res.deliveries || []) {
-          const url = resolveOriginUrl(d.doc_url);
+          const url = d.is_registered ? resolveOriginUrl(d.doc_url) : "";
           let tmpl = "DELIVERY_SCHEDULED";
           if (d.status === "OUT_FOR_DELIVERY") tmpl = "OUT_FOR_DELIVERY";
           else if (d.status === "DELIVERED") tmpl = "DELIVERED";
@@ -683,11 +718,14 @@ export default function WhatsAppDirectSenderModal({
             recommendedTemplate: tmpl,
             amountToApply: "0",
             refToApply: d.delivery_reference,
+            isRegistered: d.is_registered,
+            pdfApiPath: d.pdf_api_path || "",
+            pdfFilename: d.pdf_filename || "",
             extraFields: { product: d.product, status: d.status, deliveryDate: d.scheduled_date },
           });
         }
         for (const sr of res.service_warranty || []) {
-          const url = resolveOriginUrl(sr.doc_url);
+          const url = sr.is_registered ? resolveOriginUrl(sr.doc_url) : "";
           items.push({
             id: `srv-${sr.id}`,
             kind: "SERVICE",
@@ -702,6 +740,7 @@ export default function WhatsAppDirectSenderModal({
             recommendedTemplate: sr.service_mode === "IN_WARRANTY_FREE" ? "WARRANTY_CLAIM" : "SERVICE_UPDATE",
             amountToApply: sr.total_charge || "0",
             refToApply: sr.request_no,
+            isRegistered: sr.is_registered,
             extraFields: {
               product: sr.product,
               status: sr.status,
@@ -710,7 +749,7 @@ export default function WhatsAppDirectSenderModal({
           });
         }
         for (const o of res.outstandings || []) {
-          const url = resolveOriginUrl(o.doc_url);
+          const url = o.is_registered ? resolveOriginUrl(o.doc_url) : "";
           items.push({
             id: `out-${o.id}-${o.ref}`,
             kind: "OUTSTANDING",
@@ -726,6 +765,9 @@ export default function WhatsAppDirectSenderModal({
             recommendedTemplate: "OUTSTANDING_REMINDER",
             amountToApply: o.balance,
             refToApply: o.ref,
+            isRegistered: o.is_registered,
+            pdfApiPath: o.pdf_api_path || "",
+            pdfFilename: o.pdf_filename || "",
           });
         }
       } else if (res.role === "VENDOR") {
@@ -841,6 +883,8 @@ export default function WhatsAppDirectSenderModal({
             recommendedTemplate: "STAFF_SALARY",
             amountToApply: sh.net_amount,
             refToApply: sh.period,
+            pdfApiPath: sh.pdf_api_path || "",
+            pdfFilename: sh.pdf_filename || "",
             extraFields: { period: sh.period, balance: sh.balance },
           });
         }
@@ -861,6 +905,8 @@ export default function WhatsAppDirectSenderModal({
             amountToApply: sp.amount,
             refToApply: sp.period,
             receiptToApply: sp.receipt,
+            pdfApiPath: sp.pdf_api_path || "",
+            pdfFilename: sp.pdf_filename || "",
             extraFields: {
               period: sp.period,
               paymentMode: sp.payment_mode,
@@ -920,6 +966,7 @@ export default function WhatsAppDirectSenderModal({
     if (extra.planLabel !== undefined) setPlanLabel(extra.planLabel);
     if (extra.username !== undefined) setUsername(extra.username);
     if (extra.portalUrl !== undefined) setPortalUrl(extra.portalUrl);
+    if (extra.itemsSummary !== undefined) setItemsSummary(extra.itemsSummary);
   };
 
   const handleSelectCustomerDoc = (doc: CustomerDocItem) => {
@@ -928,13 +975,17 @@ export default function WhatsAppDirectSenderModal({
     setAmount(doc.amountToApply);
     setRefNo(doc.refToApply);
     if (doc.receiptToApply) setReceiptNo(doc.receiptToApply);
-    setDocUrl(doc.docUrl);
+    if (doc.isRegistered !== undefined) setIsRegisteredCustomer(doc.isRegistered);
+    setDocUrl(doc.isRegistered === false ? "" : doc.docUrl);
+    setPdfApiPath(doc.pdfApiPath || "");
+    setPdfFilename(doc.pdfFilename || "");
     if (doc.date) setDateStr(doc.date);
+    setItemsSummary(doc.extraFields?.itemsSummary || "");
     applyExtraFields(doc.extraFields);
     setIsBodyManuallyEdited(false);
     setStatusMessage({
       type: "success",
-      text: `Loaded ${doc.categoryLabel} (${doc.documentNo}). WhatsApp preview updated!`,
+      text: `Loaded ${doc.categoryLabel} (${doc.documentNo})${doc.isRegistered === false ? " · Walk-in message template ready" : ""}.`,
     });
   };
 
@@ -955,6 +1006,10 @@ export default function WhatsAppDirectSenderModal({
     setAttachedFilePreview(null);
     setUploadedDoc(null);
     setImageCopiedNotice(false);
+    setPdfApiPath("");
+    setPdfFilename("");
+    setItemsSummary("");
+    setIsRegisteredCustomer(null);
   };
 
   const handleUploadAttachment = async () => {
@@ -1075,6 +1130,10 @@ export default function WhatsAppDirectSenderModal({
     setAttachedFilePreview(null);
     setUploadedDoc(null);
     setImageCopiedNotice(false);
+    setPdfApiPath("");
+    setPdfFilename("");
+    setItemsSummary("");
+    setIsRegisteredCustomer(null);
 
     if (cat === "CUSTOMER") {
       setEventType("BILL_INVOICE");
@@ -1104,13 +1163,22 @@ export default function WhatsAppDirectSenderModal({
       setPartyCategory("DIRECT");
     }
 
+    const regFlag = data.isRegistered !== undefined ? data.isRegistered : (data.customerId ? true : null);
+    setIsRegisteredCustomer(regFlag);
     if (data.phone !== undefined) setPhone(data.phone || "");
     if (data.name !== undefined) setRecipientName(data.name || "");
     if (data.eventType) setEventType(data.eventType);
     if (data.amount !== undefined) setAmount(String(data.amount));
     if (data.ref !== undefined) setRefNo(data.ref);
     if (data.receipt !== undefined) setReceiptNo(data.receipt);
-    if (data.docUrl !== undefined) setDocUrl(resolveOriginUrl(data.docUrl));
+    if (data.docUrl !== undefined) {
+      setDocUrl(regFlag === false ? "" : resolveOriginUrl(data.docUrl));
+    } else if (regFlag === false) {
+      setDocUrl("");
+    }
+    setPdfApiPath(data.pdfApiPath || "");
+    setPdfFilename(data.pdfFilename || "");
+    setItemsSummary(data.itemsSummary || "");
     if (data.product !== undefined) setProductName(data.product);
     if (data.date !== undefined) setDateStr(data.date);
     if (data.offerText !== undefined) setOfferText(data.offerText);
@@ -1204,6 +1272,7 @@ export default function WhatsAppDirectSenderModal({
             username: item.username,
             sourceKind: item.source_kind,
             sourceLabel: item.source_label,
+            isRegistered: item.is_registered,
             role: item.party_role as PartyCategory,
             subtitle: item.subtitle || item.source_label,
           }))
@@ -1223,6 +1292,8 @@ export default function WhatsAppDirectSenderModal({
     setSelectedParty(party);
     setRecipientName(party.name);
     setPhone(party.phone || "");
+    setIsRegisteredCustomer(party.isRegistered ?? null);
+    if (party.isRegistered === false) setDocUrl("");
     if (party.username) setUsername(party.username);
     if (party.code) setRefNo((prev) => prev || party.code || "");
     setSearchResults([]);
@@ -1282,13 +1353,35 @@ export default function WhatsAppDirectSenderModal({
         return `Dear ${name},\nYour ${pLabel} contract (${ref}) for ${prod} is now ACTIVE!\nMonthly Installment: ₹${amt}${sId}${docLinkText}\n\nThank you for choosing ${company}!`;
       }
 
-      case "BILL_INVOICE":
-        return `Dear ${name},\nHere is your bill/invoice (${ref}) from ${company}.\nTotal Amount: ₹${amt}.${docLinkText}\n\nThank you for shopping with us! — ${company}`;
+      case "BILL_INVOICE": {
+        const itemsLine = itemsSummary.trim()
+          ? `\nItems: ${itemsSummary.trim()}`
+          : productName.trim()
+            ? `\nItem: ${productName.trim()}`
+            : "";
+        const paidNum = Number(paidAmount || 0);
+        const balNum = Number(balance || 0);
+        const paymentLine =
+          paidAmount.trim() || balance.trim() || statusLabel.trim()
+            ? `\nPaid: ₹${paidAmount.trim() || "0.00"}${
+                balNum > 0
+                  ? ` | Balance Due: ₹${balance.trim()}`
+                  : statusLabel.trim()
+                    ? ` | Status: ${statusLabel.trim()}`
+                    : paidNum > 0
+                      ? " | PAID IN FULL"
+                      : ""
+              }`
+            : "";
+        const invoiceLinkLine = doc ? `\n📄 View & Download Invoice: ${doc}` : "";
+        return `Dear ${name},\nThank you for your purchase at ${company}!\n🧾 Bill / Invoice: ${ref}\n📅 Date: ${date}${itemsLine}\n💰 Total Amount: ₹${amt}${paymentLine}${invoiceLinkLine}\n\nThank you for shopping with us! — ${company}`;
+      }
 
       case "PAYMENT_RECEIPT": {
         const rcpt = receiptNo.trim() || ref;
         const mode = paymentMode.trim() ? ` via ${paymentMode.trim()}` : "";
-        return `Dear ${name},\nWe have received your payment of ₹${amt}${mode} on ${date} for ${ref}.\nReceipt No: ${rcpt}.${docLinkText}\n\nThank you for paying on time. — ${company}`;
+        const rcptLinkLine = doc ? `\n📄 View Receipt: ${doc}` : "";
+        return `Dear ${name},\nWe have received your payment of ₹${amt}${mode} on ${date} for ${ref}.\n🧾 Receipt No: ${rcpt}.${rcptLinkLine}\n\nThank you for paying on time. — ${company}`;
       }
 
       case "OUTSTANDING_REMINDER":
@@ -1488,6 +1581,7 @@ export default function WhatsAppDirectSenderModal({
     paidAmount,
     benefitMonth,
     planLabel,
+    itemsSummary,
   ]);
 
   const [editableBody, setEditableBody] = useState("");
@@ -1511,6 +1605,26 @@ export default function WhatsAppDirectSenderModal({
   const isValidPhone = useMemo(
     () => normalizedPhone.length >= 10 && normalizedPhone.length <= 15,
     [normalizedPhone]
+  );
+
+  const webUrl = useMemo(
+    () =>
+      buildClientDirectWhatsAppUrl({
+        phone: normalizedPhone,
+        text: editableBody,
+        target: "web",
+      }),
+    [normalizedPhone, editableBody]
+  );
+
+  const appUrl = useMemo(
+    () =>
+      buildClientDirectWhatsAppUrl({
+        phone: normalizedPhone,
+        text: editableBody,
+        target: "app",
+      }),
+    [normalizedPhone, editableBody]
   );
 
   const logMessageToOutbox = useCallback(async () => {
@@ -1550,6 +1664,7 @@ export default function WhatsAppDirectSenderModal({
       paid_amount: paidAmount || undefined,
       month: benefitMonth || undefined,
       plan_label: planLabel || undefined,
+      items_summary: itemsSummary || undefined,
       source_model: sourceModel,
       source_id: sourceId,
     };
@@ -1597,11 +1712,12 @@ export default function WhatsAppDirectSenderModal({
     paidAmount,
     benefitMonth,
     planLabel,
+    itemsSummary,
     sourceModel,
     sourceId,
   ]);
 
-  const handleOpenWhatsAppWeb = () => {
+  const handleSavePdfAndOpenWhatsAppWeb = async () => {
     if (!isValidPhone) {
       setStatusMessage({ type: "error", text: "Please enter a valid 10-digit mobile number." });
       return;
@@ -1610,14 +1726,90 @@ export default function WhatsAppDirectSenderModal({
       setStatusMessage({ type: "error", text: "Please enter message text before sending." });
       return;
     }
-
-    const webUrl = buildClientDirectWhatsAppUrl({
-      phone: normalizedPhone,
-      text: editableBody,
-      target: "web",
-    });
     openWhatsAppUrl(webUrl);
 
+    if (attachedFile) {
+      handleDownloadLocalAttachment();
+    } else if (pdfApiPath) {
+      setIsPreparingPdf(true);
+      try {
+        await downloadAuthenticatedFile(pdfApiPath, pdfFilename || `${refNo || "document"}.pdf`);
+      } catch (err) {
+        console.warn("Could not auto-download PDF before opening WhatsApp Web:", err);
+      } finally {
+        setIsPreparingPdf(false);
+      }
+    }
+
+    startLoggingTransition(async () => {
+      await logMessageToOutbox();
+      setStatusMessage({
+        type: "success",
+        text: "PDF saved & WhatsApp Web opened! Drop or attach the downloaded PDF in that WhatsApp chat.",
+      });
+    });
+  };
+
+  const handleAttachServerPdf = async () => {
+    if (!pdfApiPath) return;
+    setIsPreparingPdf(true);
+    try {
+      const file = await fetchAuthenticatedFile(pdfApiPath, pdfFilename || `${refNo || "document"}.pdf`);
+      handleFileSelected(file);
+      setStatusMessage({
+        type: "success",
+        text: `Loaded ${file.name}. Use "Save PDF & Open WhatsApp Web" or Share PDF directly.`,
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not load server PDF.",
+      });
+    } finally {
+      setIsPreparingPdf(false);
+    }
+  };
+
+  const handleNativeSharePdf = async () => {
+    if (typeof navigator === "undefined" || typeof navigator.share !== "function") {
+      setStatusMessage({ type: "error", text: "Direct system share is not available in this browser." });
+      return;
+    }
+    setIsPreparingPdf(true);
+    try {
+      let fileToShare = attachedFile;
+      if (!fileToShare && pdfApiPath) {
+        fileToShare = await fetchAuthenticatedFile(pdfApiPath, pdfFilename || `${refNo || "document"}.pdf`);
+        handleFileSelected(fileToShare);
+      }
+      if (fileToShare && (!navigator.canShare || navigator.canShare({ files: [fileToShare] }))) {
+        await navigator.share({
+          title: refNo || "Subidha Document",
+          text: editableBody,
+          files: [fileToShare],
+        });
+        await logMessageToOutbox();
+        setStatusMessage({ type: "success", text: "Shared PDF & message cleanly!" });
+      } else {
+        setStatusMessage({
+          type: "error",
+          text: "Browser does not support direct PDF file sharing. Use Save PDF & Open WhatsApp Web.",
+        });
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== "AbortError") {
+        setStatusMessage({
+          type: "error",
+          text: err instanceof Error ? err.message : "Native share cancelled or unavailable.",
+        });
+      }
+    } finally {
+      setIsPreparingPdf(false);
+    }
+  };
+
+  const handleOpenWhatsAppWebClick = () => {
+    if (!isValidPhone || !editableBody.trim()) return;
     startLoggingTransition(async () => {
       await logMessageToOutbox();
       setStatusMessage({
@@ -1627,23 +1819,8 @@ export default function WhatsAppDirectSenderModal({
     });
   };
 
-  const handleOpenWhatsAppApp = () => {
-    if (!isValidPhone) {
-      setStatusMessage({ type: "error", text: "Please enter a valid 10-digit mobile number." });
-      return;
-    }
-    if (!editableBody.trim()) {
-      setStatusMessage({ type: "error", text: "Please enter message text before sending." });
-      return;
-    }
-
-    const appUrl = buildClientDirectWhatsAppUrl({
-      phone: normalizedPhone,
-      text: editableBody,
-      target: "app",
-    });
-    openWhatsAppUrl(appUrl);
-
+  const handleOpenWhatsAppAppClick = () => {
+    if (!isValidPhone || !editableBody.trim()) return;
     startLoggingTransition(async () => {
       await logMessageToOutbox();
       setStatusMessage({
@@ -1864,6 +2041,18 @@ export default function WhatsAppDirectSenderModal({
                     <span className="ml-2 font-mono text-muted-foreground">
                       {phone ? phone : "No phone"}
                     </span>
+                    {isRegisteredCustomer !== null && partyCategory === "CUSTOMER" && (
+                      <span
+                        className={cn(
+                          "ml-2 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                          isRegisteredCustomer
+                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                        )}
+                      >
+                        {isRegisteredCustomer ? "Registered Webapp · Portal Link + Msg" : "Walk-in · Message Only (No Link)"}
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <input
@@ -2448,12 +2637,29 @@ export default function WhatsAppDirectSenderModal({
                 )}
 
                 <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-medium text-foreground mb-1">Document / Portal Link</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[11px] font-medium text-foreground">
+                      Document / Portal Link {isRegisteredCustomer === false ? "(Disabled for walk-in customer)" : ""}
+                    </label>
+                    {docUrl ? (
+                      <button
+                        type="button"
+                        onClick={() => setDocUrl("")}
+                        className="text-[10px] text-muted-foreground hover:text-destructive underline"
+                      >
+                        Remove Link
+                      </button>
+                    ) : null}
+                  </div>
                   <input
                     type="text"
                     value={docUrl}
                     onChange={(e) => setDocUrl(e.target.value)}
-                    placeholder="https://.../customer/contracts or document link"
+                    placeholder={
+                      isRegisteredCustomer === false
+                        ? "Walk-in customer — receives message only (no portal link)"
+                        : "https://.../customer/direct-sales/... (only for registered customers)"
+                    }
                     className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background font-mono"
                   />
                 </div>
@@ -2470,6 +2676,39 @@ export default function WhatsAppDirectSenderModal({
               </div>
               <span className="text-[11px] font-normal text-muted-foreground">Fast WhatsApp Web attach</span>
             </div>
+
+            {pdfApiPath && !attachedFile && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-foreground truncate">
+                    Ready Branded PDF: {pdfFilename || `${refNo || "document"}.pdf`}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Save or attach this PDF to send directly on WhatsApp Web
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isPreparingPdf}
+                    onClick={() => void handleAttachServerPdf()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-background hover:bg-muted px-2.5 py-1.5 text-xs font-semibold"
+                  >
+                    <Paperclip className="size-3" />
+                    <span>{isPreparingPdf ? "Loading…" : "Attach File"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isPreparingPdf}
+                    onClick={() => void downloadAuthenticatedFile(pdfApiPath, pdfFilename || `${refNo || "document"}.pdf`)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-900 hover:bg-amber-950 text-white px-2.5 py-1.5 text-xs font-semibold"
+                  >
+                    <FileDown className="size-3" />
+                    <span>Download PDF</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {!attachedFile ? (
               <label className="flex flex-col items-center justify-center border-2 border-dashed border-border hover:border-primary/60 rounded-xl p-4 cursor-pointer bg-background/50 hover:bg-muted/30 transition text-center group">
@@ -2655,29 +2894,80 @@ export default function WhatsAppDirectSenderModal({
           </div>
 
           <div className="space-y-2 pt-2 border-t border-border">
-            <button
-              type="button"
-              onClick={handleOpenWhatsAppWeb}
-              disabled={!isValidPhone || !editableBody.trim()}
-              className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#22c35e] text-slate-950 font-bold py-2.5 px-4 shadow-lg shadow-[#25D366]/20 transition disabled:opacity-50 disabled:pointer-events-none cursor-pointer"
-            >
-              <ExternalLink className="size-4" />
-              <span>Open in WhatsApp Web</span>
-              <span className="text-[10px] bg-slate-950/15 text-slate-950 rounded px-1.5 py-0.5 ml-1">
-                Direct Chat
-              </span>
-            </button>
-
-            <div className="grid grid-cols-2 gap-2">
+            {isValidPhone && editableBody.trim() ? (
+              <a
+                href={webUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleOpenWhatsAppWebClick}
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#22c35e] text-slate-950 font-bold py-2.5 px-4 shadow-lg shadow-[#25D366]/20 transition cursor-pointer no-underline"
+              >
+                <ExternalLink className="size-4" />
+                <span>Open in WhatsApp Web</span>
+                <span className="text-[10px] bg-slate-950/15 text-slate-950 rounded px-1.5 py-0.5 ml-1">
+                  Direct Chat
+                </span>
+              </a>
+            ) : (
               <button
                 type="button"
-                onClick={handleOpenWhatsAppApp}
-                disabled={!isValidPhone || !editableBody.trim()}
-                className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-2 text-xs font-semibold transition disabled:opacity-50"
+                disabled
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#25D366] text-slate-950 font-bold py-2.5 px-4 opacity-50 pointer-events-none"
               >
-                <MessageCircle className="size-3.5 text-[#25D366]" />
-                <span>WhatsApp App</span>
+                <ExternalLink className="size-4" />
+                <span>Open in WhatsApp Web</span>
+                <span className="text-[10px] bg-slate-950/15 text-slate-950 rounded px-1.5 py-0.5 ml-1">
+                  Enter Valid Phone
+                </span>
               </button>
+            )}
+
+            {(pdfApiPath || attachedFile) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleSavePdfAndOpenWhatsAppWeb()}
+                  disabled={!isValidPhone || !editableBody.trim() || isPreparingPdf}
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-700/40 bg-amber-900 text-white hover:bg-amber-950 py-2 px-3 text-xs font-semibold transition disabled:opacity-50 cursor-pointer"
+                >
+                  <FileDown className="size-3.5" />
+                  <span>{isPreparingPdf ? "Preparing PDF…" : "Save PDF + WhatsApp Web"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleNativeSharePdf()}
+                  disabled={!editableBody.trim() || isPreparingPdf}
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-2 px-3 text-xs font-semibold transition disabled:opacity-50 cursor-pointer"
+                  title="Send PDF directly via OS / Browser Share sheet"
+                >
+                  <Share2 className="size-3.5 text-primary" />
+                  <span>Share PDF Direct</span>
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              {isValidPhone && editableBody.trim() ? (
+                <a
+                  href={appUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleOpenWhatsAppAppClick}
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background hover:bg-muted py-2 text-xs font-semibold transition text-foreground no-underline"
+                >
+                  <MessageCircle className="size-3.5 text-[#25D366]" />
+                  <span>WhatsApp App</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-border bg-background py-2 text-xs font-semibold opacity-50 pointer-events-none"
+                >
+                  <MessageCircle className="size-3.5 text-[#25D366]" />
+                  <span>WhatsApp App</span>
+                </button>
+              )}
 
               <button
                 type="button"

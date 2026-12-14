@@ -90,6 +90,7 @@ export type DirectWhatsAppComposePayload = {
   paid_amount?: string;
   month?: string;
   plan_label?: string;
+  items_summary?: string;
   source_model?: string;
   source_id?: string;
 };
@@ -100,6 +101,7 @@ export interface WhatsAppPartySearchItem {
   direct_sale_id?: number | null;
   opening_outstanding_id?: number | null;
   party_role: "CUSTOMER" | "VENDOR" | "PARTNER" | "STAFF";
+  is_registered?: boolean;
   source_kind: string;
   source_label: string;
   name: string;
@@ -112,6 +114,7 @@ export interface WhatsAppPartySearchItem {
 
 export interface WhatsAppPartyDocumentsResponse {
   role: "CUSTOMER" | "VENDOR" | "PARTNER" | "STAFF";
+  is_registered?: boolean;
   credentials?: {
     username?: string;
     code?: string;
@@ -125,9 +128,14 @@ export interface WhatsAppPartyDocumentsResponse {
     document_no: string;
     date: string;
     amount: string;
+    paid_amount?: string;
     balance: string;
     status: string;
+    items_summary?: string;
+    is_registered?: boolean;
     doc_url: string;
+    pdf_api_path?: string;
+    pdf_filename?: string;
   }>;
   receipts?: Array<{
     id: number;
@@ -136,7 +144,10 @@ export interface WhatsAppPartyDocumentsResponse {
     amount: string;
     payment_mode: string;
     ref: string;
+    is_registered?: boolean;
     doc_url: string;
+    pdf_api_path?: string;
+    pdf_filename?: string;
   }>;
   contracts?: Array<{
     id: number;
@@ -149,7 +160,10 @@ export interface WhatsAppPartyDocumentsResponse {
     status: string;
     sfemi_id: string;
     start_date: string;
+    is_registered?: boolean;
     doc_url: string;
+    pdf_api_path?: string;
+    pdf_filename?: string;
   }>;
   emis_due?: Array<{
     id: number;
@@ -158,6 +172,7 @@ export interface WhatsAppPartyDocumentsResponse {
     due_date: string;
     amount: string;
     status: string;
+    is_registered?: boolean;
     doc_url: string;
   }>;
   deliveries?: Array<{
@@ -166,7 +181,10 @@ export interface WhatsAppPartyDocumentsResponse {
     status: string;
     product: string;
     scheduled_date: string;
+    is_registered?: boolean;
     doc_url: string;
+    pdf_api_path?: string;
+    pdf_filename?: string;
   }>;
   service_warranty?: Array<{
     id: number;
@@ -176,6 +194,7 @@ export interface WhatsAppPartyDocumentsResponse {
     product: string;
     issue_title: string;
     total_charge: string;
+    is_registered?: boolean;
     doc_url: string;
   }>;
   outstandings?: Array<{
@@ -184,7 +203,10 @@ export interface WhatsAppPartyDocumentsResponse {
     customer_name: string;
     balance: string;
     due_date: string;
+    is_registered?: boolean;
     doc_url: string;
+    pdf_api_path?: string;
+    pdf_filename?: string;
   }>;
   vendor_pos?: Array<{
     id: number;
@@ -255,6 +277,8 @@ export interface WhatsAppPartyDocumentsResponse {
     balance: string;
     status: string;
     doc_url: string;
+    pdf_api_path?: string;
+    pdf_filename?: string;
   }>;
   staff_salary_payments?: Array<{
     id: number;
@@ -266,6 +290,8 @@ export interface WhatsAppPartyDocumentsResponse {
     payment_mode: string;
     receipt: string;
     doc_url: string;
+    pdf_api_path?: string;
+    pdf_filename?: string;
   }>;
   staff_advances?: Array<{
     id: number;
@@ -382,13 +408,11 @@ export function buildClientDirectWhatsAppUrl({
   target?: "web" | "app";
 }): string {
   const norm = normalizePhone(phone || "");
+  const params = new URLSearchParams();
+  if (norm) params.set("phone", norm);
+  params.set("text", text || "");
   if (target === "web") {
-    const params = new URLSearchParams();
-    if (norm) params.set("phone", norm);
-    params.set("text", text || "");
-    params.set("type", "phone_number");
-    params.set("app_absent", "0");
-    return `https://web.whatsapp.com/send/?${params.toString()}`;
+    return `https://web.whatsapp.com/send?${params.toString()}`;
   }
   const encoded = encodeURIComponent(text || "");
   if (norm) {
@@ -399,12 +423,11 @@ export function buildClientDirectWhatsAppUrl({
 
 export function openWhatsAppUrl(url: string): boolean {
   if (typeof window === "undefined" || !url) return false;
-  const opened = window.open(url, "_blank", "noopener,noreferrer");
-  if (opened) return true;
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.target = "_blank";
   anchor.rel = "noopener noreferrer";
+  anchor.style.display = "none";
   document.body.appendChild(anchor);
   anchor.click();
   document.body.removeChild(anchor);

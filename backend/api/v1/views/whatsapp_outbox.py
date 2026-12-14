@@ -74,24 +74,26 @@ def _search_customers_and_snapshots(q: str, limit: int = 18) -> list[dict]:
     for c in cust_qs[:limit]:
         phone_norm = normalize_phone_e164(c.phone)
         seen_keys.add((phone_norm, (c.name or "").strip().lower()))
+        has_active_login = bool(getattr(c, "user_id", None) and getattr(getattr(c, "user", None), "is_active", False))
         username = getattr(getattr(c, "user", None), "username", "") or c.phone
         results.append(
             {
                 "id": c.id,
                 "customer_id": c.id,
                 "party_role": "CUSTOMER",
-                "source_kind": "REGISTERED_CUSTOMER",
-                "source_label": "Registered Customer",
+                "is_registered": has_active_login,
+                "source_kind": "REGISTERED_CUSTOMER" if has_active_login else "OFFLINE_CUSTOMER",
+                "source_label": "Registered Customer" if has_active_login else "Offline / Unregistered Customer",
                 "name": c.name,
                 "phone": c.phone,
-                "username": username,
+                "username": username if has_active_login else "",
                 "code": getattr(c, "customer_code", None) or f"CUST-{c.id}",
-                "subtitle": f"{c.phone or 'No phone'} · {c.city or 'On file'} · KYC {c.kyc_status}",
+                "subtitle": f"{c.phone or 'No phone'} · {c.city or 'On file'} · {'Portal Active' if has_active_login else 'Message Only'}",
             }
         )
 
     # 2. Walk-in / Snapshot Customers from DirectSale
-    ds_qs = DirectSale.objects.select_related("customer").filter(
+    ds_qs = DirectSale.objects.select_related("customer", "customer__user").filter(
         ~Q(customer_name_snapshot="") | ~Q(customer_phone_snapshot="")
     ).order_by("-sale_date", "-id")
     if q:
@@ -109,14 +111,20 @@ def _search_customers_and_snapshots(q: str, limit: int = 18) -> list[dict]:
         if key in seen_keys:
             continue
         seen_keys.add(key)
+        ds_registered = bool(
+            ds.customer_id
+            and getattr(ds.customer, "user_id", None)
+            and getattr(ds.customer.user, "is_active", False)
+        )
         results.append(
             {
                 "id": None,
                 "customer_id": ds.customer_id,
                 "direct_sale_id": ds.id,
                 "party_role": "CUSTOMER",
+                "is_registered": ds_registered,
                 "source_kind": "SNAPSHOT_CUSTOMER",
-                "source_label": "Walk-in / Snapshot Customer",
+                "source_label": "Walk-in / Direct Sale Customer",
                 "name": snap_name or "Walk-in Customer",
                 "phone": snap_phone,
                 "username": "",
@@ -128,9 +136,9 @@ def _search_customers_and_snapshots(q: str, limit: int = 18) -> list[dict]:
             break
 
     # 3. Legacy / Migrated Opening Outstanding Customers
-    leg_qs = CustomerOpeningOutstanding.objects.filter(customer__isnull=True).order_by("-entry_date", "-id")
+    leg_qs = CustomerOpeningOutstanding.objects.select_related("customer", "customer__user").filter(customer__isnull=True).order_by("-entry_date", "-id")
     if q:
-        leg_qs = CustomerOpeningOutstanding.objects.filter(
+        leg_qs = CustomerOpeningOutstanding.objects.select_related("customer", "customer__user").filter(
             Q(customer_name__icontains=q) | Q(phone__icontains=q)
         ).order_by("is_settled", "-entry_date", "-id")
     for op in leg_qs[:20]:
@@ -139,12 +147,18 @@ def _search_customers_and_snapshots(q: str, limit: int = 18) -> list[dict]:
             continue
         seen_keys.add(key)
         bal = max(Decimal("0.00"), (op.outstanding_amount or Decimal("0.00")) - (op.collected_amount or Decimal("0.00")))
+        leg_registered = bool(
+            op.customer_id
+            and getattr(op.customer, "user_id", None)
+            and getattr(op.customer.user, "is_active", False)
+        )
         results.append(
             {
                 "id": op.customer_id,
                 "customer_id": op.customer_id,
                 "opening_outstanding_id": op.id,
                 "party_role": "CUSTOMER",
+                "is_registered": leg_registered,
                 "source_kind": "LEGACY_CUSTOMER",
                 "source_label": "Legacy / Migrated Customer",
                 "name": op.customer_name,
@@ -258,6 +272,23 @@ def _search_staff(q: str, limit: int = 20) -> list[dict]:
     return out
 
 
+def _summarize_sale_lines(lines) -> str:
+    bits = []
+    for ln in lines[:5]:
+        label = (
+            getattr(ln, "item_name_snapshot", None)
+            or getattr(ln, "description", None)
+            or getattr(getattr(ln, "product", None), "name", None)
+            or ""
+        ).strip()
+        if not label:
+            continue
+        qty = getattr(ln, "quantity", None)
+        qty_txt = f" x{int(qty)}" if qty is not None and qty == int(qty) else (f" x{qty}" if qty is not None else "")
+        bits.append(f"{label}{qty_txt}")
+    return ", ".join(bits)[:160]
+
+
 def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, origin: str) -> dict:
     from accounting.models import CustomerOpeningOutstanding
     from billing.models import BillingInvoice, DirectSale, ReceiptDocument
@@ -268,10 +299,19 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
 
     customer = Customer.objects.select_related("user").filter(pk=party_id).first() if party_id else None
     phone_variants = _phone_search_variants(phone or (customer.phone if customer else ""))
+    is_registered_portal = bool(
+        customer is not None
+        and getattr(customer, "user_id", None)
+        and getattr(getattr(customer, "user", None), "is_active", False)
+    )
 
     bills: list[dict] = []
-    inv_qs = BillingInvoice.objects.select_related("direct_sale", "subscription").order_by("-invoice_date", "-id")
-    ds_qs = DirectSale.objects.order_by("-sale_date", "-id")
+    inv_qs = (
+        BillingInvoice.objects.select_related("direct_sale", "subscription")
+        .prefetch_related("lines")
+        .order_by("-invoice_date", "-id")
+    )
+    ds_qs = DirectSale.objects.prefetch_related("lines").order_by("-sale_date", "-id")
     if customer is not None:
         inv_filter = Q(customer=customer) | Q(direct_sale__customer=customer) | Q(subscription__customer=customer)
         ds_filter = Q(customer=customer)
@@ -299,38 +339,59 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
     for inv in inv_qs[:20]:
         if inv.direct_sale_id:
             seen_sale_ids.add(inv.direct_sale_id)
+        record_registered = bool(
+            is_registered_portal
+            and (
+                inv.customer_id == customer.id
+                or (inv.direct_sale_id and inv.direct_sale.customer_id == customer.id)
+                or (inv.subscription_id and inv.subscription.customer_id == customer.id)
+            )
+        )
         doc_path = (
             f"/customer/direct-sales/{inv.direct_sale_id}"
-            if (customer is not None and inv.direct_sale_id)
-            else "/customer/invoices" if customer is not None
-            else "/products"
+            if (record_registered and inv.direct_sale_id)
+            else "/customer/invoices" if record_registered
+            else ""
         )
+        doc_no = inv.document_no or f"INV-{inv.id}"
         bills.append(
             {
                 "id": inv.id,
                 "direct_sale_id": inv.direct_sale_id,
-                "document_no": inv.document_no or f"INV-{inv.id}",
+                "document_no": doc_no,
                 "date": str(inv.invoice_date),
                 "amount": _fmt_amt(inv.grand_total),
+                "paid_amount": _fmt_amt(inv.received_total),
                 "balance": _fmt_amt(inv.balance_total),
                 "status": inv.status,
-                "doc_url": _abs_or_rel_url(origin, doc_path),
+                "items_summary": _summarize_sale_lines(inv.lines.all()),
+                "is_registered": record_registered,
+                "doc_url": _abs_or_rel_url(origin, doc_path) if doc_path else "",
+                "pdf_api_path": f"/admin/invoices/{inv.id}/pdf/",
+                "pdf_filename": f"invoice-{doc_no.replace('/', '-')}.pdf",
             }
         )
     for ds in ds_qs[:20]:
         if ds.id in seen_sale_ids:
             continue
-        doc_path = f"/customer/direct-sales/{ds.id}" if customer is not None else "/products"
+        record_registered = bool(is_registered_portal and ds.customer_id == customer.id)
+        doc_path = f"/customer/direct-sales/{ds.id}" if record_registered else ""
+        doc_no = ds.sale_no or f"DS-{ds.id}"
         bills.append(
             {
                 "id": ds.id,
                 "direct_sale_id": ds.id,
-                "document_no": ds.sale_no or f"DS-{ds.id}",
+                "document_no": doc_no,
                 "date": str(ds.sale_date),
                 "amount": _fmt_amt(ds.grand_total),
+                "paid_amount": _fmt_amt(ds.received_total),
                 "balance": _fmt_amt(ds.balance_total),
                 "status": ds.status,
-                "doc_url": _abs_or_rel_url(origin, doc_path),
+                "items_summary": _summarize_sale_lines(ds.lines.all()),
+                "is_registered": record_registered,
+                "doc_url": _abs_or_rel_url(origin, doc_path) if doc_path else "",
+                "pdf_api_path": f"/billing/direct-sales/{ds.id}/pdf/",
+                "pdf_filename": f"invoice-{doc_no.replace('/', '-')}.pdf",
             }
         )
 
@@ -352,19 +413,29 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
         rct_qs = rct_qs.none()
 
     for r in rct_qs[:20]:
-        doc_path = f"/customer/payments/{r.payment_id}" if (customer is not None and r.payment_id) else "/customer/payments"
+        record_registered = bool(is_registered_portal and r.customer_id == customer.id)
+        doc_path = (
+            f"/customer/payments/{r.payment_id}"
+            if (record_registered and r.payment_id)
+            else "/customer/receipts" if record_registered
+            else ""
+        )
+        rcpt_no = r.receipt_no or f"RCT-{r.id}"
         receipts.append(
             {
                 "id": r.id,
-                "receipt_no": r.receipt_no or f"RCT-{r.id}",
+                "receipt_no": rcpt_no,
                 "date": str(r.receipt_date),
                 "amount": _fmt_amt(r.amount),
                 "payment_mode": str(r.receipt_type or "Payment"),
-                "ref": r.source_reference or r.receipt_no or f"RCT-{r.id}",
-                "doc_url": _abs_or_rel_url(origin, doc_path if customer is not None else "/products"),
+                "ref": r.source_reference or rcpt_no,
+                "is_registered": record_registered,
+                "doc_url": _abs_or_rel_url(origin, doc_path) if doc_path else "",
+                "pdf_api_path": f"/admin/receipts/{r.id}/pdf/",
+                "pdf_filename": f"receipt-{rcpt_no.replace('/', '-')}.pdf",
             }
         )
-    if customer is not None and not receipts:
+    if is_registered_portal and not receipts:
         for p in Payment.objects.filter(customer=customer).select_related("subscription").order_by("-payment_date", "-id")[:15]:
             receipts.append(
                 {
@@ -374,7 +445,10 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
                     "amount": _fmt_amt(p.amount),
                     "payment_mode": str(p.method or "CASH"),
                     "ref": getattr(p.subscription, "subscription_number", "") or f"PAY-{p.id}",
+                    "is_registered": True,
                     "doc_url": _abs_or_rel_url(origin, f"/customer/payments/{p.id}"),
+                    "pdf_api_path": "",
+                    "pdf_filename": "",
                 }
             )
 
@@ -389,6 +463,13 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
         )
         for s in sub_qs[:20]:
             ref = getattr(s, "subscription_number", None) or getattr(s, "contract_reference", None) or f"SUB-{s.id}"
+            plan_up = str(s.plan_type).upper()
+            if plan_up == "RENT":
+                pdf_api = f"/admin/rent-contracts/{s.id}/pdf/"
+            elif plan_up == "LEASE":
+                pdf_api = f"/admin/lease-contracts/{s.id}/pdf/"
+            else:
+                pdf_api = f"/admin/subscriptions/{s.id}/contract-pdf/"
             contracts.append(
                 {
                     "id": s.id,
@@ -401,7 +482,10 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
                     "status": str(s.status),
                     "sfemi_id": str(getattr(getattr(s, "lucky_id", None), "lucky_number", "") or ""),
                     "start_date": str(s.start_date),
-                    "doc_url": _abs_or_rel_url(origin, "/customer/contracts"),
+                    "is_registered": is_registered_portal,
+                    "doc_url": _abs_or_rel_url(origin, "/customer/contracts") if is_registered_portal else "",
+                    "pdf_api_path": pdf_api,
+                    "pdf_filename": f"contract-{ref.replace('/', '-')}.pdf",
                 }
             )
         for e in (
@@ -418,7 +502,8 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
                     "due_date": str(e.due_date),
                     "amount": _fmt_amt(e.amount),
                     "status": str(e.status),
-                    "doc_url": _abs_or_rel_url(origin, "/customer/emis"),
+                    "is_registered": is_registered_portal,
+                    "doc_url": _abs_or_rel_url(origin, "/customer/emis") if is_registered_portal else "",
                 }
             )
         for d in (
@@ -433,7 +518,10 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
                     "status": str(d.status),
                     "product": getattr(getattr(d.subscription, "product", None), "name", "") or "Product",
                     "scheduled_date": str(d.scheduled_date or ""),
-                    "doc_url": _abs_or_rel_url(origin, f"/customer/deliveries/{d.id}"),
+                    "is_registered": is_registered_portal,
+                    "doc_url": _abs_or_rel_url(origin, f"/customer/deliveries/{d.id}") if is_registered_portal else "",
+                    "pdf_api_path": f"/admin/deliveries/{d.id}/pdf/",
+                    "pdf_filename": f"delivery-{(d.delivery_reference or f'DLV-{d.id}').replace('/', '-')}.pdf",
                 }
             )
 
@@ -445,6 +533,7 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
         srv_q |= Q(customer_phone__in=phone_variants)
     if srv_q:
         for sr in ServiceWarrantyRequest.objects.filter(srv_q).order_by("-id")[:15]:
+            sr_registered = bool(is_registered_portal and sr.customer_id == customer.id)
             service_cases.append(
                 {
                     "id": sr.id,
@@ -454,7 +543,8 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
                     "product": sr.product_name_snapshot or getattr(getattr(sr, "product", None), "name", "") or "Product",
                     "issue_title": getattr(sr, "issue_title", "") or str(sr.service_category),
                     "total_charge": _fmt_amt(getattr(sr, "total_service_charge", 0)),
-                    "doc_url": _abs_or_rel_url(origin, "/customer/dashboard"),
+                    "is_registered": sr_registered,
+                    "doc_url": _abs_or_rel_url(origin, "/customer/warranty/service-history") if sr_registered else "",
                 }
             )
 
@@ -469,6 +559,7 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
     if op_q:
         for op in CustomerOpeningOutstanding.objects.filter(op_q, is_settled=False).order_by("-entry_date")[:10]:
             bal = max(Decimal("0.00"), (op.outstanding_amount or Decimal("0.00")) - (op.collected_amount or Decimal("0.00")))
+            op_registered = bool(is_registered_portal and op.customer_id == customer.id)
             outstandings.append(
                 {
                     "id": op.id,
@@ -476,7 +567,8 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
                     "customer_name": op.customer_name,
                     "balance": _fmt_amt(bal),
                     "due_date": str(op.outstanding_due_date or op.entry_date),
-                    "doc_url": _abs_or_rel_url(origin, "/customer/account-statement" if customer else "/login"),
+                    "is_registered": op_registered,
+                    "doc_url": _abs_or_rel_url(origin, "/customer/account-statement") if op_registered else "",
                 }
             )
     for b in bills:
@@ -488,12 +580,15 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
                     "customer_name": name or (customer.name if customer else "Customer"),
                     "balance": b["balance"],
                     "due_date": b["date"],
+                    "is_registered": b.get("is_registered", False),
                     "doc_url": b["doc_url"],
+                    "pdf_api_path": b.get("pdf_api_path", ""),
+                    "pdf_filename": b.get("pdf_filename", ""),
                 }
             )
 
     credentials = None
-    if customer is not None and getattr(customer, "user", None):
+    if is_registered_portal:
         credentials = {
             "username": customer.user.username,
             "code": getattr(customer, "customer_code", None) or f"CUST-{customer.id}",
@@ -502,6 +597,7 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
 
     return {
         "role": "CUSTOMER",
+        "is_registered": is_registered_portal,
         "credentials": credentials,
         "bills_invoices": bills,
         "receipts": receipts,
@@ -722,6 +818,8 @@ def _staff_documents_payload(*, party_id: int | None, origin: str) -> dict:
                 "balance": _fmt_amt(bal),
                 "status": str(sh.status),
                 "doc_url": _abs_or_rel_url(origin, f"/staff/payslips/{sh.id}"),
+                "pdf_api_path": f"/admin/hr/payroll/{sh.id}/payslip-pdf/",
+                "pdf_filename": f"salary-slip-{sh.year}-{int(sh.month):02d}.pdf",
             }
         )
 
@@ -741,6 +839,8 @@ def _staff_documents_payload(*, party_id: int | None, origin: str) -> dict:
                 "payment_mode": getattr(sp.finance_account, "name", "Cash / Bank"),
                 "receipt": sp.reference_no or f"SPR-{sp.id}",
                 "doc_url": _abs_or_rel_url(origin, f"/staff/payslips/{sh.id}"),
+                "pdf_api_path": f"/admin/hr/salary-payments/{sp.id}/receipt-pdf/",
+                "pdf_filename": f"salary-receipt-{sp.id}.pdf",
             }
         )
 
@@ -1012,6 +1112,7 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
             "paid_amount",
             "month",
             "plan_label",
+            "items_summary",
         ):
             if field in request.data and request.data[field] is not None:
                 context_data[field] = str(request.data[field])

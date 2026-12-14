@@ -92,22 +92,23 @@ export default function WhatsAppOutboxPage() {
     }
   }
 
-  async function handleOpen(row: WhatsAppMessage, target: "web" | "app" = "web") {
-    const syncUrl =
-      target === "web"
-        ? row.web_link ||
-          buildClientDirectWhatsAppUrl({
-            phone: row.phone_e164,
-            text: row.body,
-            target: "web",
-          })
-        : row.wa_link ||
-          buildClientDirectWhatsAppUrl({
-            phone: row.phone_e164,
-            text: row.body,
-            target: "app",
-          });
-    openWhatsAppUrl(syncUrl);
+  async function handleOpen(row: WhatsAppMessage, target: "web" | "app" = "web", launchWindow = true) {
+    if (launchWindow) {
+      const syncUrl =
+        target === "web"
+          ? buildClientDirectWhatsAppUrl({
+              phone: row.phone_e164,
+              text: row.body,
+              target: "web",
+            })
+          : row.wa_link ||
+            buildClientDirectWhatsAppUrl({
+              phone: row.phone_e164,
+              text: row.body,
+              target: "app",
+            });
+      openWhatsAppUrl(syncUrl);
+    }
     setBusyId(row.id);
     setError(null);
     try {
@@ -180,24 +181,34 @@ export default function WhatsAppOutboxPage() {
           <div className="flex flex-wrap gap-2">
             {row.status === "QUEUED" || row.status === "OPENED" ? (
               <>
-                <button
-                  type="button"
-                  disabled={busyId === row.id}
-                  onClick={() => void handleOpen(row, "web")}
-                  className="inline-flex items-center rounded-lg bg-[#25D366] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:opacity-95 disabled:opacity-50"
+                <a
+                  href={buildClientDirectWhatsAppUrl({
+                    phone: row.phone_e164,
+                    text: row.body,
+                    target: "web",
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => void handleOpen(row, "web", false)}
+                  className="inline-flex items-center rounded-lg bg-[#25D366] px-2.5 py-1.5 text-xs font-semibold text-white transition hover:opacity-95 no-underline"
                   title="Open directly in WhatsApp Web browser tab"
                 >
                   WhatsApp Web
-                </button>
-                <button
-                  type="button"
-                  disabled={busyId === row.id}
-                  onClick={() => void handleOpen(row, "app")}
-                  className={BUTTON}
+                </a>
+                <a
+                  href={row.wa_link || buildClientDirectWhatsAppUrl({
+                    phone: row.phone_e164,
+                    text: row.body,
+                    target: "app",
+                  })}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => void handleOpen(row, "app", false)}
+                  className={`${BUTTON} no-underline`}
                   title="Open in WhatsApp Desktop or Mobile App"
                 >
                   App
-                </button>
+                </a>
                 <button
                   type="button"
                   disabled={busyId === row.id}

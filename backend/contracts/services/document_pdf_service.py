@@ -377,9 +377,14 @@ def render_invoice_pdf(*, invoice) -> bytes:
     )
 
     item_rows = []
-    for idx, item in enumerate(invoice.lines.select_related("product").all(), 1):
-        product = item.product
-        label = item.item_name_snapshot or getattr(product, "name", "Item")
+    raw_lines = (
+        invoice.lines.select_related("product").all()
+        if hasattr(invoice.lines, "select_related")
+        else list(invoice.lines or [])
+    )
+    for idx, item in enumerate(raw_lines, 1):
+        product = getattr(item, "product", None)
+        label = getattr(item, "item_name_snapshot", None) or getattr(item, "description", None) or getattr(product, "name", "Item")
         meta = []
         if product is not None:
             if getattr(product, "product_code", None):
@@ -389,13 +394,20 @@ def render_invoice_pdf(*, invoice) -> bytes:
             if getattr(product, "brand", None):
                 meta.append(product.brand)
         desc = f"{label}" + (f" ({' · '.join(meta)})" if meta else "")
+        item_tax = getattr(item, "tax_amount", None)
+        if item_tax is None:
+            item_tax = (
+                (getattr(item, "cgst_amount", 0) or 0)
+                + (getattr(item, "sgst_amount", 0) or 0)
+                + (getattr(item, "igst_amount", 0) or 0)
+            )
         item_rows.append(
             [
                 str(idx),
                 desc,
                 f"{item.quantity}",
                 f"INR {item.unit_price:,.2f}",
-                f"INR {item.tax_amount:,.2f}",
+                f"INR {item_tax:,.2f}",
                 f"INR {item.line_total:,.2f}",
             ]
         )
@@ -444,6 +456,13 @@ def render_invoice_pdf(*, invoice) -> bytes:
     )
 
     sig_src, sig_ts = _resolve_customer_party_signature(customer)
+    direct_sale_obj = getattr(invoice, "direct_sale", None)
+    if not sig_src and direct_sale_obj is not None and getattr(direct_sale_obj, "customer_signature", ""):
+        sig_src = direct_sale_obj.customer_signature
+        sig_ts = getattr(direct_sale_obj, "customer_signed_at", None)
+    auth_sig_src = branding.authorized_signature_path
+    if direct_sale_obj is not None and getattr(direct_sale_obj, "authorized_signature", "") and not auth_sig_src:
+        auth_sig_src = direct_sale_obj.authorized_signature
     if y < 48 * mm:
         y = _new_page()
     draw_modern_signature_block(
@@ -456,7 +475,7 @@ def render_invoice_pdf(*, invoice) -> bytes:
         left_sig_source=sig_src,
         left_subtitle=f"Signed {sig_ts.strftime('%d %b %Y')}" if sig_ts else str(customer_name),
         right_label=branding.authorized_signatory_label or f"For {branding.business_name}",
-        right_sig_source=branding.authorized_signature_path,
+        right_sig_source=auth_sig_src,
         right_subtitle="Authorised Signatory",
     )
 
@@ -465,6 +484,43 @@ def render_invoice_pdf(*, invoice) -> bytes:
     data = buf.getvalue()
     buf.close()
     return data
+
+
+def render_direct_sale_invoice_pdf(*, direct_sale) -> bytes:
+    """Render an invoice PDF for a DirectSale (uses linked BillingInvoice when present)."""
+    from types import SimpleNamespace
+
+    invoice = None
+    if hasattr(direct_sale, "billing_invoices"):
+        invoice = (
+            direct_sale.billing_invoices.select_related("customer", "direct_sale")
+            .prefetch_related("lines__product")
+            .order_by("-id")
+            .first()
+        )
+    if invoice is not None:
+        return render_invoice_pdf(invoice=invoice)
+
+    lines = list(direct_sale.lines.select_related("product").all()) if hasattr(direct_sale, "lines") else []
+    wrapper = SimpleNamespace(
+        id=direct_sale.id,
+        document_no=getattr(direct_sale, "billing_invoice_no", None) or direct_sale.sale_no or f"DS-{direct_sale.id}",
+        invoice_date=direct_sale.sale_date,
+        status=direct_sale.status,
+        customer=getattr(direct_sale, "customer", None),
+        customer_name_snapshot=getattr(direct_sale, "customer_name_snapshot", ""),
+        customer_phone_snapshot=getattr(direct_sale, "customer_phone_snapshot", ""),
+        direct_sale=direct_sale,
+        source_reference=direct_sale.sale_no,
+        subtotal=direct_sale.subtotal,
+        discount_total=direct_sale.discount_total,
+        tax_total=direct_sale.tax_total,
+        grand_total=direct_sale.grand_total,
+        received_total=direct_sale.received_total,
+        balance_total=direct_sale.balance_total,
+        lines=lines,
+    )
+    return render_invoice_pdf(invoice=wrapper)
 
 
 def render_receipt_pdf(*, receipt) -> bytes:

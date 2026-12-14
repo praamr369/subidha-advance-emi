@@ -260,13 +260,27 @@ export default function AdminDirectSaleDetailPage() {
                 type="button"
                 onClick={() =>
                   openWhatsAppDirectModal({
+                    partyType: "CUSTOMER",
+                    isRegistered: Boolean(sale.customer),
                     phone: customerPhone,
                     name: customerName,
                     customerId: sale.customer || null,
                     eventType: "BILL_INVOICE",
                     amount: sale.grand_total,
+                    paidAmount: sale.received_total,
+                    balance: sale.balance_total,
+                    status: sale.status,
                     ref: sale.billing_invoice_no || sale.sale_no || `Sale #${sale.id}`,
-                    docUrl: typeof window !== "undefined" ? window.location.href : "",
+                    itemsSummary: (sale.lines || [])
+                      .slice(0, 4)
+                      .map((ln) => ln.description || "")
+                      .filter(Boolean)
+                      .join(", "),
+                    docUrl: sale.customer ? `/customer/direct-sales/${sale.id}` : "",
+                    pdfApiPath: sale.billing_invoice_id
+                      ? `/admin/invoices/${sale.billing_invoice_id}/pdf/`
+                      : `/billing/direct-sales/${sale.id}/pdf/`,
+                    pdfFilename: `invoice-${String(sale.billing_invoice_no || sale.sale_no || `DS-${sale.id}`).replace(/\//g, "-")}.pdf`,
                     date: sale.sale_date || "",
                     sourceModel: "DirectSale",
                     sourceId: String(sale.id),

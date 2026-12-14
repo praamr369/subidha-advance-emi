@@ -344,6 +344,7 @@ export default function AdminSubscriptionContractPrintPage() {
         onWhatsAppShare={() => {
           openWhatsAppDirectModal({
             partyType: "CUSTOMER",
+            isRegistered: Boolean(subscription.customer),
             phone: customerDisplayPhone,
             name: customerDisplayName,
             customerId: subscription.customer || null,
@@ -355,7 +356,9 @@ export default function AdminSubscriptionContractPrintPage() {
             sfemiId: luckyNumber ? String(luckyNumber) : undefined,
             status,
             planLabel: planType,
-            docUrl: "/customer/contracts",
+            docUrl: subscription.customer ? "/customer/contracts" : "",
+            pdfApiPath: `/admin/subscriptions/${subscription.id}/contract-pdf/`,
+            pdfFilename: `contract-${String(reference).replace(/\//g, "-")}.pdf`,
             sourceModel: "Subscription",
             sourceId: String(subscription.id),
           });

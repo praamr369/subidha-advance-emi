@@ -129,6 +129,20 @@ export async function fetchAuthenticatedBlobUrl(
   };
 }
 
+export async function fetchAuthenticatedFile(
+  path: string,
+  fallbackFilename: string
+): Promise<File> {
+  const response = await fetchAuthorized(path);
+  const contentType = response.headers.get("content-type") || "application/pdf";
+  const rawBlob = await response.blob();
+  const filename = resolveFilename(
+    response.headers.get("content-disposition"),
+    fallbackFilename
+  );
+  return new File([rawBlob], filename, { type: contentType });
+}
+
 /**
  * Ask the user where to save (e.g. an external hard disk), then stream the
  * authenticated download straight into that file so large backups never sit

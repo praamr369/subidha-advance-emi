@@ -307,9 +307,7 @@ class ModernBrandedPdfAndWhatsAppPartyHubTests(APITestCase):
     def test_whatsapp_web_link_sfemi_terminology_and_universal_party_hub_apis(self):
         # 1. Verify canonical WhatsApp Web deep-link & strict SFEMI wording
         link = build_whatsapp_web_link("919832000111", "Hello SFEMI")
-        self.assertTrue(link.startswith("https://web.whatsapp.com/send/?phone=919832000111"))
-        self.assertIn("type=phone_number", link)
-        self.assertIn("app_absent=0", link)
+        self.assertTrue(link.startswith("https://web.whatsapp.com/send?phone=919832000111"))
 
         for value, label in WhatsAppEventType.choices:
             combined = f"{value} {label} {TEMPLATES.get(value, '')}".lower()
@@ -411,13 +409,48 @@ class ModernBrandedPdfAndWhatsAppPartyHubTests(APITestCase):
         self.assertEqual(prt_res.status_code, 200)
         self.assertEqual(prt_res.data["results"][0]["customer_count"], 1)
 
-        # Party documents tests (Snapshot customer, Partner customer list + linked payment, Vendor bill/payment)
+        # Party documents tests (Snapshot walk-in vs Registered DirectSale, Partner, Vendor)
         snap_docs = self.client.get(
             "/api/v1/reminders/whatsapp/party-documents/",
-            {"role": "CUSTOMER", "phone": "9832999888", "name": "Bikram Snap Walkin"},
+            {"role": "CUSTOMER", "phone": "9832999888", "name": "Bikram Snap Walkin", "origin": "https://subidha.example"},
         )
         self.assertEqual(snap_docs.status_code, 200)
-        self.assertTrue(any(b["document_no"] == "DS-WALKIN-777" for b in snap_docs.data["bills_invoices"]))
+        self.assertFalse(snap_docs.data["is_registered"])
+        walkin_bill = next(b for b in snap_docs.data["bills_invoices"] if b["document_no"] == "DS-WALKIN-777")
+        self.assertEqual(walkin_bill["doc_url"], "")
+        self.assertFalse(walkin_bill["is_registered"])
+        self.assertIn("Walkin Table", walkin_bill["items_summary"])
+        self.assertEqual(walkin_bill["pdf_api_path"], f"/billing/direct-sales/{walkin_sale.id}/pdf/")
+
+        ds_pdf_res = self.client.get(f"/api/v1/billing/direct-sales/{walkin_sale.id}/pdf/")
+        self.assertEqual(ds_pdf_res.status_code, 200)
+        self.assertEqual(ds_pdf_res["Content-Type"], "application/pdf")
+        self.assertTrue(ds_pdf_res.content.startswith(b"%PDF"))
+
+        reg_sale = DirectSale.objects.create(
+            sale_no="DS-REG-888",
+            sale_date=date(2026, 12, 12),
+            financial_year=ds_series.financial_year,
+            doc_series=ds_series,
+            customer=self.customer,
+            status=DirectSaleStatus.INVOICED,
+            subtotal=Decimal("9500.00"),
+            taxable_total=Decimal("9500.00"),
+            grand_total=Decimal("9500.00"),
+            received_total=Decimal("9500.00"),
+            balance_total=Decimal("0.00"),
+            customer_name_snapshot=self.customer.name,
+            customer_phone_snapshot=self.customer.phone,
+        )
+        reg_docs = self.client.get(
+            "/api/v1/reminders/whatsapp/party-documents/",
+            {"role": "CUSTOMER", "party_id": self.customer.id, "origin": "https://subidha.example"},
+        )
+        self.assertEqual(reg_docs.status_code, 200)
+        self.assertTrue(reg_docs.data["is_registered"])
+        reg_bill = next(b for b in reg_docs.data["bills_invoices"] if b["document_no"] == "DS-REG-888")
+        self.assertEqual(reg_bill["doc_url"], f"https://subidha.example/customer/direct-sales/{reg_sale.id}")
+        self.assertTrue(reg_bill["is_registered"])
 
         prt_docs = self.client.get(
             "/api/v1/reminders/whatsapp/party-documents/",
@@ -434,6 +467,28 @@ class ModernBrandedPdfAndWhatsAppPartyHubTests(APITestCase):
         self.assertEqual(vnd_docs.status_code, 200)
         self.assertTrue(any(b["bill_no"] == "PB-2026-101" for b in vnd_docs.data["vendor_bills"]))
 
+        # Compose using walk-in BILL_INVOICE (must NOT contain /products or View Invoice link)
+        walkin_compose = self.client.post(
+            "/api/v1/reminders/whatsapp/compose/",
+            {
+                "phone": "9832999888",
+                "name": "Bikram Snap Walkin",
+                "event_type": WhatsAppEventType.BILL_INVOICE,
+                "ref": "DS-WALKIN-777",
+                "date": "2026-12-12",
+                "amount": "8500.00",
+                "paid_amount": "5000.00",
+                "balance": "3500.00",
+                "items_summary": "Walkin Table x1",
+                "doc_url": "",
+            },
+            format="json",
+        )
+        self.assertEqual(walkin_compose.status_code, 201, walkin_compose.data)
+        self.assertNotIn("/products", walkin_compose.data["body"])
+        self.assertNotIn("View Invoice:", walkin_compose.data["body"])
+        self.assertIn("Walkin Table x1", walkin_compose.data["body"])
+
         # Compose using new premade event types
         compose_res = self.client.post(
             "/api/v1/reminders/whatsapp/compose/",
@@ -449,5 +504,5 @@ class ModernBrandedPdfAndWhatsAppPartyHubTests(APITestCase):
             format="json",
         )
         self.assertEqual(compose_res.status_code, 201, compose_res.data)
-        self.assertIn("web.whatsapp.com/send/?", compose_res.data["web_link"])
+        self.assertIn("web.whatsapp.com/send?", compose_res.data["web_link"])
         self.assertIn("bikram99", compose_res.data["body"])

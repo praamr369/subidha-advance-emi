@@ -64,6 +64,7 @@ from billing.services.billing_sync_service import (
 from contracts.services.document_pdf_service import (
     render_credit_note_pdf,
     render_debit_note_pdf,
+    render_direct_sale_invoice_pdf,
 )
 from contracts.services.document_numbering_service import get_document_numbering_state
 from api.v1.permissions import IsAdmin
@@ -564,6 +565,16 @@ class DirectSaleViewSet(AdminBillingModelViewSet):
     @require_capability("billing.post_delivery_addon")
     def add_post_delivery_item(self, request, pk=None):
         return _execute_post_delivery_item_add(self, request, direct_sale_id=int(pk))
+
+    @action(detail=True, methods=["get"], url_path="pdf")
+    def pdf(self, request, pk=None):
+        sale = self.get_object()
+        pdf_bytes = render_direct_sale_invoice_pdf(direct_sale=sale)
+        doc_no = getattr(sale, "billing_invoice_no", None) or sale.sale_no or f"direct-sale-{sale.id}"
+        safe_no = str(doc_no).replace("/", "-")
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        response["Content-Disposition"] = f'attachment; filename="invoice-{safe_no}.pdf"'
+        return response
 
 
 def _execute_post_delivery_item_add(view_self, request, *, direct_sale_id: int | None = None, billing_invoice_id: int | None = None):

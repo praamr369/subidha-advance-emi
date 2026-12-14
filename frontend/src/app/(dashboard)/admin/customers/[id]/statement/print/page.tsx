@@ -270,13 +270,16 @@ export default function AdminCustomerAccountStatementPrintPage() {
         onCopyLabelChange={setCopyLabel}
         backHref={buildAdminCustomerRoute(customer.id)}
         onWhatsAppShare={() => {
+          const stmtUrl = typeof window !== "undefined" ? `${window.location.origin}/customer/account-statement` : "/customer/account-statement";
           openWhatsAppDirectModal({
+            partyType: "CUSTOMER",
+            isRegistered: true,
             phone: customer.phone || "",
             name: customer.name || "",
             customerId: customer.id,
             eventType: "CUSTOM",
-            text: `Dear ${customer.name || "Customer"},\nHere is your Customer Account Statement from Subidha Furniture:\n📄 View Statement: ${typeof window !== "undefined" ? window.location.href : ""}\n\nThank you for choosing Subidha Furniture!`,
-            docUrl: typeof window !== "undefined" ? window.location.href : "",
+            text: `Dear ${customer.name || "Customer"},\nHere is your Customer Account Statement from Subidha Furniture:\n📄 View Statement: ${stmtUrl}\n\nThank you for choosing Subidha Furniture!`,
+            docUrl: stmtUrl,
             sourceModel: "CustomerStatement",
             sourceId: String(customer.id),
           });

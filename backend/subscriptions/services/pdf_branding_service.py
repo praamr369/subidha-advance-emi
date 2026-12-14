@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import io
 from dataclasses import dataclass
 from pathlib import Path
@@ -195,6 +196,10 @@ def load_reportlab_image_reader(source, *, bg_rgb: tuple[int, int, int] = (255, 
     try:
         if isinstance(source, (bytes, bytearray)):
             raw_bytes = bytes(source)
+        elif isinstance(source, str) and source.strip().startswith("data:image/"):
+            header, _, b64_data = source.strip().partition(",")
+            if ";base64" in header and b64_data:
+                raw_bytes = base64.b64decode(b64_data)
         elif isinstance(source, (str, Path)):
             path = Path(str(source))
             if not path.is_file():

@@ -379,6 +379,7 @@ export default function AdminRentLeaseContractPrintPage() {
         onWhatsAppShare={() => {
           openWhatsAppDirectModal({
             partyType: "CUSTOMER",
+            isRegistered: Boolean(subscription.customer),
             customerId: subscription.customer ?? null,
             phone: subscription.customer_phone || customer?.phone || "",
             name: subscription.customer_name || customer?.name || "Customer",
@@ -389,7 +390,11 @@ export default function AdminRentLeaseContractPrintPage() {
             tenure: subscription.tenure_months ?? undefined,
             status,
             planLabel: planType,
-            docUrl: "/customer/contracts",
+            docUrl: subscription.customer ? "/customer/contracts" : "",
+            pdfApiPath: planType === "LEASE"
+              ? `/admin/lease-contracts/${subscription.id}/pdf/`
+              : `/admin/rent-contracts/${subscription.id}/pdf/`,
+            pdfFilename: `contract-${String(reference).replace(/\//g, "-")}.pdf`,
             sourceModel: "Subscription",
             sourceId: String(subscription.id),
           });

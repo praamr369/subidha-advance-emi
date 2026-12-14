@@ -36,8 +36,12 @@ TEMPLATES: dict[str, str] = {
         "Please pay on time to keep your plan in good standing. — {company}"
     ),
     WhatsAppEventType.BILL_INVOICE: (
-        "Dear {name}, here is your bill/invoice {ref} from {company}. "
-        "Total Amount: ₹{amount}. View invoice: {doc_url}. Thank you for shopping with us! — {company}"
+        "Dear {name},\n"
+        "Thank you for your purchase at {company}!\n"
+        "Bill / Invoice: {ref}\n"
+        "Date: {date}{items_line}\n"
+        "Total Amount: ₹{amount}{payment_line}{doc_line}\n\n"
+        "Thank you for shopping with us! — {company}"
     ),
     WhatsAppEventType.OUTSTANDING_REMINDER: (
         "Dear {name}, this is a gentle reminder from {company}. "
@@ -264,10 +268,37 @@ def _contract_ref(subscription) -> str:
 
 def render_message(event_type: str, context: dict) -> str:
     template = TEMPLATES.get(event_type) or TEMPLATES[WhatsAppEventType.CUSTOM]
-    values = _SafeDict(context)
+    clean_ctx = dict(context or {})
+    doc_url_val = str(clean_ctx.get("doc_url") or "").strip()
+    items_val = str(clean_ctx.get("items_summary") or clean_ctx.get("product") or "").strip()
+    paid_val = str(clean_ctx.get("paid_amount") or "").strip()
+    balance_val = str(clean_ctx.get("balance") or "").strip()
+    status_val = str(clean_ctx.get("status") or "").strip()
+
+    clean_ctx["items_line"] = f"\nItems: {items_val}" if items_val else ""
+    pay_bits = []
+    if paid_val:
+        pay_bits.append(f"Paid: ₹{paid_val}")
+    if balance_val and balance_val not in {"0", "0.00"}:
+        pay_bits.append(f"Balance Due: ₹{balance_val}")
+    elif status_val:
+        pay_bits.append(f"Status: {status_val}")
+    clean_ctx["payment_line"] = f"\n{' | '.join(pay_bits)}" if pay_bits else ""
+    clean_ctx["doc_line"] = f"\nView Invoice: {doc_url_val}" if doc_url_val else ""
+
+    values = _SafeDict(clean_ctx)
     values.setdefault("company", company_name())
     values.setdefault("name", "Customer")
-    return template.format_map(values).strip()
+    rendered = template.format_map(values).strip()
+    if not doc_url_val:
+        # Remove empty portal link lines when walk-in / unregistered recipient has no online link
+        filtered_lines = [
+            ln
+            for ln in rendered.splitlines()
+            if not (ln.strip().endswith(": —") and ("View " in ln or "Portal" in ln or "Document" in ln or "Order" in ln or "Advice" in ln or "Statement" in ln or "Pay Slip" in ln or "Payslip" in ln))
+        ]
+        rendered = "\n".join(filtered_lines).strip()
+    return rendered
 
 
 def build_wa_me_link(phone_e164: str, body: str) -> str:
@@ -278,8 +309,8 @@ def build_wa_me_link(phone_e164: str, body: str) -> str:
 
 def build_whatsapp_web_link(phone_e164: str, body: str) -> str:
     if phone_e164:
-        return f"https://web.whatsapp.com/send/?phone={phone_e164}&text={quote(body)}&type=phone_number&app_absent=0"
-    return f"https://web.whatsapp.com/send/?text={quote(body)}&type=phone_number&app_absent=0"
+        return f"https://web.whatsapp.com/send?phone={phone_e164}&text={quote(body)}"
+    return f"https://web.whatsapp.com/send?text={quote(body)}"
 
 
 def queue_whatsapp_message(

@@ -205,18 +205,32 @@ export default function BillingInvoicesPage() {
           <button
             type="button"
             onClick={() => {
-              const docUrl =
-                typeof window !== "undefined"
-                  ? `${window.location.origin}${buildAdminBillingDocumentRoute(row.id)}`
-                  : "";
+              const isReg = Boolean(row.customer);
+              const customerLink = isReg
+                ? row.direct_sale
+                  ? `/customer/direct-sales/${row.direct_sale}`
+                  : "/customer/invoices"
+                : "";
               openWhatsAppDirectModal({
+                partyType: "CUSTOMER",
+                isRegistered: isReg,
                 phone: row.customer_phone_snapshot || "",
                 name: row.customer_name_snapshot || "",
                 customerId: row.customer || null,
                 eventType: "BILL_INVOICE",
                 amount: row.grand_total,
+                paidAmount: row.received_total,
+                balance: row.balance_total,
+                status: row.status,
                 ref: row.document_no || `INV-${row.id}`,
-                docUrl: docUrl,
+                itemsSummary: (row.lines || [])
+                  .slice(0, 4)
+                  .map((ln) => ln.description || "")
+                  .filter(Boolean)
+                  .join(", "),
+                docUrl: customerLink,
+                pdfApiPath: `/admin/invoices/${row.id}/pdf/`,
+                pdfFilename: `invoice-${String(row.document_no || `INV-${row.id}`).replace(/\//g, "-")}.pdf`,
                 date: row.invoice_date || "",
                 sourceModel: "BillingInvoice",
                 sourceId: String(row.id),
