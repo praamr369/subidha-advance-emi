@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useDebounce } from "@/hooks/useDebounce";
 import { Search, X, Loader2, PackageCheck } from "lucide-react";
 import { searchInventoryItems, type InventoryItem } from "@/services/inventory";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 
 export interface SearchableItemSelectProps {
   value: string | number | null | undefined;
@@ -276,7 +277,17 @@ export default function SearchableItemSelect({
   return (
     <div ref={containerRef} className="relative w-full">
       <div className="relative flex items-center">
-        <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground/70" />
+        {selectedItem && !isOpen ? (
+          <div className="pointer-events-none absolute left-1.5 flex items-center">
+            <ProductThumbnail
+              src={selectedItem.thumbnail_url || selectedItem.image_url || selectedItem.image}
+              alt={displaySelectedText}
+              size="xs"
+            />
+          </div>
+        ) : (
+          <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground/70" />
+        )}
         <input
           ref={inputRef}
           id={id}
@@ -296,7 +307,9 @@ export default function SearchableItemSelect({
           disabled={disabled}
           autoFocus={autoFocus}
           placeholder={effectivePlaceholder}
-          className={`h-9 w-full rounded-xl border border-border bg-background pl-8 pr-8 text-sm text-foreground transition-colors placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+          className={`h-9 w-full rounded-xl border border-border bg-background ${
+            selectedItem && !isOpen ? "pl-10" : "pl-8"
+          } pr-8 text-sm text-foreground transition-colors placeholder:text-muted-foreground/60 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
         />
 
         {/* Clear selection / search button */}
@@ -327,7 +340,7 @@ export default function SearchableItemSelect({
 
       {/* Dropdown results popup */}
       {isOpen ? (
-        <div className="absolute left-0 top-full z-50 mt-1 max-h-72 w-full sm:min-w-[340px] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl">
+        <div className="absolute left-0 top-full z-50 mt-1 max-h-80 w-full min-w-[min(460px,calc(100vw-2rem))] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl">
           {/* Status bar when searching backend */}
           {isLoading ? (
             <div className="flex items-center gap-2 border-b border-border/50 bg-muted/40 px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
@@ -336,7 +349,7 @@ export default function SearchableItemSelect({
             </div>
           ) : null}
 
-          <div ref={listRef} className="max-h-64 overflow-y-auto divide-y divide-border/40">
+          <div ref={listRef} className="max-h-72 overflow-y-auto divide-y divide-border/40">
             {visibleItems.length === 0 ? (
               <div className="p-4 text-center text-xs text-muted-foreground">
                 {isLoading ? (
@@ -359,6 +372,7 @@ export default function SearchableItemSelect({
                 const isHighlighted = idx === highlightIndex;
                 const cost = item.purchase_unit_cost || item.standard_unit_cost;
                 const stockQty = item.physical_qty ?? item.available_qty ?? item.current_stock_qty;
+                const thumbSrc = item.thumbnail_url || item.image_url || item.image;
 
                 return (
                   <button
@@ -369,7 +383,7 @@ export default function SearchableItemSelect({
                       handleSelectItem(item);
                     }}
                     onMouseEnter={() => setHighlightIndex(idx)}
-                    className={`flex w-full flex-col px-3.5 py-2.5 text-left transition-colors ${
+                    className={`flex w-full items-start gap-2.5 px-3.5 py-2.5 text-left transition-colors ${
                       isSelected
                         ? "bg-primary/10 text-primary"
                         : isHighlighted
@@ -377,41 +391,52 @@ export default function SearchableItemSelect({
                         : "hover:bg-muted/60"
                     }`}
                   >
-                    <div className="flex items-center gap-2">
-                      <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-bold ${badge.cls}`}>
-                        {badge.label}
-                      </span>
-                      <span className="shrink-0 rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
-                        {code}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">
-                        {name}
-                      </span>
-                      {isSelected ? (
-                        <PackageCheck className="h-3.5 w-3.5 shrink-0 text-primary" />
-                      ) : null}
-                    </div>
+                    <ProductThumbnail src={thumbSrc} alt={name} size="sm" className="mt-0.5" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-bold ${badge.cls}`}>
+                          {badge.label}
+                        </span>
+                        <span className="shrink-0 rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
+                          {code}
+                        </span>
+                        <span className="min-w-0 flex-1 whitespace-normal break-words text-xs font-semibold leading-snug text-foreground">
+                          {name}
+                        </span>
+                        {isSelected ? (
+                          <PackageCheck className="h-3.5 w-3.5 shrink-0 text-primary" />
+                        ) : null}
+                      </div>
 
-                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
-                      {cost ? (
-                        <span className="font-semibold text-foreground">
-                          ₹{Number(cost).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          <span className="font-normal text-muted-foreground">/unit</span>
-                        </span>
-                      ) : null}
-                      {stockQty != null ? (
-                        <span>
-                          Stock: <strong className="text-foreground">{stockQty}</strong> {item.unit_of_measure || "PCS"}
-                        </span>
-                      ) : item.unit_of_measure ? (
-                        <span>Unit: {item.unit_of_measure}</span>
-                      ) : null}
-                      {item.category ? (
-                        <span className="truncate">
-                          {item.category}
-                          {item.subcategory ? ` › ${item.subcategory}` : ""}
-                        </span>
-                      ) : null}
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+                        {cost ? (
+                          <span className="font-semibold text-foreground">
+                            ₹{Number(cost).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            <span className="font-normal text-muted-foreground">/unit</span>
+                          </span>
+                        ) : null}
+                        {stockQty != null ? (
+                          <span>
+                            Stock: <strong className="text-foreground">{stockQty}</strong> {item.unit_of_measure || "PCS"}
+                          </span>
+                        ) : item.unit_of_measure ? (
+                          <span>Unit: {item.unit_of_measure}</span>
+                        ) : null}
+                        {item.category ? (
+                          <span className="whitespace-normal break-words">
+                            {item.category}
+                            {item.subcategory ? ` › ${item.subcategory}` : ""}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="mt-1.5">
+                        <ProductAttributeBadges
+                          attributes={item.attributes}
+                          nameFallback={name}
+                          size="xs"
+                        />
+                      </div>
                     </div>
                   </button>
                 );

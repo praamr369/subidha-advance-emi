@@ -682,6 +682,8 @@ def create_b2b_vendor_sale(*, payload: dict, created_by, auto_post: bool = False
         created_by=created_by if getattr(created_by, "is_authenticated", False) else None,
     )
     _replace_b2b_lines(sale=sale, line_payloads=line_payloads)
+    if not auto_post:
+        _sync_b2b_purchase_needs(sale=sale, line_payloads=line_payloads, actor=created_by)
 
     log_audit(
         action_type=AuditLog.ActionType.PAYMENT_FLAGGED,
@@ -819,6 +821,7 @@ def update_b2b_vendor_sale(*, b2b_sale_id: int, payload: dict, updated_by) -> B2
     sale.save()
 
     _replace_b2b_lines(sale=sale, line_payloads=line_payloads)
+    _sync_b2b_purchase_needs(sale=sale, line_payloads=line_payloads, actor=updated_by)
     return sale
 
 
@@ -1055,6 +1058,7 @@ def post_b2b_vendor_sale(
             "gross_profit": str(total_profit),
         },
     )
+    _reconcile_b2b_needs_after_post(sale=sale, actor=posted_by)
     return sale, True
 
 
@@ -1333,7 +1337,106 @@ def cancel_b2b_vendor_sale(*, b2b_sale_id: int, performed_by, reason: str = "") 
             "reason": clean_reason,
         },
     )
+    _cancel_b2b_purchase_needs(sale=sale)
     return sale, True
+
+
+def _sync_b2b_purchase_needs(*, sale: B2BVendorSale, line_payloads: list[dict], actor) -> None:
+    try:
+        from inventory.services.purchase_need_service import upsert_b2b_sale_purchase_need
+
+        qty_by_product: dict[int, Decimal] = {}
+        for payload in line_payloads:
+            prod = payload.get("product")
+            pid = getattr(prod, "id", None)
+            if not pid:
+                continue
+            qty_by_product[pid] = qty_by_product.get(pid, QTY_ZERO) + _qty(payload.get("quantity"))
+
+        for pid, req_q in qty_by_product.items():
+            upsert_b2b_sale_purchase_need(
+                b2b_sale=sale,
+                product_id=pid,
+                required_quantity=req_q,
+                created_by=actor,
+            )
+    except Exception:
+        pass
+
+
+def _reconcile_b2b_needs_after_post(*, sale: B2BVendorSale, actor) -> None:
+    try:
+        from inventory.models import PurchaseNeed, PurchaseNeedStatus
+        from inventory.services.purchase_need_service import (
+            b2b_sale_purchase_need_source_key,
+            upsert_low_stock_alert_need,
+        )
+
+        now_ts = timezone.now()
+        for line in sale.lines.select_related("product", "inventory_item").all():
+            if not line.product_id:
+                continue
+            source_key = b2b_sale_purchase_need_source_key(b2b_sale_id=sale.id, product_id=line.product_id)
+            for need in PurchaseNeed.objects.filter(
+                source_module=PurchaseNeed.SourceModule.B2B_SALE,
+                source_object_id=source_key,
+                status__in=[PurchaseNeedStatus.OPEN, PurchaseNeedStatus.IN_REVIEW, PurchaseNeedStatus.ORDERED, PurchaseNeedStatus.PARTIALLY_FULFILLED],
+            ):
+                need.status = PurchaseNeedStatus.FULFILLED
+                need.shortage_quantity = QTY_ZERO
+                need.fulfilled_at = now_ts
+                need.save(update_fields=["status", "shortage_quantity", "fulfilled_at", "updated_at"])
+
+            inv_item = line.inventory_item or getattr(line.product, "inventory_profile", None)
+            if inv_item is not None and inv_item.stock_tracking_enabled:
+                inv_item._physical_stock_cache = None
+                inv_item._reserved_stock_cache = None
+                avail = _qty(inv_item.available_qty())
+                reorder = _qty(inv_item.reorder_level_qty)
+                if avail <= QTY_ZERO or (reorder > QTY_ZERO and avail <= reorder):
+                    upsert_low_stock_alert_need(
+                        product_id=line.product_id,
+                        origin_channel="B2B_SALE",
+                        source_ref_id=sale.id,
+                        required_quantity=line.quantity,
+                        available_quantity=avail,
+                        reorder_level=max(reorder, Decimal("1.000")),
+                        branch_id=sale.branch_id,
+                        created_by=actor,
+                        note=f"Post-sale stock alert after B2B bill {sale.bill_no}: remaining {avail:.3f}",
+                        extra_snapshot={
+                            "b2b_sale_id": int(sale.id),
+                            "bill_no": sale.bill_no,
+                            "vendor_name": sale.vendor_name_snapshot,
+                        },
+                    )
+    except Exception:
+        pass
+
+
+def _cancel_b2b_purchase_needs(*, sale: B2BVendorSale) -> None:
+    try:
+        from inventory.models import PurchaseNeed, PurchaseNeedStatus
+
+        now_ts = timezone.now()
+        qs = PurchaseNeed.objects.filter(
+            source_module=PurchaseNeed.SourceModule.B2B_SALE,
+            source_object_id__startswith=f"b2b:{sale.id}:p:",
+            status__in=[
+                PurchaseNeedStatus.OPEN,
+                PurchaseNeedStatus.IN_REVIEW,
+                PurchaseNeedStatus.ORDERED,
+                PurchaseNeedStatus.PARTIALLY_FULFILLED,
+            ],
+        )
+        for need in qs:
+            existing_note = (need.note or "").strip()
+            need.note = f"{existing_note}\nCancelled because linked B2B sale was cancelled.".strip()
+            need.status = PurchaseNeedStatus.CANCELLED
+            need.fulfilled_at = now_ts
+            need.save(update_fields=["status", "fulfilled_at", "note", "updated_at"])
+    except Exception:
+        pass
 
 
 @transaction.atomic

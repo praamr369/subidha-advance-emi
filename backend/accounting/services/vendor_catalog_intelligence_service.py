@@ -13,6 +13,12 @@ from accounting.models import (
     VendorProduct,
     VendorProductSourceOrigin,
 )
+from products_pim.serializers import (
+    operational_product_prefetch_paths,
+    resolve_operational_product_attributes,
+    resolve_operational_product_display_name,
+    resolve_operational_product_image_url,
+)
 from inventory.models import (
     GoodsReceiptLine,
     GoodsReceiptStatus,
@@ -594,6 +600,10 @@ def build_vendor_catalog_hub_payload(
         "internal_product__inventory_profile",
         "internal_product__category_master",
         "internal_product__subcategory_master",
+        "internal_product__pim_variant",
+        "internal_product__pim_variant__product",
+    ).prefetch_related(
+        *operational_product_prefetch_paths("internal_product")
     ).all()
 
     if vendor_id is not None:
@@ -789,6 +799,10 @@ def build_vendor_catalog_hub_payload(
     def serialize_row(r: VendorProduct, cat: str, subcat: str, itype: str) -> dict[str, Any]:
         inv = getattr(r.internal_product, "inventory_profile", None) if r.internal_product_id else None
         best = best_by_product.get(r.internal_product_id) if r.internal_product_id else None
+        prod = r.internal_product if r.internal_product_id else None
+        resolved_internal_name = resolve_operational_product_display_name(prod) if prod else None
+        resolved_thumb = resolve_operational_product_image_url(prod) if prod else None
+        resolved_attrs = resolve_operational_product_attributes(prod) if prod else {}
         return {
             "id": r.id,
             "vendor": r.vendor_id,
@@ -796,7 +810,9 @@ def build_vendor_catalog_hub_payload(
             "vendor_code": getattr(r.vendor, "vendor_code", "") if r.vendor_id else "",
             "internal_product": r.internal_product_id,
             "internal_product_code": getattr(r.internal_product, "product_code", None) if r.internal_product_id else None,
-            "internal_product_name": getattr(r.internal_product, "name", None) if r.internal_product_id else None,
+            "internal_product_name": resolved_internal_name or (getattr(r.internal_product, "name", None) if r.internal_product_id else None),
+            "internal_product_thumbnail_url": resolved_thumb,
+            "internal_product_attributes": resolved_attrs,
             "inventory_item_id": getattr(inv, "id", None) if inv else None,
             "product_name": r.product_name,
             "vendor_sku": r.vendor_sku or "",

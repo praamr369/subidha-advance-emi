@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
@@ -7,7 +8,7 @@ from rest_framework import permissions, serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from api.v1.permissions import IsAdmin
+from api.v1.permissions import IsAdmin, IsCashierOrAdmin
 from api.v1.serializers.inventory_admin import (
     AdminInventoryProfileDetailSerializer,
     AdminInventoryProfileListSerializer,
@@ -32,6 +33,16 @@ from inventory.services.purchase_need_reconciliation_service import (
     parse_direct_sale_id_from_need_source,
     recheck_purchase_need_availability,
     reconcile_direct_sale_stock_requirements,
+)
+from inventory.services.purchase_need_service import (
+    create_purchase_request_from_needs,
+    create_selection_refill_request,
+    quick_refill_purchase_need,
+)
+from inventory.services.sell_to_delivered_report_service import (
+    _compute_bulk_inventory_metrics,
+    get_sell_to_delivered_pipeline,
+    get_stock_refill_inventory_posture,
 )
 from inventory.services.purchase_need_list_service import build_purchase_needs_list
 from inventory.services.profile_list_service import build_inventory_profiles_list, bulk_prepare_profiles
@@ -181,19 +192,78 @@ class AdminInventoryProfileBulkPrepareView(_AdminBase):
 
 class AdminInventoryStockNeedListCreateView(_AdminBase):
     def get(self, request):
+        from inventory.models import PurchaseNeedStatus
+
         qs = PurchaseNeed.objects.select_related(
             "product",
+            "product__inventory_profile",
             "warehouse",
             "branch",
             "customer",
             "created_by",
         ).order_by("-created_at", "-id")
         st = (request.query_params.get("status") or "").strip().upper()
-        if st:
+        if st in {"ACTIVE", "ALL_ACTIVE"}:
+            qs = qs.filter(
+                status__in=[
+                    PurchaseNeedStatus.OPEN,
+                    PurchaseNeedStatus.IN_REVIEW,
+                    PurchaseNeedStatus.ORDERED,
+                    PurchaseNeedStatus.PARTIALLY_FULFILLED,
+                ]
+            )
+        elif st:
             qs = qs.filter(status=st)
         src = (request.query_params.get("source_module") or "").strip().upper()
         if src:
             qs = qs.filter(source_module=src)
+
+        channel = (request.query_params.get("channel") or "").strip().upper()
+        if channel == "CONTRACT":
+            qs = qs.filter(
+                Q(source_module__in=[PurchaseNeed.SourceModule.SUBSCRIPTION_DEMAND, PurchaseNeed.SourceModule.WINNER_DELIVERY])
+                | Q(source_object_id__startswith="sub:")
+                | Q(source_object_id__startswith="low:emi:")
+                | Q(source_object_id__startswith="low:rent:")
+                | Q(source_object_id__startswith="low:lease:")
+                | Q(source_object_id__startswith="select:contract:")
+            )
+        elif channel == "DIRECT_SALE":
+            qs = qs.filter(
+                Q(source_module=PurchaseNeed.SourceModule.DIRECT_SALE)
+                | Q(source_object_id__startswith="ds:")
+                | Q(source_object_id__startswith="low:direct_sale:")
+                | Q(source_object_id__startswith="select:direct_sale:")
+            )
+        elif channel == "B2B_SALE":
+            qs = qs.filter(
+                Q(source_module=PurchaseNeed.SourceModule.B2B_SALE)
+                | Q(source_object_id__startswith="b2b:")
+                | Q(source_object_id__startswith="low:b2b_sale:")
+                | Q(source_object_id__startswith="select:b2b_sale:")
+            )
+        elif channel == "LOW_STOCK":
+            qs = qs.filter(source_module=PurchaseNeed.SourceModule.LOW_STOCK)
+
+        item_type = (request.query_params.get("item_type") or "").strip().upper()
+        if item_type in {"FINISHED_GOOD", "ACCESSORY", "RAW_MATERIAL"}:
+            qs = qs.filter(
+                Q(product__inventory_profile__stock_item_type=item_type)
+                | Q(product__inventory_profile__isnull=True, product__item_type=item_type)
+            )
+
+        q = (request.query_params.get("q") or "").strip()
+        if q:
+            qs = qs.filter(
+                Q(need_no__icontains=q)
+                | Q(product_name_snapshot__icontains=q)
+                | Q(product__name__icontains=q)
+                | Q(product__product_code__icontains=q)
+                | Q(product__sku__icontains=q)
+                | Q(source_object_id__icontains=q)
+                | Q(note__icontains=q)
+            )
+
         from branch_control.services.branch_service import resolve_request_branch_id
 
         branch_id = resolve_request_branch_id(request)
@@ -203,11 +273,16 @@ class AdminInventoryStockNeedListCreateView(_AdminBase):
             limit = min(max(int(request.query_params.get("limit", "50")), 1), 200)
         except ValueError:
             limit = 50
-        sliced = qs[:limit]
+        sliced = list(qs[:limit])
+        metrics_by_product = _compute_bulk_inventory_metrics(branch_id=branch_id)
         return Response(
             {
                 "count": qs.count(),
-                "results": AdminPurchaseNeedSerializer(sliced, many=True).data,
+                "results": AdminPurchaseNeedSerializer(
+                    sliced,
+                    many=True,
+                    context={"metrics_by_product": metrics_by_product},
+                ).data,
             }
         )
 
@@ -216,6 +291,7 @@ class AdminInventoryStockNeedListCreateView(_AdminBase):
         serializer = AdminPurchaseNeedCreateSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         need = serializer.save()
+        cache.delete("admin_dashboard_v1")
         log_audit(
             action_type=AuditLog.ActionType.PAYMENT_FLAGGED,
             instance=need,
@@ -255,7 +331,14 @@ class AdminInventoryStockNeedRecheckView(_AdminBase):
         if need is None:
             return Response({"detail": "Stock need not found."}, status=status.HTTP_404_NOT_FOUND)
         previous_status = need.status
-        result = recheck_purchase_need_availability(need_id=int(pk), actor=request.user)
+        resolve_ordered = request.data.get("resolve_ordered", True)
+        if isinstance(resolve_ordered, str):
+            resolve_ordered = resolve_ordered.strip().lower() not in {"0", "false", "no"}
+        result = recheck_purchase_need_availability(
+            need_id=int(pk),
+            actor=request.user,
+            allow_ordered_fulfill=bool(resolve_ordered),
+        )
         need.refresh_from_db()
         if need.source_module == PurchaseNeed.SourceModule.DIRECT_SALE:
             sale_id = parse_direct_sale_id_from_need_source(need.source_object_id)
@@ -272,10 +355,8 @@ class AdminInventoryStockNeedRecheckView(_AdminBase):
                         sync_direct_sale_delivery_case(sale=sale, actor=request.user)
                 except Exception:
                     pass
+        cache.delete("admin_dashboard_v1")
         refreshed = PurchaseNeed.objects.get(pk=pk)
-        required = str(refreshed.required_quantity)
-        available = str(refreshed.available_quantity)
-        shortage = str(refreshed.shortage_quantity)
         new_status = refreshed.status
         resolved = (
             str(result.get("outcome") or "").strip().upper() == "RESOLVED_BY_AVAILABLE_STOCK"
@@ -292,13 +373,247 @@ class AdminInventoryStockNeedRecheckView(_AdminBase):
                 "required_quantity": f"{refreshed.required_quantity:.3f}",
                 "shortage_quantity": f"{refreshed.shortage_quantity:.3f}",
                 "message": (
-                    "Stock requirement resolved by current available stock."
+                    "Stock requirement cleared and resolved by current available stock."
                     if resolved
-                    else "Stock is still short for this requirement."
+                    else "Stock is still short or at low threshold for this requirement."
                 ),
                 # Backward-compatible payload used by existing UI/tests
                 "recheck": result,
                 "stock_requirement": AdminPurchaseNeedSerializer(refreshed).data,
+            }
+        )
+
+
+class _SelectionRefillRequestSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField(min_value=1)
+    channel = serializers.ChoiceField(
+        choices=["CONTRACT", "DIRECT_SALE", "B2B_SALE"],
+        default="DIRECT_SALE",
+    )
+    requested_quantity = serializers.DecimalField(max_digits=12, decimal_places=3, required=False, allow_null=True)
+    customer_id = serializers.IntegerField(required=False, allow_null=True)
+    branch_id = serializers.IntegerField(required=False, allow_null=True)
+    note = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AdminInventorySelectionRefillRequestView(APIView):
+    """
+    POST /admin/inventory/stock-needs/selection-request/
+    Creates or updates an Admin refill request immediately when a user selects a low-stock
+    or out-of-stock item in Contracts, Direct Sale, or B2B Sale.
+    """
+
+    permission_classes = [permissions.IsAuthenticated, IsCashierOrAdmin]
+
+    @transaction.atomic
+    def post(self, request):
+        serializer = _SelectionRefillRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            need, created = create_selection_refill_request(
+                product_id=data["product_id"],
+                channel=data["channel"],
+                requested_quantity=data.get("requested_quantity"),
+                customer_id=data.get("customer_id"),
+                branch_id=data.get("branch_id"),
+                note=data.get("note") or "",
+                created_by=request.user,
+            )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        cache.delete("admin_dashboard_v1")
+        return Response(
+            {
+                "created": created,
+                "need": AdminPurchaseNeedSerializer(need).data,
+                "message": f"Refill request {need.need_no} sent to Admin Stock Queue.",
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class _QuickRefillSerializer(serializers.Serializer):
+    quantity = serializers.DecimalField(max_digits=12, decimal_places=3, required=False, allow_null=True)
+    unit_cost = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    stock_location_id = serializers.IntegerField(required=False, allow_null=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AdminInventoryStockNeedQuickRefillView(_AdminBase):
+    """
+    POST /admin/inventory/stock-needs/<pk>/quick-refill/
+    Posts an immediate approved IN StockAdjustment for the item and reconciles open
+    stock needs + blocked deliveries for that product.
+    """
+
+    @transaction.atomic
+    def post(self, request, pk):
+        serializer = _QuickRefillSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            result = quick_refill_purchase_need(
+                need_id=int(pk),
+                quantity=data.get("quantity"),
+                unit_cost=data.get("unit_cost"),
+                stock_location_id=data.get("stock_location_id"),
+                notes=data.get("notes") or "",
+                performed_by=request.user,
+            )
+        except PurchaseNeed.DoesNotExist:
+            return Response({"detail": "Stock need not found."}, status=status.HTTP_404_NOT_FOUND)
+        except Exception as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        cache.delete("admin_dashboard_v1")
+        refreshed = PurchaseNeed.objects.select_related("product", "product__inventory_profile").get(pk=pk)
+        return Response(
+            {
+                **result,
+                "need": AdminPurchaseNeedSerializer(refreshed).data,
+                "message": (
+                    f"Stock refilled via {result['adjustment_no']} (+{result['added_quantity']}). "
+                    f"New status: {result['new_status']}."
+                ),
+            }
+        )
+
+
+class _ConvertToPurchaseRequestSerializer(serializers.Serializer):
+    vendor_id = serializers.IntegerField(required=False, allow_null=True)
+    stock_location_id = serializers.IntegerField(required=False, allow_null=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    auto_approve = serializers.BooleanField(required=False, default=True)
+    auto_convert_to_po = serializers.BooleanField(required=False, default=False)
+    expected_date = serializers.DateField(required=False, allow_null=True)
+
+
+class AdminInventoryStockNeedCreatePRView(_AdminBase):
+    """
+    POST /admin/inventory/stock-needs/<pk>/create-purchase-request/
+    Converts an open stock need into a PurchaseRequest (and optionally PO).
+    """
+
+    @transaction.atomic
+    def post(self, request, pk):
+        serializer = _ConvertToPurchaseRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            result = create_purchase_request_from_needs(
+                need_ids=[int(pk)],
+                vendor_id=data.get("vendor_id"),
+                stock_location_id=data.get("stock_location_id"),
+                notes=data.get("notes") or "",
+                auto_approve=data.get("auto_approve", True),
+                auto_convert_to_po=data.get("auto_convert_to_po", False),
+                expected_date=data.get("expected_date"),
+                performed_by=request.user,
+            )
+        except Exception as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        cache.delete("admin_dashboard_v1")
+        refreshed = PurchaseNeed.objects.select_related("product", "product__inventory_profile").get(pk=pk)
+        return Response(
+            {
+                **result,
+                "need": AdminPurchaseNeedSerializer(refreshed).data,
+                "message": (
+                    f"Created Purchase Order {result['po_no']} via {result['request_no']}."
+                    if result.get("po_no")
+                    else f"Created Purchase Request {result['request_no']}."
+                ),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class _BulkConvertToPurchaseRequestSerializer(_ConvertToPurchaseRequestSerializer):
+    need_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        allow_empty=False,
+    )
+
+
+class AdminInventoryStockNeedBulkPRView(_AdminBase):
+    """
+    POST /admin/inventory/stock-needs/bulk-purchase-request/
+    Consolidates multiple open stock needs into one PurchaseRequest (and optional PO).
+    """
+
+    @transaction.atomic
+    def post(self, request):
+        serializer = _BulkConvertToPurchaseRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            result = create_purchase_request_from_needs(
+                need_ids=data["need_ids"],
+                vendor_id=data.get("vendor_id"),
+                stock_location_id=data.get("stock_location_id"),
+                notes=data.get("notes") or "",
+                auto_approve=data.get("auto_approve", True),
+                auto_convert_to_po=data.get("auto_convert_to_po", False),
+                expected_date=data.get("expected_date"),
+                performed_by=request.user,
+            )
+        except Exception as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        cache.delete("admin_dashboard_v1")
+        return Response(
+            {
+                **result,
+                "message": (
+                    f"Created Purchase Order {result['po_no']} ({result['request_no']}) for {len(result['updated_need_ids'])} item(s)."
+                    if result.get("po_no")
+                    else f"Created Purchase Request {result['request_no']} for {len(result['updated_need_ids'])} item(s)."
+                ),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class AdminInventorySellToDeliveredReportView(_AdminBase):
+    """
+    GET /admin/inventory/sell-to-delivered-report/
+    Live stock vs refill report across Finished Goods, Accessories, and Raw Materials +
+    end-to-end sell-to-delivered workflow pipeline across Contracts, Direct Sale, and B2B Sale.
+    """
+
+    def get(self, request):
+        from branch_control.services.branch_service import resolve_request_branch_id
+
+        branch_id = resolve_request_branch_id(request)
+        channel = (request.query_params.get("channel") or "ALL").strip().upper()
+        stage = (request.query_params.get("stage") or "ALL").strip().upper()
+        item_type = (request.query_params.get("item_type") or "ALL").strip().upper()
+        q = (request.query_params.get("q") or "").strip()
+        try:
+            limit = min(max(int(request.query_params.get("limit", "120")), 1), 300)
+        except ValueError:
+            limit = 120
+
+        stock_posture = get_stock_refill_inventory_posture(
+            branch_id=branch_id,
+            item_type=item_type,
+            search=q,
+            limit=limit,
+        )
+        pipeline = get_sell_to_delivered_pipeline(
+            channel=channel,
+            stage=stage,
+            item_type=item_type,
+            search=q,
+            branch_id=branch_id,
+            limit=limit,
+        )
+        return Response(
+            {
+                "generated_at": stock_posture["generated_at"],
+                "stock_posture": stock_posture["summary"],
+                "by_item_type": stock_posture["by_item_type"],
+                "refill_products": stock_posture["refill_products"],
+                "pipeline": pipeline,
             }
         )
 
@@ -320,6 +635,7 @@ class AdminInventoryStockNeedCancelView(_AdminBase):
         except Exception as exc:
             raise serializers.ValidationError({"detail": str(exc)}) from exc
         need = PurchaseNeed.objects.get(pk=pk)
+        cache.delete("admin_dashboard_v1")
         return Response({"updated": True, "result": result, "stock_requirement": AdminPurchaseNeedSerializer(need).data})
 
 

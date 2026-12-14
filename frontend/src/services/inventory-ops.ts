@@ -227,11 +227,33 @@ export interface StockNeedRow {
   id?: number;
   need_no?: string;
   product_name_snapshot?: string;
-  product?: string;
+  product?: number | string;
+  product_code?: string | null;
+  sku?: string | null;
+  item_type?: string | null;
+  customer?: number | null;
+  customer_name?: string | null;
+  required_quantity?: string | number;
+  available_quantity?: string | number;
   shortage_quantity?: string | number;
+  current_available_qty?: string | number;
+  reorder_level_qty?: string | number;
+  priority?: string;
   status?: string;
   source_module?: string;
   source_type?: string;
+  source_object_id?: string;
+  origin_channel?: string;
+  trigger_reason?: string;
+  purchase_request_id?: number | null;
+  purchase_request_no?: string | null;
+  purchase_order_id?: number | null;
+  purchase_order_no?: string | null;
+  notes?: string;
+  created_at?: string;
+  updated_at?: string;
+  fulfilled_at?: string | null;
+  demand_snapshot?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
@@ -241,9 +263,124 @@ export interface StockNeedsResponse {
 }
 
 export interface RecheckStockNeedResponse {
+  updated?: boolean;
+  previous_status?: string;
+  new_status?: string;
+  available_quantity?: string;
+  required_quantity?: string;
+  shortage_quantity?: string;
+  message?: string;
   recheck?: {
     outcome?: string;
     message?: string;
+  };
+  need?: StockNeedRow;
+}
+
+export interface StockPostureSummary {
+  total_products: number;
+  in_stock_count: number;
+  healthy_in_stock_count: number;
+  low_stock_count: number;
+  out_of_stock_count: number;
+  needs_refill_count: number;
+  total_on_hand_qty: string;
+  total_reserved_qty?: string;
+  total_available_qty: string;
+  total_refill_qty_needed: string;
+  open_refill_requests_count: number;
+}
+
+export interface StockPostureByTypeRow {
+  item_type: "FINISHED_GOOD" | "ACCESSORY" | "RAW_MATERIAL";
+  label: string;
+  total_products: number;
+  in_stock_count: number;
+  healthy_in_stock_count: number;
+  low_stock_count: number;
+  out_of_stock_count: number;
+  needs_refill_count: number;
+  total_on_hand_qty: string;
+  total_available_qty: string;
+  total_refill_qty_needed: string;
+  open_refill_requests_count: number;
+}
+
+export interface RefillProductPostureRow {
+  product_id: number;
+  inventory_item_id?: number | null;
+  product_name: string;
+  product_code?: string | null;
+  sku?: string | null;
+  item_type: string;
+  tracking_ready: boolean;
+  on_hand_qty: string;
+  reserved_qty: string;
+  available_qty: string;
+  reorder_level_qty: string;
+  stock_health: "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK";
+  needs_refill: boolean;
+  recommended_refill_qty: string;
+  open_needs_count: number;
+  open_shortage_qty: string;
+  latest_need_id?: number | null;
+  latest_need_no?: string | null;
+  latest_need_status?: string | null;
+  purchase_request_no?: string | null;
+  purchase_order_no?: string | null;
+}
+
+export interface SellToDeliveredPipelineStageCounts {
+  SOLD_OR_CONTRACTED: number;
+  NEEDS_REFILL: number;
+  PROCUREMENT_ORDERED: number;
+  STOCK_CLEARED_READY: number;
+  IN_DELIVERY: number;
+  DELIVERED: number;
+}
+
+export interface SellToDeliveredPipelineRow {
+  record_key: string;
+  channel: "CONTRACT" | "DIRECT_SALE" | "B2B_SALE";
+  sub_channel: string;
+  source_id: number;
+  reference_no: string;
+  party_name: string;
+  party_phone?: string;
+  order_status: string;
+  fulfillment_status: string;
+  delivery_status: string;
+  delivery_reference?: string;
+  workflow_stage:
+    | "NEEDS_REFILL"
+    | "PROCUREMENT_ORDERED"
+    | "STOCK_CLEARED_READY"
+    | "IN_DELIVERY"
+    | "DELIVERED";
+  workflow_stage_label: string;
+  stock_badge: "IN_STOCK" | "LOW_STOCK" | "SHORTAGE";
+  item_types: string[];
+  items_count: number;
+  items_summary: string;
+  open_needs_count: number;
+  open_shortage_qty: string;
+  primary_need_id?: number | null;
+  primary_need_no?: string | null;
+  pr_numbers: string[];
+  po_numbers: string[];
+  detail_route: string;
+  created_at?: string | null;
+}
+
+export interface SellToDeliveredReportResponse {
+  generated_at: string;
+  stock_posture: StockPostureSummary;
+  by_item_type: StockPostureByTypeRow[];
+  refill_products: RefillProductPostureRow[];
+  pipeline: {
+    stage_counts: SellToDeliveredPipelineStageCounts;
+    total_matching: number;
+    items: SellToDeliveredPipelineRow[];
   };
 }
 
@@ -267,11 +404,114 @@ export async function patchStockNeed(id: number, payload: Record<string, unknown
   });
 }
 
-export async function recheckStockNeed(id: number) {
-  return request(`/admin/inventory/stock-needs/${id}/recheck/`, {
+export async function recheckStockNeed(
+  id: number,
+  options: { resolve_ordered?: boolean } = {}
+): Promise<RecheckStockNeedResponse> {
+  return request<RecheckStockNeedResponse>(`/admin/inventory/stock-needs/${id}/recheck/`, {
     method: "POST",
-    body: JSON.stringify({}),
+    body: JSON.stringify({
+      resolve_ordered: options.resolve_ordered ?? true,
+    }),
   });
+}
+
+export async function requestSelectionStockRefill(payload: {
+  product_id: number;
+  channel: "CONTRACT" | "DIRECT_SALE" | "B2B_SALE";
+  requested_quantity?: number | string;
+  customer_id?: number | null;
+  branch_id?: number | null;
+  note?: string;
+}): Promise<{ created: boolean; need: StockNeedRow; message: string }> {
+  return request(`/admin/inventory/stock-needs/selection-request/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function quickRefillStockNeed(
+  id: number,
+  payload: {
+    quantity?: number | string;
+    unit_cost?: number | string;
+    stock_location_id?: number | null;
+    notes?: string;
+  } = {}
+): Promise<{
+  updated: boolean;
+  purchase_need_id: number;
+  need_no: string;
+  new_status: string;
+  adjustment_no: string;
+  added_quantity: string;
+  new_on_hand: string;
+  new_available: string;
+  message: string;
+  need: StockNeedRow;
+}> {
+  return request(`/admin/inventory/stock-needs/${id}/quick-refill/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createPurchaseRequestFromStockNeed(
+  id: number,
+  payload: {
+    vendor_id?: number | null;
+    stock_location_id?: number | null;
+    notes?: string;
+    auto_approve?: boolean;
+    auto_convert_to_po?: boolean;
+    expected_date?: string | null;
+  } = {}
+) {
+  return request<{
+    created: boolean;
+    purchase_request_id: number;
+    request_no: string;
+    purchase_order_id?: number | null;
+    po_no?: string | null;
+    new_need_status: string;
+    message: string;
+    need: StockNeedRow;
+  }>(`/admin/inventory/stock-needs/${id}/create-purchase-request/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function bulkCreatePurchaseRequestFromStockNeeds(payload: {
+  need_ids: number[];
+  vendor_id?: number | null;
+  stock_location_id?: number | null;
+  notes?: string;
+  auto_approve?: boolean;
+  auto_convert_to_po?: boolean;
+  expected_date?: string | null;
+}) {
+  return request<{
+    created: boolean;
+    purchase_request_id: number;
+    request_no: string;
+    purchase_order_id?: number | null;
+    po_no?: string | null;
+    updated_need_ids: number[];
+    new_need_status: string;
+    message: string;
+  }>(`/admin/inventory/stock-needs/bulk-purchase-request/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getSellToDeliveredReport(
+  params: Record<string, string> = {}
+): Promise<SellToDeliveredReportResponse> {
+  const qs = new URLSearchParams(params).toString();
+  const suffix = qs ? `?${qs}` : "";
+  return request<SellToDeliveredReportResponse>(`/admin/inventory/sell-to-delivered-report/${suffix}`);
 }
 
 /** Starts procurement review (PurchaseNeed → IN_REVIEW). Does not create a vendor PO or bill. */

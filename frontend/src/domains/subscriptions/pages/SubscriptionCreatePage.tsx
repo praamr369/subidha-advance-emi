@@ -20,7 +20,7 @@ import KycReadinessPanel from "@/domains/subscriptions/components/KycReadinessPa
 import type { ContractKycReadiness } from "@/services/kyc-readiness";
 import SignatureCanvas from "@/components/forms/SignatureCanvas";
 import { CustomerSignatureLinkModal } from "@/components/contracts/CustomerSignatureLinkModal";
-import { Barcode, CheckCircle2, CreditCard, PackagePlus, ShieldCheck, Smartphone, Zap } from "lucide-react";
+import { Barcode, BellRing, CheckCircle2, CreditCard, PackagePlus, ShieldCheck, Smartphone, Zap } from "lucide-react";
 import MobileHandoverModal from "@/components/handover/MobileHandoverModal";
 import { dataUrlToFile, type HandoverSessionType } from "@/services/mobile-handover";
 import PassportPhotoStudio from "@/components/kyc/PassportPhotoStudio";
@@ -36,6 +36,7 @@ import QuickOpeningStockDrawer, {
   type QuickOpeningStockProduct,
   type StockPostedResult,
 } from "@/components/inventory/QuickOpeningStockDrawer";
+import { requestSelectionStockRefill } from "@/services/inventory-ops";
 import AccessorySelectionPanel, { type AccessorySelectionResult } from "@/components/inventory/AccessorySelectionPanel";
 import { fetchBillingAccessoryOptions, type ParentVariantOption } from "@/services/inventory";
 import { listFinanceAccounts, type FinanceAccount } from "@/services/accounting";
@@ -85,6 +86,10 @@ type ProductOption = {
   on_hand_qty?: string;
   reserved_qty?: string;
   available_qty?: string;
+  reorder_level_qty?: string;
+  is_low_stock?: boolean;
+  recommended_refill_qty?: string;
+  open_stock_needs_count?: number;
   stock_status?: "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK" | "FULLY_RESERVED";
 };
 
@@ -131,7 +136,17 @@ function billingRowToProductOption(row: BillingProductSearchRow): ProductOption 
     on_hand_qty: inv?.on_hand,
     reserved_qty: inv?.reserved,
     available_qty: inv?.available,
-    stock_status: inv ? (inv.is_in_stock ? "IN_STOCK" : "OUT_OF_STOCK") : undefined,
+    reorder_level_qty: inv?.reorder_level_qty,
+    is_low_stock: inv?.is_low_stock,
+    recommended_refill_qty: inv?.recommended_refill_qty,
+    open_stock_needs_count: inv?.open_stock_needs_count,
+    stock_status: inv
+      ? !inv.is_in_stock
+        ? "OUT_OF_STOCK"
+        : inv.is_low_stock
+          ? "LOW_STOCK"
+          : "IN_STOCK"
+      : undefined,
   };
 }
 
@@ -506,6 +521,29 @@ export default function SubscriptionCreatePage({
   const [contractServices, setContractServices] = useState<ContractServiceBasketItem[]>([]);
   const [emiAccessoriesConfigured, setEmiAccessoriesConfigured] = useState(false);
   const [addingProduct, setAddingProduct] = useState(false);
+  const [basketRefillMsg, setBasketRefillMsg] = useState<Record<number, string>>({});
+  const [basketRefillBusyId, setBasketRefillBusyId] = useState<number | null>(null);
+
+  async function handleRequestBasketRefill(prod: ProductOption, qty: number) {
+    setBasketRefillBusyId(prod.id);
+    try {
+      const res = await requestSelectionStockRefill({
+        product_id: prod.id,
+        channel: "CONTRACT",
+        requested_quantity: Math.max(1, qty).toFixed(3),
+        customer_id: customer?.id ?? null,
+        note: `Refill requested for contract item ${prod.name}.`,
+      });
+      setBasketRefillMsg((prev) => ({
+        ...prev,
+        [prod.id]: res.message || "Refill sent to Admin.",
+      }));
+    } catch (err) {
+      setProductNotice(toErrorMessage(err));
+    } finally {
+      setBasketRefillBusyId(null);
+    }
+  }
   const [contractAccPanel, setContractAccPanel] = useState<{
     basketItemId: string;
     productId: number;
@@ -2994,9 +3032,48 @@ export default function SubscriptionCreatePage({
                                         </button>
                                       </div>
                                     )}
-                                    <span className="text-[10px] text-muted-foreground">
-                                      Stock: <strong>{itm.product.available_qty ?? itm.product.on_hand_qty ?? "0"}</strong>
-                                    </span>
+                                    {itm.product.available_qty !== undefined || itm.product.on_hand_qty !== undefined ? (
+                                      <span className="text-[10px] text-muted-foreground">
+                                        Stock:{" "}
+                                        <strong
+                                          className={
+                                            Number(itm.product.available_qty ?? itm.product.on_hand_qty ?? 0) <= 0
+                                              ? "text-rose-600"
+                                              : itm.product.is_low_stock
+                                                ? "text-amber-600"
+                                                : "text-emerald-700 dark:text-emerald-400"
+                                          }
+                                        >
+                                          {itm.product.available_qty ?? itm.product.on_hand_qty ?? "0"}
+                                        </strong>
+                                        {Number(itm.product.available_qty ?? itm.product.on_hand_qty ?? 0) <= 0
+                                          ? " (Out of Stock)"
+                                          : itm.product.is_low_stock
+                                            ? " (Low Stock)"
+                                            : ""}
+                                      </span>
+                                    ) : null}
+                                    {((itm.product.available_qty !== undefined &&
+                                      Number(itm.product.available_qty) < itm.quantity) ||
+                                      Boolean(itm.product.is_low_stock) ||
+                                      (itm.is_accessory &&
+                                        itm.product.available_qty === undefined &&
+                                        itm.product.on_hand_qty === undefined)) && (
+                                      <button
+                                        type="button"
+                                        disabled={basketRefillBusyId === itm.product.id}
+                                        onClick={() => void handleRequestBasketRefill(itm.product, itm.quantity)}
+                                        className="inline-flex items-center gap-0.5 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                                        title="Send stock refill / purchase request to Admin Dashboard"
+                                      >
+                                        <BellRing className="h-2.5 w-2.5" />
+                                        {basketRefillBusyId === itm.product.id
+                                          ? "Sending…"
+                                          : basketRefillMsg[itm.product.id]
+                                            ? "Refill Sent"
+                                            : "Request Refill"}
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() =>

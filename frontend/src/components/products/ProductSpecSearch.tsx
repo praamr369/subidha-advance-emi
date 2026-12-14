@@ -17,6 +17,7 @@
 import { Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 import {
   searchAdminBillingProducts,
   type BillingProductSearchRow,
@@ -30,12 +31,13 @@ function formatMoney(value: string | number | null | undefined): string {
   return `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 }
 
-function usableSpecs(specs: Record<string, string> | undefined | null): Array<[string, string]> {
-  if (!specs) return [];
-  return Object.entries(specs)
-    .filter(([k, v]) => v && v !== "null" && !k.startsWith("__")) // drop internal keys like __pim_category_id
-    .slice(0, 6)
-    .map(([k, v]) => [k, String(v)]);
+function usableSpecs(
+  attrs: Record<string, unknown> | undefined | null,
+  fallbackSpecs: Record<string, unknown> | undefined | null
+): Record<string, unknown> | undefined {
+  const source = attrs && Object.keys(attrs).length > 0 ? attrs : fallbackSpecs;
+  if (!source || Object.keys(source).length === 0) return undefined;
+  return source;
 }
 
 export type ProductSpecSearchProps = {
@@ -188,9 +190,14 @@ export default function ProductSpecSearch({
               <ul className="divide-y-2 divide-slate-200 dark:divide-slate-700">
                 {results.map((product) => {
                   const code = product.product_code || product.sku || `P-${product.id}`;
-                  const inStock = product.inventory_status?.is_in_stock;
+                  const inStock = Boolean(product.inventory_status?.is_in_stock);
+                  const isLowStock = Boolean(product.inventory_status?.is_low_stock);
+                  const reorderLvl = Number(product.inventory_status?.reorder_level_qty ?? 0);
+                  const openRefills = Number(product.inventory_status?.open_stock_needs_count ?? 0);
                   const stockQty = product.current_stock_qty ?? product.inventory_status?.available ?? 0;
-                  const specs = usableSpecs(product.base_specs);
+                  const displayName = product.full_name || product.name;
+                  const thumbSrc = product.thumbnail_url || product.image_url || product.image;
+                  const attrObj = usableSpecs(product.attributes, product.base_specs);
                   const accs = product.accessories ?? [];
                   const typeLabel =
                     product.stock_item_type === "ACCESSORY"
@@ -211,94 +218,104 @@ export default function ProductSpecSearch({
                         onMouseDown={() => handleSelect(product)}
                         className="w-full px-4 py-3 text-left transition-colors hover:bg-blue-50 focus:bg-blue-50 focus:outline-none dark:hover:bg-blue-950/40 dark:focus:bg-blue-950/40"
                       >
-                        {/* Row 1: type badge + code + name + stock pill */}
-                        <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                          <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${typeColor}`}>
-                            {typeLabel}
-                          </span>
-                          <span className="shrink-0 rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
-                            {code}
-                          </span>
-                          <span className="min-w-0 flex-1 text-[13px] font-bold leading-snug text-slate-900 dark:text-slate-100">
-                            {product.name}
-                          </span>
-                          <span
-                            className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                              inStock
-                                ? "border-green-400 bg-green-100 text-green-800 dark:border-green-600 dark:bg-green-900 dark:text-green-200"
-                                : "border-red-400 bg-red-100 text-red-800 dark:border-red-600 dark:bg-red-900 dark:text-red-200"
-                            }`}
-                          >
-                            {inStock ? "✓ In Stock" : "✗ Out of Stock"}
-                          </span>
-                        </div>
-
-                        {/* Row 2: price · stock qty · brand · HSN */}
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 pl-0.5 text-[12px]">
-                          <span className="font-bold text-slate-900 dark:text-white">{formatMoney(product.base_price)}</span>
-                          <span className="text-slate-500 dark:text-slate-400">
-                            Stock: <strong className="text-slate-800 dark:text-slate-200">{stockQty}</strong>{" "}
-                            {product.unit_of_measure || "PCS"}
-                          </span>
-                          {product.brand && <span className="text-slate-500 dark:text-slate-400">{product.brand}</span>}
-                          {product.hsn_sac_code && (
-                            <span className="font-mono text-slate-500 dark:text-slate-400">HSN {product.hsn_sac_code}</span>
-                          )}
-                          {product.category && (
-                            <span className="text-slate-400 dark:text-slate-500">
-                              {product.category}
-                              {product.subcategory ? ` / ${product.subcategory}` : ""}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Row 3: spec (attribute) chips */}
-                        {specs.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1 pl-0.5">
-                            {specs.map(([k, v]) => (
+                        <div className="flex items-start gap-3">
+                          <ProductThumbnail src={thumbSrc} alt={displayName} size="md" className="mt-0.5" />
+                          <div className="min-w-0 flex-1">
+                            {/* Row 1: type badge + code + full PIM name + stock pill */}
+                            <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                              <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${typeColor}`}>
+                                {typeLabel}
+                              </span>
+                              <span className="shrink-0 rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+                                {code}
+                              </span>
+                              <span className="min-w-0 flex-1 whitespace-normal break-words text-[13px] font-bold leading-snug text-slate-900 dark:text-slate-100">
+                                {displayName}
+                              </span>
                               <span
-                                key={k}
-                                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                                className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                  !inStock
+                                    ? "border-red-400 bg-red-100 text-red-800 dark:border-red-600 dark:bg-red-900 dark:text-red-200"
+                                    : isLowStock
+                                      ? "border-amber-400 bg-amber-100 text-amber-800 dark:border-amber-600 dark:bg-amber-900 dark:text-amber-200"
+                                      : "border-green-400 bg-green-100 text-green-800 dark:border-green-600 dark:bg-green-900 dark:text-green-200"
+                                }`}
                               >
-                                <span className="font-normal text-slate-400 dark:text-slate-500">{k}: </span>
-                                {v}
+                                {!inStock
+                                  ? "✗ Out of Stock"
+                                  : isLowStock
+                                    ? `⚠ Low Stock (Min ${reorderLvl})`
+                                    : "✓ In Stock"}
                               </span>
-                            ))}
-                          </div>
-                        )}
-
-                        {/* Row 4: related accessories */}
-                        {accs.length > 0 && (
-                          <div className="mt-2 overflow-hidden rounded-lg border border-blue-200 bg-blue-50 dark:border-blue-700 dark:bg-blue-950/60">
-                            <div className="flex items-center gap-1.5 border-b border-blue-200 bg-blue-100 px-2.5 py-1 dark:border-blue-700 dark:bg-blue-900">
-                              <span className="text-[10px] font-bold uppercase tracking-wide text-blue-800 dark:text-blue-200">
-                                📦 {accs.length} Related Accessor{accs.length === 1 ? "y" : "ies"}
-                              </span>
+                              {openRefills > 0 && (
+                                <span className="shrink-0 rounded-full border border-orange-300 bg-orange-50 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800 dark:border-orange-700 dark:bg-orange-950/60 dark:text-orange-200">
+                                  {openRefills} Open Refill
+                                </span>
+                              )}
                             </div>
-                            <div className="divide-y divide-blue-100 dark:divide-blue-800">
-                              {accs.map((a) => (
-                                <div key={a.id} className="flex items-center gap-2 px-2.5 py-1.5">
-                                  <span className="shrink-0 font-mono text-[10px] font-bold text-blue-600 dark:text-blue-400">
-                                    {a.product_code || a.sku || `#${a.id}`}
-                                  </span>
-                                  <span className="flex-1 text-[12px] font-semibold text-slate-800 dark:text-slate-200">{a.name}</span>
-                                  <span className="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">
-                                    Qty: <strong className="text-slate-700 dark:text-slate-300">{a.quantity}</strong>
-                                  </span>
-                                  <span
-                                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                                      a.included_in_price
-                                        ? "bg-green-100 text-green-700 dark:bg-green-900/60 dark:text-green-300"
-                                        : "bg-amber-100 text-amber-700 dark:bg-amber-900/60 dark:text-amber-300"
-                                    }`}
-                                  >
-                                    {a.included_in_price ? "Included" : "Add-on cost"}
+
+                            {/* Row 2: price · stock qty · brand · HSN */}
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[12px]">
+                              <span className="font-bold text-slate-900 dark:text-white">{formatMoney(product.base_price)}</span>
+                              <span className="text-slate-500 dark:text-slate-400">
+                                Stock: <strong className="text-slate-800 dark:text-slate-200">{stockQty}</strong>{" "}
+                                {product.unit_of_measure || "PCS"}
+                              </span>
+                              {product.brand && <span className="text-slate-500 dark:text-slate-400">{product.brand}</span>}
+                              {product.hsn_sac_code && (
+                                <span className="font-mono text-slate-500 dark:text-slate-400">HSN {product.hsn_sac_code}</span>
+                              )}
+                              {product.category && (
+                                <span className="text-slate-400 dark:text-slate-500">
+                                  {product.category}
+                                  {product.subcategory ? ` / ${product.subcategory}` : ""}
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Row 3: full attributes & spec badges */}
+                            <div className="mt-1.5">
+                              <ProductAttributeBadges
+                                attributes={attrObj}
+                                nameFallback={displayName}
+                                size="xs"
+                              />
+                            </div>
+
+                            {/* Row 4: related accessories */}
+                            {accs.length > 0 && (
+                              <div className="mt-2 overflow-hidden rounded-lg border border-blue-200 bg-blue-50 dark:border-blue-700 dark:bg-blue-950/60">
+                                <div className="flex items-center gap-1.5 border-b border-blue-200 bg-blue-100 px-2.5 py-1 dark:border-blue-700 dark:bg-blue-900">
+                                  <span className="text-[10px] font-bold uppercase tracking-wide text-blue-800 dark:text-blue-200">
+                                    📦 {accs.length} Related Accessor{accs.length === 1 ? "y" : "ies"}
                                   </span>
                                 </div>
-                              ))}
-                            </div>
+                                <div className="divide-y divide-blue-100 dark:divide-blue-800">
+                                  {accs.map((a) => (
+                                    <div key={a.id} className="flex items-center gap-2 px-2.5 py-1.5">
+                                      <span className="shrink-0 font-mono text-[10px] font-bold text-blue-600 dark:text-blue-400">
+                                        {a.product_code || a.sku || `#${a.id}`}
+                                      </span>
+                                      <span className="flex-1 text-[12px] font-semibold text-slate-800 dark:text-slate-200">{a.name}</span>
+                                      <span className="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">
+                                        Qty: <strong className="text-slate-700 dark:text-slate-300">{a.quantity}</strong>
+                                      </span>
+                                      <span
+                                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                          a.included_in_price
+                                            ? "bg-green-100 text-green-700 dark:bg-green-900/60 dark:text-green-300"
+                                            : "bg-amber-100 text-amber-700 dark:bg-amber-900/60 dark:text-amber-300"
+                                        }`}
+                                      >
+                                        {a.included_in_price ? "Included" : "Add-on cost"}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
                           </div>
-                        )}
+                        </div>
                       </button>
                     </li>
                   );

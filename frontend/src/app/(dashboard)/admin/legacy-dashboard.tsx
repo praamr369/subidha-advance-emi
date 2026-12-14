@@ -90,6 +90,7 @@ import {
 } from "@/services/dashboards";
 import type { DashboardWindowPreset } from "@/services/dashboard-types";
 import { getStockSummary, type StockSummaryRow } from "@/services/inventory";
+import { quickRefillStockNeed, recheckStockNeed } from "@/services/inventory-ops";
 import {
   getServiceDeskOverview,
   listServiceDeskCases,
@@ -569,6 +570,8 @@ export default function AdminDashboardPage() {
     BranchReportingOverview[]
   >([]);
   const [stockSummary, setStockSummary] = useState<StockSummaryPayload | null>(null);
+  const [dashboardRefillBusyId, setDashboardRefillBusyId] = useState<number | null>(null);
+  const [dashboardRefillNotice, setDashboardRefillNotice] = useState<string | null>(null);
   const [purchaseDrafts, setPurchaseDrafts] =
     useState<PurchaseBillListPayload | null>(null);
   const [purchaseApproved, setPurchaseApproved] =
@@ -1215,6 +1218,7 @@ export default function AdminDashboardPage() {
                     iconBg="bg-slate-600 dark:bg-slate-700"
                     alert={
                       (legacy.analytics?.inventory?.stock_health?.low_stock_count ?? 0) > 0 ||
+                      (legacy.modules.purchasing.open_stock_needs ?? 0) > 0 ||
                       legacy.modules.purchasing.draft_goods_receipts +
                         legacy.modules.purchasing.draft_vendor_bills >
                       0
@@ -1251,6 +1255,7 @@ export default function AdminDashboardPage() {
                         : undefined
                     }
                     actions={[
+                      { label: "Stock needs", href: ROUTES.admin.inventoryStockNeeds },
                       { label: "Stock on hand", href: ROUTES.admin.inventoryStockOnHand },
                       { label: "New PO", href: ROUTES.admin.purchaseOrders },
                       { label: "Stock Ledger", href: ROUTES.admin.inventoryLedger },
@@ -1471,6 +1476,220 @@ export default function AdminDashboardPage() {
               </div>
             </WorkspaceSection>
 
+            {/* Live Stock Health, Refill Requests & Sell-to-Delivered Workflow */}
+            {legacy?.stock_refill_summary ? (
+              <CockpitPanel
+                title="Live Stock Posture, Refill Requests & Sell-to-Delivered Procedure"
+                description="Real-time inventory count (In Stock vs Low Stock / Out of Stock across Finished Goods, Accessories & Raw Materials), Admin refill requests from Contracts / Direct Sales / B2B Sales, and end-to-end delivery progress."
+                actionHref={`${ROUTES.admin.inventoryStockNeeds}?tab=requests`}
+                actionLabel="Open Full Refill & Pipeline Workbench"
+              >
+                {(() => {
+                  const srs = legacy.stock_refill_summary;
+                  const sp = srs.stock_posture;
+                  const sc = srs.pipeline_stage_counts;
+                  const ch = srs.open_requests_by_channel;
+                  const it = srs.open_requests_by_item_type;
+                  const urgent = srs.urgent_requests ?? [];
+
+                  async function handleQuickClear(needId: number, shortageQty?: string | number) {
+                    setDashboardRefillBusyId(needId);
+                    setDashboardRefillNotice(null);
+                    try {
+                      const res = await quickRefillStockNeed(needId, {
+                        quantity: shortageQty ? String(shortageQty) : "1.000",
+                        notes: "Quick stock refill cleared from Admin Dashboard",
+                      });
+                      setDashboardRefillNotice(res.message || "Stock refilled and request cleared.");
+                      refreshDashboard();
+                    } catch (err) {
+                      setDashboardRefillNotice(
+                        err instanceof Error ? err.message : "Quick refill requires Unit Cost or Stock Needs workbench."
+                      );
+                    } finally {
+                      setDashboardRefillBusyId(null);
+                    }
+                  }
+
+                  async function handleQuickRecheck(needId: number) {
+                    setDashboardRefillBusyId(needId);
+                    setDashboardRefillNotice(null);
+                    try {
+                      const res = await recheckStockNeed(needId, { resolve_ordered: true });
+                      setDashboardRefillNotice(res.message || "Rechecked stock availability.");
+                      refreshDashboard();
+                    } catch (err) {
+                      setDashboardRefillNotice(
+                        err instanceof Error ? err.message : "Failed to recheck stock."
+                      );
+                    } finally {
+                      setDashboardRefillBusyId(null);
+                    }
+                  }
+
+                  return (
+                    <div className="space-y-4">
+                      {/* KPI row: Live Stock vs Need Refill + Channel breakdown */}
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <StatCard
+                          label="Products In Stock (Healthy)"
+                          value={`${sp.healthy_in_stock_count} / ${sp.total_products}`}
+                          subtext={`${sp.total_available_qty} units available across catalog`}
+                          tone="success"
+                          className="rounded-2xl p-4"
+                        />
+                        <StatCard
+                          label="Products Need Refill"
+                          value={String(sp.needs_refill_count)}
+                          subtext={`${sp.low_stock_count} Low Stock · ${sp.out_of_stock_count} Out of Stock (${sp.total_refill_qty_needed} units)`}
+                          tone={sp.needs_refill_count > 0 ? "danger" : "success"}
+                          className="rounded-2xl p-4"
+                        />
+                        <StatCard
+                          label="Open Admin Refill Requests"
+                          value={String(srs.open_requests_total)}
+                          subtext={`Contract ${ch.CONTRACT} · Direct Sale ${ch.DIRECT_SALE} · B2B ${ch.B2B_SALE}`}
+                          tone={srs.open_requests_total > 0 ? "warning" : "success"}
+                          className="rounded-2xl p-4"
+                        />
+                        <StatCard
+                          label="Refill Requests by Item Type"
+                          value={`${it.FINISHED_GOOD + it.ACCESSORY + it.RAW_MATERIAL}`}
+                          subtext={`FG ${it.FINISHED_GOOD} · Acc ${it.ACCESSORY} · Raw ${it.RAW_MATERIAL}`}
+                          tone={srs.open_requests_total > 0 ? "info" : "default"}
+                          className="rounded-2xl p-4"
+                        />
+                      </div>
+
+                      {/* 6-Stage Sell-to-Delivered Procedure Strip */}
+                      <div className="rounded-xl border border-border bg-muted/30 p-3">
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+                            Sell-to-Delivered Procedure Flow (Live Across Contract, Direct Sale &amp; B2B)
+                          </span>
+                          <div className="flex flex-wrap gap-2 text-xs">
+                            <Link
+                              href={`${ROUTES.admin.inventoryStockNeeds}?tab=stock-report`}
+                              className="font-semibold text-primary hover:underline"
+                            >
+                              Live Stock vs Refill Report ↗
+                            </Link>
+                            <span className="text-muted-foreground">·</span>
+                            <Link
+                              href={`${ROUTES.admin.inventoryStockNeeds}?tab=pipeline`}
+                              className="font-semibold text-primary hover:underline"
+                            >
+                              Full Delivery Pipeline ↗
+                            </Link>
+                          </div>
+                        </div>
+                        <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                          {[
+                            { label: "1. Sold / Contracted", val: sc.SOLD_OR_CONTRACTED, stage: "ALL", cls: "border-slate-300 bg-background text-foreground" },
+                            { label: "2. Needs Refill", val: sc.NEEDS_REFILL, stage: "NEEDS_REFILL", cls: "border-rose-300 bg-rose-50/70 text-rose-900 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200" },
+                            { label: "3. PR / PO Ordered", val: sc.PROCUREMENT_ORDERED, stage: "PROCUREMENT_ORDERED", cls: "border-amber-300 bg-amber-50/70 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200" },
+                            { label: "4. Stock Cleared / Ready", val: sc.STOCK_CLEARED_READY, stage: "STOCK_CLEARED_READY", cls: "border-sky-300 bg-sky-50/70 text-sky-900 dark:border-sky-800 dark:bg-sky-950/30 dark:text-sky-200" },
+                            { label: "5. In Delivery", val: sc.IN_DELIVERY, stage: "IN_DELIVERY", cls: "border-indigo-300 bg-indigo-50/70 text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/30 dark:text-indigo-200" },
+                            { label: "6. Delivered", val: sc.DELIVERED, stage: "DELIVERED", cls: "border-emerald-300 bg-emerald-50/70 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200" },
+                          ].map((st) => (
+                            <Link
+                              key={st.label}
+                              href={`${ROUTES.admin.inventoryStockNeeds}?tab=pipeline&stage=${st.stage}`}
+                              className={`rounded-lg border px-2.5 py-2 transition hover:shadow-sm ${st.cls}`}
+                            >
+                              <div className="text-[10px] font-semibold uppercase tracking-wide opacity-80">{st.label}</div>
+                              <div className="mt-0.5 text-lg font-bold tabular-nums">{st.val}</div>
+                            </Link>
+                          ))}
+                        </div>
+                      </div>
+
+                      {dashboardRefillNotice && (
+                        <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900">
+                          ✓ {dashboardRefillNotice}
+                        </div>
+                      )}
+
+                      {/* Live Urgent Requests Queue on Dashboard */}
+                      {urgent.length > 0 ? (
+                        <div className="overflow-x-auto rounded-xl border border-border">
+                          <table className="min-w-full divide-y divide-border text-xs">
+                            <thead className="bg-muted/50 text-muted-foreground">
+                              <tr>
+                                <th className="px-3 py-2 text-left font-semibold">Request</th>
+                                <th className="px-3 py-2 text-left font-semibold">Item &amp; Type</th>
+                                <th className="px-3 py-2 text-left font-semibold">Channel</th>
+                                <th className="px-3 py-2 text-right font-semibold">Short / Req</th>
+                                <th className="px-3 py-2 text-left font-semibold">Status / PO</th>
+                                <th className="px-3 py-2 text-right font-semibold">Quick Clear</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border bg-card">
+                              {urgent.slice(0, 6).map((req) => (
+                                <tr key={String(req.id ?? req.need_no)} className="hover:bg-muted/20">
+                                  <td className="px-3 py-2 font-mono font-semibold">{req.need_no}</td>
+                                  <td className="px-3 py-2">
+                                    <div className="font-semibold text-foreground">{req.product_name || req.product_name_snapshot}</div>
+                                    <div className="text-[10px] text-muted-foreground">{req.item_type} · {req.product_code || req.sku || ""}</div>
+                                  </td>
+                                  <td className="px-3 py-2">{req.channel || req.source_module}</td>
+                                  <td className="px-3 py-2 text-right tabular-nums">
+                                    <strong className="text-rose-600">{req.shortage_quantity}</strong> / {req.required_quantity}
+                                  </td>
+                                  <td className="px-3 py-2">
+                                    <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                      {req.status}
+                                    </span>
+                                    {(req.purchase_order_no || req.purchase_request_no) && (
+                                      <span className="ml-1 font-mono text-[10px] text-blue-700">
+                                        {req.purchase_order_no || req.purchase_request_no}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2 text-right whitespace-nowrap space-x-1.5">
+                                    {req.id && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          disabled={dashboardRefillBusyId === Number(req.id)}
+                                          onClick={() => void handleQuickClear(Number(req.id), req.shortage_quantity)}
+                                          className="rounded border border-emerald-400 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
+                                        >
+                                          {dashboardRefillBusyId === Number(req.id) ? "…" : "Quick Refill"}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={dashboardRefillBusyId === Number(req.id)}
+                                          onClick={() => void handleQuickRecheck(Number(req.id))}
+                                          className="rounded border border-border bg-background px-2 py-1 text-[10px] font-semibold hover:bg-muted disabled:opacity-50"
+                                        >
+                                          Recheck
+                                        </button>
+                                      </>
+                                    )}
+                                    <Link
+                                      href={`${ROUTES.admin.inventoryStockNeeds}?tab=requests`}
+                                      className="inline-flex rounded border border-primary/30 bg-primary/10 px-2 py-1 text-[10px] font-semibold text-primary hover:bg-primary/20"
+                                    >
+                                      Create PR
+                                    </Link>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-semibold text-emerald-800">
+                          All Contracts, Direct Sales, and B2B stock refill requests are currently cleared.
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </CockpitPanel>
+            ) : null}
+
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
               <CockpitPanel
                 title="Needs Immediate Action"
@@ -1520,6 +1739,13 @@ export default function AdminDashboardPage() {
                     value={String(purchaseActionCount + payrollActionCount)}
                     href={ROUTES.admin.accounting}
                     tone={purchaseActionCount + payrollActionCount > 0 ? "warning" : "success"}
+                  />
+                  <AttentionRow
+                    title="Stock refill & shortage requests"
+                    detail={`${legacy?.stock_refill_summary?.stock_posture.low_stock_count ?? 0} low stock and ${legacy?.stock_refill_summary?.stock_posture.out_of_stock_count ?? 0} out-of-stock item(s) across Contract, Direct Sale & B2B.`}
+                    value={String(legacy?.stock_refill_summary?.open_requests_total ?? legacy?.modules?.purchasing?.open_stock_needs ?? 0)}
+                    href={`${ROUTES.admin.inventoryStockNeeds}?tab=requests`}
+                    tone={(legacy?.stock_refill_summary?.open_requests_total ?? 0) > 0 ? "danger" : "success"}
                   />
                   <AttentionRow
                     title="Lead and onboarding follow-up"

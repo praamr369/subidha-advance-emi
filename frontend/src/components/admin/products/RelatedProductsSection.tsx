@@ -18,6 +18,7 @@ import {
   RELATIONSHIP_TYPE_LABELS,
 } from "@/services/products";
 import { listVendorsLite, type VendorLite } from "@/services/inventory";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 
 interface RelatedProductsSectionProps {
   productId: number;
@@ -437,10 +438,16 @@ export default function RelatedProductsSection({
                 ).map((rel) => (
                   <div
                     key={rel.id}
-                    className="flex flex-col sm:flex-row items-start justify-between rounded-lg border border-border bg-muted/30 p-3"
+                    className="flex flex-col sm:flex-row items-start justify-between gap-3 rounded-lg border border-border bg-muted/30 p-3"
                   >
+                    <ProductThumbnail
+                      src={rel.related_product_thumbnail_url}
+                      alt={rel.related_product_name}
+                      size="sm"
+                      className="mt-0.5"
+                    />
                     <div className="flex-1 min-w-0">
-                      <div className="font-medium text-sm text-foreground">{rel.related_product_name}</div>
+                      <div className="font-medium text-sm text-foreground whitespace-normal break-words">{rel.related_product_name}</div>
                       <div className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5 flex-wrap">
                         <span>{rel.related_product_code} · {rel.related_product_item_type}</span>
                         {(rel.related_product_category || rel.related_product_subcategory) && (
@@ -449,6 +456,12 @@ export default function RelatedProductsSection({
                           </span>
                         )}
                       </div>
+                      <ProductAttributeBadges
+                        attributes={rel.related_product_attributes}
+                        nameFallback={rel.related_product_name}
+                        size="xs"
+                        className="mt-1"
+                      />
                       {(rel.parent_variant_name || rel.parent_variant_sku || rel.related_variant_name || rel.related_variant_sku) && (
                         <div className="flex items-center gap-1.5 mt-1.5 text-xs">
                           {(rel.parent_variant_name || rel.parent_variant_sku) && (
@@ -788,17 +801,24 @@ export default function RelatedProductsSection({
                   <p className="text-xs font-medium text-muted-foreground">Select targets:</p>
                   <div className="max-h-40 overflow-y-auto space-y-1">
                     {cloneResults.map(p => (
-                      <label key={p.id} className="flex items-center gap-3 p-2 hover:bg-muted/50 rounded-lg cursor-pointer border border-transparent hover:border-border transition-colors">
+                      <label key={p.id} className="flex items-start gap-2.5 p-2 hover:bg-muted/50 rounded-lg cursor-pointer border border-transparent hover:border-border transition-colors">
                         <input
                           type="checkbox"
                           checked={selectedTargets.has(p.id)}
                           onChange={() => toggleTarget(p.id)}
                           disabled={cloning}
-                          className="h-4 w-4 rounded border-gray-300"
+                          className="h-4 w-4 rounded border-gray-300 mt-1 shrink-0"
                         />
-                        <div className="flex flex-col min-w-0">
-                          <span className="text-sm font-medium text-foreground truncate">{p.name}</span>
-                          <span className="text-xs text-muted-foreground truncate">{p.product_code}</span>
+                        <ProductThumbnail src={p.thumbnail_url || p.image_url} alt={p.full_name || p.name} size="xs" />
+                        <div className="flex flex-col min-w-0 flex-1">
+                          <span className="text-sm font-medium text-foreground whitespace-normal break-words">{p.full_name || p.name}</span>
+                          <span className="text-xs text-muted-foreground font-mono">{p.product_code}</span>
+                          <ProductAttributeBadges
+                            attributes={p.attributes}
+                            nameFallback={p.full_name || p.name}
+                            size="xs"
+                            className="mt-1"
+                          />
                         </div>
                       </label>
                     ))}
@@ -851,32 +871,65 @@ export default function RelatedProductsSection({
               {searchResults.length > 0 && !selectedProduct && (
                 <div className="overflow-y-auto rounded-xl border-2 border-slate-300 dark:border-slate-600 shadow-[0_4px_16px_rgba(0,0,0,0.18)]" style={{ maxHeight: "14rem" }}>
                   <div className="rounded-xl overflow-hidden bg-white dark:bg-slate-900 divide-y-2 divide-slate-100 dark:divide-slate-800">
-                    {searchResults.map((product) => (
-                      <button
-                        key={product.id}
-                        type="button"
-                        onClick={() => setSelectedProduct(product)}
-                        className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
-                      >
-                        <span className="shrink-0 rounded border border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:text-slate-200">{product.product_code}</span>
-                        <span className="flex-1 text-[13px] font-semibold text-slate-900 dark:text-slate-100">{product.name}</span>
-                        {(product.category || product.subcategory) && (
-                          <span className="shrink-0 rounded border border-purple-200 bg-purple-50 px-1.5 py-0.5 text-[10px] font-medium text-purple-700">
-                            {product.subcategory || product.category}
-                          </span>
-                        )}
-                        <span className="shrink-0 text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">{product.item_type}</span>
-                      </button>
-                    ))}
+                    {searchResults.map((product) => {
+                      const displayName = product.full_name || product.name;
+                      return (
+                        <button
+                          key={product.id}
+                          type="button"
+                          onClick={() => setSelectedProduct(product)}
+                          className="flex w-full items-start gap-2.5 px-4 py-2.5 text-left hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
+                        >
+                          <ProductThumbnail
+                            src={product.thumbnail_url || product.image_url}
+                            alt={displayName}
+                            size="sm"
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="shrink-0 rounded border border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:text-slate-200">{product.product_code}</span>
+                              <span className="flex-1 text-[13px] font-semibold text-slate-900 dark:text-slate-100 whitespace-normal break-words">{displayName}</span>
+                              {(product.category || product.subcategory) && (
+                                <span className="shrink-0 rounded border border-purple-200 bg-purple-50 px-1.5 py-0.5 text-[10px] font-medium text-purple-700">
+                                  {product.subcategory || product.category}
+                                </span>
+                              )}
+                              <span className="shrink-0 text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase">{product.item_type}</span>
+                            </div>
+                            <ProductAttributeBadges
+                              attributes={product.attributes}
+                              nameFallback={displayName}
+                              size="xs"
+                              className="mt-1"
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
               {selectedProduct && (
                 <div className="space-y-3 pt-2">
-                  <div className="rounded-lg border border-green-200 bg-green-50 p-3">
-                    <div className="font-medium text-sm text-green-900">{selectedProduct.name}</div>
-                    <div className="text-xs text-green-800 mt-1">{selectedProduct.product_code}</div>
+                  <div className="flex items-start gap-2.5 rounded-lg border border-green-200 bg-green-50 p-3">
+                    <ProductThumbnail
+                      src={selectedProduct.thumbnail_url || selectedProduct.image_url}
+                      alt={selectedProduct.full_name || selectedProduct.name}
+                      size="sm"
+                      className="mt-0.5"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-medium text-sm text-green-900 whitespace-normal break-words">{selectedProduct.full_name || selectedProduct.name}</div>
+                      <div className="text-xs text-green-800 font-mono mt-0.5">{selectedProduct.product_code}</div>
+                      <ProductAttributeBadges
+                        attributes={selectedProduct.attributes}
+                        nameFallback={selectedProduct.full_name || selectedProduct.name}
+                        size="xs"
+                        className="mt-1"
+                      />
+                    </div>
                   </div>
 
                   <div className="grid gap-3 md:grid-cols-2">

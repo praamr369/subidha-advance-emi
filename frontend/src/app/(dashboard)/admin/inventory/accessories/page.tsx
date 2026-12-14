@@ -24,6 +24,7 @@ import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import InventoryCategoryAttributeFilterBar from "@/components/admin/inventory/InventoryCategoryAttributeFilterBar";
 import StockCalculationDrawer from "@/components/admin/inventory/StockCalculationDrawer";
+import { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 import { useDebounce } from "@/hooks/useDebounce";
 import { formatDocumentMoney } from "@/lib/documents/formatters";
 import { ROUTES } from "@/lib/routes";
@@ -783,10 +784,20 @@ export default function AccessoriesPage() {
                         )}
                       </td>
                       <td className="px-3 py-2.5">
-                        <div className="font-semibold text-foreground">{row.product_name ?? row.name}</div>
-                        <div className="text-[10px] text-muted-foreground">
-                          {row.category || "Uncategorized"}
-                          {row.subcategory ? ` › ${row.subcategory}` : ""}
+                        <div className="flex items-start gap-2.5 min-w-[200px]">
+                          <ProductThumbnail
+                            src={row.thumbnail_url || row.image_url}
+                            alt={row.product_name ?? row.name}
+                            size="sm"
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-foreground whitespace-normal break-words">{row.product_name ?? row.name}</div>
+                            <div className="text-[10px] text-muted-foreground">
+                              {row.category || "Uncategorized"}
+                              {row.subcategory ? ` › ${row.subcategory}` : ""}
+                            </div>
+                          </div>
                         </div>
                       </td>
                       <td className="px-3 py-2.5">

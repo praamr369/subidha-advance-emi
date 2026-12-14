@@ -439,6 +439,22 @@ def create_emi_subscription(
         if batch.status != BatchStatus.FULL:
             transition_batch_status(batch, BatchStatus.FULL)
 
+    try:
+        from inventory.services.purchase_need_service import upsert_subscription_demand_purchase_need
+
+        upsert_subscription_demand_purchase_need(
+            subscription_id=subscription.id,
+            product_id=subscription.product_id,
+            required_quantity=Decimal("1.000"),
+            customer_id=subscription.customer_id,
+            created_by=performed_by,
+            plan_type=subscription.plan_type,
+            subscription_number=subscription.subscription_number or "",
+            branch_id=subscription.branch_id,
+        )
+    except Exception:
+        pass
+
     return subscription
 
 
@@ -517,6 +533,22 @@ def create_rent_subscription(
             "total_amount": str(total_amount),
         },
     )
+
+    try:
+        from inventory.services.purchase_need_service import upsert_subscription_demand_purchase_need
+
+        upsert_subscription_demand_purchase_need(
+            subscription_id=subscription.id,
+            product_id=subscription.product_id,
+            required_quantity=Decimal("1.000"),
+            customer_id=subscription.customer_id,
+            created_by=performed_by,
+            plan_type=subscription.plan_type,
+            subscription_number=subscription.subscription_number or "",
+            branch_id=subscription.branch_id,
+        )
+    except Exception:
+        pass
 
     return subscription
 

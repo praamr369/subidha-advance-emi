@@ -24,6 +24,11 @@ from crm.services.party_service import (
 )
 from inventory.models import StockLocation
 from products_core.models import ProductVariant
+from products_pim.serializers import (
+    resolve_operational_product_attributes,
+    resolve_operational_product_display_name,
+    resolve_operational_product_image_url,
+)
 from subscriptions.models import (
     AuditLog,
     Batch,
@@ -1675,8 +1680,11 @@ class ProductAdminSerializer(serializers.ModelSerializer):
     inventory_ready = serializers.SerializerMethodField()
     inventory_stock_tracking_enabled = serializers.SerializerMethodField()
     inventory_delivery_stock_bridge_enabled = serializers.SerializerMethodField()
-    full_name = serializers.CharField(read_only=True)
-    seo_name = serializers.CharField(read_only=True)
+    full_name = serializers.SerializerMethodField()
+    seo_name = serializers.SerializerMethodField()
+    thumbnail_url = serializers.SerializerMethodField()
+    image_url = serializers.SerializerMethodField()
+    attributes = serializers.SerializerMethodField()
     is_published = serializers.SerializerMethodField()
 
     class Meta:
@@ -1687,6 +1695,9 @@ class ProductAdminSerializer(serializers.ModelSerializer):
             "name",
             "full_name",
             "seo_name",
+            "thumbnail_url",
+            "image_url",
+            "attributes",
             "base_price",
             "wholesale_price",
             "category_master",
@@ -1907,6 +1918,21 @@ class ProductAdminSerializer(serializers.ModelSerializer):
         if hasattr(pim, "all"):
             pim = pim.first()
         return pim.is_published if pim else False
+
+    def get_full_name(self, obj):
+        return resolve_operational_product_display_name(obj) or getattr(obj, "name", "")
+
+    def get_seo_name(self, obj):
+        return self.get_full_name(obj)
+
+    def get_thumbnail_url(self, obj):
+        return resolve_operational_product_image_url(obj, request=self.context.get("request"))
+
+    def get_image_url(self, obj):
+        return self.get_thumbnail_url(obj)
+
+    def get_attributes(self, obj):
+        return resolve_operational_product_attributes(obj)
 
 
     def create(self, validated_data):
@@ -2794,6 +2820,9 @@ class SubscriptionAdminSerializer(serializers.ModelSerializer):
                 required_quantity=Decimal("1.000"),
                 customer_id=subscription.customer_id,
                 created_by=user,
+                plan_type=subscription.plan_type,
+                subscription_number=subscription.subscription_number or "",
+                branch_id=subscription.branch_id,
             )
             
             # Accessories: when operator explicitly configured bundle accessories, demand ONLY those;
@@ -2806,6 +2835,10 @@ class SubscriptionAdminSerializer(serializers.ModelSerializer):
                         required_quantity=Decimal(str(acc["quantity"])),
                         customer_id=subscription.customer_id,
                         created_by=user,
+                        plan_type=subscription.plan_type,
+                        subscription_number=subscription.subscription_number or "",
+                        branch_id=subscription.branch_id,
+                        is_accessory=True,
                     )
             else:
                 for acc_link in subscription.product.accessory_links.all():
@@ -2816,6 +2849,10 @@ class SubscriptionAdminSerializer(serializers.ModelSerializer):
                             required_quantity=Decimal(str(acc_link.quantity)),
                             customer_id=subscription.customer_id,
                             created_by=user,
+                            plan_type=subscription.plan_type,
+                            subscription_number=subscription.subscription_number or "",
+                            branch_id=subscription.branch_id,
+                            is_accessory=True,
                         )
         except Exception:
             pass
@@ -3552,7 +3589,9 @@ class PartnerAdminSerializer(serializers.ModelSerializer):
 
 
 class ProductRelationshipSerializer(serializers.ModelSerializer):
-    related_product_name = serializers.CharField(source="related_product.name", read_only=True)
+    related_product_name = serializers.SerializerMethodField()
+    related_product_thumbnail_url = serializers.SerializerMethodField()
+    related_product_attributes = serializers.SerializerMethodField()
     related_product_code = serializers.CharField(source="related_product.product_code", read_only=True)
     related_product_item_type = serializers.CharField(source="related_product.item_type", read_only=True)
     related_product_category = serializers.CharField(source="related_product.category", read_only=True)
@@ -3599,6 +3638,8 @@ class ProductRelationshipSerializer(serializers.ModelSerializer):
             "related_variant_sku",
             "related_variant_name",
             "related_product_name",
+            "related_product_thumbnail_url",
+            "related_product_attributes",
             "related_product_code",
             "related_product_item_type",
             "related_product_category",
@@ -3637,6 +3678,18 @@ class ProductRelationshipSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def get_related_product_name(self, obj):
+        rel = getattr(obj, "related_product", None)
+        return resolve_operational_product_display_name(rel) if rel else ""
+
+    def get_related_product_thumbnail_url(self, obj):
+        rel = getattr(obj, "related_product", None)
+        return resolve_operational_product_image_url(rel, request=self.context.get("request")) if rel else None
+
+    def get_related_product_attributes(self, obj):
+        rel = getattr(obj, "related_product", None)
+        return resolve_operational_product_attributes(rel) if rel else {}
 
     def get_is_supplied_with_parent(self, obj):
         return (getattr(obj, "sourcing_type", "") or "SUPPLIED_WITH_PARENT") == "SUPPLIED_WITH_PARENT"
@@ -3711,6 +3764,41 @@ class ProductRelationshipSerializer(serializers.ModelSerializer):
 
 
 class ProductSearchSerializer(serializers.ModelSerializer):
+    name = serializers.SerializerMethodField()
+    full_name = serializers.SerializerMethodField()
+    thumbnail_url = serializers.SerializerMethodField()
+    image_url = serializers.SerializerMethodField()
+    attributes = serializers.SerializerMethodField()
+
     class Meta:
         model = Product
-        fields = ["id", "product_code", "name", "category", "subcategory", "item_type", "stock_type"]
+        fields = [
+            "id",
+            "product_code",
+            "sku",
+            "name",
+            "full_name",
+            "thumbnail_url",
+            "image_url",
+            "attributes",
+            "category",
+            "subcategory",
+            "item_type",
+            "stock_type",
+            "base_price",
+        ]
+
+    def get_name(self, obj):
+        return resolve_operational_product_display_name(obj) or getattr(obj, "name", "")
+
+    def get_full_name(self, obj):
+        return self.get_name(obj)
+
+    def get_thumbnail_url(self, obj):
+        return resolve_operational_product_image_url(obj, request=self.context.get("request"))
+
+    def get_image_url(self, obj):
+        return self.get_thumbnail_url(obj)
+
+    def get_attributes(self, obj):
+        return resolve_operational_product_attributes(obj)

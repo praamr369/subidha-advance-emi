@@ -978,6 +978,24 @@ def post_production_output(*, job_id: int, output_date=None, receipt_lines: list
         job.save(update_fields=["status", "started_at", "updated_at"])
 
     job = _refresh_job_rollups(job)
+    if receipt_count > 0:
+        try:
+            from inventory.services.purchase_need_reconciliation_service import (
+                reconcile_open_needs_after_inventory_in,
+            )
+
+            produced_product_ids = {
+                payload["inventory_item"].product_id
+                for payload in normalized_receipts
+                if payload.get("inventory_item") and getattr(payload["inventory_item"], "product_id", None)
+            }
+            if produced_product_ids:
+                reconcile_open_needs_after_inventory_in(
+                    product_ids=produced_product_ids,
+                    actor=performed_by,
+                )
+        except Exception:
+            pass
     log_manufacturing_event(
         action_type=AuditLog.ActionType.PRODUCTION_OUTPUT_POSTED,
         instance=job,

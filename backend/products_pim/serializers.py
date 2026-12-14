@@ -508,6 +508,245 @@ def resolve_pim_image_url(obj, request=None):
     return None
 
 
+def _format_pim_attr_value(val_obj) -> str:
+    text_val = (getattr(val_obj, "value_text", "") or "").strip()
+    if text_val:
+        return text_val
+    num_val = getattr(val_obj, "value_number", None)
+    if num_val is not None:
+        num_str = str(num_val)
+        return num_str.rstrip("0").rstrip(".") if "." in num_str else num_str
+    bool_val = getattr(val_obj, "value_boolean", None)
+    if bool_val is not None:
+        return "Yes" if bool_val else "No"
+    date_val = getattr(val_obj, "value_date", None)
+    if date_val is not None:
+        return str(date_val)
+    return ""
+
+
+def operational_product_prefetch_paths(prefix: str = "") -> tuple[str, ...]:
+    """Return prefetch paths needed to resolve operational Product PIM metadata without N+1 queries."""
+    p = f"{prefix}__" if prefix else ""
+    return (
+        f"{p}pim_variant__attribute_values__attribute",
+        f"{p}pim_variant__media_items",
+        f"{p}pim_variant__product__attributes__attribute",
+        f"{p}pim_variant__product__media_items",
+        f"{p}pim_variant__product__assets",
+        f"{p}pim_variant__product__variants",
+        f"{p}pim__attributes__attribute",
+        f"{p}pim__media_items",
+        f"{p}pim__assets",
+        f"{p}pim__variants",
+        f"{p}pim__parent__media_items",
+        f"{p}pim__parent__assets",
+        f"{p}pim__parent__variants",
+    )
+
+
+def resolve_operational_product_image_url(product, request=None) -> str | None:
+    """Resolve canonical thumbnail URL for an operational Product across variant media, image, and PIM blueprint."""
+    if not product:
+        return None
+
+    try:
+        pim_var = getattr(product, "pim_variant", None)
+    except Exception:
+        pim_var = None
+
+    if pim_var is not None:
+        try:
+            var_media = [
+                m
+                for m in pim_var.media_items.all()
+                if getattr(m, "kind", None) == MediaKind.IMAGE and getattr(m, "file", None)
+            ]
+            if var_media:
+                var_media.sort(
+                    key=lambda m: (
+                        not getattr(m, "is_hero", False),
+                        getattr(m, "display_order", 0),
+                        -getattr(m, "id", 0),
+                    )
+                )
+                resolved = _resolve_absolute_media_url(request, var_media[0].file)
+                if resolved:
+                    return resolved
+        except Exception:
+            pass
+
+        if getattr(pim_var, "image", None):
+            resolved = _resolve_absolute_media_url(request, pim_var.image)
+            if resolved:
+                return resolved
+
+    if getattr(product, "image", None):
+        resolved = _resolve_absolute_media_url(request, product.image)
+        if resolved:
+            return resolved
+
+    try:
+        pim_list = list(product.pim.all())
+    except Exception:
+        pim_list = []
+
+    for pim_obj in pim_list:
+        resolved = resolve_pim_image_url(pim_obj, request=request)
+        if resolved:
+            return resolved
+
+    if pim_var is not None and getattr(pim_var, "product", None):
+        resolved = resolve_pim_image_url(pim_var.product, request=request)
+        if resolved:
+            return resolved
+
+    return None
+
+
+def resolve_operational_product_attributes(product) -> dict[str, str]:
+    """Resolve full deduplicated human-readable attributes dict for an operational Product."""
+    attrs: dict[str, str] = {}
+    if not product:
+        return attrs
+
+    try:
+        pim_var = getattr(product, "pim_variant", None)
+    except Exception:
+        pim_var = None
+
+    if pim_var is not None:
+        try:
+            v_attrs = sorted(
+                list(pim_var.attribute_values.all()),
+                key=lambda va: (
+                    getattr(getattr(va, "attribute", None), "display_order", 0),
+                    getattr(getattr(va, "attribute", None), "name", ""),
+                    getattr(va, "id", 0),
+                ),
+            )
+            for v_attr in v_attrs:
+                attr_name = (getattr(getattr(v_attr, "attribute", None), "name", "") or "").strip()
+                val = _format_pim_attr_value(v_attr)
+                if attr_name and val:
+                    attrs[attr_name] = val
+        except Exception:
+            pass
+
+        pim_parent = getattr(pim_var, "product", None)
+        if pim_parent is not None:
+            try:
+                for p_attr in pim_parent.attributes.all():
+                    attr_name = (getattr(getattr(p_attr, "attribute", None), "name", "") or "").strip()
+                    val = _format_pim_attr_value(p_attr)
+                    if attr_name and attr_name not in attrs and val:
+                        attrs[attr_name] = val
+            except Exception:
+                pass
+
+    try:
+        pim_list = list(product.pim.all())
+    except Exception:
+        pim_list = []
+    for pim_obj in pim_list:
+        try:
+            for p_attr in pim_obj.attributes.all():
+                attr_name = (getattr(getattr(p_attr, "attribute", None), "name", "") or "").strip()
+                val = _format_pim_attr_value(p_attr)
+                if attr_name and attr_name not in attrs and val:
+                    attrs[attr_name] = val
+        except Exception:
+            pass
+
+    base_specs = getattr(product, "base_specs", None)
+    if isinstance(base_specs, dict):
+        existing_norm = {
+            k.lower().replace("-", " ").replace("_", " ").strip(): k
+            for k in attrs
+        }
+        for raw_k, raw_v in base_specs.items():
+            key_str = str(raw_k).strip()
+            if not key_str or key_str.startswith("__") or raw_v is None:
+                continue
+            if isinstance(raw_v, bool):
+                val_str = "Yes" if raw_v else "No"
+            elif isinstance(raw_v, (list, tuple)):
+                val_str = ", ".join(str(x).strip() for x in raw_v if str(x).strip())
+            else:
+                val_str = str(raw_v).strip()
+            if not val_str or val_str.lower() == "null":
+                continue
+            norm_k = key_str.lower().replace("-", " ").replace("_", " ").strip()
+            if norm_k not in existing_norm:
+                pretty_k = (
+                    key_str.replace("-", " ").replace("_", " ").title()
+                    if ("-" in key_str or "_" in key_str or key_str.islower())
+                    else key_str
+                )
+                attrs[pretty_k] = val_str
+                existing_norm[norm_k] = pretty_k
+
+    return attrs
+
+
+def resolve_operational_product_display_name(product) -> str:
+    """Resolve full canonical PIM display name for an operational Product without truncation or duplicate parens."""
+    if not product:
+        return ""
+
+    raw_name = (getattr(product, "name", "") or "").strip()
+
+    try:
+        pim_var = getattr(product, "pim_variant", None)
+    except Exception:
+        pim_var = None
+
+    if pim_var is not None:
+        explicit_vname = (getattr(pim_var, "variant_name", "") or "").strip()
+        if explicit_vname:
+            return explicit_vname
+
+        pim_parent = getattr(pim_var, "product", None)
+        base_name = (getattr(pim_parent, "name", "") or "").strip() or raw_name
+        try:
+            v_attrs = sorted(
+                list(pim_var.attribute_values.all()),
+                key=lambda va: (
+                    getattr(getattr(va, "attribute", None), "display_order", 0),
+                    getattr(getattr(va, "attribute", None), "name", ""),
+                    getattr(va, "id", 0),
+                ),
+            )
+        except Exception:
+            v_attrs = []
+        defining = [
+            va
+            for va in v_attrs
+            if getattr(getattr(va, "attribute", None), "is_variant_defining", False)
+        ]
+        chosen = defining if defining else v_attrs
+        formatted = []
+        for va in chosen:
+            attr_name = (getattr(getattr(va, "attribute", None), "name", "") or "").strip()
+            val = _format_pim_attr_value(va)
+            if attr_name and val:
+                formatted.append(f"{attr_name}: {val}")
+        if formatted and base_name:
+            return f"{base_name} ({', '.join(formatted)})"
+        return raw_name or base_name
+
+    if raw_name:
+        return raw_name
+
+    try:
+        pim_first = next(iter(product.pim.all()), None)
+        if pim_first and getattr(pim_first, "name", None):
+            return str(pim_first.name).strip()
+    except Exception:
+        pass
+    return ""
+
+
 def _media_dict(
     *,
     item_id,

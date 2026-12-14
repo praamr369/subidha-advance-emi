@@ -1,8 +1,11 @@
 "use client";
 
-import { CheckCircle, PackagePlus, Plus, X } from "lucide-react";
+import { AlertTriangle, BellRing, Check, PackagePlus, Plus, X } from "lucide-react";
+import { useState } from "react";
 
 import ProductSpecSearch, { type ProductSpecRow } from "@/components/products/ProductSpecSearch";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
+import { requestSelectionStockRefill } from "@/services/inventory-ops";
 
 type PlanType = "EMI" | "ADVANCE_EMI" | "RENT" | "LEASE" | "DIRECT_SALE";
 
@@ -11,6 +14,8 @@ export type ProductOption = {
   name: string;
   product_code?: string;
   sku?: string;
+  image?: string | null;
+  thumbnail_url?: string | null;
   base_price?: string;
   category?: string;
   subcategory?: string;
@@ -18,6 +23,7 @@ export type ProductOption = {
   hsn_sac_code?: string;
   unit_of_measure?: string;
   base_specs?: Record<string, string>;
+  attributes?: Record<string, unknown>;
   is_emi_enabled?: boolean;
   is_rent_enabled?: boolean;
   is_lease_enabled?: boolean;
@@ -27,6 +33,10 @@ export type ProductOption = {
   on_hand_qty?: string;
   reserved_qty?: string;
   available_qty?: string;
+  reorder_level_qty?: string;
+  is_low_stock?: boolean;
+  recommended_refill_qty?: string;
+  open_stock_needs_count?: number;
   stock_status?: "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK" | "FULLY_RESERVED";
 };
 
@@ -60,9 +70,11 @@ function toOptionalString(value: unknown): string | undefined {
 export function normalizeProduct(raw: Record<string, unknown>): ProductOption {
   return {
     id: toNumber(raw.id),
-    name: String(raw.name ?? ""),
+    name: String(raw.full_name ?? raw.name ?? ""),
     product_code: toOptionalString(raw.product_code),
     sku: toOptionalString(raw.sku),
+    image: toOptionalString(raw.image),
+    thumbnail_url: toOptionalString(raw.thumbnail_url ?? raw.image_url ?? raw.image),
     base_price: toMoneyString(raw.base_price),
     category: toOptionalString(raw.category),
     subcategory: toOptionalString(raw.subcategory),
@@ -72,6 +84,10 @@ export function normalizeProduct(raw: Record<string, unknown>): ProductOption {
     base_specs:
       raw.base_specs && typeof raw.base_specs === "object" && !Array.isArray(raw.base_specs)
         ? (raw.base_specs as Record<string, string>)
+        : undefined,
+    attributes:
+      raw.attributes && typeof raw.attributes === "object" && !Array.isArray(raw.attributes)
+        ? (raw.attributes as Record<string, unknown>)
         : undefined,
     is_emi_enabled: typeof raw.is_emi_enabled === "boolean" ? raw.is_emi_enabled : undefined,
     is_rent_enabled: typeof raw.is_rent_enabled === "boolean" ? raw.is_rent_enabled : undefined,
@@ -87,9 +103,11 @@ function rowToOption(row: ProductSpecRow): ProductOption {
   const inv = row.inventory_status;
   return {
     id: row.id,
-    name: row.name,
+    name: row.full_name || row.name,
     product_code: row.product_code ?? undefined,
     sku: row.sku ?? undefined,
+    image: row.image ?? undefined,
+    thumbnail_url: row.thumbnail_url ?? row.image_url ?? row.image ?? undefined,
     base_price: toMoneyString(row.base_price),
     category: row.category ?? undefined,
     subcategory: row.subcategory ?? undefined,
@@ -97,6 +115,7 @@ function rowToOption(row: ProductSpecRow): ProductOption {
     hsn_sac_code: row.hsn_sac_code,
     unit_of_measure: row.unit_of_measure,
     base_specs: row.base_specs,
+    attributes: row.attributes,
     is_emi_enabled: row.is_emi_enabled,
     is_rent_enabled: row.is_rent_enabled,
     is_lease_enabled: row.is_lease_enabled,
@@ -106,7 +125,17 @@ function rowToOption(row: ProductSpecRow): ProductOption {
     on_hand_qty: inv?.on_hand,
     reserved_qty: inv?.reserved,
     available_qty: inv?.available,
-    stock_status: inv ? (inv.is_in_stock ? "IN_STOCK" : "OUT_OF_STOCK") : undefined,
+    reorder_level_qty: inv?.reorder_level_qty,
+    is_low_stock: inv?.is_low_stock,
+    recommended_refill_qty: inv?.recommended_refill_qty,
+    open_stock_needs_count: inv?.open_stock_needs_count,
+    stock_status: inv
+      ? !inv.is_in_stock
+        ? "OUT_OF_STOCK"
+        : inv.is_low_stock
+          ? "LOW_STOCK"
+          : "IN_STOCK"
+      : undefined,
   };
 }
 
@@ -127,35 +156,105 @@ export default function ProductSelector({
   onOpenCreateProduct,
   onOpenOpeningStock,
 }: ProductSelectorProps) {
+  const [requestingRefill, setRequestingRefill] = useState(false);
+  const [refillMsg, setRefillMsg] = useState<string | null>(null);
+
+  async function handleRequestRefill(product: ProductOption) {
+    setRequestingRefill(true);
+    setRefillMsg(null);
+    try {
+      const ch = planFilter === "DIRECT_SALE" ? "DIRECT_SALE" : "CONTRACT";
+      const res = await requestSelectionStockRefill({
+        product_id: product.id,
+        channel: ch,
+        requested_quantity: product.recommended_refill_qty || product.reorder_level_qty || "1.000",
+        note: `Refill requested at product selection (${planFilter || "CONTRACT"}).`,
+      });
+      setRefillMsg(res.message || "Refill request sent to Admin.");
+    } catch (err) {
+      setRefillMsg(err instanceof Error ? err.message : "Failed to send refill request.");
+    } finally {
+      setRequestingRefill(false);
+    }
+  }
+
   if (selected) {
     const availQty = Number(selected.available_qty ?? selected.on_hand_qty ?? 0);
-    const isInStock = availQty > 0 || selected.stock_status === "IN_STOCK";
+    const isOut = !availQty || availQty <= 0 || selected.stock_status === "OUT_OF_STOCK";
+    const isLow = Boolean(selected.is_low_stock || selected.stock_status === "LOW_STOCK");
+    const needsRefill = isOut || isLow;
+    const isInStock = !isOut;
     return (
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 dark:border-emerald-800 dark:bg-emerald-950/30">
-        <div className="flex items-center gap-4 min-w-0">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-600 dark:bg-emerald-900 dark:text-emerald-300">
-            <CheckCircle className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-4 rounded-xl border p-4 ${
+          isOut
+            ? "border-red-200 bg-red-50/50 dark:border-red-900 dark:bg-red-950/30"
+            : isLow
+              ? "border-amber-200 bg-amber-50/50 dark:border-amber-900 dark:bg-amber-950/30"
+              : "border-emerald-200 bg-emerald-50/50 dark:border-emerald-800 dark:bg-emerald-950/30"
+        }`}
+      >
+        <div className="flex items-start gap-3.5 min-w-0 flex-1">
+          <ProductThumbnail src={selected.thumbnail_url || selected.image} alt={selected.name} size="md" />
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-semibold text-emerald-900 dark:text-emerald-100 truncate">{selected.name}</span>
+              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 whitespace-normal break-words">{selected.name}</span>
               <span
                 className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                  isInStock
-                    ? "border-emerald-300 bg-emerald-100 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-200"
-                    : "border-red-300 bg-red-100 text-red-800 dark:border-red-700 dark:bg-red-900/60 dark:text-red-200"
+                  isOut
+                    ? "border-red-300 bg-red-100 text-red-800 dark:border-red-700 dark:bg-red-900/60 dark:text-red-200"
+                    : isLow
+                      ? "border-amber-300 bg-amber-100 text-amber-800 dark:border-amber-700 dark:bg-amber-900/60 dark:text-amber-200"
+                      : "border-emerald-300 bg-emerald-100 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-200"
                 }`}
               >
-                {isInStock ? `✓ In Stock (${availQty} ${selected.unit_of_measure || "PCS"})` : `✗ Out of Stock (0 ${selected.unit_of_measure || "PCS"})`}
+                {isOut
+                  ? `✗ Out of Stock (0 ${selected.unit_of_measure || "PCS"})`
+                  : isLow
+                    ? `⚠ Low Stock (${availQty} ${selected.unit_of_measure || "PCS"} • Min ${selected.reorder_level_qty || "0"})`
+                    : `✓ In Stock (${availQty} ${selected.unit_of_measure || "PCS"})`}
               </span>
             </div>
             <div className="text-xs text-emerald-700 dark:text-emerald-300 mt-0.5">
               {selected.product_code ? `${selected.product_code} • ` : ""}₹{selected.base_price}
               {selected.unit_of_measure ? ` • ${selected.unit_of_measure}` : ""}
+              {selected.category ? ` • ${selected.category}${selected.subcategory ? ` / ${selected.subcategory}` : ""}` : ""}
             </div>
+            <div className="mt-1.5">
+              <ProductAttributeBadges
+                attributes={selected.attributes ?? selected.base_specs}
+                nameFallback={selected.name}
+                size="xs"
+              />
+            </div>
+            {needsRefill && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-amber-800 dark:text-amber-300">
+                <span className="inline-flex items-center gap-1 font-medium">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  Low or zero stock — Admin refill request recommended (also auto-flagged on contract create).
+                </span>
+                {refillMsg && (
+                  <span className="inline-flex items-center gap-1 rounded bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-slate-900 dark:text-emerald-300">
+                    <Check className="h-3 w-3" /> {refillMsg}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {needsRefill && (
+            <button
+              type="button"
+              disabled={requestingRefill}
+              onClick={() => handleRequestRefill(selected)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400 bg-amber-100 px-2.5 py-1.5 text-xs font-semibold text-amber-900 shadow-sm transition hover:bg-amber-200 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-900/60 dark:text-amber-100"
+              title="Send immediate refill / purchase request to Admin Dashboard"
+            >
+              <BellRing className="h-3.5 w-3.5" />
+              {requestingRefill ? "Sending…" : "Request Refill to Admin"}
+            </button>
+          )}
           {onOpenStock && (
             <button
               type="button"
@@ -170,7 +269,10 @@ export default function ProductSelector({
           {!disabled && (
             <button
               type="button"
-              onClick={() => onClear?.()}
+              onClick={() => {
+                setRefillMsg(null);
+                onClear?.();
+              }}
               className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 text-xs font-medium text-emerald-700 transition hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-300"
             >
               <X className="h-3.5 w-3.5" />
@@ -223,7 +325,7 @@ export default function ProductSelector({
           ) {
             return false;
           }
-          if (planFilter === "DIRECT_SALE" && itemType === "RAW_MATERIAL") {
+          if (planFilter === "DIRECT_SALE" && itemType === "SERVICE") {
             return false;
           }
           if (planFilter === "EMI" || planFilter === "ADVANCE_EMI") return Boolean(row.is_emi_enabled);

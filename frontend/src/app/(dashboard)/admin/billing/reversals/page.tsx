@@ -8,6 +8,7 @@ import ERPEmptyState from "@/components/erp/ERPEmptyState";
 import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import ERPPageShell from "@/components/erp/ERPPageShell";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 import { directSalesKeys, inventoryKeys } from "@/lib/query-keys";
 import { ROUTES } from "@/lib/routes";
 import {
@@ -83,7 +84,9 @@ export default function AdminBillingReversalsPage() {
   const [exchangeUnitPrice, setExchangeUnitPrice] = useState("");
   const [exchangeReason, setExchangeReason] = useState("");
   const [inventoryQuery, setInventoryQuery] = useState("");
-  const [inventorySearchRows, setInventorySearchRows] = useState<Array<{ id: number; product_name: string; sku: string; available_by_location: Array<{ stock_location_id: number; stock_location_name: string; available_quantity: string }> }>>([]);
+  const [inventorySearchRows, setInventorySearchRows] = useState<
+    Awaited<ReturnType<typeof searchAdminInventoryItems>>["results"]
+  >([]);
 
   const [refundCustomerId, setRefundCustomerId] = useState("");
   const [refundAmount, setRefundAmount] = useState("");
@@ -411,9 +414,34 @@ export default function AdminBillingReversalsPage() {
             <select className="mt-2 h-10 w-full rounded border px-2" value={exchangeInventoryItemId} onChange={(e) => setExchangeInventoryItemId(e.target.value)} aria-label="Replacement Inventory Item">
               <option value="">Select replacement item</option>
               {inventorySearchRows.map((row) => (
-                <option key={row.id} value={row.id}>{row.product_name}</option>
+                <option key={row.id} value={row.id}>{row.product_name}{row.sku ? ` (${row.sku})` : ""}</option>
               ))}
             </select>
+            {(() => {
+              const selectedExchangeRow = inventorySearchRows.find((row) => String(row.id) === exchangeInventoryItemId);
+              if (!selectedExchangeRow) return null;
+              return (
+                <div className="mt-2 flex items-start gap-2.5 rounded-lg border border-border bg-muted/30 p-2.5 text-xs">
+                  <ProductThumbnail
+                    src={selectedExchangeRow.thumbnail_url || selectedExchangeRow.image_url}
+                    alt={selectedExchangeRow.product_name}
+                    size="sm"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-foreground whitespace-normal break-words">{selectedExchangeRow.product_name}</div>
+                    <div className="text-[11px] font-mono text-muted-foreground">
+                      {selectedExchangeRow.product_code || selectedExchangeRow.sku}
+                    </div>
+                    <ProductAttributeBadges
+                      attributes={selectedExchangeRow.attributes}
+                      nameFallback={selectedExchangeRow.product_name}
+                      size="xs"
+                      className="mt-1"
+                    />
+                  </div>
+                </div>
+              );
+            })()}
             <select className="mt-2 h-10 w-full rounded border px-2" value={exchangeReplacementLocationId} onChange={(e) => setExchangeReplacementLocationId(e.target.value)} aria-label="Replacement Stock Location">
               <option value="">Select replacement location</option>
               {(inventorySearchRows.find((row) => String(row.id) === exchangeInventoryItemId)?.available_by_location || []).map((loc) => (

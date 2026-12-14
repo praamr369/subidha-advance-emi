@@ -104,7 +104,12 @@ def direct_sale_need_q(sale_id: int) -> Q:
 
 
 @transaction.atomic
-def recheck_purchase_need_availability(*, need_id: int, actor=None) -> dict:
+def recheck_purchase_need_availability(
+    *,
+    need_id: int,
+    actor=None,
+    allow_ordered_fulfill: bool = False,
+) -> dict:
     need = (
         PurchaseNeed.objects.select_for_update(of=("self",))
         .select_related("product", "warehouse")
@@ -150,7 +155,20 @@ def recheck_purchase_need_availability(*, need_id: int, actor=None) -> dict:
     resolved_item, resolution = _resolve_inventory_item_for_need(need=need)
     available = _qty(resolved_item.available_qty()) if resolved_item is not None else QUANTITY_ZERO
     required = _qty(need.required_quantity)
-    shortage = max(QUANTITY_ZERO, required - available)
+    reorder_level = _qty(getattr(resolved_item, "reorder_level_qty", QUANTITY_ZERO)) if resolved_item is not None else QUANTITY_ZERO
+
+    if need.source_module == PurchaseNeed.SourceModule.LOW_STOCK:
+        if reorder_level > QUANTITY_ZERO:
+            shortage = max(QUANTITY_ZERO, reorder_level - available)
+            # If available strictly exceeds reorder_level (or >= required when reorder==0), low stock is cleared
+            if available > reorder_level and available >= required:
+                shortage = QUANTITY_ZERO
+            elif available <= reorder_level and shortage == QUANTITY_ZERO:
+                shortage = Decimal("1.000")
+        else:
+            shortage = max(QUANTITY_ZERO, required - available)
+    else:
+        shortage = max(QUANTITY_ZERO, required - available)
 
     need.available_quantity = available
     need.shortage_quantity = shortage
@@ -165,7 +183,10 @@ def recheck_purchase_need_availability(*, need_id: int, actor=None) -> dict:
     update_fields = ["available_quantity", "shortage_quantity", "demand_snapshot", "updated_at"]
 
     outcome = "STILL_SHORT"
-    allow_auto_fulfill = need.status in {PurchaseNeedStatus.OPEN, PurchaseNeedStatus.IN_REVIEW}
+    allowed_statuses = {PurchaseNeedStatus.OPEN, PurchaseNeedStatus.IN_REVIEW}
+    if allow_ordered_fulfill:
+        allowed_statuses |= {PurchaseNeedStatus.ORDERED, PurchaseNeedStatus.PARTIALLY_FULFILLED}
+    allow_auto_fulfill = need.status in allowed_statuses
 
     if allow_auto_fulfill and shortage <= QUANTITY_ZERO:
         need.status = PurchaseNeedStatus.FULFILLED
@@ -189,6 +210,8 @@ def recheck_purchase_need_availability(*, need_id: int, actor=None) -> dict:
         outcome = "SNAPSHOT_ONLY"
 
     need.save(update_fields=update_fields)
+    if outcome == "RESOLVED_BY_AVAILABLE_STOCK":
+        _unblock_deliveries_for_product(product_id=need.product_id, actor=actor)
 
     return {
         "updated": True,
@@ -214,30 +237,80 @@ def recheck_purchase_need_availability(*, need_id: int, actor=None) -> dict:
 @transaction.atomic
 def reconcile_direct_sale_stock_requirements(*, direct_sale_id: int, actor=None) -> dict:
     need_ids = list(PurchaseNeed.objects.filter(direct_sale_need_q(direct_sale_id)).values_list("id", flat=True))
-    results = [recheck_purchase_need_availability(need_id=nid, actor=actor) for nid in need_ids]
+    results = [
+        recheck_purchase_need_availability(need_id=nid, actor=actor, allow_ordered_fulfill=True)
+        for nid in need_ids
+    ]
     return {"direct_sale_id": direct_sale_id, "count": len(results), "results": results}
 
 
-def reconcile_open_direct_sale_needs_for_product(*, product_id: int, actor=None) -> dict:
-    """Called after inventory-in events to refresh needs tied to direct sales for this SKU."""
+def _unblock_deliveries_for_product(*, product_id: int, actor=None) -> int:
+    """Move BLOCKED_STOCK_UNAVAILABLE deliveries back to PENDING when ATP covers the product."""
+    unblocked = 0
+    try:
+        from subscriptions.models import DeliveryStatus, SubscriptionDelivery
+
+        avail = available_quantity_for_product(product_id=product_id)
+        if avail <= QUANTITY_ZERO:
+            return 0
+        blocked = (
+            SubscriptionDelivery.objects.select_related("subscription")
+            .filter(status=DeliveryStatus.BLOCKED_STOCK_UNAVAILABLE)
+            .filter(
+                Q(subscription__product_id=product_id)
+                | Q(subscription__contract_items__product_id=product_id)
+            )
+            .distinct()
+        )
+        for delivery in blocked:
+            delivery.status = DeliveryStatus.PENDING
+            delivery.stock_blocked_reason = ""
+            delivery.save(update_fields=["status", "stock_blocked_reason", "updated_at"])
+            log_audit(
+                action_type=AuditLog.ActionType.DELIVERY_STATUS_CHANGED,
+                instance=delivery,
+                performed_by=actor,
+                metadata={
+                    "event": "DELIVERY_UNBLOCKED_AFTER_STOCK_REFILL",
+                    "delivery_id": delivery.id,
+                    "product_id": product_id,
+                    "available_quantity": str(avail),
+                },
+            )
+            unblocked += 1
+    except Exception:
+        pass
+    return unblocked
+
+
+def reconcile_open_needs_for_product(*, product_id: int, actor=None) -> dict:
+    """Reconcile all active PurchaseNeed rows (Direct Sale, Contract, B2B, Low Stock, Winner) after stock-in."""
     need_rows = list(
         PurchaseNeed.objects.filter(
             product_id=product_id,
-            source_module=PurchaseNeed.SourceModule.DIRECT_SALE,
             status__in=[
                 PurchaseNeedStatus.OPEN,
                 PurchaseNeedStatus.IN_REVIEW,
                 PurchaseNeedStatus.ORDERED,
                 PurchaseNeedStatus.PARTIALLY_FULFILLED,
             ],
-        ).values("id", "source_object_id")
+        ).values("id", "source_module", "source_object_id")
     )
     sale_ids: set[int] = set()
     for row in need_rows:
-        sid = parse_direct_sale_id_from_need_source(row.get("source_object_id"))
-        if sid is not None:
-            sale_ids.add(sid)
-    results = [recheck_purchase_need_availability(need_id=row["id"], actor=actor) for row in need_rows]
+        if row.get("source_module") == PurchaseNeed.SourceModule.DIRECT_SALE:
+            sid = parse_direct_sale_id_from_need_source(row.get("source_object_id"))
+            if sid is not None:
+                sale_ids.add(sid)
+
+    results = [
+        recheck_purchase_need_availability(
+            need_id=row["id"],
+            actor=actor,
+            allow_ordered_fulfill=True,
+        )
+        for row in need_rows
+    ]
     if sale_ids:
         try:
             from billing.models import DirectSale
@@ -249,10 +322,22 @@ def reconcile_open_direct_sale_needs_for_product(*, product_id: int, actor=None)
                     sync_direct_sale_delivery_case(sale=sale, actor=actor)
         except Exception:
             pass
-    return {"product_id": product_id, "count": len(results), "results": results}
+
+    unblocked_deliveries = _unblock_deliveries_for_product(product_id=product_id, actor=actor)
+    return {
+        "product_id": product_id,
+        "count": len(results),
+        "unblocked_deliveries": unblocked_deliveries,
+        "results": results,
+    }
 
 
-def reconcile_direct_sale_needs_after_inventory_in(*, product_ids: Iterable[int], actor=None) -> None:
+def reconcile_open_direct_sale_needs_for_product(*, product_id: int, actor=None) -> dict:
+    """Backward-compatible wrapper that now reconciles all open needs for the SKU."""
+    return reconcile_open_needs_for_product(product_id=product_id, actor=actor)
+
+
+def reconcile_open_needs_after_inventory_in(*, product_ids: Iterable[int], actor=None) -> None:
     seen: set[int] = set()
     for raw in product_ids:
         try:
@@ -262,4 +347,8 @@ def reconcile_direct_sale_needs_after_inventory_in(*, product_ids: Iterable[int]
         if pid <= 0 or pid in seen:
             continue
         seen.add(pid)
-        reconcile_open_direct_sale_needs_for_product(product_id=pid, actor=actor)
+        reconcile_open_needs_for_product(product_id=pid, actor=actor)
+
+
+def reconcile_direct_sale_needs_after_inventory_in(*, product_ids: Iterable[int], actor=None) -> None:
+    reconcile_open_needs_after_inventory_in(product_ids=product_ids, actor=actor)

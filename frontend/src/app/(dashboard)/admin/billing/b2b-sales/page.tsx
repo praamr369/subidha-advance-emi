@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeftRight,
+  BellRing,
   Building2,
   CheckCircle2,
   FileText,
@@ -46,16 +47,23 @@ import {
 import { getComplianceTaxProfile } from "@/services/compliance";
 import { searchAdminBillingProducts, type BillingProductSearchRow } from "@/services/direct-sale-workspace";
 import { listStockLocations, type StockLocation } from "@/services/inventory";
+import { requestSelectionStockRefill } from "@/services/inventory-ops";
 import { getAdminVendorOutstanding, type VendorOutstanding } from "@/services/vendor-ops";
 import { listVendors, type Vendor } from "@/services/vendors";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 
 type DraftLine = {
   id: string;
   product_id: number | null;
   product_name: string;
   product_code: string;
+  thumbnail_url?: string | null;
+  attributes?: Record<string, unknown>;
   item_type: string;
   available_stock: string;
+  reorder_level_qty?: string;
+  is_low_stock?: boolean;
+  recommended_refill_qty?: string;
   cost_price: string;
   cost_source: string;
   retail_price: string;
@@ -74,6 +82,8 @@ function newDraftLine(): DraftLine {
     product_id: null,
     product_name: "",
     product_code: "",
+    thumbnail_url: null,
+    attributes: undefined,
     item_type: "",
     available_stock: "0",
     cost_price: "0.00",
@@ -190,6 +200,33 @@ export default function AdminB2bVendorSalesPage() {
   const [stockInBusy, setStockInBusy] = useState(false);
   const [stockInError, setStockInError] = useState<string | null>(null);
   const [productRefreshTick, setProductRefreshTick] = useState(0);
+  const [refillBusyProductId, setRefillBusyProductId] = useState<number | null>(null);
+  const [refillNoticeByProductId, setRefillNoticeByProductId] = useState<Record<number, string>>({});
+
+  async function handleRequestB2bRefill(
+    productId: number,
+    productName: string,
+    qtyHint?: string | number
+  ) {
+    setRefillBusyProductId(productId);
+    try {
+      const res = await requestSelectionStockRefill({
+        product_id: productId,
+        channel: "B2B_SALE",
+        requested_quantity: qtyHint || "1.000",
+        note: `B2B wholesale refill request for ${productName}.`,
+      });
+      setRefillNoticeByProductId((prev) => ({
+        ...prev,
+        [productId]: res.message || `Refill request sent for ${productName}.`,
+      }));
+      setNotice(res.message || `Refill request sent to Admin Stock Queue for ${productName}.`);
+    } catch (err) {
+      setError(errorMessage(err, "Failed to request B2B stock refill."));
+    } finally {
+      setRefillBusyProductId(null);
+    }
+  }
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
@@ -398,10 +435,15 @@ export default function AdminB2bVendorSalesPage() {
           ? {
               ...ln,
               product_id: row.id,
-              product_name: row.name,
+              product_name: row.full_name || row.name,
               product_code: row.product_code || row.sku || "",
+              thumbnail_url: row.thumbnail_url || row.image_url || row.image || null,
+              attributes: row.attributes ?? row.base_specs,
               item_type: row.stock_item_type || "FINISHED_GOOD",
               available_stock: avail,
+              reorder_level_qty: row.inventory_status?.reorder_level_qty || "0.000",
+              is_low_stock: Boolean(row.inventory_status?.is_low_stock),
+              recommended_refill_qty: row.inventory_status?.recommended_refill_qty || "1.000",
               cost_price: row.cost_price || "0.00",
               cost_source: row.cost_source || "",
               retail_price: row.base_price || "0.00",
@@ -1007,7 +1049,7 @@ export default function AdminB2bVendorSalesPage() {
                 </div>
               </div>
 
-              <div className="max-h-52 overflow-y-auto rounded-lg border bg-card divide-y">
+              <div className="max-h-72 overflow-y-auto rounded-lg border bg-card divide-y">
                 {searchingProducts ? (
                   <div className="p-4 text-center text-xs text-muted-foreground">Searching catalog…</div>
                 ) : productResults.length === 0 ? (
@@ -1021,51 +1063,89 @@ export default function AdminB2bVendorSalesPage() {
                       row.inventory_status?.available ??
                       "0";
                     const hasStock = Number(availQty) > 0;
+                    const isLowStock = Boolean(row.inventory_status?.is_low_stock);
+                    const needsRefill = !hasStock || isLowStock;
+                    const displayName = row.full_name || row.name;
+                    const thumbSrc = row.thumbnail_url || row.image_url || row.image;
+                    const attrObj = row.attributes && Object.keys(row.attributes).length > 0 ? row.attributes : row.base_specs;
                     return (
                       <div
                         key={row.id}
-                        className="px-3 py-2 hover:bg-muted/50 transition flex flex-wrap items-center justify-between gap-2 text-xs"
+                        className="px-3 py-2.5 hover:bg-muted/50 transition flex flex-wrap items-start justify-between gap-2 text-xs"
                       >
                         <button
                           type="button"
                           onClick={() => assignProductToLine(activeLineIdx, row)}
-                          className="flex-1 min-w-0 text-left flex flex-wrap items-center justify-between gap-2"
+                          className="flex-1 min-w-0 text-left flex items-start gap-2.5"
                         >
-                          <div className="min-w-0 flex items-center gap-2">
-                            <span className="font-mono font-semibold text-foreground">{row.product_code || row.sku}</span>
-                            <span className="font-medium truncate max-w-xs">{row.name}</span>
-                            <span className="rounded-full border px-2 py-0.5 text-[10px] font-semibold bg-muted/60">
-                              {row.stock_item_type || "FINISHED_GOOD"}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-3 tabular-nums">
-                            <span className="text-muted-foreground">
-                              Stock:{" "}
-                              <strong className={hasStock ? "text-emerald-600" : "text-rose-600"}>
-                                {availQty}
-                              </strong>
-                            </span>
-                            <span className="text-muted-foreground">
-                              Cost: {row.cost_price ? formatRupee(row.cost_price) : "—"}
-                            </span>
-                            <span className="text-muted-foreground">Retail: {formatRupee(row.base_price)}</span>
-                            <span className={hasWholesale ? "font-bold text-indigo-700 dark:text-indigo-300" : "text-amber-700 dark:text-amber-300"}>
-                              Wholesale: {hasWholesale ? formatRupee(row.wholesale_price) : `${formatRupee(row.base_price)} (base)`}
-                            </span>
+                          <ProductThumbnail src={thumbSrc} alt={displayName} size="sm" className="mt-0.5" />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono font-semibold text-foreground">{row.product_code || row.sku}</span>
+                              <span className="font-semibold text-foreground whitespace-normal break-words">{displayName}</span>
+                              <span className="rounded-full border px-2 py-0.5 text-[10px] font-semibold bg-muted/60">
+                                {row.stock_item_type || "FINISHED_GOOD"}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3 tabular-nums">
+                              <span className="text-muted-foreground">
+                                Stock:{" "}
+                                <strong className={!hasStock ? "text-rose-600" : isLowStock ? "text-amber-600" : "text-emerald-600"}>
+                                  {availQty}
+                                </strong>
+                                {isLowStock ? " (Low Stock)" : !hasStock ? " (Out of Stock)" : ""}
+                              </span>
+                              <span className="text-muted-foreground">
+                                Cost: {row.cost_price ? formatRupee(row.cost_price) : "—"}
+                              </span>
+                              <span className="text-muted-foreground">Retail: {formatRupee(row.base_price)}</span>
+                              <span className={hasWholesale ? "font-bold text-indigo-700 dark:text-indigo-300" : "text-amber-700 dark:text-amber-300"}>
+                                Wholesale: {hasWholesale ? formatRupee(row.wholesale_price) : `${formatRupee(row.base_price)} (base)`}
+                              </span>
+                            </div>
+                            <ProductAttributeBadges
+                              attributes={attrObj}
+                              nameFallback={displayName}
+                              size="xs"
+                            />
                           </div>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => openQuickStockInDrawer(row)}
-                          className={`shrink-0 rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
-                            hasStock
-                              ? "bg-background hover:bg-muted text-muted-foreground"
-                              : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
-                          }`}
-                          title="Post Quick Stock-In Adjustment for this item"
-                        >
-                          + Stock In
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {needsRefill && (
+                            <button
+                              type="button"
+                              disabled={refillBusyProductId === row.id}
+                              onClick={() =>
+                                void handleRequestB2bRefill(
+                                  row.id,
+                                  displayName,
+                                  row.inventory_status?.recommended_refill_qty || "1.000"
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-amber-400 bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-200 disabled:opacity-50 dark:border-amber-700 dark:bg-amber-900/50 dark:text-amber-100"
+                              title="Send refill / purchase request to Admin Dashboard"
+                            >
+                              <BellRing className="h-3 w-3" />
+                              {refillBusyProductId === row.id
+                                ? "Sending…"
+                                : refillNoticeByProductId[row.id]
+                                  ? "Requested"
+                                  : "Request Refill"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openQuickStockInDrawer(row)}
+                            className={`shrink-0 rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
+                              hasStock
+                                ? "bg-background hover:bg-muted text-muted-foreground"
+                                : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+                            }`}
+                            title="Post Quick Stock-In Adjustment for this item"
+                          >
+                            + Stock In
+                          </button>
+                        </div>
                       </div>
                     );
                   })
@@ -1126,21 +1206,30 @@ export default function AdminB2bVendorSalesPage() {
                         <td className="px-3 py-2 font-mono">{idx + 1}</td>
                         <td className="px-3 py-2">
                           {ln.product_id ? (
-                            <div>
-                              <div className="font-semibold text-foreground">{ln.product_name}</div>
-                              <div className="text-[11px] text-muted-foreground flex items-center gap-1.5">
-                                <span className="font-mono">{ln.product_code}</span>
-                                <span>·</span>
-                                <span>{ln.item_type}</span>
-                                {ln.using_wholesale_rate ? (
-                                  <span className="rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 px-1.5 py-0.2 font-semibold">
-                                    PIM Wholesale
-                                  </span>
-                                ) : (
-                                  <span className="rounded bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 px-1.5 py-0.2">
-                                    Base fallback
-                                  </span>
-                                )}
+                            <div className="flex items-start gap-2 min-w-[200px]">
+                              <ProductThumbnail src={ln.thumbnail_url} alt={ln.product_name} size="xs" className="mt-0.5" />
+                              <div className="min-w-0 flex-1">
+                                <div className="font-semibold text-foreground whitespace-normal break-words">{ln.product_name}</div>
+                                <div className="text-[11px] text-muted-foreground flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono">{ln.product_code}</span>
+                                  <span>·</span>
+                                  <span>{ln.item_type}</span>
+                                  {ln.using_wholesale_rate ? (
+                                    <span className="rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 px-1.5 py-0.2 font-semibold">
+                                      PIM Wholesale
+                                    </span>
+                                  ) : (
+                                    <span className="rounded bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 px-1.5 py-0.2">
+                                      Base fallback
+                                    </span>
+                                  )}
+                                </div>
+                                <ProductAttributeBadges
+                                  attributes={ln.attributes}
+                                  nameFallback={ln.product_name}
+                                  size="xs"
+                                  className="mt-1"
+                                />
                               </div>
                             </div>
                           ) : (
@@ -1151,9 +1240,29 @@ export default function AdminB2bVendorSalesPage() {
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums">
                           {ln.product_id ? (
-                            <span className={stockAfter < 0 && !allowNegativeStock ? "font-semibold text-rose-600" : "text-foreground"}>
-                              {stockBefore.toFixed(1)} → {stockAfter.toFixed(1)}
-                            </span>
+                            <div className="flex flex-col items-end gap-1">
+                              <span className={stockAfter < 0 ? "font-semibold text-rose-600" : ln.is_low_stock ? "font-semibold text-amber-600" : "text-foreground"}>
+                                {stockBefore.toFixed(1)} → {stockAfter.toFixed(1)}
+                              </span>
+                              {(stockAfter < 0 || stockBefore <= 0 || ln.is_low_stock) && (
+                                <button
+                                  type="button"
+                                  disabled={refillBusyProductId === ln.product_id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleRequestB2bRefill(
+                                      ln.product_id!,
+                                      ln.product_name,
+                                      Math.max(1, Number(ln.recommended_refill_qty || 1), Math.abs(stockAfter))
+                                    );
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-100"
+                                >
+                                  <BellRing className="h-2.5 w-2.5" />
+                                  {refillNoticeByProductId[ln.product_id] ? "Refill Sent" : "Request Refill"}
+                                </button>
+                              )}
+                            </div>
                           ) : (
                             "—"
                           )}

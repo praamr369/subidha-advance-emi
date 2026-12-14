@@ -47,6 +47,7 @@ import {
   type StockOnHandFacets,
 } from "@/services/inventory";
 import { accountingErrorMessage } from "@/components/accounting/shared";
+import { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 
 type ViewMode = "grid" | "grouped";
 
@@ -401,47 +402,55 @@ export default function StockOnHandPage() {
         key: "product_name",
         header: "Product & Category",
         render: (row) => (
-          <div className="flex flex-col min-w-[180px]">
-            <span className="font-semibold text-foreground text-xs leading-snug">
-              {row.product_name}
-              {row.brand ? (
-                <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
-                  ({row.brand})
-                </span>
-              ) : null}
-            </span>
-            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] text-muted-foreground">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setCategory(row.category || "ALL");
-                  setSubcategory("ALL");
-                  setPage(1);
-                }}
-                className="rounded bg-muted px-1.5 py-0.5 font-medium hover:text-foreground transition"
-                title="Filter by this category"
-              >
-                {row.category || "General"}
-              </button>
-              {row.subcategory && (
+          <div className="flex items-start gap-2.5 min-w-[220px]">
+            <ProductThumbnail
+              src={row.thumbnail_url || row.image_url}
+              alt={row.product_name}
+              size="sm"
+              className="mt-0.5"
+            />
+            <div className="flex flex-col min-w-0 flex-1">
+              <span className="font-semibold text-foreground text-xs leading-snug whitespace-normal break-words">
+                {row.product_name}
+                {row.brand ? (
+                  <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
+                    ({row.brand})
+                  </span>
+                ) : null}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] text-muted-foreground">
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     setCategory(row.category || "ALL");
-                    setSubcategory(row.subcategory || "ALL");
+                    setSubcategory("ALL");
                     setPage(1);
                   }}
-                  className="hover:underline hover:text-foreground"
-                  title="Filter by this subcategory"
+                  className="rounded bg-muted px-1.5 py-0.5 font-medium hover:text-foreground transition"
+                  title="Filter by this category"
                 >
-                  › {row.subcategory}
+                  {row.category || "General"}
                 </button>
-              )}
-              <span className="rounded border border-border px-1 py-0.2 text-[9px] uppercase tracking-wide">
-                {row.item_type_display || row.item_type || "FG"}
-              </span>
+                {row.subcategory && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCategory(row.category || "ALL");
+                      setSubcategory(row.subcategory || "ALL");
+                      setPage(1);
+                    }}
+                    className="hover:underline hover:text-foreground"
+                    title="Filter by this subcategory"
+                  >
+                    › {row.subcategory}
+                  </button>
+                )}
+                <span className="rounded border border-border px-1 py-0.2 text-[9px] uppercase tracking-wide">
+                  {row.item_type_display || row.item_type || "FG"}
+                </span>
+              </div>
             </div>
           </div>
         ),

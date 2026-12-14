@@ -500,6 +500,12 @@ def create_rent_contract(
         performed_by=performed_by,
     )
 
+    _sync_contract_purchase_needs(
+        subscription=subscription,
+        normalized_items=normalized_items,
+        performed_by=performed_by,
+    )
+
     return subscription
 
 
@@ -823,7 +829,50 @@ def create_lease_contract(
         performed_by=performed_by,
     )
 
+    _sync_contract_purchase_needs(
+        subscription=subscription,
+        normalized_items=normalized_items,
+        performed_by=performed_by,
+    )
+
     return subscription
+
+
+def _sync_contract_purchase_needs(
+    *,
+    subscription: Subscription,
+    normalized_items: list[dict],
+    performed_by=None,
+) -> None:
+    """Flag low-stock or out-of-stock contract items (primary products and accessories) to Admin Inventory."""
+    try:
+        from inventory.services.purchase_need_service import upsert_subscription_demand_purchase_need
+
+        qty_by_product: dict[int, tuple[Decimal, bool]] = {}
+        for it in normalized_items:
+            prod = it.get("product")
+            pid = getattr(prod, "id", None)
+            if not pid:
+                continue
+            q = Decimal(str(it.get("quantity") or 1))
+            is_acc = bool(it.get("is_accessory", False))
+            prev_q, prev_acc = qty_by_product.get(pid, (Decimal("0.000"), is_acc))
+            qty_by_product[pid] = (prev_q + q, prev_acc and is_acc)
+
+        for pid, (req_q, is_acc) in qty_by_product.items():
+            upsert_subscription_demand_purchase_need(
+                subscription_id=subscription.id,
+                product_id=pid,
+                required_quantity=req_q,
+                customer_id=subscription.customer_id,
+                created_by=performed_by,
+                plan_type=subscription.plan_type,
+                subscription_number=subscription.subscription_number or "",
+                branch_id=subscription.branch_id,
+                is_accessory=is_acc,
+            )
+    except Exception:
+        pass
 
 
 @transaction.atomic

@@ -21,6 +21,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from api.v1.permissions import IsAdmin
+from products_pim.serializers import (
+    operational_product_prefetch_paths,
+    resolve_operational_product_display_name,
+    resolve_operational_product_image_url,
+)
 from inventory.models import (
     FGAccessoryChargeMode,
     FGServiceChargeMode,
@@ -216,13 +221,17 @@ def _inventory_item_summary(
     pim_var = getattr(prod, "pim_variant", None)
     pim_prod = _resolve_pim_product(prod)
     brand = (getattr(pim_var, "brand", "") or "").strip() or (getattr(prod, "brand", "") or "").strip() or (getattr(pim_prod, "brand", "") or "").strip()
+    display_name = resolve_operational_product_display_name(prod) or prod.name
+    thumb_url = resolve_operational_product_image_url(prod)
 
     return {
         "id": item.id,
         "product_id": prod.id,
         "pim_product_id": pim_prod.id if pim_prod else None,
         "product_code": prod.product_code,
-        "product_name": getattr(pim_var, "variant_name", "") or prod.name,
+        "product_name": display_name,
+        "thumbnail_url": thumb_url,
+        "image_url": thumb_url,
         "brand": brand,
         "sku": item.sku,
         "stock_item_type": item.stock_item_type,
@@ -283,10 +292,9 @@ def _filtered_catalog_list(request, *, item_type: str, extra_row_fn):
         .prefetch_related(
             "accessory_links",
             "service_links",
-            "product__pim_variant__attribute_values__attribute",
+            *operational_product_prefetch_paths("product"),
             "product__pim__category",
             "product__pim__subcategory",
-            "product__pim__attributes__attribute",
         )
         .order_by("product__name", "id")
     )

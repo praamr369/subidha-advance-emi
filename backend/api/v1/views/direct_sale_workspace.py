@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 from rest_framework import permissions, serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -19,7 +19,49 @@ from inventory.models import (
     SOFT_HOLD_MOVEMENT_TYPES,
     StockLedger,
 )
+
+OPEN_NEED_ACTIVE_STATUSES = [
+    PurchaseNeedStatus.OPEN,
+    PurchaseNeedStatus.IN_REVIEW,
+    PurchaseNeedStatus.ORDERED,
+    PurchaseNeedStatus.PARTIALLY_FULFILLED,
+]
+
+
+def _open_need_counts_map(product_ids: list[int]) -> dict[int, int]:
+    if not product_ids:
+        return {}
+    rows = (
+        PurchaseNeed.objects.filter(
+            product_id__in=product_ids,
+            status__in=OPEN_NEED_ACTIVE_STATUSES,
+        )
+        .values("product_id")
+        .annotate(total=Count("id"))
+    )
+    return {int(row["product_id"]): int(row["total"]) for row in rows}
+
+
+def _matches_stock_filter(row: dict, stock_filter: str) -> bool:
+    inv_status = row.get("inventory_status") or {}
+    in_stock = bool(inv_status.get("is_in_stock"))
+    is_low = bool(inv_status.get("is_low_stock"))
+    if stock_filter == "in_stock":
+        return in_stock
+    if stock_filter == "low_stock":
+        return is_low
+    if stock_filter == "out_of_stock":
+        return not in_stock
+    if stock_filter in {"needs_refill", "refill"}:
+        return bool(inv_status.get("needs_refill"))
+    return True
 from urllib.parse import parse_qs, unquote, urlparse
+from products_pim.serializers import (
+    operational_product_prefetch_paths,
+    resolve_operational_product_attributes,
+    resolve_operational_product_display_name,
+    resolve_operational_product_image_url,
+)
 from subscriptions.models import Product
 
 
@@ -58,28 +100,50 @@ def _as_int(value, fallback: int) -> int:
 
 
 def _product_search_queryset(query: str):
-    queryset = Product.objects.select_related("inventory_profile").order_by("name", "id")
+    queryset = (
+        Product.objects.select_related(
+            "inventory_profile",
+            "pim_variant",
+            "pim_variant__product",
+        )
+        .prefetch_related(*operational_product_prefetch_paths())
+        .order_by("name", "id")
+    )
     cleaned_query = _extract_code_from_query(query)
     if not cleaned_query:
         return queryset
-    base_query = (
-        Q(name__icontains=cleaned_query)
-        | Q(product_code__icontains=cleaned_query)
-        | Q(sku__icontains=cleaned_query)
-        | Q(category__icontains=cleaned_query)
-        | Q(subcategory__icontains=cleaned_query)
-        | Q(inventory_profile__sku__icontains=cleaned_query)
-        | Q(inventory_profile__barcode__icontains=cleaned_query)
-        | Q(inventory_profile__qr_code__icontains=cleaned_query)
-        | Q(pim_variant__sku__icontains=cleaned_query)
-        | Q(pim_variant__barcode__icontains=cleaned_query)
-        | Q(pim__code__icontains=cleaned_query)
-        | Q(pim__variants__sku__icontains=cleaned_query)
-        | Q(pim__variants__barcode__icontains=cleaned_query)
-    )
-    if cleaned_query.isdigit():
-        base_query = base_query | Q(id=int(cleaned_query))
-    return queryset.filter(base_query).distinct()
+
+    terms = [t for t in cleaned_query.split() if t]
+    if not terms:
+        return queryset
+
+    for idx, term in enumerate(terms):
+        term_query = (
+            Q(name__icontains=term)
+            | Q(product_code__icontains=term)
+            | Q(sku__icontains=term)
+            | Q(brand__icontains=term)
+            | Q(category__icontains=term)
+            | Q(subcategory__icontains=term)
+            | Q(base_specs__icontains=term)
+            | Q(inventory_profile__sku__icontains=term)
+            | Q(inventory_profile__barcode__icontains=term)
+            | Q(inventory_profile__qr_code__icontains=term)
+            | Q(pim_variant__sku__icontains=term)
+            | Q(pim_variant__barcode__icontains=term)
+            | Q(pim_variant__variant_name__icontains=term)
+            | Q(pim_variant__attribute_values__value_text__icontains=term)
+            | Q(pim__code__icontains=term)
+            | Q(pim__name__icontains=term)
+            | Q(pim__attributes__value_text__icontains=term)
+            | Q(pim__variants__sku__icontains=term)
+            | Q(pim__variants__barcode__icontains=term)
+        )
+        if idx == 0 and len(terms) == 1 and term.isdigit():
+            term_query = term_query | Q(id=int(term))
+        queryset = queryset.filter(term_query)
+
+    return queryset.distinct()
 
 
 def _inventory_payload(
@@ -87,8 +151,13 @@ def _inventory_payload(
     *,
     branch_id: int | None = None,
     stock_location_id: int | None = None,
+    open_need_counts: dict[int, int] | None = None,
 ) -> dict:
     item = getattr(product, "inventory_profile", None)
+    if open_need_counts is None:
+        open_need_counts = _open_need_counts_map([product.id])
+    open_needs_count = int(open_need_counts.get(product.id, 0))
+    is_service = (getattr(product, "item_type", None) or "").strip().upper() == "SERVICE"
     if item is None:
         return {
             "on_hand": "0.000",
@@ -97,12 +166,42 @@ def _inventory_payload(
             "reserved": "0.000",
             "available": "0.000",
             "incoming": "0.000",
+            "reorder_level_qty": "0.000",
             "is_in_stock": False,
-            "requires_purchase": True,
+            "is_low_stock": False,
+            "requires_purchase": not is_service,
+            "needs_refill": not is_service,
+            "stock_health": "NOT_TRACKED" if is_service else "OUT_OF_STOCK",
+            "recommended_refill_qty": "0.000" if is_service else "1.000",
+            "open_stock_needs_count": open_needs_count,
         }
     on_hand = item.current_stock_quantity()
     reserved = item.reserved_qty()
     available = item.available_qty()
+    reorder_level = Decimal(str(getattr(item, "reorder_level_qty", None) or "0.000"))
+    tracking_enabled = bool(getattr(item, "stock_tracking_enabled", True)) and not is_service
+    is_low_stock = bool(
+        tracking_enabled
+        and available > Decimal("0")
+        and reorder_level > Decimal("0")
+        and available <= reorder_level
+    )
+    if not tracking_enabled:
+        stock_health = "NOT_TRACKED"
+        needs_refill = False
+        recommended_refill_qty = Decimal("0.000")
+    elif available <= Decimal("0"):
+        stock_health = "OUT_OF_STOCK"
+        needs_refill = True
+        recommended_refill_qty = max(reorder_level, Decimal("1.000"))
+    elif is_low_stock:
+        stock_health = "LOW_STOCK"
+        needs_refill = True
+        recommended_refill_qty = max((reorder_level * Decimal("2")) - available, Decimal("1.000"))
+    else:
+        stock_health = "IN_STOCK"
+        needs_refill = False
+        recommended_refill_qty = Decimal("0.000")
     incoming = Decimal("0.000")
     branch_on_hand_str = None
     if branch_id is not None:
@@ -145,8 +244,14 @@ def _inventory_payload(
         "reserved": f"{reserved:.3f}",
         "available": f"{available:.3f}",
         "incoming": f"{incoming:.3f}",
+        "reorder_level_qty": f"{reorder_level:.3f}",
         "is_in_stock": available > Decimal("0"),
+        "is_low_stock": is_low_stock,
         "requires_purchase": available <= Decimal("0"),
+        "needs_refill": needs_refill,
+        "stock_health": stock_health,
+        "recommended_refill_qty": f"{recommended_refill_qty:.3f}",
+        "open_stock_needs_count": open_needs_count,
     }
 
 
@@ -167,6 +272,8 @@ def _serialize_product_row(
     include_extended: bool,
     branch_id: int | None = None,
     stock_location_id: int | None = None,
+    request=None,
+    open_need_counts: dict[int, int] | None = None,
 ) -> dict:
     from inventory.models import FinishedGoodAccessoryLink
     from products_core.models import ProductRelationship
@@ -175,11 +282,16 @@ def _serialize_product_row(
         product,
         branch_id=branch_id,
         stock_location_id=stock_location_id,
+        open_need_counts=open_need_counts,
     )
     inv_profile = getattr(product, "inventory_profile", None)
+    display_name = resolve_operational_product_display_name(product) or product.name
+    image_url = resolve_operational_product_image_url(product, request=request)
+    attributes = resolve_operational_product_attributes(product)
     payload = {
         "id": product.id,
-        "name": product.name,
+        "name": display_name,
+        "full_name": display_name,
         "product_code": product.product_code,
         "sku": product.sku,
         "category": product.category,
@@ -187,7 +299,9 @@ def _serialize_product_row(
         "base_price": str(product.base_price),
         "sale_price": str(product.base_price),
         "gst_rate": str(product.gst_rate) if getattr(product, "gst_rate", None) is not None else None,
-        "image": product.image.url if getattr(product, "image", None) else None,
+        "image": image_url,
+        "image_url": image_url,
+        "thumbnail_url": image_url,
         "is_active": product.is_active,
         "is_direct_sale_enabled": bool(getattr(product, "is_direct_sale_enabled", False)),
         "is_emi_enabled": bool(getattr(product, "is_emi_enabled", False)),
@@ -198,7 +312,8 @@ def _serialize_product_row(
         "brand": getattr(product, "brand", "") or "",
         "hsn_sac_code": getattr(product, "hsn_sac_code", "") or "",
         "unit_of_measure": getattr(product, "unit_of_measure", "PCS") or "PCS",
-        "base_specs": getattr(product, "base_specs", None) or {},
+        "attributes": attributes,
+        "base_specs": getattr(product, "base_specs", None) or attributes or {},
         "description": getattr(product, "description", "") or "",
         "stock_item_type": getattr(inv_profile, "stock_item_type", None) or getattr(product, "item_type", None),
     }
@@ -340,23 +455,29 @@ class AdminBillingProductSearchView(APIView):
             queryset = queryset.filter(is_active=True)
         if is_direct_sale_enabled in {"1", "true", "yes"}:
             queryset = queryset.filter(is_direct_sale_enabled=True)
+        requested_item_type = (
+            request.query_params.get("stock_item_type") or request.query_params.get("item_type") or ""
+        ).strip().upper()
+        if requested_item_type in {"FINISHED_GOOD", "ACCESSORY", "RAW_MATERIAL", "SERVICE"}:
+            queryset = queryset.filter(
+                Q(inventory_profile__stock_item_type=requested_item_type)
+                | Q(inventory_profile__isnull=True, item_type=requested_item_type)
+            )
 
         rows = []
         start = (page - 1) * page_size
         end = start + page_size
-        for product in queryset[start:end]:
+        page_products = list(queryset[start:end])
+        open_need_counts = _open_need_counts_map([p.id for p in page_products])
+        for product in page_products:
             row = _serialize_product_row(
                 product,
                 include_extended=True,
                 stock_location_id=stock_location_id,
+                request=request,
+                open_need_counts=open_need_counts,
             )
-            in_stock = bool(row["inventory_status"]["is_in_stock"])
-            available = _as_decimal(row["inventory_status"]["available"], "0")
-            if stock_filter == "in_stock" and not in_stock:
-                continue
-            if stock_filter == "low_stock" and not (available > Decimal("0") and available <= Decimal("5")):
-                continue
-            if stock_filter == "out_of_stock" and in_stock:
+            if not _matches_stock_filter(row, stock_filter):
                 continue
             if include_inventory:
                 inventory_item = getattr(product, "inventory_profile", None)
@@ -387,20 +508,18 @@ class CashierBillingProductSearchView(APIView):
         branch_ids = assigned_branch_ids_for_user(request.user)
         scoped_branch_id = branch_ids[0] if branch_ids else None
 
+        page_products = list(queryset[:100])
+        open_need_counts = _open_need_counts_map([p.id for p in page_products])
         rows = []
-        for product in queryset[:100]:
+        for product in page_products:
             row = _serialize_product_row(
                 product,
                 include_extended=False,
                 branch_id=scoped_branch_id,
+                request=request,
+                open_need_counts=open_need_counts,
             )
-            in_stock = bool(row["inventory_status"]["is_in_stock"])
-            available = _as_decimal(row["inventory_status"]["available"], "0")
-            if stock_filter == "in_stock" and not in_stock:
-                continue
-            if stock_filter == "low_stock" and not (available > Decimal("0") and available <= Decimal("5")):
-                continue
-            if stock_filter == "out_of_stock" and in_stock:
+            if not _matches_stock_filter(row, stock_filter):
                 continue
             rows.append(row)
         return Response({"count": len(rows), "results": rows})
@@ -434,20 +553,18 @@ class CashierProductCatalogView(APIView):
         branch_ids = assigned_branch_ids_for_user(request.user)
         scoped_branch_id = branch_ids[0] if branch_ids else None
 
+        catalog_products = list(queryset)
+        open_need_counts = _open_need_counts_map([p.id for p in catalog_products])
         filtered_rows = []
-        for product in queryset:
+        for product in catalog_products:
             row = _serialize_product_row(
                 product,
                 include_extended=False,
                 branch_id=scoped_branch_id,
+                request=request,
+                open_need_counts=open_need_counts,
             )
-            in_stock = bool(row["inventory_status"]["is_in_stock"])
-            available = _as_decimal(row["inventory_status"]["available"], "0")
-            if stock_filter == "in_stock" and not in_stock:
-                continue
-            if stock_filter == "low_stock" and not (available > Decimal("0") and available <= Decimal("5")):
-                continue
-            if stock_filter == "out_of_stock" and in_stock:
+            if not _matches_stock_filter(row, stock_filter):
                 continue
             filtered_rows.append(row)
 

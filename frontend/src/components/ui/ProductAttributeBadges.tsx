@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Ruler,
   Layers,
   Component,
   Box,
+  Package,
   Palette,
   Scale,
   ShieldCheck,
@@ -14,6 +15,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
+import { resolveApiMediaUrl } from "@/lib/media";
 
 export type AttributeItem = {
   rawKey: string;
@@ -199,16 +201,40 @@ function formatValue(val: unknown): string {
  * Handles both key casing (e.g. "size" vs "Size") and slug formatting ("base-material" vs "Base Material").
  */
 export function normalizeProductAttributes(
-  attributes?: Record<string, unknown> | null,
+  attributes?: Record<string, unknown> | Array<{ name?: string; value?: unknown }> | null,
   rawNameString?: string | null
 ): AttributeItem[] {
   const map = new Map<string, AttributeItem>();
 
-  // 1. Process structured attributes object
-  if (attributes && typeof attributes === "object") {
-    for (const [key, rawVal] of Object.entries(attributes)) {
+  // 1. Process structured attributes object or name/value array
+  if (Array.isArray(attributes)) {
+    for (const entry of attributes) {
+      if (!entry || typeof entry !== "object") continue;
+      const key = String(entry.name || "").trim();
+      const rawVal = entry.value;
+      if (!key || key.startsWith("__")) continue;
       if (rawVal === null || rawVal === undefined || rawVal === "") continue;
       const formattedVal = formatValue(rawVal);
+      if (!formattedVal || formattedVal.toLowerCase() === "null") continue;
+      const label = formatLabel(key);
+      const dedupeKey = label.toLowerCase();
+      const meta = resolveAttributeCategory(key);
+      map.set(dedupeKey, {
+        rawKey: key,
+        label,
+        value: formattedVal,
+        category: meta.category,
+        icon: meta.icon,
+        badgeClass: meta.badgeClass,
+        iconClass: meta.iconClass,
+      });
+    }
+  } else if (attributes && typeof attributes === "object") {
+    for (const [key, rawVal] of Object.entries(attributes)) {
+      if (!key || key.startsWith("__")) continue;
+      if (rawVal === null || rawVal === undefined || rawVal === "") continue;
+      const formattedVal = formatValue(rawVal);
+      if (!formattedVal || formattedVal.toLowerCase() === "null") continue;
       const label = formatLabel(key);
       const dedupeKey = label.toLowerCase();
       const meta = resolveAttributeCategory(key);
@@ -260,8 +286,58 @@ export function normalizeProductAttributes(
   return Array.from(map.values());
 }
 
+interface ProductThumbnailProps {
+  src?: string | null;
+  alt?: string | null;
+  size?: "xs" | "sm" | "md" | "lg";
+  className?: string;
+}
+
+export function ProductThumbnail({
+  src,
+  alt = "Product",
+  size = "sm",
+  className = "",
+}: ProductThumbnailProps) {
+  const resolved = useMemo(() => resolveApiMediaUrl(src), [src]);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  const sizeMap = {
+    xs: "h-7 w-7 rounded-md",
+    sm: "h-9 w-9 rounded-lg",
+    md: "h-11 w-11 rounded-lg",
+    lg: "h-14 w-14 rounded-xl",
+  };
+  const iconMap = {
+    xs: "h-3.5 w-3.5",
+    sm: "h-4 w-4",
+    md: "h-5 w-5",
+    lg: "h-6 w-6",
+  };
+
+  const showImage = Boolean(resolved && failedSrc !== resolved);
+
+  return (
+    <div
+      className={`shrink-0 overflow-hidden border border-border bg-muted/40 flex items-center justify-center ${sizeMap[size]} ${className}`}
+    >
+      {showImage ? (
+        <img
+          src={resolved as string}
+          alt={alt || "Product"}
+          loading="lazy"
+          onError={() => setFailedSrc(resolved)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        <Package className={`text-muted-foreground/70 ${iconMap[size]}`} aria-hidden="true" />
+      )}
+    </div>
+  );
+}
+
 interface ProductAttributeBadgesProps {
-  attributes?: Record<string, unknown> | null;
+  attributes?: Record<string, unknown> | Array<{ name?: string; value?: unknown }> | null;
   nameFallback?: string | null;
   size?: "xs" | "sm" | "md";
   className?: string;

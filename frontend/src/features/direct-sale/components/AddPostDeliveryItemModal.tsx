@@ -7,6 +7,7 @@ import Modal from "@/components/ui/modal";
 import { accountingErrorMessage, accountingMoney } from "@/components/accounting/shared";
 import { addPostDeliveryItemToDirectSale, addPostDeliveryItemToInvoice } from "@/services/billing";
 import { searchBillingProducts, type BillingProductSearchRow } from "@/services/direct-sale-workspace";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 
 const INPUT_CLASS =
   "w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20";
@@ -246,25 +247,40 @@ export default function AddPostDeliveryItemModal({
             ) : (
               products.map((product) => {
                 const isSelected = selectedProduct?.id === product.id;
+                const displayName = product.full_name || product.name;
                 return (
                   <button
                     key={product.id}
                     type="button"
                     onClick={() => handleSelectProduct(product)}
-                    className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs transition ${
+                    className={`flex w-full items-start justify-between gap-3 px-3 py-2 text-left text-xs transition ${
                       isSelected ? "bg-primary/10 font-semibold text-foreground" : "hover:bg-muted/60"
                     }`}
                   >
-                    <div>
-                      <div className="font-medium text-foreground">{product.name}</div>
-                      <div className="text-[11px] text-muted-foreground">
-                        {product.sku || product.product_code}
-                        {product.stock_tracking_enabled === false
-                          ? " · Non-tracked / Service"
-                          : ` · Stock: ${product.inventory_status?.available ?? product.current_stock_qty ?? "0"}`}
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                      <ProductThumbnail
+                        src={product.thumbnail_url || product.image_url || product.image}
+                        alt={displayName}
+                        size="sm"
+                        className="mt-0.5"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-medium text-foreground whitespace-normal break-words">{displayName}</div>
+                        <div className="text-[11px] text-muted-foreground">
+                          <span className="font-mono">{product.sku || product.product_code}</span>
+                          {product.stock_tracking_enabled === false
+                            ? " · Non-tracked / Service"
+                            : ` · Stock: ${product.inventory_status?.available ?? product.current_stock_qty ?? "0"}`}
+                        </div>
+                        <ProductAttributeBadges
+                          attributes={product.attributes ?? product.base_specs}
+                          nameFallback={displayName}
+                          size="xs"
+                          className="mt-1"
+                        />
                       </div>
                     </div>
-                    <div className="text-right font-mono font-semibold text-foreground">
+                    <div className="shrink-0 text-right font-mono font-semibold text-foreground">
                       {accountingMoney(product.sale_price || product.base_price || 0)}
                     </div>
                   </button>

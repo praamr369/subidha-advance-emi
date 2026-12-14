@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useMemo } from "react";
 
 import SearchSelect from "@/components/ui/SearchSelect";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 import { cn } from "@/lib/utils";
 
 export type EntityLookupOption = {
@@ -12,6 +13,8 @@ export type EntityLookupOption = {
   subtitle?: string;
   code?: string;
   status?: string;
+  thumbnailUrl?: string | null;
+  attributes?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
 };
 
@@ -66,6 +69,33 @@ export default function EntityLookupCombobox({
         searchFn={search}
         getOptionValue={(item) => String(item.id)}
         getOptionLabel={formatOption}
+        renderOption={(option) => {
+          const hasRichProduct = Boolean(option.thumbnailUrl || option.attributes);
+          if (!hasRichProduct) {
+            return <span>{formatOption(option)}</span>;
+          }
+          return (
+            <div className="flex items-start gap-2.5">
+              <ProductThumbnail src={option.thumbnailUrl} alt={option.label} size="xs" className="mt-0.5" />
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold text-foreground whitespace-normal break-words">{option.label}</div>
+                {(option.code || option.subtitle) ? (
+                  <div className="text-[11px] text-muted-foreground">
+                    {option.code ? <span className="font-mono">{option.code}</span> : null}
+                    {option.code && option.subtitle ? " · " : null}
+                    {option.subtitle}
+                  </div>
+                ) : null}
+                <ProductAttributeBadges
+                  attributes={option.attributes}
+                  nameFallback={option.label}
+                  size="xs"
+                  className="mt-1"
+                />
+              </div>
+            </div>
+          );
+        }}
         label={resolvedLabel}
         placeholder={placeholder}
         minChars={minChars}

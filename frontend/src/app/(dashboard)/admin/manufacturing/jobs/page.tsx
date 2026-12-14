@@ -73,7 +73,10 @@ export default function AdminManufacturingJobsPage() {
     return payload.results.map((row: AdminInventoryItemSearchRow) => ({
       id: row.id,
       label: row.product_name,
+      code: row.product_code || undefined,
       subtitle: row.sku ? `SKU: ${row.sku}` : undefined,
+      thumbnailUrl: row.thumbnail_url || row.image_url || null,
+      attributes: row.attributes,
       metadata: row as unknown as Record<string, unknown>,
     }));
   }

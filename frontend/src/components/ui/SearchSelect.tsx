@@ -2,7 +2,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Search, X } from "lucide-react";
 
 type SearchSelectProps<T> = {
@@ -11,6 +11,7 @@ type SearchSelectProps<T> = {
   searchFn: (query: string) => Promise<T[]>;
   getOptionValue: (item: T) => string;
   getOptionLabel: (item: T) => string;
+  renderOption?: (item: T) => ReactNode;
   label?: string;
   placeholder?: string;
   minChars?: number;
@@ -26,6 +27,7 @@ export default function SearchSelect<T>({
   searchFn,
   getOptionValue,
   getOptionLabel,
+  renderOption,
   label,
   placeholder = "Search...",
   minChars = 2,
@@ -158,7 +160,7 @@ export default function SearchSelect<T>({
                 idx === highlightIndex && "bg-muted/50"
               )}
             >
-              {getOptionLabel(option)}
+              {renderOption ? renderOption(option) : getOptionLabel(option)}
             </div>
           ))}
         </div>

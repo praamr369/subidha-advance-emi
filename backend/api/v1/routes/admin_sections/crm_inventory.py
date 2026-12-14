@@ -34,9 +34,14 @@ from api.v1.views.admin_inventory_ops import AdminInventoryProfileManufacturingC
 from api.v1.views.admin_inventory_ops import AdminInventoryProfileStockByLocationView
 from api.v1.views.admin_inventory_ops import AdminInventoryProfileBulkPrepareView
 from api.v1.views.admin_inventory_ops import AdminInventoryReadinessView
+from api.v1.views.admin_inventory_ops import AdminInventorySelectionRefillRequestView
+from api.v1.views.admin_inventory_ops import AdminInventorySellToDeliveredReportView
+from api.v1.views.admin_inventory_ops import AdminInventoryStockNeedBulkPRView
 from api.v1.views.admin_inventory_ops import AdminInventoryStockNeedCancelView
+from api.v1.views.admin_inventory_ops import AdminInventoryStockNeedCreatePRView
 from api.v1.views.admin_inventory_ops import AdminInventoryStockNeedListCreateView
 from api.v1.views.admin_inventory_ops import AdminInventoryStockNeedPatchView
+from api.v1.views.admin_inventory_ops import AdminInventoryStockNeedQuickRefillView
 from api.v1.views.admin_inventory_ops import AdminInventoryStockNeedRecheckView
 from api.v1.views.admin_inventory_ops import AdminPurchaseNeedsListView
 from api.v1.views.admin_inventory_ops import AdminPurchaseNeedsUpdateStatusView
@@ -112,9 +117,14 @@ urlpatterns = [
     path("inventory/categories/", AdminInventoryCategoriesView.as_view()),
     path("inventory/locations/setup-return-locations/", AdminReturnLocationsSetupView.as_view()),
     path("inventory/stock-needs/", AdminInventoryStockNeedListCreateView.as_view()),
+    path("inventory/stock-needs/selection-request/", AdminInventorySelectionRefillRequestView.as_view()),
+    path("inventory/stock-needs/bulk-purchase-request/", AdminInventoryStockNeedBulkPRView.as_view()),
     path("inventory/stock-needs/<int:pk>/", AdminInventoryStockNeedPatchView.as_view()),
     path("inventory/stock-needs/<int:pk>/recheck/", AdminInventoryStockNeedRecheckView.as_view()),
+    path("inventory/stock-needs/<int:pk>/quick-refill/", AdminInventoryStockNeedQuickRefillView.as_view()),
+    path("inventory/stock-needs/<int:pk>/create-purchase-request/", AdminInventoryStockNeedCreatePRView.as_view()),
     path("inventory/stock-needs/<int:pk>/cancel/", AdminInventoryStockNeedCancelView.as_view()),
+    path("inventory/sell-to-delivered-report/", AdminInventorySellToDeliveredReportView.as_view()),
     path("inventory/requirements/", AdminPurchaseNeedsListView.as_view()),
     path("inventory/requirements/<int:pk>/status/", AdminPurchaseNeedsUpdateStatusView.as_view()),
     path("sales/direct-sales/", AdminSalesDirectSaleListCreateView.as_view()),

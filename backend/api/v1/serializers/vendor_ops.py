@@ -15,6 +15,11 @@ from accounting.models import (
     VendorServiceArea,
 )
 from crm.services.party_service import build_media_url, sync_party_for_vendor
+from products_pim.serializers import (
+    resolve_operational_product_attributes,
+    resolve_operational_product_display_name,
+    resolve_operational_product_image_url,
+)
 
 
 class VendorCategorySerializer(serializers.ModelSerializer):
@@ -60,12 +65,26 @@ class VendorServiceAreaSerializer(serializers.ModelSerializer):
 class VendorProductSerializer(serializers.ModelSerializer):
     vendor_name = serializers.SerializerMethodField(read_only=True)
     internal_product_code = serializers.CharField(source="internal_product.product_code", read_only=True, default=None)
-    internal_product_name = serializers.CharField(source="internal_product.name", read_only=True, default=None)
+    internal_product_name = serializers.SerializerMethodField(read_only=True)
+    internal_product_thumbnail_url = serializers.SerializerMethodField(read_only=True)
+    internal_product_attributes = serializers.SerializerMethodField(read_only=True)
     inventory_item_id = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = VendorProduct
         fields = "__all__"
+
+    def get_internal_product_name(self, obj):
+        prod = getattr(obj, "internal_product", None)
+        return resolve_operational_product_display_name(prod) if prod else None
+
+    def get_internal_product_thumbnail_url(self, obj):
+        prod = getattr(obj, "internal_product", None)
+        return resolve_operational_product_image_url(prod, request=self.context.get("request")) if prod else None
+
+    def get_internal_product_attributes(self, obj):
+        prod = getattr(obj, "internal_product", None)
+        return resolve_operational_product_attributes(prod) if prod else {}
 
     def get_vendor_name(self, obj):
         vendor = getattr(obj, "vendor", None)

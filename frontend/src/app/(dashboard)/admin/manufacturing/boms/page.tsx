@@ -24,6 +24,7 @@ import {
 } from "@/services/manufacturing";
 import { searchAdminInventoryItems, listServiceCatalog } from "@/services/inventory";
 import { listEmployees } from "@/services/admin-hr";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 
 // ─── Tokens ───────────────────────────────────────────────────────────────────
 const INP = "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
@@ -42,7 +43,14 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 // ─── Autocomplete for inventory items ─────────────────────────────────────────
-type ItemOption = { id: number; label: string; code: string; type: string };
+type ItemOption = {
+  id: number;
+  label: string;
+  code: string;
+  type: string;
+  thumbnail_url?: string | null;
+  attributes?: Record<string, unknown>;
+};
 
 function ItemSearch({ value, onChange, placeholder }: { value: ItemOption | null; onChange: (v: ItemOption | null) => void; placeholder?: string }) {
   const [query, setQuery] = useState(value?.label ?? "");
@@ -61,7 +69,16 @@ function ItemSearch({ value, onChange, placeholder }: { value: ItemOption | null
       setLoading(true);
       try {
         const res = await searchAdminInventoryItems({ q });
-        setOptions((res.results ?? []).map((r) => ({ id: r.id, label: r.product_name, code: r.product_code ?? "", type: r.stock_item_type ?? "" })));
+        setOptions(
+          (res.results ?? []).map((r) => ({
+            id: r.id,
+            label: r.product_name,
+            code: r.product_code ?? "",
+            type: r.stock_item_type ?? "",
+            thumbnail_url: r.thumbnail_url || r.image_url || null,
+            attributes: r.attributes,
+          }))
+        );
         setOpen(true);
       } finally { setLoading(false); }
     }, 280);
@@ -86,13 +103,24 @@ function ItemSearch({ value, onChange, placeholder }: { value: ItemOption | null
               key={o.id}
               type="button"
               onMouseDown={() => { onChange(o); setQuery(o.label); setOpen(false); }}
-              className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
+              className="flex w-full items-start gap-2.5 px-4 py-2.5 text-left text-sm hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
             >
-              <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${o.type === "RAW_MATERIAL" ? "border-orange-300 bg-orange-100 text-orange-700 dark:border-orange-700 dark:bg-orange-900/50 dark:text-orange-300" : "border-blue-300 bg-blue-100 text-blue-700 dark:border-blue-700 dark:bg-blue-900/50 dark:text-blue-300"}`}>
-                {o.type === "RAW_MATERIAL" ? "RM" : "ACC"}
-              </span>
-              <span className="flex-1 font-medium">{o.label}</span>
-              <span className="font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-400">{o.code}</span>
+              <ProductThumbnail src={o.thumbnail_url} alt={o.label} size="xs" className="mt-0.5" />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${o.type === "RAW_MATERIAL" ? "border-orange-300 bg-orange-100 text-orange-700 dark:border-orange-700 dark:bg-orange-900/50 dark:text-orange-300" : "border-blue-300 bg-blue-100 text-blue-700 dark:border-blue-700 dark:bg-blue-900/50 dark:text-blue-300"}`}>
+                    {o.type === "RAW_MATERIAL" ? "RM" : "ACC"}
+                  </span>
+                  <span className="flex-1 font-medium whitespace-normal break-words">{o.label}</span>
+                  <span className="font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-400">{o.code}</span>
+                </div>
+                <ProductAttributeBadges
+                  attributes={o.attributes}
+                  nameFallback={o.label}
+                  size="xs"
+                  className="mt-1"
+                />
+              </div>
             </button>
           ))}
           </div>
@@ -309,7 +337,18 @@ function CreateBomForm({ onCreated, onCancel }: { onCreated: () => void; onCance
     if (debounce.current) clearTimeout(debounce.current);
     debounce.current = setTimeout(async () => {
       const res = await searchAdminInventoryItems({ q, stock_item_type: "FINISHED_GOOD" });
-      setFgOpts((res.results ?? []).filter((r) => r.stock_item_type === "FINISHED_GOOD").map((r) => ({ id: r.id, label: r.product_name, code: r.product_code ?? "", type: "FINISHED_GOOD" })));
+      setFgOpts(
+        (res.results ?? [])
+          .filter((r) => r.stock_item_type === "FINISHED_GOOD")
+          .map((r) => ({
+            id: r.id,
+            label: r.product_name,
+            code: r.product_code ?? "",
+            type: "FINISHED_GOOD",
+            thumbnail_url: r.thumbnail_url || r.image_url || null,
+            attributes: r.attributes,
+          }))
+      );
       setFgOpen(true);
     }, 280);
   }
@@ -377,18 +416,41 @@ function CreateBomForm({ onCreated, onCancel }: { onCreated: () => void; onCance
                 <div className="rounded-xl overflow-hidden bg-white dark:bg-slate-900 divide-y-2 divide-slate-100 dark:divide-slate-800">
                 {fgOpts.slice(0, 8).map((o) => (
                   <button key={o.id} type="button" onMouseDown={() => { setFg(o); setFgQuery(o.label); setFgOpen(false); }}
-                    className="flex w-full items-center gap-2 px-4 py-2.5 text-left hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors">
-                    <span className="flex-1 text-[13px] font-semibold text-slate-900 dark:text-slate-100">{o.label}</span>
-                    <span className="font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-400">{o.code}</span>
+                    className="flex w-full items-start gap-2.5 px-4 py-2.5 text-left hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors">
+                    <ProductThumbnail src={o.thumbnail_url} alt={o.label} size="xs" className="mt-0.5" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="flex-1 text-[13px] font-semibold text-slate-900 dark:text-slate-100 whitespace-normal break-words">{o.label}</span>
+                        <span className="font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-400">{o.code}</span>
+                      </div>
+                      <ProductAttributeBadges
+                        attributes={o.attributes}
+                        nameFallback={o.label}
+                        size="xs"
+                        className="mt-1"
+                      />
+                    </div>
                   </button>
                 ))}
                 </div>
               </div>
             )}
             {fg && (
-              <div className="mt-1.5 flex items-center gap-2 text-xs text-emerald-600 dark:text-emerald-400">
-                <CheckCircle className="h-3.5 w-3.5" /><span className="font-medium">{fg.label}</span>
-                <span className="font-mono text-muted-foreground">{fg.code}</span>
+              <div className="mt-1.5 flex items-start gap-2 text-xs text-emerald-600 dark:text-emerald-400">
+                <ProductThumbnail src={fg.thumbnail_url} alt={fg.label} size="xs" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CheckCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span className="font-medium whitespace-normal break-words">{fg.label}</span>
+                    <span className="font-mono text-muted-foreground">{fg.code}</span>
+                  </div>
+                  <ProductAttributeBadges
+                    attributes={fg.attributes}
+                    nameFallback={fg.label}
+                    size="xs"
+                    className="mt-1"
+                  />
+                </div>
               </div>
             )}
           </div>

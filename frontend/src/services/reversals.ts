@@ -247,7 +247,12 @@ export async function searchAdminInventoryItems(
     inventory_item_id: number;
     product_id: number;
     product_name: string;
+    product_code?: string;
     sku: string;
+    thumbnail_url?: string | null;
+    image_url?: string | null;
+    stock_item_type?: string;
+    attributes?: Record<string, string | number | boolean>;
     default_stock_location_id: number | null;
     available_by_location: Array<{
       stock_location_id: number;

@@ -17,6 +17,11 @@ from django.db.models.functions import Coalesce
 
 from inventory.models import InventoryItem, SOFT_HOLD_MOVEMENT_TYPES, StockLedger, StockLocation, StockMovementType
 from inventory.services.stock_service import attach_bulk_stock_quantities
+from products_pim.serializers import (
+    operational_product_prefetch_paths,
+    resolve_operational_product_display_name,
+    resolve_operational_product_image_url,
+)
 
 MONEY_ZERO = Decimal("0.00")
 QUANTITY_ZERO = Decimal("0.000")
@@ -466,10 +471,9 @@ def _base_inventory_queryset(
         "default_stock_location",
         "variant_group",
     ).prefetch_related(
-        "product__pim_variant__attribute_values__attribute",
+        *operational_product_prefetch_paths("product"),
         "product__pim__category",
         "product__pim__subcategory",
-        "product__pim__attributes__attribute",
     ).annotate(
         _accessory_count=Count("accessory_links", distinct=True),
         _service_count=Count("service_links", distinct=True),
@@ -587,13 +591,18 @@ def _serialize_stock_on_hand_row(
     ).quantize(Decimal("0.001"))
     sellable_qty = max(QUANTITY_ZERO, available - maintenance_qty)
 
+    display_name = resolve_operational_product_display_name(prod) if prod else (item.inventory_code or "Inventory Item")
+    thumb_url = resolve_operational_product_image_url(prod) if prod else None
+
     return {
         "inventory_item_id": item.id,
         "product_id": item.product_id,
         "pim_product_id": pim_prod.id if pim_prod else None,
         "pim_variant_id": pim_var.id if pim_var else None,
         "product_code": getattr(prod, "product_code", ""),
-        "product_name": getattr(pim_var, "variant_name", "") or getattr(prod, "name", item.inventory_code or "Inventory Item"),
+        "product_name": display_name or getattr(prod, "name", item.inventory_code or "Inventory Item"),
+        "thumbnail_url": thumb_url,
+        "image_url": thumb_url,
         "brand": brand,
         "sku": item.sku or getattr(prod, "sku", "") or "",
         "barcode": item.barcode or "",

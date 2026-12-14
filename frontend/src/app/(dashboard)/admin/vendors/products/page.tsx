@@ -25,6 +25,7 @@ import ERPSectionShell from "@/components/erp/ERPSectionShell";
 import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
 import SearchableItemSelect from "@/components/inventory/SearchableItemSelect";
 import DrawerShell from "@/components/ui/DrawerShell";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 import { ROUTES } from "@/lib/routes";
 import { formatRupee } from "@/lib/utils/currency";
 import { listInventoryItems, type InventoryItem } from "@/services/inventory";
@@ -629,25 +630,33 @@ export default function AdminVendorProductsHubPage() {
                   key={`rep-${row.id}`}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/20 px-3 py-2"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openInspector(row)}
-                        className="truncate font-semibold text-foreground hover:text-primary text-left"
-                      >
-                        {row.product_name}
-                      </button>
-                      <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                        <Repeat2 className="h-3 w-3" />
-                        {row.purchase_count}x Repeat
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-muted-foreground truncate">
-                      {row.vendor_name} · {row.category_text || "General"}
-                      {row.subcategory_text ? ` › ${row.subcategory_text}` : ""}
-                      {" · "}
-                      {formatQty(row.total_purchased_qty)} units ({formatRupee(row.total_purchased_amount)})
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <ProductThumbnail
+                      src={row.internal_product_thumbnail_url}
+                      alt={row.internal_product_name || row.product_name}
+                      size="xs"
+                      className="mt-0.5"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openInspector(row)}
+                          className="whitespace-normal break-words font-semibold text-foreground hover:text-primary text-left"
+                        >
+                          {row.internal_product_name || row.product_name}
+                        </button>
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          <Repeat2 className="h-3 w-3" />
+                          {row.purchase_count}x Repeat
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground whitespace-normal break-words">
+                        {row.vendor_name} · {row.category_text || "General"}
+                        {row.subcategory_text ? ` › ${row.subcategory_text}` : ""}
+                        {" · "}
+                        {formatQty(row.total_purchased_qty)} units ({formatRupee(row.total_purchased_amount)})
+                      </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
@@ -750,23 +759,41 @@ export default function AdminVendorProductsHubPage() {
                       className="cursor-pointer transition hover:bg-muted/35"
                     >
                       <td className="p-3 align-top">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-semibold text-foreground">{row.product_name || "—"}</span>
-                          {row.source_origin === "AUTO_PURCHASE" ? (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
-                              <Sparkles className="h-2.5 w-2.5" />
-                              Auto
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                          <span className="font-mono">{row.vendor_sku || row.internal_product_code || "—"}</span>
-                          {row.item_type_snapshot ? (
-                            <span className="rounded border border-border bg-muted/50 px-1.5 py-0 text-[10px]">
-                              {itemTypeLabel(row.item_type_snapshot)}
-                            </span>
-                          ) : null}
-                          {row.material ? <span>· {row.material}</span> : null}
+                        <div className="flex items-start gap-2.5 min-w-[220px]">
+                          <ProductThumbnail
+                            src={row.internal_product_thumbnail_url}
+                            alt={row.internal_product_name || row.product_name}
+                            size="sm"
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-foreground whitespace-normal break-words">
+                                {row.internal_product_name || row.product_name || "—"}
+                              </span>
+                              {row.source_origin === "AUTO_PURCHASE" ? (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                                  <Sparkles className="h-2.5 w-2.5" />
+                                  Auto
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                              <span className="font-mono">{row.vendor_sku || row.internal_product_code || "—"}</span>
+                              {row.item_type_snapshot ? (
+                                <span className="rounded border border-border bg-muted/50 px-1.5 py-0 text-[10px]">
+                                  {itemTypeLabel(row.item_type_snapshot)}
+                                </span>
+                              ) : null}
+                              {row.material ? <span>· {row.material}</span> : null}
+                            </div>
+                            <ProductAttributeBadges
+                              attributes={row.internal_product_attributes}
+                              nameFallback={row.internal_product_name || row.product_name}
+                              size="xs"
+                              className="mt-1"
+                            />
+                          </div>
                         </div>
                       </td>
                       <td className="p-3 align-top">

@@ -50,6 +50,11 @@ from billing.services.direct_sale_delivery_bridge_service import (
 from billing.services.direct_sale_operational_state import get_direct_sale_operational_state
 from billing.services.invoice_delivery_service import get_invoice_delivery_readiness
 from core.services.operational_visibility import is_direct_sale_customer_active
+from products_pim.serializers import (
+    resolve_operational_product_attributes,
+    resolve_operational_product_display_name,
+    resolve_operational_product_image_url,
+)
 from billing.services.billing_service import (
     _ensure_credit_sequence,
     _ensure_debit_sequence,
@@ -351,6 +356,9 @@ def _resolve_line_bundled_items(obj):
 
 class DirectSaleLineSerializer(serializers.ModelSerializer):
     product_code = serializers.CharField(source="product.product_code", read_only=True)
+    product_name = serializers.SerializerMethodField()
+    thumbnail_url = serializers.SerializerMethodField()
+    attributes = serializers.SerializerMethodField()
     inventory_item_sku = serializers.CharField(source="inventory_item.sku", read_only=True)
     bundled_items = serializers.SerializerMethodField()
     create_purchase_requirement = serializers.BooleanField(write_only=True, required=False, default=False)
@@ -370,6 +378,9 @@ class DirectSaleLineSerializer(serializers.ModelSerializer):
             "id",
             "product",
             "product_code",
+            "product_name",
+            "thumbnail_url",
+            "attributes",
             "inventory_item",
             "inventory_item_sku",
             "description",
@@ -417,6 +428,18 @@ class DirectSaleLineSerializer(serializers.ModelSerializer):
             "igst_amount": {"required": False},
             "line_total": {"required": False},
         }
+
+    def get_product_name(self, obj):
+        prod = getattr(obj, "product", None)
+        return resolve_operational_product_display_name(prod) if prod else (getattr(obj, "description", "") or "")
+
+    def get_thumbnail_url(self, obj):
+        prod = getattr(obj, "product", None)
+        return resolve_operational_product_image_url(prod, request=self.context.get("request")) if prod else None
+
+    def get_attributes(self, obj):
+        prod = getattr(obj, "product", None)
+        return resolve_operational_product_attributes(prod) if prod else {}
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -2117,6 +2140,9 @@ class B2BVendorSaleLineSerializer(serializers.ModelSerializer):
     product_id = serializers.IntegerField(write_only=True, required=False)
     product = serializers.PrimaryKeyRelatedField(read_only=True)
     inventory_item = serializers.PrimaryKeyRelatedField(read_only=True)
+    product_name = serializers.SerializerMethodField()
+    thumbnail_url = serializers.SerializerMethodField()
+    attributes = serializers.SerializerMethodField()
 
     class Meta:
         model = B2BVendorSaleLine
@@ -2124,6 +2150,9 @@ class B2BVendorSaleLineSerializer(serializers.ModelSerializer):
             "id",
             "product",
             "product_id",
+            "product_name",
+            "thumbnail_url",
+            "attributes",
             "inventory_item",
             "item_type_snapshot",
             "product_code_snapshot",
@@ -2150,6 +2179,9 @@ class B2BVendorSaleLineSerializer(serializers.ModelSerializer):
         read_only_fields = [
             "id",
             "product",
+            "product_name",
+            "thumbnail_url",
+            "attributes",
             "inventory_item",
             "item_type_snapshot",
             "product_code_snapshot",
@@ -2171,6 +2203,18 @@ class B2BVendorSaleLineSerializer(serializers.ModelSerializer):
             "description": {"required": False, "allow_blank": True},
             "unit_price": {"required": False},
         }
+
+    def get_product_name(self, obj):
+        prod = getattr(obj, "product", None)
+        return resolve_operational_product_display_name(prod) if prod else (getattr(obj, "description", "") or "")
+
+    def get_thumbnail_url(self, obj):
+        prod = getattr(obj, "product", None)
+        return resolve_operational_product_image_url(prod, request=self.context.get("request")) if prod else None
+
+    def get_attributes(self, obj):
+        prod = getattr(obj, "product", None)
+        return resolve_operational_product_attributes(prod) if prod else {}
 
 
 class B2BVendorSalePaymentSerializer(serializers.ModelSerializer):

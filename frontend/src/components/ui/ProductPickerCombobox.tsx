@@ -1,6 +1,6 @@
 "use client";
 
-import { Search, X, ChevronDown, Package } from "lucide-react";
+import { Search, X, ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -9,13 +9,15 @@ import {
   type AdminInventoryItemSearchRow,
   type InventoryCategoriesResponse,
 } from "@/services/inventory";
-import ProductAttributeBadges from "./ProductAttributeBadges";
+import ProductAttributeBadges, { ProductThumbnail } from "./ProductAttributeBadges";
 
 export type ProductPickerValue = {
   id: number;
   sku: string;
   product_name: string;
   product_code: string;
+  thumbnail_url?: string | null;
+  image_url?: string | null;
   category: string;
   subcategory: string;
   standard_unit_cost: string | null;
@@ -126,6 +128,8 @@ export default function ProductPickerCombobox({
       sku: item.sku,
       product_name: item.product_name,
       product_code: item.product_code,
+      thumbnail_url: item.thumbnail_url ?? item.image_url ?? null,
+      image_url: item.image_url ?? item.thumbnail_url ?? null,
       category: item.category,
       subcategory: item.subcategory,
       standard_unit_cost: item.standard_unit_cost,
@@ -187,10 +191,10 @@ export default function ProductPickerCombobox({
       >
         {value ? (
           <>
-            <Package className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <span className="flex-1 min-w-0">
+            <ProductThumbnail src={value.thumbnail_url || value.image_url} alt={value.product_name} size="xs" />
+            <span className="flex-1 min-w-0 whitespace-normal break-words">
               <span className="font-semibold text-foreground">{value.product_name}</span>
-              {value.sku ? <span className="ml-2 text-xs text-muted-foreground">{value.sku}</span> : null}
+              {value.sku ? <span className="ml-2 text-xs text-muted-foreground font-mono">{value.sku}</span> : null}
               {value.category ? <span className="ml-2 text-xs text-muted-foreground">{value.category}</span> : null}
             </span>
             <button aria-label="Close"
@@ -322,20 +326,30 @@ export default function ProductPickerCombobox({
                     activeIndex === idx ? "bg-blue-50 dark:bg-blue-950/40" : "hover:bg-blue-50/60 dark:hover:bg-blue-950/30"
                   }`}
                 >
-                  {/* Row 1: type badge + code + name + stock pill */}
-                  <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                    <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${typeColor}`}>{typeLabel}</span>
-                    <span className="shrink-0 rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">{code}</span>
-                    <span className="min-w-0 flex-1 text-[13px] font-bold leading-snug text-slate-900 dark:text-slate-100">{item.product_name}</span>
-                    {hasLocData ? (
-                      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                        inStock
-                          ? "border-green-400 bg-green-100 text-green-800 dark:border-green-600 dark:bg-green-900 dark:text-green-200"
-                          : "border-red-400 bg-red-100 text-red-800 dark:border-red-600 dark:bg-red-900 dark:text-red-200"
-                      }`}>
-                        {inStock ? "✓ In Stock" : "✗ Out of Stock"}
-                      </span>
-                    ) : null}
+                  {/* Row 1: thumbnail + type badge + code + full PIM name + stock pill */}
+                  <div className="mb-1.5 flex items-start gap-2.5">
+                    <ProductThumbnail
+                      src={item.thumbnail_url || item.image_url}
+                      alt={item.product_name}
+                      size="sm"
+                      className="mt-0.5"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${typeColor}`}>{typeLabel}</span>
+                        <span className="shrink-0 rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">{code}</span>
+                        <span className="min-w-0 flex-1 whitespace-normal break-words text-[13px] font-bold leading-snug text-slate-900 dark:text-slate-100">{item.product_name}</span>
+                        {hasLocData ? (
+                          <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                            inStock
+                              ? "border-green-400 bg-green-100 text-green-800 dark:border-green-600 dark:bg-green-900 dark:text-green-200"
+                              : "border-red-400 bg-red-100 text-red-800 dark:border-red-600 dark:bg-red-900 dark:text-red-200"
+                          }`}>
+                            {inStock ? "✓ In Stock" : "✗ Out of Stock"}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
                   </div>
 
                   {/* Row 2: cost · stock qty · unit · category · barcode */}

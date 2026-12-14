@@ -218,3 +218,144 @@ class CatalogBrowseTests(TestCase):
         row = resp.data["results"][0]
         keys = {p["key"] for p in row["purposes"]}
         self.assertEqual(keys, {"rent", "lease", "direct_sale", "purchase_request"})
+
+
+class GlobalOperationalProductMetadataTests(TestCase):
+    def setUp(self):
+        self.admin_user = _make_user(UserRole.ADMIN, "7300000099")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.admin_user)
+
+    def test_variant_thumbnails_full_pim_name_and_attributes_across_operational_endpoints(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from inventory.services.inventory_profile_service import prepare_inventory_profile_for_product
+        from products_pim.models import ProductAttribute, ProductMediaItem, MediaKind, MediaScope
+
+        tiny_gif = (
+            b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04"
+            b"\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+        )
+
+        cat, _ = ProductCategory.objects.get_or_create(name="Wardrobe", defaults={"slug": "wardrobe"})
+        mat_attr = CategoryAttribute.objects.create(
+            category=cat,
+            name="Base Material",
+            slug="base-material",
+            data_type=AttributeDataType.CHOICE,
+            is_variant_defining=True,
+        )
+        storage_attr = CategoryAttribute.objects.create(
+            category=cat,
+            name="Storage",
+            slug="storage",
+            data_type=AttributeDataType.BOOLEAN,
+            is_variant_defining=True,
+        )
+        frame_attr = CategoryAttribute.objects.create(
+            category=cat,
+            name="Frame Design",
+            slug="frame-design",
+            data_type=AttributeDataType.TEXT,
+            is_variant_defining=False,
+        )
+
+        base_pim = PimProduct.objects.create(
+            code="ALNA-BASE",
+            name="Alna",
+            category=cat,
+            is_published=True,
+            is_active=True,
+        )
+        ProductAttribute.objects.create(
+            product=base_pim,
+            attribute=frame_attr,
+            value_text="Classic Arch",
+        )
+        # Shared blueprint hero image
+        ProductMediaItem.objects.create(
+            product=base_pim,
+            kind=MediaKind.IMAGE,
+            scope=MediaScope.ALL_VARIANTS,
+            is_hero=True,
+            file=SimpleUploadedFile("alna_base.gif", tiny_gif, content_type="image/gif"),
+        )
+
+        # Variant 1 has its own variant-scoped photo
+        op_var1 = _make_product(
+            "ALNA-VAR-1",
+            name="Alna (Base Material: Teak Wood, Storage: Yes)",
+            category="Wardrobe",
+            base_specs={"base-material": "Teak Wood", "storage": True},
+        )
+        var1 = ProductVariant.objects.create(
+            product=base_pim,
+            operational_product=op_var1,
+            sku="ALNA-VAR-1",
+            price=Decimal("15000"),
+            is_active=True,
+        )
+        VariantAttributeValue.objects.create(variant=var1, attribute=mat_attr, value_text="Teak Wood")
+        VariantAttributeValue.objects.create(variant=var1, attribute=storage_attr, value_boolean=True)
+        ProductMediaItem.objects.create(
+            product=base_pim,
+            variant=var1,
+            kind=MediaKind.IMAGE,
+            scope=MediaScope.VARIANT,
+            is_hero=True,
+            file=SimpleUploadedFile("alna_var1.gif", tiny_gif, content_type="image/gif"),
+        )
+        prepare_inventory_profile_for_product(product_id=op_var1.id, stock_tracking_enabled=True)
+
+        # Variant 2 has no own photo -> inherits blueprint image
+        op_var2 = _make_product(
+            "ALNA-VAR-2",
+            name="Alna",
+            category="Wardrobe",
+        )
+        var2 = ProductVariant.objects.create(
+            product=base_pim,
+            operational_product=op_var2,
+            sku="ALNA-VAR-2",
+            price=Decimal("12000"),
+            is_active=True,
+        )
+        VariantAttributeValue.objects.create(variant=var2, attribute=mat_attr, value_text="Particle Board")
+        VariantAttributeValue.objects.create(variant=var2, attribute=storage_attr, value_boolean=False)
+        prepare_inventory_profile_for_product(product_id=op_var2.id, stock_tracking_enabled=True)
+
+        # 1. Billing / Direct Sale / ProductSpecSearch endpoint (including attribute search by "Teak")
+        billing_resp = self.client.get("/api/v1/admin/billing/products/search/?q=Teak&include_inventory=true")
+        self.assertEqual(billing_resp.status_code, 200)
+        b_row = next(r for r in billing_resp.data["results"] if r["id"] == op_var1.id)
+        self.assertEqual(b_row["name"], "Alna (Base Material: Teak Wood, Storage: Yes)")
+        self.assertIn("alna_var1", b_row["thumbnail_url"])
+        self.assertEqual(b_row["attributes"]["Base Material"], "Teak Wood")
+        self.assertEqual(b_row["attributes"]["Storage"], "Yes")
+        self.assertEqual(b_row["attributes"]["Frame Design"], "Classic Arch")
+
+        # 2. InventoryItem list endpoint (SearchableItemSelect -> Purchase Bills / Adjustments / Vendor Products)
+        inv_resp = self.client.get("/api/v1/admin/inventory/items/?search=ALNA-VAR")
+        self.assertEqual(inv_resp.status_code, 200)
+        inv_map = {r["product_code"]: r for r in inv_resp.data["results"]}
+        self.assertEqual(inv_map["ALNA-VAR-1"]["product_name"], "Alna (Base Material: Teak Wood, Storage: Yes)")
+        self.assertIn("alna_var1", inv_map["ALNA-VAR-1"]["thumbnail_url"])
+        self.assertEqual(inv_map["ALNA-VAR-1"]["attributes"]["Base Material"], "Teak Wood")
+        # Inherits parent photo & enriches full PIM name on ALNA-VAR-2 even though Product.name was "Alna"
+        self.assertEqual(inv_map["ALNA-VAR-2"]["product_name"], "Alna (Base Material: Particle Board, Storage: No)")
+        self.assertIn("alna_base", inv_map["ALNA-VAR-2"]["thumbnail_url"])
+
+        # 3. Inventory smart lookup endpoint (ProductPickerCombobox -> Opening Stock / BOM / Jobs / Reversals)
+        smart_resp = self.client.get("/api/v1/admin/inventory/items/search/?q=Teak&include_draft=1")
+        self.assertEqual(smart_resp.status_code, 200)
+        s_row = next(r for r in smart_resp.data["results"] if r["product_id"] == op_var1.id)
+        self.assertEqual(s_row["product_name"], "Alna (Base Material: Teak Wood, Storage: Yes)")
+        self.assertIn("alna_var1", s_row["thumbnail_url"])
+        self.assertEqual(s_row["attributes"]["Storage"], "Yes")
+
+        # 4. Attachment product search (RelatedProductsSection)
+        attach_resp = self.client.get("/api/v1/admin/products/search-for-attachment/?q=Particle")
+        self.assertEqual(attach_resp.status_code, 200)
+        a_row = next(r for r in attach_resp.data["results"] if r["id"] == op_var2.id)
+        self.assertEqual(a_row["name"], "Alna (Base Material: Particle Board, Storage: No)")
+        self.assertIn("alna_base", a_row["thumbnail_url"])
+        self.assertEqual(a_row["attributes"]["Frame Design"], "Classic Arch")

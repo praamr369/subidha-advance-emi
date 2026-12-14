@@ -292,6 +292,8 @@ export interface VendorProduct {
   internal_product?: number | null;
   internal_product_code?: string | null;
   internal_product_name?: string | null;
+  internal_product_thumbnail_url?: string | null;
+  internal_product_attributes?: Record<string, unknown>;
   inventory_item_id?: number | null;
   product_name: string;
   vendor_sku: string;

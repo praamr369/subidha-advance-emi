@@ -61,6 +61,7 @@ from api.v1.serializers.contracts import (
     ContractReturnAssessmentSerializer,
     SubscriptionDocumentUploadSerializer,
 )
+from products_pim.serializers import operational_product_prefetch_paths
 
 from api.v1.views import customer
 from products.services.catalog_master_service import (
@@ -3203,7 +3204,12 @@ class ProductAdminViewSet(AdminOnlyModelViewSet):
             "catalog_category",
             "unit_of_measure_master",
             "inventory_profile",
-        ).all().order_by("name")
+            "pim_variant",
+            "pim_variant__product",
+        )
+        .prefetch_related(*operational_product_prefetch_paths())
+        .all()
+        .order_by("name")
     )
     serializer_class = ProductAdminSerializer
     # Multipart required for image/video file uploads
@@ -3248,15 +3254,21 @@ class ProductAdminViewSet(AdminOnlyModelViewSet):
         unit_of_measure = self.request.query_params.get("unit_of_measure", "").strip()
 
         if q:
-            queryset = queryset.filter(
-                Q(name__icontains=q)
-                | Q(product_code__icontains=q)
-                | Q(sku__icontains=q)
-                | Q(unit_of_measure__icontains=q)
-                | Q(category__icontains=q)
-                | Q(subcategory__icontains=q)
-                | Q(description__icontains=q)
-            )
+            for token in [t for t in q.split() if t]:
+                queryset = queryset.filter(
+                    Q(name__icontains=token)
+                    | Q(product_code__icontains=token)
+                    | Q(sku__icontains=token)
+                    | Q(unit_of_measure__icontains=token)
+                    | Q(category__icontains=token)
+                    | Q(subcategory__icontains=token)
+                    | Q(description__icontains=token)
+                    | Q(base_specs__icontains=token)
+                    | Q(pim_variant__variant_name__icontains=token)
+                    | Q(pim_variant__attribute_values__value_text__icontains=token)
+                    | Q(pim__attributes__value_text__icontains=token)
+                )
+            queryset = queryset.distinct()
 
         if category:
             queryset = queryset.filter(category__icontains=category)
@@ -3717,7 +3729,12 @@ class ProductAdminViewSet(AdminOnlyModelViewSet):
         q = request.query_params.get("q", "").strip()
         exclude_id = request.query_params.get("exclude_id", "").strip()
 
-        queryset = Product.objects.filter(is_active=True).order_by("name")
+        queryset = (
+            Product.objects.select_related("pim_variant", "pim_variant__product")
+            .prefetch_related(*operational_product_prefetch_paths())
+            .filter(is_active=True)
+            .order_by("name")
+        )
 
         if exclude_id:
             try:
@@ -3726,14 +3743,21 @@ class ProductAdminViewSet(AdminOnlyModelViewSet):
                 pass
 
         if q:
-            queryset = queryset.filter(
-                Q(name__icontains=q)
-                | Q(product_code__icontains=q)
-                | Q(sku__icontains=q)
-            )
+            for token in [t for t in q.split() if t]:
+                queryset = queryset.filter(
+                    Q(name__icontains=token)
+                    | Q(product_code__icontains=token)
+                    | Q(sku__icontains=token)
+                    | Q(category__icontains=token)
+                    | Q(subcategory__icontains=token)
+                    | Q(base_specs__icontains=token)
+                    | Q(pim_variant__variant_name__icontains=token)
+                    | Q(pim_variant__attribute_values__value_text__icontains=token)
+                    | Q(pim__attributes__value_text__icontains=token)
+                )
 
-        queryset = queryset[:30]
-        serializer = ProductSearchSerializer(queryset, many=True)
+        queryset = queryset.distinct()[:30]
+        serializer = ProductSearchSerializer(queryset, many=True, context={"request": request})
         return Response({"results": serializer.data, "count": len(serializer.data)})
 
     @action(detail=True, methods=["patch"], url_path="inventory-costs")

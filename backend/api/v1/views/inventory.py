@@ -78,6 +78,12 @@ from subscriptions.models import AuditLog
 from inventory.services.valuation_service import build_inventory_valuation
 from api.v1.permissions import IsAdmin
 from api.v1.pagination import AdminInventoryPagination
+from products_pim.serializers import (
+    operational_product_prefetch_paths,
+    resolve_operational_product_attributes,
+    resolve_operational_product_display_name,
+    resolve_operational_product_image_url,
+)
 from api.v1.serializers.inventory import (
     EmptyInventoryActionSerializer,
     InventoryItemSerializer,
@@ -117,7 +123,16 @@ def _parse_bool_query(value):
 
 
 class InventoryItemViewSet(AdminInventoryModelViewSet):
-    queryset = InventoryItem.objects.select_related("product", "default_stock_location").all()
+    queryset = (
+        InventoryItem.objects.select_related(
+            "product",
+            "product__pim_variant",
+            "product__pim_variant__product",
+            "default_stock_location",
+        )
+        .prefetch_related(*operational_product_prefetch_paths("product"))
+        .all()
+    )
     serializer_class = InventoryItemSerializer
     search_fields = ["product__product_code", "product__name", "sku"]
     ordering_fields = ["product__name", "sku", "standard_unit_cost", "purchase_unit_cost", "reorder_level_qty", "created_at"]
@@ -197,9 +212,15 @@ class InventoryItemViewSet(AdminInventoryModelViewSet):
                     | Q(product__product_code__icontains=term)
                     | Q(sku__icontains=term)
                     | Q(barcode__icontains=term)
+                    | Q(product__brand__icontains=term)
                     | Q(product__category__icontains=term)
                     | Q(product__subcategory__icontains=term)
+                    | Q(product__base_specs__icontains=term)
+                    | Q(product__pim_variant__variant_name__icontains=term)
+                    | Q(product__pim_variant__attribute_values__value_text__icontains=term)
+                    | Q(product__pim__attributes__value_text__icontains=term)
                 )
+            queryset = queryset.distinct()
 
         return queryset
 
@@ -1057,12 +1078,13 @@ class AdminInventoryItemSearchView(APIView):
             pass
 
         queryset = InventoryItem.objects.select_related(
-            "product", "default_stock_location"
+            "product",
+            "product__pim_variant",
+            "product__pim_variant__product",
+            "default_stock_location",
         ).prefetch_related(
             "product__related_products__related_product",
-            "product__pim",
-            "product__pim_variant__product",
-            "product__pim_variant__attribute_values__attribute"
+            *operational_product_prefetch_paths("product"),
         ).filter(is_active=True)
 
         if not include_draft:
@@ -1099,12 +1121,20 @@ class AdminInventoryItemSearchView(APIView):
             )
 
         if term:
-            queryset = queryset.filter(
-                Q(product__name__icontains=term)
-                | Q(sku__icontains=term)
-                | Q(product__product_code__icontains=term)
-                | Q(barcode__icontains=term)
-            )
+            for token in [t for t in term.split() if t]:
+                queryset = queryset.filter(
+                    Q(product__name__icontains=token)
+                    | Q(sku__icontains=token)
+                    | Q(product__product_code__icontains=token)
+                    | Q(barcode__icontains=token)
+                    | Q(product__brand__icontains=token)
+                    | Q(product__category__icontains=token)
+                    | Q(product__subcategory__icontains=token)
+                    | Q(product__base_specs__icontains=token)
+                    | Q(product__pim_variant__variant_name__icontains=token)
+                    | Q(product__pim_variant__attribute_values__value_text__icontains=token)
+                    | Q(product__pim__attributes__value_text__icontains=token)
+                )
         if category:
             queryset = queryset.filter(product__category__iexact=category)
         if subcategory:
@@ -1131,33 +1161,16 @@ class AdminInventoryItemSearchView(APIView):
                         "type": rel.relationship_type,
                     })
 
-            attributes = {}
-            slug_to_key = {}
-            if isinstance(item.product.base_specs, dict):
-                for k, v in item.product.base_specs.items():
-                    if v is not None and v != "":
-                        display_v = "Yes" if v is True else ("No" if v is False else v)
-                        clean_k = str(k).strip()
-                        slug = clean_k.lower().replace("-", " ").replace("_", " ")
-                        attributes[clean_k] = display_v
-                        slug_to_key[slug] = clean_k
+            attributes = resolve_operational_product_attributes(item.product)
+            vg = getattr(item, "variant_group", None) or getattr(item, "accessory_variant_group", None)
+            if vg and "Variant Group" not in attributes:
+                attributes["Variant Group"] = getattr(vg, "name", str(vg))
+            vlabel = (getattr(item, "variant_label", "") or "").strip()
+            if vlabel and "Variant" not in attributes:
+                attributes["Variant"] = vlabel
 
-            if hasattr(item.product, "pim_variant") and item.product.pim_variant:
-                for attr_val in item.product.pim_variant.attribute_values.all():
-                    if attr_val.attribute.data_type == "BOOLEAN":
-                        val = "Yes" if attr_val.value_boolean else "No"
-                    elif attr_val.attribute.data_type in ("NUMBER", "DECIMAL"):
-                        val = float(attr_val.value_number) if attr_val.value_number is not None else None
-                    else:
-                        val = attr_val.value_text
-                    
-                    if val is not None and val != "":
-                        canonical_name = attr_val.attribute.name.strip()
-                        slug = canonical_name.lower().replace("-", " ").replace("_", " ")
-                        if slug in slug_to_key:
-                            attributes.pop(slug_to_key[slug], None)
-                        attributes[canonical_name] = val
-                        slug_to_key[slug] = canonical_name
+            display_name = resolve_operational_product_display_name(item.product) or item.product.name
+            thumb_url = resolve_operational_product_image_url(item.product, request=request)
 
             is_pub = True
             if hasattr(item.product, "pim") and item.product.pim.all():
@@ -1170,9 +1183,11 @@ class AdminInventoryItemSearchView(APIView):
                 "id": item.id,
                 "inventory_item_id": item.id,
                 "product_id": item.product_id,
-                "product_name": item.product.name,
+                "product_name": display_name,
                 "product_code": item.product.product_code or "",
                 "sku": item.sku or "",
+                "thumbnail_url": thumb_url,
+                "image_url": thumb_url,
                 "category": item.product.category or "",
                 "subcategory": item.product.subcategory or "",
                 "stock_item_type": item.stock_item_type,

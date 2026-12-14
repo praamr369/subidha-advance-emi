@@ -154,6 +154,8 @@ export type CriticalShortage = {
   pim_variant_id?: number | null;
   product_code: string;
   product_name: string;
+  thumbnail_url?: string | null;
+  image_url?: string | null;
   brand?: string;
   sku: string;
   barcode?: string;
@@ -832,6 +834,9 @@ export type InventoryItem = {
   delivery_stock_bridge_enabled: boolean;
   unit_of_measure?: string;
   stock_item_type?: "FINISHED_GOOD" | "RAW_MATERIAL" | "ACCESSORY" | string;
+  thumbnail_url?: string | null;
+  image_url?: string | null;
+  attributes?: Record<string, unknown>;
   is_active: boolean;
 };
 
@@ -965,6 +970,8 @@ export type AccessoryRow = {
   product_code: string;
   name?: string;
   product_name?: string;
+  thumbnail_url?: string | null;
+  image_url?: string | null;
   brand?: string;
   variant_label?: string;
   variant_group?: number | null;
@@ -1676,6 +1683,8 @@ export type AdminInventoryItemSearchRow = {
   barcode: string;
   default_stock_location_id: number | null;
   default_stock_location_code: string | null;
+  thumbnail_url?: string | null;
+  image_url?: string | null;
   attributes?: Record<string, string | number | boolean>;
   accessories?: Array<{ name: string; qty: number; type: string }>;
   is_published?: boolean;
@@ -1894,6 +1903,8 @@ type InventoryItemSummaryBase = {
   pim_product_id?: number | null;
   product_code: string;
   product_name: string;
+  thumbnail_url?: string | null;
+  image_url?: string | null;
   brand?: string;
   sku: string;
   stock_item_type: string;

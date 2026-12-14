@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createOpeningStockDraft, postOpeningStockDraft } from "@/services/data-migration";
 import { listStockLocations, searchInventoryItems, type InventoryItem, type StockLocationsRow } from "@/services/inventory";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 
 function toErr(e: unknown): string {
   if (e instanceof Error) return e.message;
@@ -78,20 +79,37 @@ function ItemSearch({ value, onChange }: { value: InventoryItem | null; onChange
       {open && results.length > 0 && (
         <div className="absolute z-50 mt-1 w-full overflow-y-auto rounded-xl border-2 border-slate-300 dark:border-slate-600 shadow-[0_8px_32px_rgba(0,0,0,0.22)]" style={{ maxHeight: "18rem" }}>
           <div className="rounded-xl overflow-hidden bg-white dark:bg-slate-900 divide-y-2 divide-slate-100 dark:divide-slate-800">
-          {results.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => select(item)}
-              className="flex w-full flex-col items-start px-4 py-2.5 text-left hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
-            >
-              <span className="text-[13px] font-bold text-slate-900 dark:text-slate-100">{item.product_name ?? item.name ?? item.product_code}</span>
-              <div className="flex gap-3 text-[12px] text-slate-500 dark:text-slate-400">
-                <span>SKU: <strong className="text-slate-700 dark:text-slate-300">{item.sku ?? "—"}</strong></span>
-                <span>Code: <strong className="text-slate-700 dark:text-slate-300">{item.product_code}</strong></span>
-              </div>
-            </button>
-          ))}
+          {results.map((item) => {
+            const displayName = item.product_name ?? item.name ?? item.product_code;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => select(item)}
+                className="flex w-full items-start gap-2.5 px-4 py-2.5 text-left hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors"
+              >
+                <ProductThumbnail
+                  src={item.thumbnail_url || item.image_url || item.image}
+                  alt={displayName}
+                  size="sm"
+                  className="mt-0.5"
+                />
+                <div className="min-w-0 flex-1">
+                  <span className="block text-[13px] font-bold text-slate-900 dark:text-slate-100 whitespace-normal break-words">{displayName}</span>
+                  <div className="flex flex-wrap gap-3 text-[12px] text-slate-500 dark:text-slate-400">
+                    <span>SKU: <strong className="text-slate-700 dark:text-slate-300">{item.sku ?? "—"}</strong></span>
+                    <span>Code: <strong className="text-slate-700 dark:text-slate-300">{item.product_code}</strong></span>
+                  </div>
+                  <ProductAttributeBadges
+                    attributes={item.attributes}
+                    nameFallback={displayName}
+                    size="xs"
+                    className="mt-1"
+                  />
+                </div>
+              </button>
+            );
+          })}
           </div>
         </div>
       )}

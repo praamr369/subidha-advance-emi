@@ -501,14 +501,39 @@ def _sync_direct_sale_purchase_needs(*, sale: DirectSale, line_payloads: list[di
         if required_qty <= Decimal("0"):
             continue
         available_qty = Decimal(str(inventory_item.available_qty())) if inventory_item is not None else Decimal("0.000")
+        reorder_level = Decimal(str(getattr(inventory_item, "reorder_level_qty", "0") or "0")) if inventory_item is not None else Decimal("0.000")
         shortage_qty = required_qty - available_qty
-        if shortage_qty <= Decimal("0") and not explicit_requirement:
-            continue
-        shortage_qty = max(Decimal("0.000"), shortage_qty)
         product = payload.get("product")
         if product is None or getattr(product, "item_type", None) == "SERVICE":
             continue
         product_name = getattr(product, "name", "") if product is not None else ""
+        if shortage_qty <= Decimal("0") and not explicit_requirement:
+            if (
+                inventory_item is not None
+                and inventory_item.stock_tracking_enabled
+                and reorder_level > Decimal("0")
+                and (available_qty - required_qty) <= reorder_level
+            ):
+                from inventory.services.purchase_need_service import upsert_low_stock_alert_need
+
+                upsert_low_stock_alert_need(
+                    product_id=product.id,
+                    origin_channel="DIRECT_SALE",
+                    source_ref_id=sale.id,
+                    required_quantity=required_qty,
+                    available_quantity=available_qty,
+                    reorder_level=reorder_level,
+                    customer_id=customer_id,
+                    branch_id=sale.branch_id,
+                    created_by=actor,
+                    note=f"Low stock refill alert from direct sale {sale.sale_no or sale.id} for {product_name}",
+                    extra_snapshot={
+                        "sale_id": int(sale.id),
+                        "sale_no": (sale.sale_no or "").strip(),
+                    },
+                )
+            continue
+        shortage_qty = max(Decimal("0.000"), shortage_qty)
         note = payload.get("_requirement_note") or f"Auto-created from direct sale {sale.sale_no or sale.id} for {product_name}"
         source_object_id = direct_sale_purchase_need_source_key(sale_id=int(sale.id), product_id=int(product.id))
         need, created = upsert_direct_sale_purchase_need(

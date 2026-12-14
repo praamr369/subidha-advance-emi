@@ -3,6 +3,7 @@ import { apiFetch } from "@/lib/api";
 export type BillingProductSearchRow = {
   id: number;
   name: string;
+  full_name?: string;
   product_code?: string | null;
   sku?: string | null;
   category?: string | null;
@@ -15,6 +16,9 @@ export type BillingProductSearchRow = {
   location_available_qty?: string | null;
   gst_rate?: string | null;
   image?: string | null;
+  image_url?: string | null;
+  thumbnail_url?: string | null;
+  attributes?: Record<string, unknown>;
   is_active: boolean;
   is_emi_enabled?: boolean;
   is_rent_enabled?: boolean;
@@ -28,12 +32,19 @@ export type BillingProductSearchRow = {
   inventory_ready?: boolean;
   inventory_status: {
     on_hand: string;
+    branch_on_hand?: string | null;
     location_available_qty?: string | null;
     reserved: string;
     available: string;
     incoming: string;
+    reorder_level_qty?: string;
     is_in_stock: boolean;
+    is_low_stock?: boolean;
     requires_purchase: boolean;
+    needs_refill?: boolean;
+    stock_health?: "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK" | "NOT_TRACKED";
+    recommended_refill_qty?: string;
+    open_stock_needs_count?: number;
   };
   last_sale_price?: string | null;
   stock_item_type?: "FINISHED_GOOD" | "ACCESSORY" | "RAW_MATERIAL" | null;

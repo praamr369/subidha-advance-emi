@@ -12,6 +12,7 @@ import ERPSectionShell from "@/components/erp/ERPSectionShell";
 import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
 import InventoryCategoryAttributeFilterBar from "@/components/admin/inventory/InventoryCategoryAttributeFilterBar";
 import StockCalculationDrawer from "@/components/admin/inventory/StockCalculationDrawer";
+import { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 import { useDebounce } from "@/hooks/useDebounce";
 import { formatDocumentMoney } from "@/lib/documents/formatters";
 import { ROUTES } from "@/lib/routes";
@@ -257,15 +258,25 @@ export default function FinishedGoodsPage() {
                           )}
                         </td>
                         <td className="px-3 py-2.5">
-                          <Link
-                            href={`${ROUTES.admin.inventoryFinishedGoods}/${row.id}`}
-                            className="font-semibold text-foreground hover:text-primary hover:underline"
-                          >
-                            {row.product_name}
-                          </Link>
-                          <div className="mt-0.5 text-[10px] text-muted-foreground">
-                            {row.category || "Uncategorized"}
-                            {row.subcategory ? ` › ${row.subcategory}` : ""}
+                          <div className="flex items-start gap-2.5 min-w-[200px]">
+                            <ProductThumbnail
+                              src={row.thumbnail_url || row.image_url}
+                              alt={row.product_name}
+                              size="sm"
+                              className="mt-0.5"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <Link
+                                href={`${ROUTES.admin.inventoryFinishedGoods}/${row.id}`}
+                                className="font-semibold text-foreground hover:text-primary hover:underline whitespace-normal break-words"
+                              >
+                                {row.product_name}
+                              </Link>
+                              <div className="mt-0.5 text-[10px] text-muted-foreground">
+                                {row.category || "Uncategorized"}
+                                {row.subcategory ? ` › ${row.subcategory}` : ""}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="px-3 py-2.5">
@@ -376,10 +387,18 @@ export default function FinishedGoodsPage() {
                     <div className="min-w-0">
                       <Link
                         href={`${ROUTES.admin.inventoryFinishedGoods}/${row.id}`}
-                        className="text-sm font-semibold text-foreground hover:text-primary hover:underline"
+                        className="inline-flex items-start gap-2.5 text-sm font-semibold text-foreground hover:text-primary hover:underline"
                       >
-                        {row.product_name}{" "}
-                        <span className="text-muted-foreground font-normal">({row.product_code})</span>
+                        <ProductThumbnail
+                          src={row.thumbnail_url || row.image_url}
+                          alt={row.product_name}
+                          size="sm"
+                          className="mt-0.5"
+                        />
+                        <span className="whitespace-normal break-words">
+                          {row.product_name}{" "}
+                          <span className="text-muted-foreground font-normal">({row.product_code})</span>
+                        </span>
                       </Link>
                       <div className="mt-1 text-xs text-muted-foreground">
                         SKU: {row.sku ?? "—"} · UoM: {row.unit_of_measure} · Cost: ₹{row.standard_unit_cost} · MRP: ₹{row.base_price}

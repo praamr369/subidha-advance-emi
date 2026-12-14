@@ -35,6 +35,11 @@ from inventory.services.stock_service import (
     generate_stock_adjustment_number,
 )
 from inventory.services.stock_service import upsert_purchase_bill_draft
+from products_pim.serializers import (
+    resolve_operational_product_attributes,
+    resolve_operational_product_display_name,
+    resolve_operational_product_image_url,
+)
 
 
 def _quantity(value) -> Decimal:
@@ -65,6 +70,9 @@ class InventoryItemSerializer(serializers.ModelSerializer):
     expiring_lot_count = serializers.SerializerMethodField()
     default_stock_location_code = serializers.CharField(source="default_stock_location.code", read_only=True)
     default_stock_location_name = serializers.CharField(source="default_stock_location.name", read_only=True)
+    thumbnail_url = serializers.SerializerMethodField()
+    image_url = serializers.SerializerMethodField()
+    attributes = serializers.SerializerMethodField()
 
     class Meta:
         model = InventoryItem
@@ -74,6 +82,9 @@ class InventoryItemSerializer(serializers.ModelSerializer):
             "product_code",
             "product_name",
             "product_base_price",
+            "thumbnail_url",
+            "image_url",
+            "attributes",
             "category",
             "subcategory",
             "sku",
@@ -113,6 +124,9 @@ class InventoryItemSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "thumbnail_url",
+            "image_url",
+            "attributes",
             "stock_tracking_status",
             "total_manufacturing_cost",
             "stock_status",
@@ -127,22 +141,30 @@ class InventoryItemSerializer(serializers.ModelSerializer):
         ]
 
     def get_product_name(self, obj):
-        name = obj.product.name if obj.product else ""
-        if hasattr(obj.product, "pim_variant") and obj.product.pim_variant:
-            # We want to format it as "Name (Attr1, Attr2)"
-            attrs = []
-            for attr_val in obj.product.pim_variant.attribute_values.all():
-                if attr_val.attribute.data_type == "BOOLEAN":
-                    val = "Yes" if attr_val.value_boolean else "No"
-                elif attr_val.attribute.data_type in ("NUMBER", "DECIMAL"):
-                    val = float(attr_val.value_number) if attr_val.value_number is not None else None
-                else:
-                    val = attr_val.value_text
-                if val:
-                    attrs.append(str(val))
-            if attrs:
-                return f"{name} ({', '.join(attrs)})"
-        return name
+        prod = getattr(obj, "product", None)
+        if not prod:
+            return ""
+        return resolve_operational_product_display_name(prod) or getattr(prod, "name", "")
+
+    def get_thumbnail_url(self, obj):
+        prod = getattr(obj, "product", None)
+        if not prod:
+            return None
+        return resolve_operational_product_image_url(prod, request=self.context.get("request"))
+
+    def get_image_url(self, obj):
+        return self.get_thumbnail_url(obj)
+
+    def get_attributes(self, obj):
+        prod = getattr(obj, "product", None)
+        attrs = resolve_operational_product_attributes(prod) if prod else {}
+        vg = getattr(obj, "variant_group", None) or getattr(obj, "accessory_variant_group", None)
+        if vg and "Variant Group" not in attrs:
+            attrs["Variant Group"] = getattr(vg, "name", str(vg))
+        vlabel = (getattr(obj, "variant_label", "") or "").strip()
+        if vlabel and "Variant" not in attrs:
+            attrs["Variant"] = vlabel
+        return attrs
 
     def get_current_stock_qty(self, obj):
         return f"{obj.current_stock_quantity():.3f}"
@@ -556,7 +578,9 @@ class PurchaseBillLineSerializer(serializers.ModelSerializer):
         allow_null=True,
     )
     inventory_item_sku = serializers.CharField(source="inventory_item.sku", read_only=True, default=None, allow_null=True)
-    inventory_item_product_name = serializers.CharField(source="inventory_item.product.name", read_only=True, default=None, allow_null=True)
+    inventory_item_product_name = serializers.SerializerMethodField()
+    inventory_item_thumbnail_url = serializers.SerializerMethodField()
+    inventory_item_attributes = serializers.SerializerMethodField()
     inventory_item_stock_item_type = serializers.CharField(source="inventory_item.stock_item_type", read_only=True, default=None, allow_null=True)
     inventory_item_unit_of_measure = serializers.CharField(source="inventory_item.unit_of_measure", read_only=True, default=None, allow_null=True)
 
@@ -568,6 +592,8 @@ class PurchaseBillLineSerializer(serializers.ModelSerializer):
             "inventory_item",
             "inventory_item_sku",
             "inventory_item_product_name",
+            "inventory_item_thumbnail_url",
+            "inventory_item_attributes",
             "inventory_item_stock_item_type",
             "inventory_item_unit_of_measure",
             "description",
@@ -580,6 +606,21 @@ class PurchaseBillLineSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at"]
+
+    def get_inventory_item_product_name(self, obj):
+        item = getattr(obj, "inventory_item", None)
+        prod = getattr(item, "product", None) if item else None
+        return resolve_operational_product_display_name(prod) if prod else None
+
+    def get_inventory_item_thumbnail_url(self, obj):
+        item = getattr(obj, "inventory_item", None)
+        prod = getattr(item, "product", None) if item else None
+        return resolve_operational_product_image_url(prod, request=self.context.get("request")) if prod else None
+
+    def get_inventory_item_attributes(self, obj):
+        item = getattr(obj, "inventory_item", None)
+        prod = getattr(item, "product", None) if item else None
+        return resolve_operational_product_attributes(prod) if prod else {}
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

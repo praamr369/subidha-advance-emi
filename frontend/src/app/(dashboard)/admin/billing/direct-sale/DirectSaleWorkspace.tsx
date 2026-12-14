@@ -29,6 +29,7 @@ import {
 } from "@/lib/payment-methods";
 import ProductPostureCard, { normalizeProductPosture } from "@/components/customers/ProductPostureCard";
 import QuickOpeningStockDrawer, { type QuickOpeningStockProduct, type StockPostedResult } from "@/components/inventory/QuickOpeningStockDrawer";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 import { apiFetch } from "@/lib/api";
 import { listFinanceAccounts } from "@/services/accounting";
 import { createAdminDirectSaleOrchestrated } from "@/services/admin-sales";
@@ -49,7 +50,7 @@ import {
   searchBillingProducts,
   type BillingProductSearchRow,
 } from "@/services/direct-sale-workspace";
-import { recheckStockNeed } from "@/services/inventory-ops";
+import { recheckStockNeed, requestSelectionStockRefill } from "@/services/inventory-ops";
 import AccessorySelectionPanel, { type AccessorySelectionResult } from "@/components/inventory/AccessorySelectionPanel";
 import type { ParentVariantOption } from "@/services/inventory";
 import DirectSaleSignatureModal from "@/components/billing/DirectSaleSignatureModal";
@@ -1396,6 +1397,39 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
         });
       }
     }, 250);
+  }
+
+  const [refillBusyLineId, setRefillBusyLineId] = useState<string | null>(null);
+  const [refillMsgByLine, setRefillMsgByLine] = useState<Record<string, string>>({});
+
+  async function handleRequestLineRefill(line: DraftLine) {
+    const prod = line.selected_product;
+    if (!prod) return;
+    setRefillBusyLineId(line.id);
+    try {
+      const reqQty = Math.max(
+        1,
+        Number(line.requirement_quantity || prod.inventory_status?.recommended_refill_qty || line.quantity || 1)
+      );
+      const res = await requestSelectionStockRefill({
+        product_id: prod.id,
+        channel: "DIRECT_SALE",
+        requested_quantity: reqQty.toFixed(3),
+        customer_id: selectedCustomer?.id ?? null,
+        note: `Direct Sale inline refill request for ${prod.name}.`,
+      });
+      setRefillMsgByLine((prev) => ({
+        ...prev,
+        [line.id]: res.message || "Refill request sent to Admin.",
+      }));
+    } catch (err) {
+      setRefillMsgByLine((prev) => ({
+        ...prev,
+        [line.id]: err instanceof Error ? err.message : "Failed to send refill request.",
+      }));
+    } finally {
+      setRefillBusyLineId(null);
+    }
   }
 
   const linesRef = useRef(lines);
@@ -3092,11 +3126,13 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                                     <ul className="divide-y-2 divide-slate-200 dark:divide-slate-700">
                                       {line.product_results.map((product) => {
                                         const code = product.product_code || product.sku || `P-${product.id}`;
-                                        const inStock = product.inventory_status?.is_in_stock;
+                                        const displayName = product.full_name || product.name;
+                                        const thumbSrc = product.thumbnail_url || product.image_url || product.image;
+                                        const inStock = Boolean(product.inventory_status?.is_in_stock);
+                                        const isLowStock = Boolean(product.inventory_status?.is_low_stock);
+                                        const reorderLvl = Number(product.inventory_status?.reorder_level_qty ?? 0);
                                         const stockQty = product.current_stock_qty ?? product.inventory_status?.available ?? 0;
-                                        const specs = product.base_specs
-                                          ? Object.entries(product.base_specs).filter(([, v]) => v && v !== "null").slice(0, 5)
-                                          : [];
+                                        const attrObj = product.attributes && Object.keys(product.attributes).length > 0 ? product.attributes : product.base_specs;
                                         const accs = product.accessories ?? [];
                                         const typeLabel =
                                           product.stock_item_type === "ACCESSORY" ? "Accessory"
@@ -3113,42 +3149,53 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                                               onClick={() => selectProduct(line.id, product)}
                                               className="w-full px-4 py-3 text-left transition-colors hover:bg-blue-50 dark:hover:bg-blue-950/40 focus:bg-blue-50 dark:focus:bg-blue-950/40 focus:outline-none"
                                             >
-                                              {/* Row 1: type badge + code + name + stock pill */}
-                                              <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                                                <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${typeColor}`}>
-                                                  {typeLabel}
-                                                </span>
-                                                <span className="shrink-0 rounded border border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                                                  {code}
-                                                </span>
-                                                <span className="flex-1 text-[13px] font-bold text-slate-900 dark:text-slate-100 leading-snug min-w-0">{product.name}</span>
-                                                <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${inStock ? "border-green-400 bg-green-100 text-green-800 dark:border-green-600 dark:bg-green-900 dark:text-green-200" : "border-red-400 bg-red-100 text-red-800 dark:border-red-600 dark:bg-red-900 dark:text-red-200"}`}>
-                                                  {inStock ? "✓ In Stock" : "✗ Out of Stock"}
-                                                </span>
-                                              </div>
-
-                                              {/* Row 2: price · stock qty · brand · HSN */}
-                                              <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 pl-0.5 text-[12px]">
-                                                <span className="font-bold text-slate-900 dark:text-white">{accountingMoney(product.base_price)}</span>
-                                                <span className="text-slate-500 dark:text-slate-400">
-                                                  Stock: <strong className="text-slate-800 dark:text-slate-200">{stockQty}</strong> {product.unit_of_measure || "PCS"}
-                                                </span>
-                                                {product.brand && <span className="text-slate-500 dark:text-slate-400">{product.brand}</span>}
-                                                {product.hsn_sac_code && (
-                                                  <span className="font-mono text-slate-500 dark:text-slate-400">HSN {product.hsn_sac_code}</span>
-                                                )}
-                                              </div>
-
-                                              {/* Row 3: specs chips */}
-                                              {specs.length > 0 && (
-                                                <div className="mt-1.5 pl-0.5 flex flex-wrap gap-1">
-                                                  {specs.map(([k, v]) => (
-                                                    <span key={k} className="rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-                                                      <span className="font-normal text-slate-400 dark:text-slate-500">{k}: </span>{String(v)}
+                                              <div className="flex items-start gap-3">
+                                                <ProductThumbnail src={thumbSrc} alt={displayName} size="md" className="mt-0.5" />
+                                                <div className="min-w-0 flex-1">
+                                                  {/* Row 1: type badge + code + full PIM name + stock pill */}
+                                                  <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                                                    <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-bold ${typeColor}`}>
+                                                      {typeLabel}
                                                     </span>
-                                                  ))}
+                                                    <span className="shrink-0 rounded border border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                                                      {code}
+                                                    </span>
+                                                    <span className="flex-1 text-[13px] font-bold text-slate-900 dark:text-slate-100 leading-snug min-w-0 whitespace-normal break-words">{displayName}</span>
+                                                    <span
+                                                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                                        !inStock
+                                                          ? "border-red-400 bg-red-100 text-red-800 dark:border-red-600 dark:bg-red-900 dark:text-red-200"
+                                                          : isLowStock
+                                                            ? "border-amber-400 bg-amber-100 text-amber-800 dark:border-amber-600 dark:bg-amber-900 dark:text-amber-200"
+                                                            : "border-green-400 bg-green-100 text-green-800 dark:border-green-600 dark:bg-green-900 dark:text-green-200"
+                                                      }`}
+                                                    >
+                                                      {!inStock ? "✗ Out of Stock" : isLowStock ? `⚠ Low Stock (Min ${reorderLvl})` : "✓ In Stock"}
+                                                    </span>
+                                                  </div>
+
+                                                  {/* Row 2: price · stock qty · brand · HSN */}
+                                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[12px]">
+                                                    <span className="font-bold text-slate-900 dark:text-white">{accountingMoney(product.base_price)}</span>
+                                                    <span className="text-slate-500 dark:text-slate-400">
+                                                      Stock: <strong className="text-slate-800 dark:text-slate-200">{stockQty}</strong> {product.unit_of_measure || "PCS"}
+                                                    </span>
+                                                    {product.brand && <span className="text-slate-500 dark:text-slate-400">{product.brand}</span>}
+                                                    {product.hsn_sac_code && (
+                                                      <span className="font-mono text-slate-500 dark:text-slate-400">HSN {product.hsn_sac_code}</span>
+                                                    )}
+                                                  </div>
+
+                                                  {/* Row 3: full attribute badges */}
+                                                  <div className="mt-1.5">
+                                                    <ProductAttributeBadges
+                                                      attributes={attrObj}
+                                                      nameFallback={displayName}
+                                                      size="xs"
+                                                    />
+                                                  </div>
                                                 </div>
-                                              )}
+                                              </div>
 
                                               {/* Row 4: accessories — full detail table */}
                                               {accs.length > 0 && (
@@ -3193,15 +3240,47 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                                 <div className="mt-2 rounded-lg border-2 border-green-400 dark:border-green-600 bg-green-50 dark:bg-green-900 overflow-hidden">
                                   {/* Selected product header */}
                                   <div className="px-3 py-2.5">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <span className="rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 font-mono px-1.5 py-0.5 text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                                        {line.selected_product.product_code || line.selected_product.sku || `P-${line.selected_product.id}`}
-                                      </span>
-                                      <span className="text-[12px] font-bold text-slate-900 dark:text-white">{line.selected_product.name}</span>
-                                      <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${line.selected_product.inventory_status.is_in_stock ? "border-green-400 bg-green-100 text-green-800 dark:border-green-600 dark:bg-green-800 dark:text-green-100" : "border-red-400 bg-red-100 text-red-800 dark:border-red-600 dark:bg-red-800 dark:text-red-100"}`}>
-                                        {line.selected_product.inventory_status.is_in_stock ? "✓ In Stock" : "✗ Out of Stock"}
-                                      </span>
-                                      <div className="ml-auto flex items-center gap-2">
+                                    <div className="flex flex-wrap items-start gap-2.5">
+                                      <ProductThumbnail
+                                        src={line.selected_product.thumbnail_url || line.selected_product.image_url || line.selected_product.image}
+                                        alt={line.selected_product.full_name || line.selected_product.name}
+                                        size="sm"
+                                      />
+                                      <div className="min-w-0 flex-1 flex flex-wrap items-center gap-2">
+                                        <span className="rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 font-mono px-1.5 py-0.5 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                                          {line.selected_product.product_code || line.selected_product.sku || `P-${line.selected_product.id}`}
+                                        </span>
+                                        <span className="text-[12px] font-bold text-slate-900 dark:text-white whitespace-normal break-words">{line.selected_product.full_name || line.selected_product.name}</span>
+                                        <span
+                                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                            !line.selected_product.inventory_status.is_in_stock
+                                              ? "border-red-400 bg-red-100 text-red-800 dark:border-red-600 dark:bg-red-800 dark:text-red-100"
+                                              : line.selected_product.inventory_status.is_low_stock
+                                                ? "border-amber-400 bg-amber-100 text-amber-800 dark:border-amber-600 dark:bg-amber-900 dark:text-amber-100"
+                                                : "border-green-400 bg-green-100 text-green-800 dark:border-green-600 dark:bg-green-800 dark:text-green-100"
+                                          }`}
+                                        >
+                                          {!line.selected_product.inventory_status.is_in_stock
+                                            ? "✗ Out of Stock"
+                                            : line.selected_product.inventory_status.is_low_stock
+                                              ? `⚠ Low Stock (${line.selected_product.inventory_status.available})`
+                                              : "✓ In Stock"}
+                                        </span>
+                                      </div>
+                                      <div className="ml-auto flex flex-wrap items-center gap-2">
+                                        {(!line.selected_product.inventory_status.is_in_stock ||
+                                          line.selected_product.inventory_status.is_low_stock ||
+                                          Number(line.selected_product.inventory_status.available || 0) < Number(line.quantity || 0)) && (
+                                          <button
+                                            type="button"
+                                            disabled={refillBusyLineId === line.id}
+                                            onClick={() => void handleRequestLineRefill(line)}
+                                            className="inline-flex items-center gap-1 rounded border border-amber-400 bg-amber-100 dark:border-amber-700 dark:bg-amber-950/60 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-200 disabled:opacity-50"
+                                            title="Send low/no-stock refill request immediately to Admin Dashboard"
+                                          >
+                                            {refillBusyLineId === line.id ? "Sending…" : "Request Refill to Admin"}
+                                          </button>
+                                        )}
                                         <button
                                           type="button"
                                           onClick={() => {
@@ -3211,9 +3290,11 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                                               targetLineId: line.id,
                                               product: {
                                                 id: line.selected_product!.id,
-                                                name: line.selected_product!.name,
+                                                name: line.selected_product!.full_name || line.selected_product!.name,
                                                 product_code: line.selected_product!.product_code || undefined,
                                                 sku: line.selected_product!.sku || undefined,
+                                                thumbnail_url: line.selected_product!.thumbnail_url || line.selected_product!.image_url || line.selected_product!.image || null,
+                                                attributes: line.selected_product!.attributes ?? line.selected_product!.base_specs,
                                                 unit_of_measure: line.selected_product!.unit_of_measure || "PCS",
                                                 current_stock_qty: line.selected_product!.current_stock_qty ?? line.selected_product!.inventory_status?.available ?? 0,
                                                 base_price: line.selected_product!.base_price,
@@ -3281,6 +3362,13 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                                       <span>Inv: {line.selected_product.inventory_ready ? "Ready" : "Not ready"}</span>
                                       {line.selected_product.brand && <span>{line.selected_product.brand}</span>}
                                       {line.selected_product.hsn_sac_code && <span>HSN {line.selected_product.hsn_sac_code}</span>}
+                                    </div>
+                                    <div className="mt-1.5">
+                                      <ProductAttributeBadges
+                                        attributes={line.selected_product.attributes ?? line.selected_product.base_specs}
+                                        nameFallback={line.selected_product.full_name || line.selected_product.name}
+                                        size="xs"
+                                      />
                                     </div>
                                   </div>
                                   {/* Attached accessories section */}
@@ -3495,16 +3583,42 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                           </div>
 
                           <div className={`mt-4 rounded-lg border p-3 ${line.create_requirement && line.selected_product && !line.selected_product.inventory_status.is_in_stock ? "border-red-300 bg-red-50 dark:border-red-700 dark:bg-red-950/40" : "border-dashed border-border bg-muted/30"}`}>
-                            {/* Auto stock-shortage alert */}
-                            {line.create_requirement && line.selected_product && !line.selected_product.inventory_status.is_in_stock && (
+                            {/* Auto stock-shortage / low-stock alert */}
+                            {refillMsgByLine[line.id] && (
+                              <div className="mb-2 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-200">
+                                ✓ {refillMsgByLine[line.id]}
+                              </div>
+                            )}
+                            {line.create_requirement && line.selected_product && (
                               <div className="mb-3 flex items-start gap-2 rounded-lg border border-red-300 bg-red-100 dark:border-red-700 dark:bg-red-900/60 px-3 py-2">
                                 <span className="mt-0.5 shrink-0 text-red-600 dark:text-red-300 font-bold text-sm">⚠</span>
                                 <div className="text-[12px] text-red-800 dark:text-red-200">
                                   <span className="font-bold">Stock insufficient</span>
                                   {" — "}Available: <strong>{line.selected_product.inventory_status.available} {line.selected_product.unit_of_measure || "PCS"}</strong>,
                                   {" "}Ordered: <strong>{line.quantity} {line.selected_product.unit_of_measure || "PCS"}</strong>.
-                                  {" "}A purchase/stock requirement will be raised for <strong>{line.requirement_quantity} {line.selected_product.unit_of_measure || "PCS"}</strong> — purchasing team will be notified.
+                                  {" "}A purchase/stock requirement will be raised for <strong>{line.requirement_quantity} {line.selected_product.unit_of_measure || "PCS"}</strong> — Admin &amp; purchasing team will be notified.
                                 </div>
+                              </div>
+                            )}
+                            {!line.create_requirement &&
+                              line.selected_product &&
+                              (line.selected_product.inventory_status.is_low_stock ||
+                                (Number(line.selected_product.inventory_status.reorder_level_qty ?? 0) > 0 &&
+                                  Number(line.selected_product.inventory_status.available ?? 0) - Number(line.quantity || 0) <=
+                                    Number(line.selected_product.inventory_status.reorder_level_qty ?? 0))) && (
+                              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40 px-3 py-2">
+                                <div className="text-[12px] text-amber-900 dark:text-amber-200">
+                                  <span className="font-bold">⚠ Low stock threshold reached</span>
+                                  {" — "}Remaining stock after sale will be at/below reorder level ({line.selected_product.inventory_status.reorder_level_qty}). A refill alert is auto-sent to Admin on save.
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={refillBusyLineId === line.id}
+                                  onClick={() => void handleRequestLineRefill(line)}
+                                  className="shrink-0 rounded border border-amber-400 bg-white px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 dark:bg-slate-900 dark:text-amber-200"
+                                >
+                                  {refillBusyLineId === line.id ? "Sending…" : "Request Refill Now"}
+                                </button>
                               </div>
                             )}
                             <label className="flex items-center gap-3 text-sm text-foreground font-medium">

@@ -1630,8 +1630,10 @@ class ReorderRule(InventoryTimeStampedModel):
 class PurchaseNeed(InventoryTimeStampedModel):
     class SourceModule(models.TextChoices):
         DIRECT_SALE = "DIRECT_SALE", "Direct Sale"
+        B2B_SALE = "B2B_SALE", "B2B Sale"
         WINNER_DELIVERY = "WINNER_DELIVERY", "Winner Delivery"
         SUBSCRIPTION_DEMAND = "SUBSCRIPTION_DEMAND", "Subscription Demand"
+        LOW_STOCK = "LOW_STOCK", "Low Stock / Refill"
         GENERAL = "GENERAL", "General"
 
     class Priority(models.TextChoices):

@@ -23,6 +23,7 @@ import {
 } from "@/services/inventory";
 import QRLabelPrintModal from "@/components/inventory/QRLabelPrintModal";
 import type { QRLabelItem } from "@/components/inventory/QRLabelPrintModal";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 
 const FIELD_CLASS =
   "h-10 w-full rounded-xl border border-border bg-background px-4 text-sm outline-none transition focus:border-ring disabled:cursor-not-allowed disabled:opacity-60";
@@ -264,13 +265,27 @@ export default function InventoryItemsPage() {
       key: "product_name",
       header: "Item",
       searchable: true,
-      cellClassName: "min-w-[220px]",
+      cellClassName: "min-w-[260px]",
       render: (row) => (
-        <div className="leading-tight">
-          <div className="font-medium text-foreground">{row.product_name || "—"}</div>
-          <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-            {row.product_code || "—"}
-            {row.sku && row.sku !== row.product_code ? ` · ${row.sku}` : ""}
+        <div className="flex items-start gap-2.5 leading-tight">
+          <ProductThumbnail
+            src={row.thumbnail_url || row.image_url || row.image}
+            alt={row.product_name || row.product_code}
+            size="sm"
+            className="mt-0.5"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="font-medium text-foreground whitespace-normal break-words">{row.product_name || "—"}</div>
+            <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+              {row.product_code || "—"}
+              {row.sku && row.sku !== row.product_code ? ` · ${row.sku}` : ""}
+            </div>
+            <ProductAttributeBadges
+              attributes={row.attributes}
+              nameFallback={row.product_name}
+              size="xs"
+              className="mt-1"
+            />
           </div>
         </div>
       ),

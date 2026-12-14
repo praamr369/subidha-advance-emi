@@ -38,10 +38,13 @@ export type ProductRecord = {
   subcategory?: string;
   catalog_category?: number | null;
   base_specs?: Record<string, unknown>;
+  attributes?: Record<string, unknown>;
   description?: string;
   hsn_sac_code?: string | null;
   gst_rate?: string | number | null;
   image?: string | null;
+  image_url?: string | null;
+  thumbnail_url?: string | null;
   video?: string | null;
   is_active?: boolean;
   is_published?: boolean;
@@ -366,6 +369,8 @@ export type ProductRelationship = {
   related_variant_name?: string | null;
   related_variant_sku?: string | null;
   related_product_name: string;
+  related_product_thumbnail_url?: string | null;
+  related_product_attributes?: Record<string, unknown>;
   related_product_code: string;
   related_product_item_type: ProductItemType;
   related_product_category?: string;
@@ -395,11 +400,17 @@ export type ProductRelationship = {
 export type ProductSearchResult = {
   id: number;
   product_code: string;
+  sku?: string | null;
   name: string;
+  full_name?: string;
+  thumbnail_url?: string | null;
+  image_url?: string | null;
+  attributes?: Record<string, unknown>;
   category?: string;
   subcategory?: string;
   item_type: ProductItemType;
   stock_type: ProductStockType;
+  base_price?: string;
 };
 
 export async function getProductRelationships(productId: number | string): Promise<ProductRelationship[]> {

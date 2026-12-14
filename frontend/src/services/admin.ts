@@ -6,6 +6,40 @@ import type {
   DashboardWinnerSurface,
 } from "@/services/dashboard-types";
 
+import type {
+  SellToDeliveredPipelineStageCounts,
+  StockNeedRow,
+  StockPostureByTypeRow,
+  StockPostureSummary,
+} from "@/services/inventory-ops";
+
+export type StockRefillDashboardSummary = {
+  generated_at: string;
+  stock_posture: StockPostureSummary;
+  stock_by_item_type: StockPostureByTypeRow[];
+  open_requests_total: number;
+  open_requests_by_channel: {
+    CONTRACT: number;
+    DIRECT_SALE: number;
+    B2B_SALE: number;
+    LOW_STOCK: number;
+    OTHER: number;
+  };
+  open_requests_by_item_type: {
+    FINISHED_GOOD: number;
+    ACCESSORY: number;
+    RAW_MATERIAL: number;
+  };
+  pipeline_stage_counts: SellToDeliveredPipelineStageCounts;
+  urgent_requests: Array<
+    StockNeedRow & {
+      product_id?: number;
+      product_name?: string;
+      channel?: string;
+    }
+  >;
+};
+
 export type AdminDashboardResponse = {
   summary: CanonicalDashboardSummary;
   winner_surface?: DashboardWinnerSurface;
@@ -117,6 +151,7 @@ export type AdminDashboardResponse = {
   }>;
   modules?: AdminDashboardModules;
   analytics?: DashboardBusinessAnalytics;
+  stock_refill_summary?: StockRefillDashboardSummary;
 };
 
 export type DashboardSalesStream = {
@@ -282,6 +317,7 @@ export type AdminDashboardModules = {
     open_purchase_orders: number;
     draft_goods_receipts: number;
     draft_vendor_bills: number;
+    open_stock_needs?: number;
   };
   hr: {
     active_staff: number;
@@ -374,6 +410,7 @@ type AdminDashboardPayload = {
     support?: Record<string, unknown>;
   };
   analytics?: DashboardBusinessAnalytics;
+  stock_refill_summary?: StockRefillDashboardSummary;
 };
 
 function toNumber(value: unknown, fallback = 0): number {
@@ -575,6 +612,7 @@ function normalizeModules(
       open_purchase_orders: toNumber(purchasing.open_purchase_orders),
       draft_goods_receipts: toNumber(purchasing.draft_goods_receipts),
       draft_vendor_bills: toNumber(purchasing.draft_vendor_bills),
+      open_stock_needs: toNumber(purchasing.open_stock_needs),
     },
     hr: {
       active_staff: toNumber(hr.active_staff),
@@ -836,6 +874,7 @@ export async function getAdminDashboard(): Promise<AdminDashboardResponse> {
         })
       : [],
     analytics: dashboard.analytics,
+    stock_refill_summary: dashboard.stock_refill_summary,
   };
 }
 

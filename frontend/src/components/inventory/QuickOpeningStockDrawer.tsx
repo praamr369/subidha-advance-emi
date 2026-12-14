@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 
 import DrawerShell from "@/components/ui/DrawerShell";
 import ProductSpecSearch, { type ProductSpecRow } from "@/components/products/ProductSpecSearch";
+import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 import { invalidateAfterOpeningStockMutation } from "@/lib/operational-query-invalidation";
 import {
   createAdminOpeningStockEntry,
@@ -20,6 +21,8 @@ export type QuickOpeningStockProduct = {
   name: string;
   product_code?: string;
   sku?: string | null;
+  thumbnail_url?: string | null;
+  attributes?: Record<string, unknown>;
   unit_of_measure?: string;
   current_stock_qty?: string | number | null;
   base_price?: string | number | null;
@@ -138,9 +141,11 @@ export default function QuickOpeningStockDrawer({
     const currentStock = row.current_stock_qty ?? row.inventory_status?.available ?? 0;
     setProduct({
       id: row.id,
-      name: row.name,
+      name: row.full_name || row.name,
       product_code: row.product_code || undefined,
       sku: row.sku || undefined,
+      thumbnail_url: row.thumbnail_url || row.image_url || row.image || null,
+      attributes: row.attributes ?? row.base_specs,
       unit_of_measure: row.unit_of_measure || "PCS",
       current_stock_qty: currentStock,
       base_price: row.base_price,
@@ -316,14 +321,23 @@ export default function QuickOpeningStockDrawer({
               </div>
 
               {product && !changingProduct ? (
-                <div className="flex items-center justify-between rounded-lg border border-primary/20 bg-primary/5 p-3">
-                  <div>
-                    <div className="font-semibold text-sm text-foreground">{product.name}</div>
-                    <div className="text-xs text-muted-foreground font-mono mt-0.5">
-                      {product.product_code || product.sku || `#${product.id}`}
+                <div className="flex items-start justify-between gap-3 rounded-lg border border-primary/20 bg-primary/5 p-3">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <ProductThumbnail src={product.thumbnail_url} alt={product.name} size="sm" className="mt-0.5" />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-sm text-foreground whitespace-normal break-words">{product.name}</div>
+                      <div className="text-xs text-muted-foreground font-mono mt-0.5">
+                        {product.product_code || product.sku || `#${product.id}`}
+                      </div>
+                      <ProductAttributeBadges
+                        attributes={product.attributes}
+                        nameFallback={product.name}
+                        size="xs"
+                        className="mt-1"
+                      />
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <span
                       className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-bold ${
                         currentStockVal > 0

@@ -37,6 +37,25 @@ CACHE_KEY = "admin_dashboard_v1"
 CACHE_TIMEOUT = 60  # seconds
 
 
+def _open_stock_needs_count() -> int:
+    from inventory.models import PurchaseNeed, PurchaseNeedStatus
+
+    return PurchaseNeed.objects.filter(
+        status__in=[
+            PurchaseNeedStatus.OPEN,
+            PurchaseNeedStatus.IN_REVIEW,
+            PurchaseNeedStatus.ORDERED,
+            PurchaseNeedStatus.PARTIALLY_FULFILLED,
+        ]
+    ).count()
+
+
+def _safe_stock_refill_summary() -> dict:
+    from inventory.services.sell_to_delivered_report_service import get_dashboard_stock_refill_summary
+
+    return get_dashboard_stock_refill_summary()
+
+
 def _money(value) -> str:
     return f"{Decimal(str(value or 0)).quantize(Decimal('0.01')):.2f}"
 
@@ -180,6 +199,7 @@ def _build_module_kpis(today: date) -> dict:
             ).count(),
             "draft_goods_receipts": GoodsReceipt.objects.filter(status=GoodsReceiptStatus.DRAFT).count(),
             "draft_vendor_bills": VendorBill.objects.filter(status=VendorBillStatus.DRAFT).count(),
+            "open_stock_needs": _open_stock_needs_count(),
         },
         "hr": {
             "active_staff": EmployeeProfile.objects.filter(is_active=True).count(),
@@ -258,6 +278,7 @@ def _build_action_required_counts(today: date) -> dict:
         status__in=[PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.SENT, PurchaseOrderStatus.PARTIALLY_RECEIVED]
     ).count()
     goods_receipts_pending = GoodsReceipt.objects.filter(status=GoodsReceiptStatus.DRAFT).count()
+    open_stock_needs = _open_stock_needs_count()
 
     legacy_outstanding = CustomerOpeningOutstanding.objects.filter(
         outstanding_amount__gt=0
@@ -293,6 +314,7 @@ def _build_action_required_counts(today: date) -> dict:
         "inventory": {
             "purchase_orders_open": purchase_orders_open,
             "goods_receipts_pending": goods_receipts_pending,
+            "open_stock_needs": open_stock_needs,
         },
         "vendor": {
             "unpaid_bills_count": vendor_bills_unpaid["count"] or 0,
@@ -633,6 +655,9 @@ def build_admin_dashboard(*, actor_user=None, branch_id: int | None = None):
         # 📈 Enterprise Business Analytics & Mathematical Metrics
         # (Sales, Inventory & Purchasing, Staff & Manufacturing)
         "analytics": build_dashboard_business_analytics(today),
+
+        # 📦 Live Stock Posture, Refill Requests & Sell-to-Delivered Procedure Funnel
+        "stock_refill_summary": _safe_stock_refill_summary(),
     }
 
     # ------------------------------
