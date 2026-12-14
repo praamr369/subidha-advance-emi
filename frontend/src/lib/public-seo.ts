@@ -116,7 +116,7 @@ export function buildOrganizationJsonLd(profile?: Partial<ResolvedPublicBusiness
           addressCountry: "IN",
         }
       : undefined,
-    telephone: profile?.support_phone || undefined,
+    telephone: profile?.resolved_phones?.length ? profile.resolved_phones : profile?.support_phone || undefined,
     email: profile?.support_email || undefined,
     sameAs: sameAs.length > 0 ? sameAs : undefined,
   };

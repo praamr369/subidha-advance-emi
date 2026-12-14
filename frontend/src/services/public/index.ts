@@ -249,6 +249,9 @@ export type PublicBusinessProfile = {
   hero_title?: string;
   hero_subtitle?: string;
   support_phone?: string;
+  primary_phone?: string;
+  alternate_phone?: string;
+  contact_phones?: string[];
   support_email?: string;
   whatsapp_phone?: string;
   whatsapp_link?: string;

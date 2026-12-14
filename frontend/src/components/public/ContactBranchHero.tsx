@@ -36,7 +36,8 @@ const proofPoints = [
   },
 ] as const;
 
-  const phoneHref = profile.support_phone ? `tel:${profile.support_phone.replace(/\s+/g, "")}` : null;
+  const primaryPhone = profile.resolved_primary_phone || profile.support_phone || "";
+  const phoneHref = primaryPhone ? `tel:${primaryPhone.replace(/\s+/g, "")}` : null;
 
   return (
     <section className="public-hero relative overflow-hidden p-5 sm:p-7 lg:p-8">

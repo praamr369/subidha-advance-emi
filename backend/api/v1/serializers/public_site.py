@@ -96,6 +96,9 @@ class PublicBusinessProfileSerializer(BusinessSetupModelSerializer):
 
 
 class PublicBusinessProfilePublicSerializer(serializers.ModelSerializer):
+    primary_phone = serializers.SerializerMethodField()
+    alternate_phone = serializers.SerializerMethodField()
+    contact_phones = serializers.SerializerMethodField()
     upi_id = serializers.SerializerMethodField()
     merchant_name = serializers.SerializerMethodField()
     is_gateway_enabled = serializers.SerializerMethodField()
@@ -109,6 +112,9 @@ class PublicBusinessProfilePublicSerializer(serializers.ModelSerializer):
             "hero_title",
             "hero_subtitle",
             "support_phone",
+            "primary_phone",
+            "alternate_phone",
+            "contact_phones",
             "support_email",
             "whatsapp_phone",
             "whatsapp_link",
@@ -133,6 +139,48 @@ class PublicBusinessProfilePublicSerializer(serializers.ModelSerializer):
             "is_autopay_enabled",
         ]
         read_only_fields = fields
+
+    @staticmethod
+    def _phone_dedupe_key(raw: str) -> str:
+        digits = "".join(ch for ch in (raw or "") if ch.isdigit())
+        if len(digits) > 10 and digits.startswith("91"):
+            digits = digits[2:]
+        return digits.lstrip("0") or digits or (raw or "").strip().lower()
+
+    def get_primary_phone(self, instance):
+        from business_setup.models.core import BusinessProfile
+        bp = BusinessProfile.get_current()
+        return ((bp.primary_phone if bp else "") or instance.support_phone or "").strip()
+
+    def get_alternate_phone(self, instance):
+        from business_setup.models.core import BusinessProfile
+        bp = BusinessProfile.get_current()
+        return ((bp.alternate_phone if bp else "") or "").strip()
+
+    def get_contact_phones(self, instance):
+        from business_setup.models.core import BusinessProfile
+        bp = BusinessProfile.get_current()
+        candidates = [
+            (bp.primary_phone if bp else "") or "",
+            instance.support_phone or "",
+            (bp.alternate_phone if bp else "") or "",
+        ]
+        wa_raw = (instance.whatsapp_phone or "").strip()
+        if wa_raw:
+            wa_digits = "".join(ch for ch in wa_raw if ch.isdigit())
+            candidates.append(f"+91{wa_digits}" if len(wa_digits) == 10 else wa_raw)
+        result = []
+        seen = set()
+        for raw in candidates:
+            cleaned = raw.strip()
+            if not cleaned:
+                continue
+            key = self._phone_dedupe_key(cleaned)
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(cleaned)
+        return result
 
     def get_upi_id(self, instance):
         from business_setup.models.core import BusinessProfile

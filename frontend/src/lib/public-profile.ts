@@ -8,6 +8,8 @@ export type ResolvedPublicBusinessProfile = PublicBusinessProfile & {
   resolved_tagline: string;
   resolved_whatsapp_link: string | null;
   resolved_logo_src: string;
+  resolved_primary_phone: string | null;
+  resolved_phones: string[];
 };
 
 function normalizePhoneDigits(raw: string): string {
@@ -16,6 +18,36 @@ function normalizePhoneDigits(raw: string): string {
     .join("");
   if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
   return digits;
+}
+
+function phoneDedupeKey(raw: string): string {
+  const normalized = normalizePhoneDigits(raw);
+  return normalized.replace(/^0+/, "") || normalized || raw.trim().toLowerCase();
+}
+
+function resolveContactPhones(profile: PublicBusinessProfile | null): string[] {
+  if (!profile) return [];
+  const candidates: string[] = [
+    ...(Array.isArray(profile.contact_phones) ? profile.contact_phones : []),
+    profile.primary_phone || "",
+    profile.support_phone || "",
+    profile.alternate_phone || "",
+  ];
+  const waDigits = normalizePhoneDigits(profile.whatsapp_phone || "");
+  if (waDigits.length === 10) {
+    candidates.push(`+91${waDigits}`);
+  }
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+  for (const raw of candidates) {
+    const cleaned = (raw || "").trim();
+    if (!cleaned) continue;
+    const key = phoneDedupeKey(cleaned);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    resolved.push(cleaned);
+  }
+  return resolved;
 }
 
 function resolveWhatsAppLink(profile: PublicBusinessProfile | null): string | null {
@@ -44,12 +76,16 @@ export const getResolvedPublicBusinessProfile = cache(
       (profile?.public_logo_url || "").trim() ||
       brandConfig.publicLogoSrc;
 
+    const resolvedPhones = resolveContactPhones(profile);
+
     return {
       ...(profile || {}),
       resolved_display_name: displayName,
       resolved_tagline: tagline,
       resolved_whatsapp_link: resolveWhatsAppLink(profile),
       resolved_logo_src: logoSrc,
+      resolved_primary_phone: resolvedPhones[0] || null,
+      resolved_phones: resolvedPhones,
     };
   }
 );

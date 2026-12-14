@@ -80,7 +80,19 @@ export default async function PublicFooter() {
             
             <div className="text-sm text-muted-foreground space-y-2 mt-4">
               <div className="font-semibold text-foreground tracking-tight">{dictionary.footer.contact}</div>
-              {profile.support_phone && <div>Phone: {profile.support_phone}</div>}
+              {profile.resolved_phones.length > 0 && (
+                <div>
+                  Phone:{" "}
+                  {profile.resolved_phones.map((phone, idx) => (
+                    <span key={phone}>
+                      {idx > 0 ? " / " : ""}
+                      <a href={`tel:${phone.replace(/\s+/g, "")}`} className="hover:text-foreground transition">
+                        {phone}
+                      </a>
+                    </span>
+                  ))}
+                </div>
+              )}
               {profile.support_email && <div>Email: {profile.support_email}</div>}
               {profile.business_hours && <div>Hours: {profile.business_hours}</div>}
             </div>

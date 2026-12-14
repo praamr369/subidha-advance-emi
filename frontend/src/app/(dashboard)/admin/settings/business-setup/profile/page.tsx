@@ -684,10 +684,10 @@ export default function UnifiedBusinessProfilePage() {
               <div className="mt-4 grid gap-4 md:grid-cols-2">
                 <InputField label="Primary Email (Ops)" name="primary_email" value={form.primary_email as string | undefined} onChange={handleChange} disabled={loading || saving} type="email" />
                 <InputField label="Support Email (Public)" name="support_email" value={form.support_email as string | undefined} onChange={handleChange} disabled={loading || saving} type="email" />
-                <InputField label="Primary Phone (Ops)" name="primary_phone" value={form.primary_phone as string | undefined} onChange={handleChange} disabled={loading || saving} type="tel" />
-                <InputField label="Support Phone (Public)" name="support_phone" value={form.support_phone as string | undefined} onChange={handleChange} disabled={loading || saving} type="tel" />
+                <InputField label="Primary Phone (Ops & Public)" name="primary_phone" value={form.primary_phone as string | undefined} onChange={handleChange} disabled={loading || saving} type="tel" hint="Primary mobile/call number shown on invoices and public site" />
+                <InputField label="Support Phone (Public / Landline)" name="support_phone" value={form.support_phone as string | undefined} onChange={handleChange} disabled={loading || saving} type="tel" hint="Public support / landline number shown alongside Primary Phone" />
                 <InputField label="WhatsApp Phone" name="whatsapp_phone" value={form.whatsapp_phone as string | undefined} onChange={handleChange} disabled={loading || saving} type="tel" hint="10 digit number" />
-                <InputField label="Alternate Phone" name="alternate_phone" value={form.alternate_phone as string | undefined} onChange={handleChange} disabled={loading || saving} type="tel" />
+                <InputField label="Alternate Phone" name="alternate_phone" value={form.alternate_phone as string | undefined} onChange={handleChange} disabled={loading || saving} type="tel" hint="Secondary landline or mobile contact" />
               </div>
 
               <div className="mt-6 text-base font-semibold text-foreground">Social Links</div>

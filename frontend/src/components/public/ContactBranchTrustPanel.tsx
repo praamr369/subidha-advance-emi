@@ -32,14 +32,22 @@ export default async function ContactBranchTrustPanel({ profile }: ContactBranch
   const locale = await getPublicLocale();
   const dict = getPublicDictionary(locale);
 
-  const phoneHref = cleanPhoneHref(profile.support_phone);
+  const primaryPhone = profile.resolved_primary_phone || profile.support_phone || "";
+  const phoneHref = cleanPhoneHref(primaryPhone);
+  const secondaryPhones = profile.resolved_phones.filter((p) => p !== primaryPhone);
 
   const sourceRows: Array<ContactTrustRow | null> = [
     profile.address_text
       ? { icon: MapPin, label: dict.public.ContactBranchTrustPanel_prop1, value: profile.address_text, href: profile.map_url || undefined, action: profile.map_url ? "Open map" : undefined }
       : null,
-    profile.support_phone
-      ? { icon: Phone, label: dict.public.ContactBranchTrustPanel_prop2, value: profile.support_phone, href: phoneHref || undefined, action: "Call" }
+    primaryPhone
+      ? {
+          icon: Phone,
+          label: dict.public.ContactBranchTrustPanel_prop2,
+          value: secondaryPhones.length > 0 ? `${primaryPhone} / ${secondaryPhones.join(" / ")}` : primaryPhone,
+          href: phoneHref || undefined,
+          action: "Call",
+        }
       : null,
     profile.support_email
       ? { icon: Mail, label: dict.public.ContactBranchTrustPanel_prop3, value: profile.support_email, href: `mailto:${profile.support_email}`, action: dict.public.ContactBranchTrustPanel_prop3 }

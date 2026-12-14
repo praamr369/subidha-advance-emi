@@ -63,7 +63,24 @@ def get_public_business_compliance_summary() -> dict[str, Any]:
     business_profile = BusinessProfile.get_current()
     public_profile = PublicBusinessProfile.get_current()
     website = _clean_text(getattr(business_profile, "website_url", "")) or "subidhafurnitureasansol.com"
-    phone = _clean_text(getattr(public_profile, "support_phone", "")) or _clean_text(getattr(business_profile, "primary_phone", "")) or "Not provided"
+    raw_phones = [
+        _clean_text(getattr(business_profile, "primary_phone", "")),
+        _clean_text(getattr(public_profile, "support_phone", "")),
+        _clean_text(getattr(business_profile, "alternate_phone", "")),
+    ]
+    unique_phones = []
+    seen_phone_keys = set()
+    for p in raw_phones:
+        if not p:
+            continue
+        digits = "".join(ch for ch in p if ch.isdigit())
+        if len(digits) > 10 and digits.startswith("91"):
+            digits = digits[2:]
+        key = digits.lstrip("0") or digits or p.lower()
+        if key not in seen_phone_keys:
+            seen_phone_keys.add(key)
+            unique_phones.append(p)
+    phone = " / ".join(unique_phones) or "Not provided"
     email = _clean_text(getattr(public_profile, "support_email", "")) or _clean_text(getattr(business_profile, "primary_email", "")) or "Not provided"
     address = _build_business_address(business_profile, public_profile)
 

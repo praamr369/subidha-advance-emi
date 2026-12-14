@@ -41,7 +41,11 @@ export default async function LocalSeoLanding({
   const dict = getPublicDictionary(locale);
 
   const profile = await getResolvedPublicBusinessProfile().catch(() => null);
-  const phone = profile?.support_phone?.trim();
+  const phones = profile?.resolved_phones?.length
+    ? profile.resolved_phones
+    : profile?.support_phone?.trim()
+      ? [profile.support_phone.trim()]
+      : [];
   const whatsapp = profile?.resolved_whatsapp_link?.trim();
   const address = profile?.address_text?.trim();
 
@@ -92,16 +96,16 @@ export default async function LocalSeoLanding({
             </ul>
           </section>
 
-          {(phone || whatsapp || address) && (
+          {(phones.length > 0 || whatsapp || address) && (
             <section className="flex flex-col gap-2 rounded-2xl border border-border bg-muted/40 p-5">
               <h2 className="text-xl font-semibold text-foreground">{dict.public.LocalSeoLanding_text4}</h2>
               {address ? <p className="text-base text-muted-foreground">{address}</p> : null}
               <div className="flex flex-wrap gap-4 text-base">
-                {phone ? (
-                  <a href={`tel:${phone.replace(/\s+/g, "")}`} className="font-medium text-primary underline-offset-4 hover:underline">
+                {phones.map((phone) => (
+                  <a key={phone} href={`tel:${phone.replace(/\s+/g, "")}`} className="font-medium text-primary underline-offset-4 hover:underline">
                     Call {phone}
                   </a>
-                ) : null}
+                ))}
                 {whatsapp ? (
                   <a href={whatsapp} className="font-medium text-primary underline-offset-4 hover:underline" rel="noopener noreferrer" target="_blank">
                     WhatsApp us
