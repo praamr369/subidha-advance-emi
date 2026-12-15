@@ -87,6 +87,20 @@ class Command(BaseCommand):
         }:
             failures.append("SECRET_KEY must not use a default placeholder value.")
 
+        n8n_token = (
+            (getattr(settings, "N8N_AI_AUTH_TOKEN", "") or "")
+            or (getattr(settings, "INTERNAL_SERVICE_KEY", "") or "")
+        ).strip()
+        if n8n_token.lower() in {"subidha-internal-n8n-key-2026", "change-me", "changeme", "default", "secret"}:
+            failures.append("N8N_AI_AUTH_TOKEN / INTERNAL_SERVICE_KEY must not use a hardcoded default or placeholder.")
+        elif getattr(settings, "AI_ASSISTANT_ENABLED", False) and getattr(settings, "N8N_AI_WEBHOOK_URL", "") and not n8n_token:
+            warnings.append(
+                "AI_ASSISTANT_ENABLED with N8N_AI_WEBHOOK_URL has no N8N_AI_AUTH_TOKEN set; internal service auth is disabled until configured."
+            )
+
+        if not getattr(settings, "FIELD_ENCRYPTION_KEYS", None):
+            warnings.append("FIELD_ENCRYPTION_KEYS is not explicitly set; falling back to SECRET_KEY-derived Fernet key.")
+
         if not getattr(settings, "SESSION_COOKIE_SECURE", False):
             failures.append("SESSION_COOKIE_SECURE must be enabled.")
         if not getattr(settings, "CSRF_COOKIE_SECURE", False):

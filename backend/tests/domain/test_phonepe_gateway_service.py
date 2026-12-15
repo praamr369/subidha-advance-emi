@@ -101,3 +101,47 @@ class PhonePeGatewayServiceTests(TestCase):
                 source_id=42,
             )
         self.assertIn("disabled", str(ctx.exception).lower())
+
+    def test_process_webhook_rejects_invalid_checksum_even_in_uat(self):
+        import base64
+        import json
+        from django.core.exceptions import ValidationError
+
+        OnlineGatewayTransaction.objects.create(
+            merchant_transaction_id="SUB-TXN-FORGE-1",
+            amount=Decimal("1500.00"),
+            source_type="EMI",
+            source_id=1,
+            status=OnlineGatewayStatus.PENDING,
+        )
+        encoded = base64.b64encode(
+            json.dumps({"code": "PAYMENT_SUCCESS", "data": {"merchantTransactionId": "SUB-TXN-FORGE-1"}}).encode()
+        ).decode()
+
+        with self.assertRaises(ValidationError) as ctx:
+            PhonePeGatewayService.process_webhook({"response": encoded}, "invalid###1")
+        self.assertIn("signature", str(ctx.exception).lower())
+
+    def test_process_webhook_rejects_disabled_gateway_and_prod_uat_salt_key(self):
+        import base64
+        import json
+        from django.core.exceptions import ValidationError
+        from payments.services.phonepe_gateway_service import DEFAULT_UAT_SALT_KEY
+
+        encoded = base64.b64encode(
+            json.dumps({"code": "PAYMENT_SUCCESS", "data": {"merchantTransactionId": "SUB-TXN-FORGE-2"}}).encode()
+        ).decode()
+
+        self.settings.is_enabled = False
+        self.settings.save()
+        valid_sig = compute_sha256_checksum(encoded, "", "test_secret_key_12345", 1)
+        with self.assertRaises(ValidationError):
+            PhonePeGatewayService.process_webhook({"response": encoded}, valid_sig)
+
+        self.settings.is_enabled = True
+        self.settings.environment = PaymentGatewayEnvironment.PROD
+        self.settings.set_salt_key(DEFAULT_UAT_SALT_KEY)
+        self.settings.save()
+        uat_sig = compute_sha256_checksum(encoded, "", DEFAULT_UAT_SALT_KEY, 1)
+        with self.assertRaises(ValidationError):
+            PhonePeGatewayService.process_webhook({"response": encoded}, uat_sig)

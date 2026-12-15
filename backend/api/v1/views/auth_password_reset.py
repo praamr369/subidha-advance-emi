@@ -21,9 +21,16 @@ from accounts.services.password_reset_service import (
 
 
 def _client_ip(request):
+    x_real_ip = (request.META.get("HTTP_X_REAL_IP") or "").strip()
+    if x_real_ip:
+        return x_real_ip
     x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
     if x_forwarded_for:
-        return x_forwarded_for.split(",")[0].strip()
+        # Behind a single trusted reverse proxy (NUM_PROXIES=1), the proxy-appended
+        # rightmost address is the real peer IP; taking index 0 lets callers spoof it.
+        parts = [p.strip() for p in x_forwarded_for.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
     return request.META.get("REMOTE_ADDR", "")
 
 

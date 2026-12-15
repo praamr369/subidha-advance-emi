@@ -47,11 +47,13 @@ sudo docker run -d \
 
 ## 4. Connect SUBIDHA CORE to Your n8n AI Webhook
 
-Add this single line to your backend environment on your VPS:
+Add **both** lines to your backend environment on your VPS (generate a fresh secret token — never use placeholder strings):
 
 ```bash
+# Generate token: openssl rand -hex 32
 # Edit /etc/subidha/backend.env
 N8N_AI_WEBHOOK_URL="http://127.0.0.1:5678/webhook/subidha-ai-query"
+N8N_AI_AUTH_TOKEN="<your-64-char-generated-secret-token>"
 ```
 
 Restart gunicorn:

@@ -1,6 +1,7 @@
 import base64
 import logging
 import mimetypes
+import re
 import uuid
 from io import BytesIO
 
@@ -182,19 +183,34 @@ def create_handover_session_view(request):
     )
 
 
+_SESSION_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
+def _validate_handover_session_id(session_id: str) -> str | None:
+    cleaned = (session_id or "").strip().lower()
+    if not _SESSION_ID_RE.fullmatch(cleaned):
+        return None
+    return cleaned
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def get_handover_session_view(request, session_id: str):
     """
     Reads the current state of a handover session. Polled by laptop and loaded by mobile.
     """
-    data = cache.get(f"mho_{session_id}")
+    valid_id = _validate_handover_session_id(session_id)
+    if not valid_id:
+        return Response({"error": "Invalid handover session ID."}, status=status.HTTP_404_NOT_FOUND)
+    data = cache.get(f"mho_{valid_id}")
     if not data:
         return Response(
             {"error": "Handover session expired or not found. Please generate a fresh link or QR code."},
             status=status.HTTP_404_NOT_FOUND,
         )
-    return Response(data)
+    resp = Response(data)
+    resp["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+    return resp
 
 
 @api_view(["POST"])
@@ -206,11 +222,19 @@ def submit_handover_session_view(request, session_id: str):
     ID/tenancy documents (for remote onboarding), or customer ID scan data.
     Never auto-approves KYC: captured files remain staged for admin visual review.
     """
-    data = cache.get(f"mho_{session_id}")
+    valid_id = _validate_handover_session_id(session_id)
+    if not valid_id:
+        return Response({"error": "Invalid handover session ID."}, status=status.HTTP_404_NOT_FOUND)
+    data = cache.get(f"mho_{valid_id}")
     if not data:
         return Response(
             {"error": "Handover session expired or not found."},
             status=status.HTTP_404_NOT_FOUND,
+        )
+    if data.get("status") == "COMPLETED":
+        return Response(
+            {"error": "This handover session has already been completed. Please generate a fresh link or QR code."},
+            status=status.HTTP_409_CONFLICT,
         )
 
     session_type = (data.get("session_type") or "SIGNATURE").strip().upper()
@@ -306,7 +330,7 @@ def submit_handover_session_view(request, session_id: str):
     data["submitted_at"] = timezone.now().isoformat()
     data["data"] = cleaned_payload
 
-    cache.set(f"mho_{session_id}", data, timeout=HANDOVER_CACHE_TIMEOUT)
+    cache.set(f"mho_{valid_id}", data, timeout=HANDOVER_CACHE_TIMEOUT)
 
     return Response(
         {

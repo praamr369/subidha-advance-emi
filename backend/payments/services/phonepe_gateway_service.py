@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import logging
 from decimal import Decimal
@@ -77,8 +78,10 @@ def compute_sha256_checksum(payload_str: str, endpoint_path: str, salt_key: str,
 
 
 def verify_phonepe_checksum(payload_str: str, endpoint_path: str, x_verify: str, salt_key: str, salt_index: int) -> bool:
+    if not salt_key or not x_verify:
+        return False
     expected = compute_sha256_checksum(payload_str, endpoint_path, salt_key, salt_index)
-    return expected.strip() == (x_verify or "").strip()
+    return hmac.compare_digest(expected.strip().encode("utf-8"), x_verify.strip().encode("utf-8"))
 
 
 def resolve_online_collection_finance_account():
@@ -112,6 +115,8 @@ class PhonePeGatewayService:
         creds = _get_credentials()
         if not creds.get("is_enabled"):
             raise ValidationError("Online payment gateway is currently disabled. Please pay using Direct UPI.")
+        if creds["is_prod"] and creds["salt_key"] == DEFAULT_UAT_SALT_KEY:
+            raise ValidationError("Production PhonePe gateway cannot use the public UAT salt key.")
 
         num_amount = Decimal(str(amount))
         amount_paise = int(round(num_amount * 100))
@@ -216,13 +221,19 @@ class PhonePeGatewayService:
     def process_webhook(payload: dict[str, Any], x_verify: str) -> dict[str, Any]:
         """Process and verify PhonePe webhook or server-to-server callback."""
         creds = _get_credentials()
+        if not creds.get("is_enabled"):
+            raise ValidationError("PhonePe payment gateway is not enabled.")
+        if creds["is_prod"] and creds["salt_key"] == DEFAULT_UAT_SALT_KEY:
+            logger.error("Rejected PhonePe webhook because production gateway uses public UAT salt key.")
+            raise ValidationError("Production PhonePe gateway salt key is not configured.")
+
         raw_b64 = payload.get("response", "")
         if not raw_b64:
             raise ValidationError("Missing base64 response in webhook payload.")
 
-        # In UAT testing mode, if salt key verification passes, decode
+        # Always verify X-VERIFY checksum regardless of UAT or PROD environment.
         is_verified = verify_phonepe_checksum(raw_b64, "", x_verify, creds["salt_key"], creds["salt_index"])
-        if not is_verified and creds["is_prod"]:
+        if not is_verified:
             logger.warning("PhonePe webhook checksum verification failed.")
             raise ValidationError("Invalid PhonePe webhook signature.")
 

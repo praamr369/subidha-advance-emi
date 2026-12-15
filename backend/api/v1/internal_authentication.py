@@ -1,8 +1,20 @@
+import hmac
+
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
+
+
+DISALLOWED_INTERNAL_SERVICE_KEYS = frozenset({
+    "",
+    "subidha-internal-n8n-key-2026",
+    "change-me",
+    "changeme",
+    "default",
+    "secret",
+})
 
 
 class QueryParamJWTAuthentication(JWTAuthentication):
@@ -61,10 +73,12 @@ class InternalServiceAuthentication(BaseAuthentication):
         configured_token = (
             getattr(settings, "N8N_AI_AUTH_TOKEN", "")
             or getattr(settings, "INTERNAL_SERVICE_KEY", "")
-            or "subidha-internal-n8n-key-2026"
         ).strip()
 
-        if service_token != configured_token:
+        if configured_token.lower() in DISALLOWED_INTERNAL_SERVICE_KEYS:
+            raise AuthenticationFailed("Internal service authentication is not configured.")
+
+        if not hmac.compare_digest(service_token.encode("utf-8"), configured_token.encode("utf-8")):
             raise AuthenticationFailed("Invalid internal service key.")
 
         User = get_user_model()

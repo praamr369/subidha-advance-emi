@@ -707,6 +707,19 @@ class RemoteHandoverAndAuthorityKycApprovalTests(APITestCase):
         self.assertEqual(poll_res.status_code, status.HTTP_200_OK)
         self.assertEqual(poll_res.data["status"], "COMPLETED")
         self.assertTrue(poll_res.data["data"]["photo_data"].startswith("data:image/jpeg;base64,"))
+        self.assertIn("no-store", poll_res.headers.get("Cache-Control", ""))
+
+        # Re-submitting to an already completed session must be blocked (409)
+        overwrite_res = self.client.post(
+            f"/api/v1/public/mobile-handover/sessions/{sid}/submit/",
+            {"photo_file": _make_image_file("override.jpg", fmt="JPEG", size=(420, 540))},
+            format="multipart",
+        )
+        self.assertEqual(overwrite_res.status_code, status.HTTP_409_CONFLICT)
+
+        # Malformed session IDs return 404 cleanly
+        bad_id_res = self.client.get("/api/v1/public/mobile-handover/sessions/not-a-valid-hex-id/")
+        self.assertEqual(bad_id_res.status_code, status.HTTP_404_NOT_FOUND)
 
         # 2. Create KYC_BUNDLE session (photo + signature + ID + supporting tenancy doc)
         bundle_res = self.client.post(

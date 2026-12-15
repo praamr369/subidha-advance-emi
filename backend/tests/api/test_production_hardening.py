@@ -162,3 +162,56 @@ class ProductionHardeningTests(TestCase):
         with patch("subscriptions.management.commands.check_production_readiness.AccountingSetupService.validate_accounting_setup", return_value={"mappings_complete": True, "missing_required_mappings": [], "warnings": []}), patch("subscriptions.management.commands.check_production_readiness.MigrationExecutor") as mock_executor:
             mock_executor.return_value.migration_plan.return_value = []
             call_command("check_production_readiness")
+
+    @override_settings(
+        DEBUG=False,
+        ALLOWED_HOSTS=["example.com"],
+        CELERY_BROKER_URL="",
+        BACKUP_ROOT=tempfile.gettempdir(),
+        SECRET_KEY="safe-secret-key-for-tests",
+        SESSION_COOKIE_SECURE=True,
+        CSRF_COOKIE_SECURE=True,
+        CORS_ALLOWED_ORIGINS=["https://example.com"],
+        CSRF_TRUSTED_ORIGINS=["https://example.com"],
+        REST_FRAMEWORK={"DEFAULT_THROTTLE_RATES": {"auth_login": "5/min", "forgot_password": "5/min", "reset_password": "5/min", "payment_mutation": "30/min"}},
+        OTP_DELIVERY_BACKEND="sms",
+        N8N_AI_AUTH_TOKEN="subidha-internal-n8n-key-2026",
+    )
+    def test_check_production_readiness_fails_on_hardcoded_internal_service_key(self):
+        with patch("subscriptions.management.commands.check_production_readiness.AccountingSetupService.validate_accounting_setup", return_value={"mappings_complete": True, "missing_required_mappings": [], "warnings": []}), patch("subscriptions.management.commands.check_production_readiness.MigrationExecutor") as mock_executor:
+            mock_executor.return_value.migration_plan.return_value = []
+            with self.assertRaises(CommandError):
+                call_command("check_production_readiness")
+
+    @override_settings(N8N_AI_AUTH_TOKEN="", INTERNAL_SERVICE_KEY="")
+    def test_internal_service_auth_fails_closed_and_rejects_legacy_hardcoded_key(self):
+        anon = APIClient()
+        res = anon.get(
+            "/api/v1/admin/customers/",
+            HTTP_X_INTERNAL_SERVICE_KEY="subidha-internal-n8n-key-2026",
+        )
+        self.assertIn(res.status_code, {status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN})
+
+    @override_settings(N8N_AI_AUTH_TOKEN="n8n_internal_strong_secret_key_for_ci_test_only")
+    def test_internal_service_auth_accepts_only_configured_secret(self):
+        client = APIClient()
+        bad = client.get("/api/v1/admin/customers/", HTTP_X_INTERNAL_SERVICE_KEY="wrong-key")
+        self.assertIn(bad.status_code, {status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN})
+
+        ok = client.get(
+            "/api/v1/admin/customers/",
+            HTTP_X_INTERNAL_SERVICE_KEY="n8n_internal_strong_secret_key_for_ci_test_only",
+        )
+        self.assertEqual(ok.status_code, status.HTTP_200_OK)
+
+        # Direct authenticator verification for Bearer n8n_internal_* prefix fallback
+        from rest_framework.test import APIRequestFactory
+        from api.v1.internal_authentication import InternalServiceAuthentication
+
+        req = APIRequestFactory().get(
+            "/api/v1/admin/customers/",
+            HTTP_AUTHORIZATION="Bearer n8n_internal_strong_secret_key_for_ci_test_only",
+        )
+        user_and_token = InternalServiceAuthentication().authenticate(req)
+        self.assertIsNotNone(user_and_token)
+        self.assertEqual(user_and_token[0].role, "ADMIN")

@@ -254,9 +254,14 @@ def register_user(request):
 
 
 def _client_ip(request):
+    x_real_ip = (request.META.get("HTTP_X_REAL_IP") or "").strip()
+    if x_real_ip:
+        return x_real_ip
     x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
     if x_forwarded_for:
-        return x_forwarded_for.split(",")[0].strip()
+        parts = [p.strip() for p in x_forwarded_for.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
     return request.META.get("REMOTE_ADDR", "")
 
 
