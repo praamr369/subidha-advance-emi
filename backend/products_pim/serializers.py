@@ -415,7 +415,7 @@ def resolve_pim_variant_id(obj):
     return variant.id if variant else None
 
 
-def resolve_pim_image_url(obj, request=None):
+def resolve_pim_image_url(obj, request=None, _visited: set[int] | None = None):
     """
     Resolve canonical image URL for a PimProduct instance.
     Checks in order:
@@ -429,6 +429,12 @@ def resolve_pim_image_url(obj, request=None):
     """
     if not obj:
         return None
+    obj_id = getattr(obj, "id", None)
+    visited = set(_visited or ())
+    if obj_id is not None:
+        if obj_id in visited:
+            return None
+        visited.add(obj_id)
 
     if getattr(obj, "image", None):
         resolved = _resolve_absolute_media_url(request, obj.image)
@@ -503,7 +509,7 @@ def resolve_pim_image_url(obj, request=None):
 
     # Parent fallback
     if getattr(obj, "parent_id", None) and getattr(obj, "parent", None):
-        return resolve_pim_image_url(obj.parent, request=request)
+        return resolve_pim_image_url(obj.parent, request=request, _visited=visited)
 
     return None
 
@@ -620,9 +626,9 @@ def resolve_operational_product_attributes(product) -> dict[str, str]:
             v_attrs = sorted(
                 list(pim_var.attribute_values.all()),
                 key=lambda va: (
-                    getattr(getattr(va, "attribute", None), "display_order", 0),
-                    getattr(getattr(va, "attribute", None), "name", ""),
-                    getattr(va, "id", 0),
+                    getattr(getattr(va, "attribute", None), "display_order", 0) or 0,
+                    getattr(getattr(va, "attribute", None), "name", "") or "",
+                    getattr(va, "id", 0) or 0,
                 ),
             )
             for v_attr in v_attrs:
@@ -712,9 +718,9 @@ def resolve_operational_product_display_name(product) -> str:
             v_attrs = sorted(
                 list(pim_var.attribute_values.all()),
                 key=lambda va: (
-                    getattr(getattr(va, "attribute", None), "display_order", 0),
-                    getattr(getattr(va, "attribute", None), "name", ""),
-                    getattr(va, "id", 0),
+                    getattr(getattr(va, "attribute", None), "display_order", 0) or 0,
+                    getattr(getattr(va, "attribute", None), "name", "") or "",
+                    getattr(va, "id", 0) or 0,
                 ),
             )
         except Exception:

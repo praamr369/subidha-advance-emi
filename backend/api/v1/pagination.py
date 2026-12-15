@@ -4,6 +4,7 @@ from typing import Callable, Iterable
 
 from django.core.paginator import Paginator
 from rest_framework.pagination import PageNumberPagination
+from rest_framework.response import Response
 
 DEFAULT_PAGE_SIZE = 25
 MAX_PAGE_SIZE = 100
@@ -121,4 +122,24 @@ class AdminInventoryPagination(PageNumberPagination):
     page_size = 50
     page_size_query_param = "page_size"
     max_page_size = 500
+
+
+class HydratedListMixin:
+    """Apply a batch cache-hydrator to the paginated slice before DRF serialization."""
+
+    list_hydrator = None
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            if callable(self.list_hydrator):
+                self.list_hydrator(page)
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        items = list(queryset)
+        if callable(self.list_hydrator):
+            self.list_hydrator(items)
+        serializer = self.get_serializer(items, many=True)
+        return Response(serializer.data)
 

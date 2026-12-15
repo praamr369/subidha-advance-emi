@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal
 
-from django.db.models import Sum
+from django.db.models import Count, Q, Sum
+from django.utils import timezone
 from rest_framework import serializers
 
 from inventory.models import (
+    FinishedGoodAccessoryLink,
     GoodsReceipt,
     GoodsReceiptLine,
     InventoryItem,
@@ -18,6 +21,8 @@ from inventory.models import (
     PurchaseBill,
     PurchaseBillLine,
     PurchaseBillLineType,
+    QUANTITY_ZERO,
+    SOFT_HOLD_MOVEMENT_TYPES,
     StockAdjustment,
     StockAdjustmentLine,
     StockAdjustmentStatus,
@@ -48,6 +53,122 @@ def _quantity(value) -> Decimal:
 
 def _money(value) -> Decimal:
     return Decimal(str(value or "0.00")).quantize(Decimal("0.01"))
+
+
+def hydrate_inventory_item_caches(items) -> None:
+    """Batch-populate physical stock, accessory counts, and lot counts to eliminate N+1 queries on list views."""
+    item_list = list(items)
+    item_ids = [item.id for item in item_list if getattr(item, "id", None)]
+    if not item_ids:
+        return
+
+    ledger_rows = (
+        StockLedger.objects.filter(inventory_item_id__in=item_ids)
+        .exclude(movement_type__in=list(SOFT_HOLD_MOVEMENT_TYPES))
+        .values("inventory_item_id")
+        .annotate(total_in=Sum("quantity_in"), total_out=Sum("quantity_out"))
+    )
+    ledger_net_map = {
+        row["inventory_item_id"]: (
+            Decimal(str(row["total_in"] or QUANTITY_ZERO))
+            - Decimal(str(row["total_out"] or QUANTITY_ZERO))
+        )
+        for row in ledger_rows
+    }
+
+    fg_ids = [item.id for item in item_list if item.id and item.stock_item_type == "FINISHED_GOOD"]
+    acc_map: dict[int, tuple[int, int, int]] = {}
+    if fg_ids:
+        acc_rows = (
+            FinishedGoodAccessoryLink.objects.filter(finished_good_id__in=fg_ids)
+            .values("finished_good_id")
+            .annotate(
+                total=Count("id"),
+                free=Count("id", filter=Q(charge_mode="FREE")),
+                chargeable=Count("id", filter=Q(charge_mode="CHARGEABLE")),
+            )
+        )
+        for row in acc_rows:
+            acc_map[row["finished_good_id"]] = (
+                int(row["total"] or 0),
+                int(row["free"] or 0),
+                int(row["chargeable"] or 0),
+            )
+
+    expiring_cutoff = timezone.localdate() + timedelta(days=30)
+    lot_rows = (
+        InventoryLot.objects.filter(inventory_item_id__in=item_ids, status="ACTIVE")
+        .values("inventory_item_id")
+        .annotate(
+            active_count=Count("id"),
+            expiring_count=Count("id", filter=Q(expiry_date__isnull=False, expiry_date__lte=expiring_cutoff)),
+        )
+    )
+    lot_map = {
+        row["inventory_item_id"]: (int(row["active_count"] or 0), int(row["expiring_count"] or 0))
+        for row in lot_rows
+    }
+
+    for item in item_list:
+        item._physical_stock_cache = ledger_net_map.get(item.id, QUANTITY_ZERO) + Decimal(
+            str(item.opening_stock_qty or QUANTITY_ZERO)
+        )
+        if item.stock_item_type == "FINISHED_GOOD":
+            total_acc, free_acc, chg_acc = acc_map.get(item.id, (0, 0, 0))
+        else:
+            total_acc, free_acc, chg_acc = (0, 0, 0)
+        item._accessories_count_cache = total_acc
+        item._free_accessories_count_cache = free_acc
+        item._chargeable_accessories_count_cache = chg_acc
+        active_cnt, exp_cnt = lot_map.get(item.id, (0, 0))
+        item._active_lot_count_cache = active_cnt
+        item._expiring_lot_count_cache = exp_cnt
+
+
+def hydrate_purchase_bill_caches(bills) -> None:
+    """Batch-populate posted settlement and advance allocation totals for PurchaseBill lists."""
+    bill_list = list(bills)
+    bill_ids = [bill.id for bill in bill_list if getattr(bill, "id", None)]
+    if not bill_ids:
+        return
+    from accounting.models import MONEY_ZERO, VendorAdvanceAllocation, VendorSettlement, VendorSettlementStatus
+
+    settled_rows = (
+        VendorSettlement.objects.filter(
+            purchase_bill_id__in=bill_ids,
+            status=VendorSettlementStatus.POSTED,
+        )
+        .values("purchase_bill_id")
+        .annotate(total=Sum("amount"))
+    )
+    settled_map = {row["purchase_bill_id"]: row["total"] or MONEY_ZERO for row in settled_rows}
+
+    applied_rows = (
+        VendorAdvanceAllocation.objects.filter(purchase_bill_id__in=bill_ids)
+        .values("purchase_bill_id")
+        .annotate(total=Sum("amount"))
+    )
+    applied_map = {row["purchase_bill_id"]: row["total"] or MONEY_ZERO for row in applied_rows}
+
+    for bill in bill_list:
+        bill._posted_settled_total_cache = settled_map.get(bill.id, MONEY_ZERO)
+        bill._applied_advance_total_cache = applied_map.get(bill.id, MONEY_ZERO)
+
+
+def hydrate_vendor_bill_caches(bills) -> None:
+    """Batch-populate posted payment totals for legacy VendorBill lists."""
+    bill_list = list(bills)
+    bill_ids = [bill.id for bill in bill_list if getattr(bill, "id", None)]
+    if not bill_ids:
+        return
+    paid_rows = (
+        VendorPayment.objects.filter(vendor_bill_id__in=bill_ids, status="POSTED")
+        .values("vendor_bill_id")
+        .annotate(total=Sum("amount"))
+    )
+    paid_map = {row["vendor_bill_id"]: row["total"] or Decimal("0.00") for row in paid_rows}
+    for bill in bill_list:
+        bill._posted_paid_total_cache = paid_map.get(bill.id, Decimal("0.00"))
 
 
 class EmptyInventoryActionSerializer(serializers.Serializer):
@@ -187,27 +308,42 @@ class InventoryItemSerializer(serializers.ModelSerializer):
         return "IN_STOCK"
 
     def get_accessories_count(self, obj):
+        cached = getattr(obj, "_accessories_count_cache", None)
+        if cached is not None:
+            return cached
         if obj.stock_item_type == "FINISHED_GOOD" and obj.pk:
             return obj.accessory_links.count()
         return 0
 
     def get_free_accessories_count(self, obj):
+        cached = getattr(obj, "_free_accessories_count_cache", None)
+        if cached is not None:
+            return cached
         if obj.stock_item_type == "FINISHED_GOOD" and obj.pk:
             return obj.accessory_links.filter(charge_mode="FREE").count()
         return 0
 
     def get_chargeable_accessories_count(self, obj):
+        cached = getattr(obj, "_chargeable_accessories_count_cache", None)
+        if cached is not None:
+            return cached
         if obj.stock_item_type == "FINISHED_GOOD" and obj.pk:
             return obj.accessory_links.filter(charge_mode="CHARGEABLE").count()
         return 0
 
     def get_active_lot_count(self, obj):
+        cached = getattr(obj, "_active_lot_count_cache", None)
+        if cached is not None:
+            return cached
         return obj.lots.filter(status="ACTIVE").count() if obj.pk else 0
 
     def get_expiring_lot_count(self, obj):
         from django.utils import timezone
         from datetime import timedelta
 
+        cached = getattr(obj, "_expiring_lot_count_cache", None)
+        if cached is not None:
+            return cached
         if not obj.pk:
             return 0
         today = timezone.localdate()
@@ -713,10 +849,19 @@ class PurchaseBillSerializer(serializers.ModelSerializer):
         return f"{total.quantize(Decimal('0.01')):.2f}"
 
     def get_posted_settled_amount(self, obj):
+        cached = getattr(obj, "_posted_settled_total_cache", None)
+        if cached is not None:
+            return f"{Decimal(str(cached)).quantize(Decimal('0.01')):.2f}"
         total = obj.vendor_settlements.filter(status="POSTED").aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
         return f"{Decimal(str(total)).quantize(Decimal('0.01')):.2f}"
 
     def get_outstanding_amount(self, obj):
+        cached_paid = getattr(obj, "_posted_settled_total_cache", None)
+        cached_applied = getattr(obj, "_applied_advance_total_cache", None)
+        if cached_paid is not None and cached_applied is not None:
+            grand_total = _money(getattr(obj, "grand_total", None))
+            outstanding = max(grand_total - _money(cached_paid) - _money(cached_applied), Decimal("0.00"))
+            return f"{outstanding:.2f}"
         from accounting.services.vendor_settlement_service import purchase_bill_outstanding
 
         return f"{purchase_bill_outstanding(obj):.2f}"
@@ -771,11 +916,11 @@ class PurchaseBillSerializer(serializers.ModelSerializer):
         return upsert_purchase_bill_draft(**payload)
 
     def get_itc_claimable(self, obj):
-        snapshot = obj.tax_profile_snapshot or {}
+        snapshot = obj.tax_profile_snapshot if isinstance(obj.tax_profile_snapshot, dict) else {}
         return bool(snapshot.get("itc_claimable", False))
 
     def get_supplier_gst_as_cost(self, obj):
-        snapshot = obj.tax_profile_snapshot or {}
+        snapshot = obj.tax_profile_snapshot if isinstance(obj.tax_profile_snapshot, dict) else {}
         return bool(snapshot.get("supplier_gst_as_cost", False))
 
 
@@ -1315,6 +1460,9 @@ class VendorBillSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "status", "posted_journal_entry", "posted_journal_entry_no", "created_at", "updated_at"]
 
     def get_posted_paid_amount(self, obj):
+        cached = getattr(obj, "_posted_paid_total_cache", None)
+        if cached is not None:
+            return f"{Decimal(str(cached)).quantize(Decimal('0.01')):.2f}"
         total = obj.payments.filter(status="POSTED").aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
         return f"{Decimal(str(total)).quantize(Decimal('0.01')):.2f}"
 

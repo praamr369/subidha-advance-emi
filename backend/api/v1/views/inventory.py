@@ -77,7 +77,7 @@ from billing.services.reversal_service import _location_quantity
 from subscriptions.models import AuditLog
 from inventory.services.valuation_service import build_inventory_valuation
 from api.v1.permissions import IsAdmin
-from api.v1.pagination import AdminInventoryPagination
+from api.v1.pagination import AdminInventoryPagination, HydratedListMixin
 from products_pim.serializers import (
     operational_product_prefetch_paths,
     resolve_operational_product_attributes,
@@ -102,6 +102,9 @@ from api.v1.serializers.inventory import (
     VendorAgreementSerializer,
     VendorLiteSerializer,
     VendorPaymentSerializer,
+    hydrate_inventory_item_caches,
+    hydrate_purchase_bill_caches,
+    hydrate_vendor_bill_caches,
 )
 
 
@@ -122,13 +125,15 @@ def _parse_bool_query(value):
     return None
 
 
-class InventoryItemViewSet(AdminInventoryModelViewSet):
+class InventoryItemViewSet(HydratedListMixin, AdminInventoryModelViewSet):
+    list_hydrator = staticmethod(hydrate_inventory_item_caches)
     queryset = (
         InventoryItem.objects.select_related(
             "product",
             "product__pim_variant",
             "product__pim_variant__product",
             "default_stock_location",
+            "variant_group",
         )
         .prefetch_related(*operational_product_prefetch_paths("product"))
         .all()
@@ -573,9 +578,11 @@ class StockAdjustmentViewSet(AdminInventoryModelViewSet):
         return Response({"updated": updated, "stock_adjustment": payload.data})
 
 
-class PurchaseBillViewSet(AdminInventoryModelViewSet):
+class PurchaseBillViewSet(HydratedListMixin, AdminInventoryModelViewSet):
+    list_hydrator = staticmethod(hydrate_purchase_bill_caches)
     queryset = PurchaseBill.objects.select_related(
         "vendor",
+        "branch",
         "finance_account",
         "posted_journal_entry",
         "stock_location",
@@ -583,6 +590,9 @@ class PurchaseBillViewSet(AdminInventoryModelViewSet):
         "lines",
         "lines__inventory_item",
         "lines__inventory_item__product",
+        "lines__inventory_item__product__pim_variant",
+        "lines__inventory_item__product__pim_variant__product",
+        *operational_product_prefetch_paths("lines__inventory_item__product"),
     ).all()
     serializer_class = PurchaseBillSerializer
     search_fields = ["bill_no", "vendor__name"]
@@ -780,7 +790,8 @@ class GoodsReceiptViewSet(AdminInventoryModelViewSet):
         return Response({"updated": updated, "goods_receipt": payload.data})
 
 
-class VendorBillViewSet(AdminInventoryModelViewSet):
+class VendorBillViewSet(HydratedListMixin, AdminInventoryModelViewSet):
+    list_hydrator = staticmethod(hydrate_vendor_bill_caches)
     queryset = VendorBill.objects.select_related(
         "vendor", "purchase_order", "goods_receipt", "finance_account", "posted_journal_entry"
     ).prefetch_related("lines", "lines__inventory_item", "lines__inventory_item__product")

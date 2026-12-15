@@ -152,51 +152,84 @@ export default function AccountingPurchaseBillsPage() {
   const [openAccLineIdx, setOpenAccLineIdx] = useState<number | null>(null);
   const [viewingBill, setViewingBill] = useState<AccountingPurchaseBill | null>(null);
 
-  const query = useQuery({
+  const purchaseBillsQuery = useQuery({
     queryKey: ["accounting", "purchase-bills"],
+    queryFn: () => listPurchaseBills(),
+  });
+
+  const lookupsQuery = useQuery({
+    queryKey: ["accounting", "purchase-bills", "lookups"],
     queryFn: async () => {
-      const [purchasePayload, vendorPayload, financePayload, locationPayload, itemPayload, compliancePayload, legacyBillsPayload] =
-        await Promise.all([
-          listPurchaseBills(),
-          listVendors({ is_active: 1 }),
-          listFinanceAccounts({ is_active: 1 }),
-          listStockLocations({ is_active: 1 }),
-          listInventoryItems({ is_active: 1, stock_tracking_enabled: 1, page_size: 500 }),
-          getComplianceTaxProfile(),
-          listVendorBills({ page_size: 100 }),
-        ]);
+      const [
+        vendorResult,
+        financeResult,
+        locationResult,
+        itemResult,
+        complianceResult,
+        legacyBillsResult,
+      ] = await Promise.allSettled([
+        listVendors({ is_active: 1 }),
+        listFinanceAccounts({ is_active: 1 }),
+        listStockLocations({ is_active: 1 }),
+        listInventoryItems({ is_active: 1, stock_tracking_enabled: 1, page_size: 500 }),
+        getComplianceTaxProfile(),
+        listVendorBills({ page_size: 100 }),
+      ]);
+
+      const failedLookups: string[] = [];
+      if (vendorResult.status === "rejected") failedLookups.push("vendors");
+      if (financeResult.status === "rejected") failedLookups.push("finance accounts");
+      if (locationResult.status === "rejected") failedLookups.push("stock locations");
+      if (itemResult.status === "rejected") failedLookups.push("inventory items");
+      if (complianceResult.status === "rejected") failedLookups.push("tax profile");
+      if (legacyBillsResult.status === "rejected") failedLookups.push("legacy vendor bills");
+
       return {
-        rows: purchasePayload.results,
-        vendors: vendorPayload.results,
-        financeAccounts: financePayload.results,
-        locations: locationPayload.results,
-        inventoryItems: itemPayload.results,
-        legacyBills: legacyBillsPayload.results,
-        taxMode: compliancePayload.active.mode,
+        vendors: vendorResult.status === "fulfilled" ? (vendorResult.value?.results ?? []) : null,
+        financeAccounts: financeResult.status === "fulfilled" ? (financeResult.value?.results ?? []) : null,
+        locations: locationResult.status === "fulfilled" ? (locationResult.value?.results ?? []) : null,
+        inventoryItems: itemResult.status === "fulfilled" ? (itemResult.value?.results ?? []) : null,
+        taxMode: complianceResult.status === "fulfilled" ? (complianceResult.value?.active?.mode ?? null) : null,
+        legacyBills: legacyBillsResult.status === "fulfilled" ? (legacyBillsResult.value?.results ?? []) : null,
+        lookupWarning:
+          failedLookups.length > 0
+            ? `Some lookup lists failed to load (${failedLookups.join(", ")}). Purchase Register remains available; use Refresh or item search as needed.`
+            : null,
       };
     },
   });
 
-  const loading = query.isLoading;
-  const refreshing = query.isRefetching && !query.isLoading;
-  const error = (query.error ? accountingErrorMessage(query.error, "Failed to load purchase bills.") : null) || actionError;
+  const loading = purchaseBillsQuery.isLoading;
+  const refreshing =
+    (purchaseBillsQuery.isRefetching && !purchaseBillsQuery.isLoading) ||
+    (lookupsQuery.isRefetching && !lookupsQuery.isLoading);
+  const registerError = purchaseBillsQuery.error
+    ? accountingErrorMessage(purchaseBillsQuery.error, "Failed to load purchase bills.")
+    : null;
+  const lookupWarning = lookupsQuery.data?.lookupWarning ?? null;
+  const error = registerError || actionError;
 
   useEffect(() => {
-    if (query.data) {
-      setRows(query.data.rows);
-      setVendors(query.data.vendors);
-      setFinanceAccounts(query.data.financeAccounts);
-      setLocations(query.data.locations);
-      setInventoryItems(query.data.inventoryItems);
-      setLegacyBills(query.data.legacyBills);
-      setActiveTaxMode(query.data.taxMode);
+    if (purchaseBillsQuery.data) {
+      setRows(Array.isArray(purchaseBillsQuery.data.results) ? purchaseBillsQuery.data.results : []);
       setActionError(null);
     }
-  }, [query.data]);
+  }, [purchaseBillsQuery.data]);
+
+  useEffect(() => {
+    const data = lookupsQuery.data;
+    if (!data) return;
+    if (data.vendors) setVendors(data.vendors);
+    if (data.financeAccounts) setFinanceAccounts(data.financeAccounts);
+    if (data.locations) setLocations(data.locations);
+    if (data.inventoryItems) setInventoryItems(data.inventoryItems);
+    if (data.legacyBills) setLegacyBills(data.legacyBills);
+    if (data.taxMode) setActiveTaxMode(data.taxMode);
+  }, [lookupsQuery.data]);
 
   const loadPage = useCallback(async () => {
-    await query.refetch();
-  }, [query]);
+    await Promise.all([purchaseBillsQuery.refetch(), lookupsQuery.refetch()]);
+  }, [purchaseBillsQuery, lookupsQuery]);
 
   const selectedBill = useMemo(
     () => rows.find((row) => row.id === selectedBillId) ?? null,
@@ -432,6 +465,7 @@ export default function AccountingPurchaseBillsPage() {
 
         {notice ? <AccountingNotice message={notice} /> : null}
         {error ? <AccountingNotice tone="danger" message={error} /> : null}
+        {lookupWarning ? <AccountingNotice tone="info" message={lookupWarning} /> : null}
 
         <WorkspaceDirectory
           title="Accounting control map"
@@ -985,8 +1019,8 @@ export default function AccountingPurchaseBillsPage() {
             data={rows}
             columns={columns}
             loading={loading}
-            error={error}
-            onRetry={() => void loadPage()}
+            error={registerError}
+            onRetry={() => void purchaseBillsQuery.refetch()}
             emptyTitle="No purchase bills found"
             emptyDescription="Create the first draft purchase bill above."
           />

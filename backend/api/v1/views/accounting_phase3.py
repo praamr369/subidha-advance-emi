@@ -68,7 +68,8 @@ from accounting.services.vendor_settlement_service import (
 )
 from inventory.models import PurchaseBill
 from api.v1.permissions import IsAdmin
-from api.v1.pagination import AdminAccountingPagination
+from api.v1.pagination import AdminAccountingPagination, HydratedListMixin
+from products_pim.serializers import operational_product_prefetch_paths
 from api.v1.serializers.accounting_phase3 import (
     AccountingBridgePostingSerializer,
     AccountingBookQuerySerializer,
@@ -84,7 +85,7 @@ from api.v1.serializers.accounting_phase3 import (
     Phase3BridgeRunSerializer,
     VendorSettlementSerializer,
 )
-from api.v1.serializers.inventory import PurchaseBillSerializer
+from api.v1.serializers.inventory import PurchaseBillSerializer, hydrate_purchase_bill_caches
 
 
 class AdminAccountingPhase3ViewSet(viewsets.ModelViewSet):
@@ -426,9 +427,11 @@ class DepreciationRunViewSet(AdminAccountingPhase3ViewSet):
         return Response({"updated": updated, "depreciation_run": payload.data})
 
 
-class AccountingPurchaseBillViewSet(AdminAccountingPhase3ViewSet):
+class AccountingPurchaseBillViewSet(HydratedListMixin, AdminAccountingPhase3ViewSet):
+    list_hydrator = staticmethod(hydrate_purchase_bill_caches)
     queryset = PurchaseBill.objects.select_related(
         "vendor",
+        "branch",
         "finance_account",
         "posted_journal_entry",
         "stock_location",
@@ -436,6 +439,9 @@ class AccountingPurchaseBillViewSet(AdminAccountingPhase3ViewSet):
         "lines",
         "lines__inventory_item",
         "lines__inventory_item__product",
+        "lines__inventory_item__product__pim_variant",
+        "lines__inventory_item__product__pim_variant__product",
+        *operational_product_prefetch_paths("lines__inventory_item__product"),
     ).all()
     serializer_class = PurchaseBillSerializer
     pagination_class = AdminAccountingPagination

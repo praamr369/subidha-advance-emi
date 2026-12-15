@@ -229,3 +229,134 @@ class PurchaseBillAndVendorSettlementTests(TestCase):
         )
         self.assertTrue(settlement_posted)
         self.assertEqual(Decimal(get_vendor_outstanding(self.vendor)["outstanding"]), Decimal("0.00"))
+
+    def test_purchase_bill_and_inventory_item_list_endpoints_hydrate_without_n_plus_one(self):
+        from datetime import timedelta
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from rest_framework.test import APIClient
+        from inventory.models import (
+            FinishedGoodAccessoryLink,
+            InventoryLot,
+            StockLocation,
+            VendorBill,
+            VendorBillLine,
+        )
+
+        client = APIClient()
+        client.force_authenticate(user=self.admin)
+
+        loc = StockLocation.objects.create(
+            code="PB-WH-1",
+            name="PB Warehouse",
+            location_type="WAREHOUSE",
+            is_active=True,
+        )
+        fg_product = create_product(name="Finished Bed", product_code="PB-FG-1", base_price=Decimal("5000.00"))
+        fg_item = InventoryItem.objects.create(
+            product=fg_product,
+            sku="PB-FG-SKU-1",
+            stock_item_type=InventoryItemType.FINISHED_GOOD,
+            opening_stock_qty=Decimal("3.000"),
+            reorder_level_qty=Decimal("1.000"),
+            default_stock_location=loc,
+            lot_tracking_enabled=True,
+            expiry_tracking_enabled=True,
+        )
+        acc_product = create_product(name="Bed Rail", product_code="PB-ACC-1", base_price=Decimal("500.00"))
+        acc_item = InventoryItem.objects.create(
+            product=acc_product,
+            sku="PB-ACC-SKU-1",
+            stock_item_type=InventoryItemType.ACCESSORY,
+            opening_stock_qty=Decimal("1.000"),
+            default_stock_location=loc,
+        )
+        FinishedGoodAccessoryLink.objects.create(
+            finished_good=fg_item,
+            accessory=acc_item,
+            charge_mode="FREE",
+            quantity=Decimal("1.000"),
+        )
+        InventoryLot.objects.create(
+            inventory_item=fg_item,
+            stock_location=loc,
+            lot_code="PB-LOT-1",
+            received_date=date(2026, 4, 1),
+            expiry_date=date.today() + timedelta(days=10),
+        )
+
+        bill = upsert_purchase_bill_draft(
+            bill_no="PB-202604-API-1",
+            bill_date=date(2026, 4, 20),
+            vendor=self.vendor,
+            tax_mode="NON_GST",
+            stock_location=loc,
+            finance_account=self.cash_account,
+            lines=[
+                {
+                    "inventory_item": fg_item,
+                    "description": "Bed",
+                    "quantity": Decimal("2.000"),
+                    "unit_cost": Decimal("1000.00"),
+                    "tax_amount": Decimal("0.00"),
+                },
+                {
+                    "line_type": "SERVICE",
+                    "inventory_item": None,
+                    "description": "Van Fare",
+                    "quantity": Decimal("1.000"),
+                    "unit_cost": Decimal("200.00"),
+                    "tax_amount": Decimal("0.00"),
+                },
+            ],
+            performed_by=self.admin,
+        )
+        # Ensure defensive handling if tax_profile_snapshot is ever non-dict.
+        PurchaseBill.objects.filter(pk=bill.pk).update(tax_profile_snapshot="invalid-snapshot")
+
+        VendorBillLine.objects.create(
+            vendor_bill=VendorBill.objects.create(
+                bill_no="VB-202604-API-1",
+                bill_date=date(2026, 4, 20),
+                vendor=self.vendor,
+                subtotal=Decimal("500.00"),
+                tax_total=Decimal("0.00"),
+                grand_total=Decimal("500.00"),
+            ),
+            line_type="SERVICE",
+            description="Legacy freight",
+            quantity=Decimal("1.000"),
+            unit_cost=Decimal("500.00"),
+            taxable_value=Decimal("500.00"),
+            line_total=Decimal("500.00"),
+        )
+
+        with CaptureQueriesContext(connection) as pb_queries:
+            pb_resp = client.get("/api/v1/accounting/purchase-bills/")
+        self.assertEqual(pb_resp.status_code, 200)
+        pb_results = pb_resp.json()["results"]
+        self.assertEqual(len(pb_results), 1)
+        self.assertEqual(pb_results[0]["bill_no"], "PB-202604-API-1")
+        self.assertEqual(pb_results[0]["posted_settled_amount"], "0.00")
+        self.assertEqual(pb_results[0]["outstanding_amount"], "2200.00")
+        self.assertFalse(pb_results[0]["itc_claimable"])
+        self.assertLess(len(pb_queries), 35)
+
+        with CaptureQueriesContext(connection) as item_queries:
+            item_resp = client.get("/api/v1/admin/inventory/items/?is_active=1&stock_tracking_enabled=1&page_size=500")
+        self.assertEqual(item_resp.status_code, 200)
+        item_results = {row["id"]: row for row in item_resp.json()["results"]}
+        fg_row = item_results[fg_item.id]
+        self.assertEqual(fg_row["current_stock_qty"], "3.000")
+        self.assertEqual(fg_row["stock_status"], "IN_STOCK")
+        self.assertEqual(fg_row["accessories_count"], 1)
+        self.assertEqual(fg_row["free_accessories_count"], 1)
+        self.assertEqual(fg_row["chargeable_accessories_count"], 0)
+        self.assertEqual(fg_row["active_lot_count"], 1)
+        self.assertEqual(fg_row["expiring_lot_count"], 1)
+        self.assertLess(len(item_queries), 35)
+
+        vb_resp = client.get("/api/v1/inventory/vendor-bills/?page_size=100")
+        self.assertEqual(vb_resp.status_code, 200)
+        self.assertEqual(vb_resp.json()["results"][0]["posted_paid_amount"], "0.00")
+        self.assertEqual(vb_resp.json()["results"][0]["outstanding_amount"], "500.00")
