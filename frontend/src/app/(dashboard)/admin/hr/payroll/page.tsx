@@ -22,12 +22,14 @@ import { ROUTES } from "@/lib/routes";
 import {
   approveSalarySheet,
   createSalarySheet,
+  downloadHrSalarySheetPayslipPdf,
   getHrPayroll,
   listHrSalaryPayments,
   listHrStaff,
   postSalarySheet,
   recordSalaryPayment,
   type HrPayrollSheet,
+  type HrPayslipCycleInfo,
   type HrSalarySheetLine,
   type HrSalaryPayment,
   type HrStaff,
@@ -235,9 +237,21 @@ function SheetRow({ sheet, financeAccounts, onAction }: {
         </div>
 
         {/* Status badge */}
-        <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusTone}`}>
-          {sheet.status.replace(/_/g, " ")}
-        </span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {sheet.manual_override_summary?.manual_override_applied && (
+            <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+              Override
+            </span>
+          )}
+          {sheet.manual_override_summary && !sheet.manual_override_summary.manual_override_applied && (
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+              Verified
+            </span>
+          )}
+          <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusTone}`}>
+            {sheet.status.replace(/_/g, " ")}
+          </span>
+        </div>
 
         {/* Actions */}
         <div className="flex gap-1.5 shrink-0 flex-wrap">
@@ -259,6 +273,24 @@ function SheetRow({ sheet, financeAccounts, onAction }: {
               Pay
             </button>
           )}
+          <Link
+            href={`${ROUTES.admin.hrAttendance}?tab=payslip&employee=${sheet.employee}&year=${sheet.year}&month=${sheet.month}`}
+            className="rounded-lg border border-border px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted transition"
+          >
+            Cycle Sheet
+          </Link>
+          <button
+            type="button"
+            onClick={() =>
+              void downloadHrSalarySheetPayslipPdf(
+                sheet.id,
+                `payslip-${sheet.employee_code || sheet.employee}-${sheet.year}-${String(sheet.month).padStart(2, "0")}.pdf`
+              )
+            }
+            className="rounded-lg border border-border px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-muted transition"
+          >
+            Payslip PDF
+          </button>
           {hasLines && (
             <button type="button" onClick={() => setExpanded((v) => !v)}
               className="rounded-lg border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted transition">
@@ -470,6 +502,7 @@ export default function AdminHrPayrollPage() {
   const [selMonth, setSelMonth] = useState(now.getMonth() + 1);
 
   const [sheets,         setSheets]         = useState<HrPayrollSheet[]>([]);
+  const [payslipsDue,    setPayslipsDue]    = useState<Array<{ employee_id: number; employee_code: string; name: string; department: string } & HrPayslipCycleInfo>>([]);
   const [payments,       setPayments]       = useState<HrSalaryPayment[]>([]);
   const [staff,          setStaff]          = useState<HrStaff[]>([]);
   const [financeAccounts,setFinanceAccounts]= useState<FinanceAccount[]>([]);
@@ -499,6 +532,7 @@ export default function AdminHrPayrollPage() {
       ]);
       setCurrentPeriod(payrollRes.current_period);
       setSheets(payrollRes.salary_sheets ?? []);
+      setPayslipsDue(payrollRes.payslips_due ?? []);
       setStaff(staffRes.results ?? []);
       setFinanceAccounts(finRes.results ?? []);
       setPayments(paymentsRes.results ?? []);
@@ -586,6 +620,42 @@ export default function AdminHrPayrollPage() {
       {/* Notices */}
       {notice && <Notice ok={noticeOk} onClose={() => setNotice(null)}>{notice}</Notice>}
       {error  && <Notice onClose={() => setError(null)}>{error}</Notice>}
+
+      {!loading && payslipsDue.length > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50/70 p-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-amber-900">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              {payslipsDue.length} Monthly Staff Payslip{payslipsDue.length > 1 ? "s" : ""} Due / Overdue for Attendance Verification &amp; Generation
+            </div>
+            <Link
+              href={`${ROUTES.admin.hrAttendance}?tab=payslip`}
+              className="rounded-lg bg-amber-700 px-3 py-1 text-xs font-bold text-white hover:bg-amber-800"
+            >
+              Open Attendance Cycle Sheet →
+            </Link>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {payslipsDue.map((d) => (
+              <Link
+                key={d.employee_id}
+                href={`${ROUTES.admin.hrAttendance}?tab=payslip&employee=${d.employee_id}&year=${d.target_year}&month=${d.target_month}`}
+                className="flex items-center justify-between rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs hover:border-amber-400"
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold text-foreground truncate">{d.name} ({d.employee_code})</div>
+                  <div className="text-muted-foreground">
+                    Cycle {d.cycle_start_date} → {d.cycle_end_date}
+                  </div>
+                </div>
+                <span className={`ml-2 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${d.due_status === "OVERDUE" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}`}>
+                  {d.due_status === "OVERDUE" ? `${d.days_overdue}d overdue` : "Due today"}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
 
       {loading && (
         <div className="py-16 text-center text-sm text-muted-foreground animate-pulse">Loading payroll data…</div>

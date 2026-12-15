@@ -18,8 +18,13 @@ from rest_framework.views import APIView
 from crm.services.party_service import save_party_media_from_request, sync_party_for_employee
 
 from accounts.models import StaffIdentity
-from accounting.models import EmployeeAttendance, LeaveRequest, LeaveRequestStatus, LeaveType, SalaryPayment, SalarySheet
-from accounting.services.workforce_service import cancel_leave_request, upsert_leave_request_draft
+from accounting.models import EmployeeAttendance, EmploymentType, LeaveRequest, LeaveRequestStatus, LeaveType, SalaryPayment, SalarySheet
+from accounting.services.workforce_service import (
+    cancel_leave_request,
+    is_attendance_tracked_employee,
+    upsert_employee_attendance,
+    upsert_leave_request_draft,
+)
 from api.v1.permissions import IsAdmin, IsStaff
 from api.v1.serializers.accounting import LeaveRequestSerializer, LeaveTypeSerializer, SalarySheetSerializer
 from api.v1.serializers.staff_portal import (
@@ -262,10 +267,20 @@ class StaffAttendanceView(APIView):
         )
 
     def post(self, request):
-        """Self check-in: marks the staff member present for today."""
-        from accounting.models import AttendanceStatus, EmployeeAttendance
+        """Self check-in: marks the staff member present for today (monthly permanent staff only)."""
+        from accounting.models import AttendanceStatus
 
         identity = staff_identity_for_user(request.user)
+        if not is_attendance_tracked_employee(identity.employee):
+            return Response(
+                {
+                    "detail": (
+                        "Self check-in / daily attendance sheet is only required for permanent monthly staff. "
+                        "Non-monthly / non-permanent staff do not use daily attendance."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         today = timezone.localdate()
         existing = EmployeeAttendance.objects.filter(
             employee=identity.employee, attendance_date=today
@@ -275,13 +290,16 @@ class StaffAttendanceView(APIView):
                 {"detail": "Attendance already recorded for today.", "attendance_date": str(today)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        entry = EmployeeAttendance.objects.create(
-            employee=identity.employee,
-            attendance_date=today,
-            status=AttendanceStatus.PRESENT,
-            recorded_by=request.user,
-            notes=(request.data.get("note") or "").strip(),
-        )
+        try:
+            entry, _ = upsert_employee_attendance(
+                employee=identity.employee,
+                attendance_date=today,
+                status=AttendanceStatus.PRESENT,
+                recorded_by=request.user,
+                notes=(request.data.get("note") or "").strip(),
+            )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(
             {
                 "detail": "Checked in successfully.",
@@ -390,6 +408,8 @@ class StaffLeaveRequestCreateSerializer(serializers.Serializer):
     leave_type = serializers.IntegerField()
     start_date = serializers.DateField()
     end_date = serializers.DateField(required=False)
+    day_count = serializers.DecimalField(max_digits=5, decimal_places=1, required=False, allow_null=True)
+    is_half_day = serializers.BooleanField(required=False, default=False)
     reason = serializers.CharField(required=False, allow_blank=True)
 
 
@@ -421,15 +441,30 @@ class StaffLeaveRequestsView(APIView):
         if leave_type is None:
             return Response({"leave_type": "Leave type not found or inactive."}, status=status.HTTP_400_BAD_REQUEST)
 
+        start_date = vd["start_date"]
+        end_date = vd.get("end_date") or start_date
+        is_half_day = bool(vd.get("is_half_day")) or (vd.get("day_count") == Decimal("0.5"))
+        if is_half_day and end_date != start_date:
+            return Response(
+                {"end_date": "Half-day leave must be on a single date (start_date and end_date must match)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        payload = {
+            "employee": identity.employee,
+            "leave_type": leave_type,
+            "start_date": start_date,
+            "end_date": end_date,
+            "reason": vd.get("reason", ""),
+        }
+        if is_half_day:
+            payload["day_count"] = Decimal("0.5")
+        elif vd.get("day_count") is not None:
+            payload["day_count"] = vd["day_count"]
+
         try:
             leave_request = upsert_leave_request_draft(
-                payload={
-                    "employee": identity.employee,
-                    "leave_type": leave_type,
-                    "start_date": vd["start_date"],
-                    "end_date": vd.get("end_date") or vd["start_date"],
-                    "reason": vd.get("reason", ""),
-                },
+                payload=payload,
                 performed_by=request.user,
             )
         except ValueError as exc:

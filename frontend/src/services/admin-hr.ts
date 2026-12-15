@@ -4,12 +4,24 @@ import { downloadAuthenticatedFile } from "@/lib/export/auth-download";
 export type HrSummary = {
   as_of: string;
   total_active_staff: number;
+  total_all_active_staff?: number;
+  non_monthly_staff_count?: number;
   today_present: number;
+  today_half_day?: number;
   today_absent: number;
+  today_on_leave?: number;
+  today_not_marked?: number;
+  attendance_rate?: number;
   pending_leave_requests: number;
+  half_day_leaves_pending?: number;
+  approved_leaves_today?: number;
+  half_day_leaves_today?: number;
   pending_expense_claims: number;
   payroll_pending: number;
   salary_payment_pending: number;
+  payslips_due_count?: number;
+  payslips_overdue_count?: number;
+  next_payslip_generate_date?: string | null;
   branch_assignment_summary: Array<{ branch_id: number | null; count: number }>;
   counter_assignment_summary: Array<{ branch_id: number | null; assigned_count: number }>;
 };
@@ -163,10 +175,20 @@ export type HrAttendance = {
   id: number;
   employee: number;
   employee_name: string;
+  employee_code?: string;
+  employee_department?: string;
+  employee_employment_type?: string;
   attendance_date: string;
   status: string;
   worked_hours: string;
   overtime_hours: string;
+  leave_request?: number | null;
+  leave_request_no?: string | null;
+  leave_request_status?: string | null;
+  leave_type_name?: string | null;
+  leave_is_paid?: boolean | null;
+  leave_day_count?: string | null;
+  is_half_day_leave?: boolean;
   notes: string;
 };
 
@@ -175,13 +197,23 @@ export type HrLeaveRequest = {
   request_no: string;
   employee: number;
   employee_name: string;
+  employee_code?: string;
+  employee_employment_type?: string;
+  attendance_tracked?: boolean;
+  branch_name?: string | null;
   leave_type: number;
   leave_type_name: string;
+  leave_type_code?: string;
+  leave_type_is_paid?: boolean;
   start_date: string;
   end_date: string;
   day_count: string;
+  is_half_day?: boolean;
   status: string;
   reason: string;
+  notes?: string;
+  rejection_reason?: string;
+  created_at?: string;
 };
 
 export type HrExpenseClaim = {
@@ -228,6 +260,15 @@ export type HrPayrollSheet = {
   status: string;
   payment_total?: string;
   outstanding_amount?: string;
+  manual_override_summary?: {
+    confirmed_at: string;
+    manual_override_applied: boolean;
+    override_reason: string;
+    confirmation_note: string;
+    override_changes: Array<Record<string, string>>;
+    attendance_from?: string | null;
+    attendance_to?: string | null;
+  } | null;
   lines?: HrSalarySheetLine[];
   created_at?: string;
   updated_at?: string;
@@ -399,8 +440,360 @@ export async function patchHrLeaveRequest(leaveRequestId: number, payload: { act
   return apiFetch(`/admin/hr/leave-requests/${leaveRequestId}/`, { method: "PATCH", body: payload });
 }
 
-export async function createHrLeaveRequest(payload: { employee: number; leave_type: number; start_date: string; end_date?: string; reason?: string; notes?: string }) {
+export async function createHrLeaveRequest(payload: {
+  employee: number;
+  leave_type: number;
+  start_date: string;
+  end_date?: string;
+  day_count?: string;
+  is_half_day?: boolean;
+  reason?: string;
+  notes?: string;
+}) {
   return apiFetch<HrLeaveRequest>("/admin/hr/leave-requests/", { method: "POST", body: payload });
+}
+
+export type HrPayslipCycleDueEntry = {
+  year: number;
+  month: number;
+  cycle_start: string;
+  cycle_end: string;
+  generate_date: string;
+  days_overdue: number;
+};
+
+export type HrPayslipCycleInfo = {
+  salary_pay_day: number;
+  last_payslip_generate_date: string | null;
+  last_sheet_period: string | null;
+  cycle_start_date: string;
+  cycle_end_date: string;
+  next_payslip_generate_date: string;
+  due_payslip_generate_date: string | null;
+  target_year: number;
+  target_month: number;
+  due_status: "GENERATED" | "UPCOMING" | "DUE_TODAY" | "OVERDUE" | string;
+  days_until_next_payslip: number;
+  days_overdue: number;
+  pending_due_count: number;
+  due_cycles: HrPayslipCycleDueEntry[];
+};
+
+export type HrAttendanceDayRow = {
+  date: string;
+  weekday: string;
+  is_weekly_off: boolean;
+  is_future: boolean;
+  attendance_id: number | null;
+  status: string | null;
+  worked_hours: string;
+  overtime_hours: string;
+  notes: string;
+  leave_request_id: number | null;
+  leave_request_no: string | null;
+  leave_request_status: string | null;
+  leave_type_name: string | null;
+  leave_is_paid: boolean | null;
+  leave_day_count: string | null;
+  is_half_day_leave: boolean;
+};
+
+export type HrEmployeeAttendanceLeaveSummary = {
+  start_date: string;
+  end_date: string;
+  period_days: number;
+  attendance_tracked: boolean;
+  present_days: number;
+  half_day_count: number;
+  half_day_with_paid_leave: number;
+  half_day_with_unpaid_leave: number;
+  half_day_without_leave: number;
+  absent_days: number;
+  absent_uncovered_days: number;
+  leave_days: number;
+  weekly_off_days: number;
+  unmarked_working_days: number;
+  manual_leave_without_request_days: number;
+  paid_leave_days_approved: string;
+  unpaid_leave_days_approved: string;
+  pending_leave_count: number;
+  pending_leave_days: string;
+  half_day_leaves_applied_count: number;
+  half_day_leaves_approved_count: number;
+  half_day_leaves_total_count: number;
+  effective_present_days: string;
+  deductible_absence_days: string;
+  worked_hours_total: string;
+  overtime_hours_total: string;
+  leave_requests?: Array<{
+    id: number;
+    request_no: string;
+    leave_type_id: number;
+    leave_type_name: string;
+    leave_type_code: string;
+    is_paid: boolean;
+    start_date: string;
+    end_date: string;
+    day_count: string;
+    effective_days_in_cycle: string;
+    is_half_day: boolean;
+    status: string;
+    reason: string;
+  }>;
+  daily_rows?: HrAttendanceDayRow[];
+};
+
+export type HrEmployeeCycleSheetDetail = {
+  employee: {
+    id: number;
+    employee_code: string;
+    name: string;
+    phone: string;
+    department: string;
+    designation: string;
+    employment_type: string;
+    branch_id: number | null;
+    branch_name: string | null;
+    salary_pay_day: number;
+    weekly_off: string;
+    base_salary: string;
+    standard_daily_hours: string;
+    overtime_rate_per_hour: string | null;
+  };
+  cycle: HrPayslipCycleInfo;
+  period: {
+    year: number;
+    month: number;
+    code: string;
+    date_from: string;
+    date_to: string;
+    period_days: number;
+  };
+  attendance_summary: HrEmployeeAttendanceLeaveSummary;
+  leave_balance: HrLeaveBalanceRow[];
+  calculation: {
+    period_days: number;
+    daily_rate: string;
+    overtime_rate: string;
+    outstanding_advance: string;
+    gross_amount: string;
+    deductions_amount: string;
+    net_amount: string;
+    has_negative_net: boolean;
+    calculated_values: {
+      base_salary: string;
+      overtime_hours: string;
+      unpaid_leave_days: string;
+      absence_days: string;
+      advance_recovery: string;
+    };
+    applied_values: {
+      base_salary: string;
+      overtime_hours: string;
+      unpaid_leave_days: string;
+      absence_days: string;
+      advance_recovery: string;
+      bonus_amount: string;
+      extra_deduction_amount: string;
+    };
+  };
+  lines: Array<{
+    component_name: string;
+    component_type: "EARNING" | "DEDUCTION";
+    source_type: string;
+    source_reference: string;
+    quantity: string;
+    rate: string;
+    amount: string;
+    sort_order: number;
+    notes: string;
+  }>;
+  manual_override_applied: boolean;
+  override_changes: Array<Record<string, string>>;
+  existing_salary_sheet: {
+    id: number;
+    year: number;
+    month: number;
+    status: string;
+    gross_amount: string;
+    deductions_amount: string;
+    net_amount: string;
+    updated_at: string;
+    confirmation_audit?: {
+      confirmed_at: string;
+      confirmed_by: string | null;
+      metadata: Record<string, unknown>;
+    } | null;
+  } | null;
+};
+
+export type HrAttendanceWorkspacePayload = {
+  as_of: string;
+  target_date: string;
+  counts: {
+    monthly_staff_count: number;
+    non_monthly_staff_count: number;
+    total_all_active_staff: number;
+    present_today: number;
+    half_day_today: number;
+    absent_today: number;
+    on_leave_today: number;
+    not_marked_today: number;
+    attendance_rate_today: number;
+    pending_leave_count: number;
+    pending_half_day_leave_count: number;
+    approved_leave_today_count: number;
+    approved_half_day_leave_today_count: number;
+    payslips_due_count: number;
+    payslips_overdue_count: number;
+    next_payslip_generate_date: string | null;
+  };
+  daily_monthly_roster: Array<{
+    employee_id: number;
+    employee_code: string;
+    name: string;
+    phone: string;
+    department: string;
+    designation: string;
+    branch_id: number | null;
+    branch_name: string | null;
+    employment_type: string;
+    salary_pay_day: number;
+    weekly_off: string;
+    is_weekly_off_today: boolean;
+    cycle: HrPayslipCycleInfo;
+    attendance: {
+      id: number;
+      status: string;
+      worked_hours: string;
+      overtime_hours: string;
+      notes: string;
+      leave_request_id: number | null;
+    } | null;
+    active_leave: {
+      id: number;
+      request_no: string;
+      status: string;
+      leave_type_id: number;
+      leave_type_name: string;
+      is_paid: boolean;
+      day_count: string;
+      is_half_day: boolean;
+      start_date: string;
+      end_date: string;
+      reason: string;
+    } | null;
+  }>;
+  non_monthly_staff: Array<{
+    id: number;
+    employee_code: string;
+    name: string;
+    phone: string;
+    department: string;
+    designation: string;
+    employment_type: string;
+    branch_name: string | null;
+    reason: string;
+  }>;
+  staff_sheets: Array<{
+    employee_id: number;
+    employee_code: string;
+    name: string;
+    department: string;
+    designation: string;
+    branch_name: string | null;
+    base_salary: string;
+    period: {
+      year: number;
+      month: number;
+      date_from: string;
+      date_to: string;
+      period_days: number;
+    };
+    cycle: HrPayslipCycleInfo;
+    attendance_summary: Omit<HrEmployeeAttendanceLeaveSummary, "daily_rows">;
+    calculation: {
+      gross_amount: string;
+      deductions_amount: string;
+      net_amount: string;
+      outstanding_advance: string;
+    };
+    existing_salary_sheet: {
+      id: number;
+      status: string;
+      gross_amount: string;
+      deductions_amount: string;
+      net_amount: string;
+      updated_at: string;
+    } | null;
+  }>;
+  selected_employee_detail: HrEmployeeCycleSheetDetail | null;
+  applied_leaves: HrLeaveRequest[];
+};
+
+export type HrManualOverrideInput = {
+  override_enabled?: boolean;
+  waive_absence_deduction?: boolean;
+  override_base_salary?: string | null;
+  override_overtime_hours?: string | null;
+  override_unpaid_leave_days?: string | null;
+  override_absent_days?: string | null;
+  override_advance_recovery?: string | null;
+  bonus_amount?: string | null;
+  bonus_label?: string;
+  extra_deduction_amount?: string | null;
+  extra_deduction_label?: string;
+  override_reason?: string;
+};
+
+export async function getHrAttendanceWorkspace(
+  params: Record<string, string | number | undefined | null> = {}
+) {
+  const qs = queryString(params);
+  return apiFetch<HrAttendanceWorkspacePayload>(`/admin/hr/attendance/workspace/${qs}`);
+}
+
+export async function bulkMarkHrAttendance(payload: {
+  entries?: Array<{
+    employee: number;
+    attendance_date?: string;
+    status: string;
+    notes?: string;
+    worked_hours?: string | null;
+    overtime_hours?: string | null;
+  }>;
+  employees?: number[];
+  attendance_date?: string;
+  status?: string;
+  notes?: string;
+  worked_hours?: string | null;
+  overtime_hours?: string | null;
+}) {
+  return apiFetch<{ updated_count: number; results: HrAttendance[] }>("/admin/hr/attendance/bulk/", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function confirmHrPayslip(payload: {
+  employee: number;
+  year?: number | null;
+  month?: number | null;
+  attendance_from?: string | null;
+  attendance_to?: string | null;
+  confirm?: boolean;
+  preview_only?: boolean;
+  confirmation_note?: string;
+  manual_override?: HrManualOverrideInput;
+}) {
+  return apiFetch<{
+    salary_sheet?: HrPayrollSheet;
+    detail?: HrEmployeeCycleSheetDetail;
+    preview?: HrEmployeeCycleSheetDetail;
+  }>("/admin/hr/attendance/confirm-payslip/", {
+    method: "POST",
+    body: payload,
+  });
 }
 
 export type HrLeaveType = { id: number; code: string; name: string; is_paid: boolean; annual_allowance_days: string | null; is_active: boolean };
@@ -435,7 +828,16 @@ export async function patchHrExpenseClaim(expenseClaimId: number, payload: { act
 }
 
 export async function getHrPayroll(params: Record<string, string | number | undefined | null> = {}) {
-  return apiFetch<{ current_period: { id: number; code: string; status: string } | null; salary_sheets: HrPayrollSheet[] }>(`/admin/hr/payroll/${queryString(params)}`);
+  return apiFetch<{
+    current_period: { id: number; code: string; status: string } | null;
+    salary_sheets: HrPayrollSheet[];
+    payslips_due?: Array<{
+      employee_id: number;
+      employee_code: string;
+      name: string;
+      department: string;
+    } & HrPayslipCycleInfo>;
+  }>(`/admin/hr/payroll/${queryString(params)}`);
 }
 
 export async function createSalarySheet(payload: {

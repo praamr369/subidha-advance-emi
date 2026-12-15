@@ -3028,8 +3028,15 @@ class EmployeeAttendance(AccountingTimeStampedModel):
             AttendanceStatus.LEAVE,
         }:
             errors["overtime_hours"] = "Overtime is not allowed for absent or leave attendance."
-        if self.leave_request_id and self.status != AttendanceStatus.LEAVE:
-            errors["leave_request"] = "Leave-linked attendance rows must use LEAVE status."
+        if self.leave_request_id:
+            is_half_day_leave = (
+                self.status == AttendanceStatus.HALF_DAY
+                and getattr(self.leave_request, "day_count", None) == Decimal("0.5")
+            )
+            if self.status != AttendanceStatus.LEAVE and not is_half_day_leave:
+                errors["leave_request"] = (
+                    "Leave-linked attendance rows must use LEAVE status (or HALF_DAY for 0.5-day leaves)."
+                )
         if errors:
             raise ValidationError(errors)
 

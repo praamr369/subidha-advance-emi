@@ -150,6 +150,34 @@ export type AdminDashboardResponse = {
     is_reversed?: boolean;
   }>;
   modules?: AdminDashboardModules;
+  attendance?: {
+    total_staff: number;
+    total_all_active_staff: number;
+    non_monthly_staff_count: number;
+    present: number;
+    half_day: number;
+    absent: number;
+    on_leave: number;
+    not_marked: number;
+    attendance_rate: number;
+    pending_leaves: number;
+    pending_half_day_leaves: number;
+    approved_leaves_today: number;
+    approved_half_day_leaves_today: number;
+    payslips_due_count: number;
+    payslips_overdue_count: number;
+    next_payslip_generate_date: string | null;
+  };
+  action_required?: {
+    hr?: {
+      pending_leaves: number;
+      pending_half_day_leaves: number;
+      payslips_due: number;
+      payslips_overdue: number;
+      next_payslip_generate_date: string | null;
+    };
+    [key: string]: unknown;
+  };
   analytics?: DashboardBusinessAnalytics;
   stock_refill_summary?: StockRefillDashboardSummary;
 };
@@ -259,6 +287,8 @@ export type DashboardDepartmentPayroll = {
 
 export type DashboardStaffAnalytics = {
   active_staff_count: number;
+  attendance_staff_count?: number;
+  non_monthly_staff_count?: number;
   attendance: {
     present: number;
     half_day: number;
@@ -267,11 +297,20 @@ export type DashboardStaffAnalytics = {
     not_marked: number;
     attendance_rate_pct: number;
   };
+  leaves?: {
+    pending_count: number;
+    pending_half_day_count: number;
+    approved_today_count: number;
+    approved_half_day_today_count: number;
+  };
   payroll: {
     monthly_payroll_cost: string;
     unpaid_salary_sheets_count: number;
     avg_salary_per_staff: string;
     labor_to_revenue_ratio_pct: number;
+    payslips_due_count?: number;
+    payslips_overdue_count?: number;
+    next_payslip_generate_date?: string | null;
   };
   departments: DashboardDepartmentPayroll[];
   manufacturing: {
@@ -321,7 +360,15 @@ export type AdminDashboardModules = {
   };
   hr: {
     active_staff: number;
+    monthly_attendance_staff?: number;
+    non_monthly_staff_count?: number;
     pending_leave_requests: number;
+    pending_half_day_leaves?: number;
+    approved_leaves_today?: number;
+    approved_half_day_leaves_today?: number;
+    payslips_due_count?: number;
+    payslips_overdue_count?: number;
+    next_payslip_generate_date?: string | null;
     open_expense_claims: number;
     unpaid_salary_sheets: number;
     outstanding_staff_advances: number;
@@ -409,6 +456,8 @@ type AdminDashboardPayload = {
     crm?: Record<string, unknown>;
     support?: Record<string, unknown>;
   };
+  attendance?: Record<string, unknown>;
+  action_required?: Record<string, Record<string, unknown>>;
   analytics?: DashboardBusinessAnalytics;
   stock_refill_summary?: StockRefillDashboardSummary;
 };
@@ -616,7 +665,15 @@ function normalizeModules(
     },
     hr: {
       active_staff: toNumber(hr.active_staff),
+      monthly_attendance_staff: toNumber(hr.monthly_attendance_staff, toNumber(hr.active_staff)),
+      non_monthly_staff_count: toNumber(hr.non_monthly_staff_count),
       pending_leave_requests: toNumber(hr.pending_leave_requests),
+      pending_half_day_leaves: toNumber(hr.pending_half_day_leaves),
+      approved_leaves_today: toNumber(hr.approved_leaves_today),
+      approved_half_day_leaves_today: toNumber(hr.approved_half_day_leaves_today),
+      payslips_due_count: toNumber(hr.payslips_due_count),
+      payslips_overdue_count: toNumber(hr.payslips_overdue_count),
+      next_payslip_generate_date: toStringOrNull(hr.next_payslip_generate_date),
       open_expense_claims: toNumber(hr.open_expense_claims),
       unpaid_salary_sheets: toNumber(hr.unpaid_salary_sheets),
       outstanding_staff_advances: toNumber(hr.outstanding_staff_advances),
@@ -874,6 +931,43 @@ export async function getAdminDashboard(): Promise<AdminDashboardResponse> {
         })
       : [],
     analytics: dashboard.analytics,
+    attendance: dashboard.attendance
+      ? {
+          total_staff: toNumber(dashboard.attendance.total_staff),
+          total_all_active_staff: toNumber(
+            dashboard.attendance.total_all_active_staff,
+            toNumber(dashboard.attendance.total_staff)
+          ),
+          non_monthly_staff_count: toNumber(dashboard.attendance.non_monthly_staff_count),
+          present: toNumber(dashboard.attendance.present),
+          half_day: toNumber(dashboard.attendance.half_day),
+          absent: toNumber(dashboard.attendance.absent),
+          on_leave: toNumber(dashboard.attendance.on_leave),
+          not_marked: toNumber(dashboard.attendance.not_marked),
+          attendance_rate: toNumber(dashboard.attendance.attendance_rate),
+          pending_leaves: toNumber(dashboard.attendance.pending_leaves),
+          pending_half_day_leaves: toNumber(dashboard.attendance.pending_half_day_leaves),
+          approved_leaves_today: toNumber(dashboard.attendance.approved_leaves_today),
+          approved_half_day_leaves_today: toNumber(dashboard.attendance.approved_half_day_leaves_today),
+          payslips_due_count: toNumber(dashboard.attendance.payslips_due_count),
+          payslips_overdue_count: toNumber(dashboard.attendance.payslips_overdue_count),
+          next_payslip_generate_date: toStringOrNull(dashboard.attendance.next_payslip_generate_date),
+        }
+      : undefined,
+    action_required: dashboard.action_required
+      ? {
+          ...dashboard.action_required,
+          hr: dashboard.action_required.hr
+            ? {
+                pending_leaves: toNumber(dashboard.action_required.hr.pending_leaves),
+                pending_half_day_leaves: toNumber(dashboard.action_required.hr.pending_half_day_leaves),
+                payslips_due: toNumber(dashboard.action_required.hr.payslips_due),
+                payslips_overdue: toNumber(dashboard.action_required.hr.payslips_overdue),
+                next_payslip_generate_date: toStringOrNull(dashboard.action_required.hr.next_payslip_generate_date),
+              }
+            : undefined,
+        }
+      : undefined,
     stock_refill_summary: dashboard.stock_refill_summary,
   };
 }

@@ -230,7 +230,7 @@ def fetch_dashboard_calendar_events(start_date: date, end_date: date, user) -> L
         )
         advances = (
             StaffAdvance.objects.filter(request_date__range=dr)
-            .exclude(status__in=[StaffAdvanceStatus.CANCELLED, StaffAdvanceStatus.REJECTED])
+            .exclude(status=StaffAdvanceStatus.CANCELLED)
             .select_related("employee")
             .order_by("-request_date", "-id")
         )
@@ -247,7 +247,6 @@ def fetch_dashboard_calendar_events(start_date: date, end_date: date, user) -> L
             ))
         sheets = (
             SalarySheet.objects.filter(posted_journal_entry__entry_date__range=dr)
-            .exclude(status=SalarySheetStatus.CANCELLED)
             .select_related("employee", "posted_journal_entry")
             .order_by("-id")
         )
@@ -281,6 +280,159 @@ def fetch_dashboard_calendar_events(start_date: date, end_date: date, user) -> L
                 "red",
                 party,
             ))
+    except Exception as e:
+        logger.warning("Calendar events error in Staff/Expenses: %s", e)
+
+    # 6B. Monthly Staff Attendance, Applied/Half-Day Leaves & Payslip Cycles
+    try:
+        from datetime import timedelta
+        from decimal import Decimal
+        from django.utils import timezone
+        from accounting.models import (
+            EmployeeAttendance,
+            EmployeeProfile,
+            EmploymentType,
+            LeaveRequest,
+            LeaveRequestStatus,
+        )
+        from accounting.services.workforce_service import (
+            DEFAULT_SALARY_PAY_DAY,
+            cycle_dates_for_generate_date,
+            resolve_employee_payslip_cycle,
+        )
+
+        today = timezone.localdate()
+        monthly_staff = list(
+            EmployeeProfile.objects.filter(
+                is_active=True,
+                employment_type=EmploymentType.PERMANENT_MONTHLY,
+            ).prefetch_related("salary_sheets")
+        )
+        monthly_staff_count = len(monthly_staff)
+
+        att_rows = (
+            EmployeeAttendance.objects.filter(
+                attendance_date__range=dr,
+                employee__is_active=True,
+                employee__employment_type=EmploymentType.PERMANENT_MONTHLY,
+            )
+            .values_list("attendance_date", "status")
+        )
+        daily_att: dict[date, dict[str, int]] = {}
+        for att_dt, att_status in att_rows:
+            bucket = daily_att.setdefault(
+                att_dt,
+                {"PRESENT": 0, "HALF_DAY": 0, "ABSENT": 0, "LEAVE": 0},
+            )
+            if att_status in bucket:
+                bucket[att_status] += 1
+        if start_date <= today <= end_date and monthly_staff_count > 0 and today not in daily_att:
+            daily_att[today] = {"PRESENT": 0, "HALF_DAY": 0, "ABSENT": 0, "LEAVE": 0}
+
+        for att_dt in sorted(daily_att.keys()):
+            c = daily_att[att_dt]
+            marked = c["PRESENT"] + c["HALF_DAY"] + c["ABSENT"] + c["LEAVE"]
+            unmarked = max(0, monthly_staff_count - marked)
+            events.append(_ev(
+                f"staff-att-{att_dt.isoformat()}",
+                att_dt.isoformat(),
+                f"Attendance · {c['PRESENT']}P / {c['HALF_DAY']}HD / {c['ABSENT']}A / {c['LEAVE']}L",
+                "STAFF_ATTENDANCE",
+                f"/admin/hr/attendance?date={att_dt.isoformat()}",
+                monthly_staff_count > 0 and marked >= monthly_staff_count,
+                "blue",
+                f"{monthly_staff_count} monthly staff",
+                f"Monthly staff only ({marked} marked, {unmarked} unmarked).",
+            ))
+
+        leave_requests = (
+            LeaveRequest.objects.filter(
+                start_date__lte=end_date,
+                end_date__gte=start_date,
+                status__in=[LeaveRequestStatus.DRAFT, LeaveRequestStatus.APPROVED],
+            )
+            .select_related("employee", "leave_type")
+            .order_by("start_date", "id")[:200]
+        )
+        for lr in leave_requests:
+            is_half = Decimal(lr.day_count) == Decimal("0.5")
+            day_tag = "0.5d Half-Day" if is_half else f"{Decimal(lr.day_count):.1f}d"
+            status_tag = "Applied" if lr.status == LeaveRequestStatus.DRAFT else "Approved"
+            pay_tag = "Paid" if lr.leave_type.is_paid else "Unpaid"
+            cur = max(start_date, lr.start_date)
+            last = min(end_date, lr.end_date)
+            while cur <= last:
+                events.append(_ev(
+                    f"staff-leave-{lr.id}-{cur.isoformat()}",
+                    cur.isoformat(),
+                    f"Leave ({status_tag}): {lr.employee.name} · {day_tag} {lr.leave_type.name} [{pay_tag}]",
+                    "STAFF_LEAVE",
+                    f"/admin/hr/attendance?tab=leaves&date={cur.isoformat()}",
+                    lr.status == LeaveRequestStatus.APPROVED,
+                    "amber" if lr.status == LeaveRequestStatus.DRAFT else "teal",
+                    lr.employee.name,
+                    lr.reason or lr.request_no,
+                ))
+                cur += timedelta(days=1)
+
+        ym_cursor = (start_date.year, start_date.month)
+        ym_end = (end_date.year, end_date.month)
+        ym_months: list[tuple[int, int]] = []
+        while ym_cursor <= ym_end and len(ym_months) < 4:
+            ym_months.append(ym_cursor)
+            y, m = ym_cursor
+            ym_cursor = (y + 1, 1) if m == 12 else (y, m + 1)
+
+        for emp in monthly_staff:
+            if not (emp.payroll_eligible or (emp.base_salary or Decimal("0.00")) > Decimal("0.00")):
+                continue
+            pay_day = max(1, min(28, int(getattr(emp, "salary_pay_day", None) or DEFAULT_SALARY_PAY_DAY)))
+            effective_start = emp.salary_effective_from or emp.joining_date
+            existing_periods = {(s.year, s.month): s for s in emp.salary_sheets.all()}
+            emitted_today_overdue_for: set[tuple[int, int]] = set()
+
+            for cy, cm in ym_months:
+                cand_gen = date(cy, cm, pay_day)
+                if not (start_date <= cand_gen <= end_date):
+                    continue
+                py, pm, cs, ce, gen_dt = cycle_dates_for_generate_date(cand_gen, pay_day)
+                if effective_start > ce:
+                    continue
+                existing = existing_periods.get((py, pm))
+                is_done = existing is not None
+                if gen_dt == today and not is_done:
+                    emitted_today_overdue_for.add((py, pm))
+                color = "green" if is_done else ("red" if gen_dt <= today else "orange")
+                status_text = existing.status if existing is not None else ("DUE" if gen_dt <= today else "SCHEDULED")
+                events.append(_ev(
+                    f"payslip-gen-{emp.id}-{py}-{pm}",
+                    gen_dt.isoformat(),
+                    f"Payslip Generate ({status_text}): {emp.name} ({py}-{pm:02d})",
+                    "PAYSLIP_DUE",
+                    f"/admin/hr/attendance?tab=payslip&employee={emp.id}&year={py}&month={pm}",
+                    is_done,
+                    color,
+                    emp.name,
+                    f"Cycle {cs.isoformat()} to {ce.isoformat()} (Pay day {pay_day}).",
+                ))
+
+            if start_date <= today <= end_date:
+                cycle = resolve_employee_payslip_cycle(emp, as_of=today)
+                for dc in cycle.get("due_cycles", []):
+                    key = (dc["year"], dc["month"])
+                    if key in emitted_today_overdue_for:
+                        continue
+                    events.append(_ev(
+                        f"payslip-overdue-{emp.id}-{dc['year']}-{dc['month']}-{today.isoformat()}",
+                        today.isoformat(),
+                        f"Payslip Overdue ({dc['days_overdue']}d): {emp.name} ({dc['year']}-{dc['month']:02d})",
+                        "PAYSLIP_DUE",
+                        f"/admin/hr/attendance?tab=payslip&employee={emp.id}&year={dc['year']}&month={dc['month']}",
+                        False,
+                        "red",
+                        emp.name,
+                        f"Due since {dc['generate_date']} for cycle {dc['cycle_start']} to {dc['cycle_end']}.",
+                    ))
     except Exception as e:
         logger.warning("Calendar events error in Staff/Expenses: %s", e)
 

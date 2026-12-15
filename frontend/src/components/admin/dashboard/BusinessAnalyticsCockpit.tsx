@@ -259,8 +259,15 @@ export default function BusinessAnalyticsCockpit({
             {staff?.attendance?.attendance_rate_pct ?? 0}%
           </div>
           <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
-            <span>{staff?.active_staff_count ?? 0} active staff</span>
+            <span>
+              {staff?.attendance_staff_count ?? staff?.active_staff_count ?? 0} monthly
+              {(staff?.non_monthly_staff_count ?? 0) > 0 ? ` (+${staff?.non_monthly_staff_count} exempt)` : ""}
+            </span>
             <span>Labor/Rev: <strong className="text-foreground">{staff?.payroll?.labor_to_revenue_ratio_pct ?? 0}%</strong></span>
+          </div>
+          <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
+            <span>Leaves pending: <strong className="text-foreground">{staff?.leaves?.pending_count ?? 0}</strong></span>
+            <span>Payslips due: <strong className={(staff?.payroll?.payslips_overdue_count ?? 0) > 0 ? "text-red-600" : "text-foreground"}>{staff?.payroll?.payslips_due_count ?? 0}</strong></span>
           </div>
         </div>
       </div>
@@ -853,22 +860,38 @@ export default function BusinessAnalyticsCockpit({
                 Labor cost efficiency, attendance, department breakdown, and unposted manufacturing labor accruals (Rule 4f).
               </p>
             </div>
-            <Link
-              href={ROUTES.admin.hrStaff}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
-            >
-              Open staff directory <ArrowUpRight className="h-3.5 w-3.5" />
-            </Link>
+            <div className="flex flex-wrap items-center gap-3">
+              <Link
+                href={ROUTES.admin.hrAttendance}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+              >
+                Open attendance sheet <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+              <Link
+                href={ROUTES.admin.hrLeave}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+              >
+                Leave requests <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+              <Link
+                href={ROUTES.admin.hrStaff}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+              >
+                Open staff directory <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-3">
             {/* Attendance & Staff Ratios */}
             <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
               <div className="text-xs font-bold text-foreground">
-                Today&apos;s Staff Presence ({staff?.active_staff_count ?? 0} Total Staff)
+                Today&apos;s Monthly Staff Presence ({staff?.attendance_staff_count ?? staff?.active_staff_count ?? 0} Monthly
+                {(staff?.non_monthly_staff_count ?? 0) > 0 ? ` · ${staff?.non_monthly_staff_count} Exempt` : ""})
               </div>
               <p className="mt-0.5 text-[11px] text-muted-foreground">
                 Attendance rate: <strong className="text-foreground">{staff?.attendance?.attendance_rate_pct ?? 0}%</strong>
+                {typeof staff?.attendance?.not_marked === "number" ? ` · ${staff.attendance.not_marked} unmarked` : ""}
               </p>
 
               <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs sm:grid-cols-4">
@@ -917,6 +940,20 @@ export default function BusinessAnalyticsCockpit({
                   <span className="text-muted-foreground">Average Salary / Staff:</span>
                   <span className="font-semibold text-foreground">
                     {money(staff?.payroll?.avg_salary_per_staff)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Applied / Approved Leaves:</span>
+                  <span className="font-semibold text-foreground">
+                    {staff?.leaves?.pending_count ?? 0} pending ({staff?.leaves?.pending_half_day_count ?? 0} HD) ·{" "}
+                    {staff?.leaves?.approved_today_count ?? 0} today
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Payslip Cycle Due / Next Date:</span>
+                  <span className={(staff?.payroll?.payslips_overdue_count ?? 0) > 0 ? "font-bold text-red-600" : "font-semibold text-foreground"}>
+                    {staff?.payroll?.payslips_due_count ?? 0} due ({staff?.payroll?.payslips_overdue_count ?? 0} overdue)
+                    {staff?.payroll?.next_payslip_generate_date ? ` · ${staff.payroll.next_payslip_generate_date}` : ""}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">

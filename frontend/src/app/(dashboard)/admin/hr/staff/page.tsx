@@ -61,7 +61,7 @@ type StaffFormState = {
   employment_type: EmploymentTypeValue; employment_status: EmploymentStatusValue;
   reporting_manager: string; work_location: string; probation_end_date: string;
   attendance_policy: string; shift_name: string; weekly_off: string;
-  payroll_eligible: boolean; salary_effective_from: string;
+  payroll_eligible: boolean; salary_effective_from: string; salary_pay_day: string;
   base_salary: string; daily_wage_rate: string; hourly_wage_rate: string;
   piece_rate_amount: string; piece_rate_unit_label: string;
   cost_center_code: string; payment_mode: PaymentModeValue;
@@ -105,7 +105,7 @@ const emptyForm: StaffFormState = {
   joining_date: "", employment_type: "PERMANENT_MONTHLY", employment_status: "DRAFT",
   reporting_manager: "", work_location: "", probation_end_date: "",
   attendance_policy: "", shift_name: "", weekly_off: "", payroll_eligible: false,
-  salary_effective_from: "", base_salary: "", daily_wage_rate: "", hourly_wage_rate: "",
+  salary_effective_from: "", salary_pay_day: "", base_salary: "", daily_wage_rate: "", hourly_wage_rate: "",
   piece_rate_amount: "", piece_rate_unit_label: "", cost_center_code: "", payment_mode: "",
   bank_account_name: "", bank_account_number: "", bank_ifsc: "", upi_id: "",
   kyc_status: "PENDING", kyc_id_type: "", kyc_id_number: "", address: "",
@@ -143,7 +143,9 @@ function formFromStaff(s: HrStaff): StaffFormState {
     reporting_manager: s.reporting_manager || "", work_location: s.work_location || "",
     probation_end_date: s.probation_end_date || "", attendance_policy: s.attendance_policy || "",
     shift_name: s.shift_name || "", payroll_eligible: Boolean(s.payroll_eligible),
-    salary_effective_from: s.salary_effective_from || "", base_salary: s.base_salary || "",
+    salary_effective_from: s.salary_effective_from || "",
+    salary_pay_day: s.salary_pay_day != null ? String(s.salary_pay_day) : "",
+    base_salary: s.base_salary || "",
     daily_wage_rate: s.daily_wage_rate || "", hourly_wage_rate: s.hourly_wage_rate || "",
     piece_rate_amount: s.piece_rate_amount || "", piece_rate_unit_label: s.piece_rate_unit_label || "",
     cost_center_code: s.cost_center_code || "", payment_mode: (s.payment_mode as PaymentModeValue) || "",
@@ -171,6 +173,7 @@ function compactPayload(form: StaffFormState, targetStatus: EmploymentStatusValu
     shift: form.shift_name.trim(), weekly_off: form.weekly_off.trim(),
     payroll_eligible: form.payroll_eligible, salary_effective_from: form.salary_effective_from || null,
     salary_effective_date: form.salary_effective_from || null,
+    salary_pay_day: form.salary_pay_day.trim() ? Math.max(1, Math.min(28, Number(form.salary_pay_day))) : null,
     base_salary: ["PERMANENT_MONTHLY", "TEMPORARY", "MANUFACTURING", "SERVICE"].includes(form.employment_type) ? form.base_salary.trim() || null : null,
     daily_wage_rate: form.employment_type === "DAILY_WAGE" ? form.daily_wage_rate.trim() || null : null,
     hourly_wage_rate: form.employment_type === "HOURLY" ? form.hourly_wage_rate.trim() || null : null,
@@ -453,6 +456,9 @@ function Wizard({ form, options, branches, editing, saving, fieldErrors, onChang
           </div>
           <div className="grid gap-3 md:grid-cols-3">
             <Field label="Salary effective date"><TI type="date" value={form.salary_effective_from} onChange={(v) => up("salary_effective_from", v)} /></Field>
+            {form.employment_type === "PERMANENT_MONTHLY" && (
+              <Field label="Payslip pay day (1–28)" hint="Monthly cycle cutoff & generate day"><TI type="number" placeholder="5" value={form.salary_pay_day} onChange={(v) => up("salary_pay_day", v)} /></Field>
+            )}
             <Field label="Cost center"><SI value={form.cost_center_code} onChange={(v) => up("cost_center_code", v)}>{optItems(options.cost_centers, "Select cost center")}</SI></Field>
             <Field label="Payment mode (optional)"><SI value={form.payment_mode} onChange={(v) => up("payment_mode", v as PaymentModeValue)}><option value="">— Set later in Payroll —</option>{options.payment_modes.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}</SI></Field>
             {["PERMANENT_MONTHLY", "TEMPORARY", "MANUFACTURING", "SERVICE"].includes(form.employment_type) && (
@@ -561,7 +567,7 @@ function LeaveRow({ req, onUpdate }: { req: HrLeaveRequest; onUpdate: (updated: 
     }
   }
 
-  const isPending = req.status === "PENDING";
+  const isPending = req.status === "DRAFT";
 
   return (
     <div className="rounded-xl border border-border bg-background p-4 space-y-2">
@@ -659,7 +665,7 @@ export default function AdminHrStaffPage() {
   const [attErr, setAttErr]           = useState<string | null>(null);
 
   const identityByEmployee = useMemo(() => new Map(identities.map((i) => [i.employee, i])), [identities]);
-  const pendingLeaves = leaves.filter((l) => l.status === "PENDING");
+  const pendingLeaves = leaves.filter((l) => l.status === "DRAFT");
 
   const activeCount    = rows.filter((r) => r.employment_status === "ACTIVE" || r.is_active).length;
   const draftCount     = rows.filter((r) => r.employment_status === "DRAFT" && !r.is_active).length;
@@ -683,7 +689,7 @@ export default function AdminHrStaffPage() {
         listAdminStaffIdentities(),
         getHrStaffOptions().catch(() => fallbackOptions),
         getHrSummary(overrideFilters.branch || globalBranchId).catch(() => null),
-        listHrLeaveRequests({ status: "PENDING" }).catch(() => ({ count: 0, results: [] as HrLeaveRequest[] })),
+        listHrLeaveRequests().catch(() => ({ count: 0, results: [] as HrLeaveRequest[] })),
         listHrLeaveTypes().catch(() => ({ count: 0, results: [] as HrLeaveType[] })),
         listHrStaffAdvances().catch(() => ({ count: 0, results: [] as HrStaffAdvance[] })),
       ]);
@@ -1189,7 +1195,7 @@ export default function AdminHrStaffPage() {
               )}
 
               {/* Resolved */}
-              {leaves.filter((l) => l.status !== "PENDING").length > 0 && (
+              {leaves.filter((l) => l.status !== "DRAFT").length > 0 && (
                 <section>
                   <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-muted-foreground">Resolved</h4>
                   <div className="overflow-x-auto rounded-xl border border-border">
@@ -1202,7 +1208,7 @@ export default function AdminHrStaffPage() {
                         </tr>
                       </thead>
                       <tbody>
-                        {leaves.filter((l) => l.status !== "PENDING").map((l) => (
+                        {leaves.filter((l) => l.status !== "DRAFT").map((l) => (
                           <tr key={l.id} className="border-b border-border/60 hover:bg-muted/20">
                             <td className="px-4 py-2.5 font-medium">{l.employee_name}</td>
                             <td className="px-4 py-2.5 text-muted-foreground">{l.leave_type_name}</td>
@@ -1240,11 +1246,11 @@ export default function AdminHrStaffPage() {
               <form onSubmit={(e) => void markAttendance(e)} className="rounded-xl border border-border bg-card p-5 space-y-4">
                 <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4">
                   <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                    Staff member
+                    Monthly staff member
                     <select value={attEmployee} onChange={(e) => setAttEmployee(e.target.value)}
                       className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-medium text-foreground">
-                      <option value="">Select staff…</option>
-                      {rows.filter((r) => r.is_active || r.employment_status === "ACTIVE").map((r) => (
+                      <option value="">Select permanent monthly staff…</option>
+                      {rows.filter((r) => (r.is_active || r.employment_status === "ACTIVE") && r.employment_type === "PERMANENT_MONTHLY").map((r) => (
                         <option key={r.id} value={r.id}>{r.name} ({r.employee_code || `#${r.id}`})</option>
                       ))}
                     </select>
@@ -1258,7 +1264,7 @@ export default function AdminHrStaffPage() {
                     Status
                     <select value={attStatus} onChange={(e) => setAttStatus(e.target.value)}
                       className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-medium text-foreground">
-                      {["PRESENT", "ABSENT", "HALF_DAY", "LATE", "LEAVE", "HOLIDAY", "WEEKLY_OFF"].map((s) => (
+                      {["PRESENT", "HALF_DAY", "ABSENT", "LEAVE"].map((s) => (
                         <option key={s} value={s}>{s.replace(/_/g, " ")}</option>
                       ))}
                     </select>

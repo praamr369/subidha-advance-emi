@@ -49,6 +49,8 @@ export type StaffAttendanceRow = {
 };
 
 export type StaffAttendancePayload = {
+  attendance_required?: boolean;
+  employment_type?: string;
   today: StaffAttendanceRow | null;
   counts: Record<string, number>;
   results: StaffAttendanceRow[];
@@ -241,13 +243,16 @@ export type StaffLeaveType = {
 export type StaffLeaveRequest = {
   id: number;
   request_no: string;
-  employee: number;
-  employee_name: string;
+  employee?: number;
+  employee_name?: string;
   leave_type: number;
-  leave_type_name: string;
+  leave_type_name?: string;
+  leave_type_code?: string;
+  leave_type_is_paid?: boolean;
   start_date: string;
   end_date: string;
   day_count: string;
+  is_half_day?: boolean;
   status: string;
   reason: string;
   cancel_reason?: string;
@@ -274,7 +279,14 @@ export function getStaffLeaveRequests() {
   return request<{ results: StaffLeaveRequest[] }>("/staff/leave-requests/");
 }
 
-export function createStaffLeaveRequest(payload: { leave_type: number; start_date: string; end_date?: string; reason?: string }) {
+export function createStaffLeaveRequest(payload: {
+  leave_type: number;
+  start_date: string;
+  end_date?: string;
+  day_count?: string;
+  is_half_day?: boolean;
+  reason?: string;
+}) {
   return request<StaffLeaveRequest>("/staff/leave-requests/", {
     method: "POST",
     body: JSON.stringify(payload),

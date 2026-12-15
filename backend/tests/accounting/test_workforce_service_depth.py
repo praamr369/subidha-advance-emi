@@ -1,17 +1,22 @@
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.test import TestCase
+from django.utils import timezone
 
 from accounting.models import (
+    AttendanceStatus,
     ChartOfAccount,
     ChartOfAccountType,
+    EmployeeAttendance,
     EmployeeCompensationComponent,
     EmployeeProfile,
+    EmploymentType,
     ExpenseClaimStatus,
     FinanceAccount,
     FinanceAccountKind,
     LeaveType,
+    SalarySheet,
     SalarySheetStatus,
 )
 from accounting.services.salary_posting_service import (
@@ -22,15 +27,19 @@ from accounting.services.workforce_service import (
     approve_employee_expense_claim,
     approve_leave_request,
     build_staff_ledger,
+    calculate_payslip_preview_lines,
     close_payroll_period,
+    confirm_and_generate_salary_sheet,
     get_or_create_payroll_period,
     post_employee_expense_claim,
     post_employee_expense_claim_payment,
+    resolve_employee_payslip_cycle,
     upsert_employee_attendance,
     upsert_employee_expense_claim_draft,
     upsert_leave_request_draft,
     upsert_salary_sheet_draft,
 )
+from subscriptions.models import AuditLog
 from tests.helpers import create_admin_user, ensure_test_accounting_posting_prerequisites
 
 
@@ -295,3 +304,193 @@ class WorkforceServiceDepthTests(TestCase):
         ledger = build_staff_ledger(employee_id=employee.id)
         self.assertEqual(len(ledger["rows"]), 3)
         self.assertEqual(ledger["employees"][0]["closing_balance"], "0.00")
+
+    def test_non_monthly_staff_blocked_from_attendance_and_leave_sync_skipped(self):
+        daily_emp = EmployeeProfile.objects.create(
+            employee_code="EMP-DAILY-001",
+            name="Daily Worker",
+            joining_date=date(2026, 4, 1),
+            employment_type=EmploymentType.DAILY_WAGE,
+            daily_wage_rate=Decimal("500.00"),
+        )
+        with self.assertRaisesMessage(ValueError, "permanent monthly staff"):
+            upsert_employee_attendance(
+                employee=daily_emp,
+                attendance_date=date(2026, 4, 10),
+                status=AttendanceStatus.PRESENT,
+                recorded_by=self.admin,
+            )
+
+        casual, _ = LeaveType.objects.get_or_create(
+            code="CL",
+            defaults={"name": "Casual Leave", "is_paid": True},
+        )
+        lr = upsert_leave_request_draft(
+            payload={
+                "employee": daily_emp,
+                "leave_type": casual,
+                "start_date": date(2026, 4, 12),
+                "end_date": date(2026, 4, 12),
+                "reason": "Off day",
+            },
+            performed_by=self.admin,
+        )
+        approve_leave_request(leave_request_id=lr.id, approved_by=self.admin)
+        self.assertFalse(EmployeeAttendance.objects.filter(employee=daily_emp).exists())
+
+    def test_half_day_leave_sync_and_no_double_deduction(self):
+        emp = EmployeeProfile.objects.create(
+            employee_code="EMP-HD-001",
+            name="Half Day Staff",
+            joining_date=date(2026, 4, 1),
+            employment_type=EmploymentType.PERMANENT_MONTHLY,
+            base_salary=Decimal("3000.00"),
+            payroll_eligible=True,
+            salary_pay_day=5,
+        )
+        unpaid, _ = LeaveType.objects.get_or_create(
+            code="UNPAID",
+            defaults={"name": "Unpaid Leave", "is_paid": False},
+        )
+        paid, _ = LeaveType.objects.get_or_create(
+            code="CL",
+            defaults={"name": "Casual Leave", "is_paid": True},
+        )
+
+        hd_unpaid = upsert_leave_request_draft(
+            payload={
+                "employee": emp,
+                "leave_type": unpaid,
+                "start_date": date(2026, 4, 10),
+                "end_date": date(2026, 4, 10),
+                "day_count": Decimal("0.5"),
+                "reason": "Half day personal",
+            },
+            performed_by=self.admin,
+        )
+        approve_leave_request(leave_request_id=hd_unpaid.id, approved_by=self.admin)
+        synced = EmployeeAttendance.objects.get(employee=emp, attendance_date=date(2026, 4, 10))
+        self.assertEqual(synced.status, AttendanceStatus.HALF_DAY)
+        self.assertEqual(synced.leave_request_id, hd_unpaid.id)
+
+        hd_paid = upsert_leave_request_draft(
+            payload={
+                "employee": emp,
+                "leave_type": paid,
+                "start_date": date(2026, 4, 12),
+                "end_date": date(2026, 4, 12),
+                "day_count": Decimal("0.5"),
+                "reason": "Half day medical",
+            },
+            performed_by=self.admin,
+        )
+        approve_leave_request(leave_request_id=hd_paid.id, approved_by=self.admin)
+
+        # Uncovered HALF_DAY without any LeaveRequest (deducts 0.5 day)
+        upsert_employee_attendance(
+            employee=emp,
+            attendance_date=date(2026, 4, 15),
+            status=AttendanceStatus.HALF_DAY,
+            recorded_by=self.admin,
+        )
+
+        # Over a 30-day cycle (daily_rate = 100.00):
+        # 0.5d unpaid leave = 50.00, 0.5d uncovered HALF_DAY = 50.00, paid half-day = 0.00 => total 100.00
+        preview = calculate_payslip_preview_lines(
+            employee=emp,
+            date_from=date(2026, 4, 1),
+            date_to=date(2026, 4, 30),
+            source_label="PAY-2026-04",
+            as_of=date(2026, 5, 5),
+        )
+        self.assertEqual(preview["calculation"]["deductions_amount"], "100.00")
+        self.assertEqual(preview["calculation"]["net_amount"], "2900.00")
+        self.assertEqual(preview["summary"]["half_day_with_paid_leave"], 1)
+        self.assertEqual(preview["summary"]["half_day_with_unpaid_leave"], 1)
+        self.assertEqual(preview["summary"]["half_day_without_leave"], 1)
+
+    def test_payslip_cycle_overdue_and_manual_override_confirmation(self):
+        today = date(2026, 12, 10)
+        emp = EmployeeProfile.objects.create(
+            employee_code="EMP-CYC-001",
+            name="Cycle Staff",
+            joining_date=date(2026, 10, 1),
+            employment_type=EmploymentType.PERMANENT_MONTHLY,
+            base_salary=Decimal("3000.00"),
+            payroll_eligible=True,
+            salary_pay_day=5,
+        )
+        # Seed Oct sheet so Nov 2026 (due 2026-12-05) is overdue by 5 days on 2026-12-10
+        upsert_salary_sheet_draft(
+            payload={
+                "employee": emp,
+                "year": 2026,
+                "month": 10,
+                "gross_amount": Decimal("3000.00"),
+                "deductions_amount": Decimal("0.00"),
+                "net_amount": Decimal("3000.00"),
+            },
+            performed_by=self.admin,
+        )
+        cycle = resolve_employee_payslip_cycle(emp, as_of=today)
+        self.assertEqual(cycle["due_status"], "OVERDUE")
+        self.assertEqual(cycle["target_year"], 2026)
+        self.assertEqual(cycle["target_month"], 11)
+        self.assertEqual(cycle["days_overdue"], 5)
+        self.assertEqual(cycle["cycle_start_date"], "2026-11-05")
+        self.assertEqual(cycle["cycle_end_date"], "2026-12-04")
+        self.assertEqual(cycle["next_payslip_generate_date"], "2027-01-05")
+
+        # Require confirm=True
+        with self.assertRaisesMessage(ValueError, "Explicit confirmation"):
+            confirm_and_generate_salary_sheet(
+                employee=emp,
+                year=2026,
+                month=11,
+                attendance_from=date(2026, 11, 5),
+                attendance_to=date(2026, 12, 4),
+                confirm=False,
+                performed_by=self.admin,
+            )
+
+        # Require override_reason when modifying values
+        with self.assertRaisesMessage(ValueError, "override reason"):
+            confirm_and_generate_salary_sheet(
+                employee=emp,
+                year=2026,
+                month=11,
+                attendance_from=date(2026, 11, 5),
+                attendance_to=date(2026, 12, 4),
+                confirm=True,
+                manual_override={"bonus_amount": "250.00", "bonus_label": "Festival Bonus"},
+                performed_by=self.admin,
+            )
+
+        sheet, detail = confirm_and_generate_salary_sheet(
+            employee=emp,
+            year=2026,
+            month=11,
+            attendance_from=date(2026, 11, 5),
+            attendance_to=date(2026, 12, 4),
+            confirm=True,
+            manual_override={
+                "bonus_amount": "250.00",
+                "bonus_label": "Festival Bonus",
+                "override_reason": "Approved owner bonus",
+            },
+            confirmation_note="Verified Nov cycle sheet",
+            performed_by=self.admin,
+        )
+        self.assertEqual(sheet.status, SalarySheetStatus.DRAFT)
+        self.assertEqual(sheet.net_amount, Decimal("3250.00"))
+        self.assertEqual(detail["cycle"]["due_status"], "UPCOMING")
+        self.assertEqual(detail["cycle"]["pending_due_count"], 0)
+        self.assertEqual(detail["cycle"]["last_sheet_period"], "2026-11")
+        self.assertTrue(
+            AuditLog.objects.filter(
+                model_name="SalarySheet",
+                object_id=sheet.id,
+                metadata__event="ACCOUNTING_SALARY_SHEET_CONFIRMED",
+                metadata__manual_override_applied=True,
+            ).exists()
+        )

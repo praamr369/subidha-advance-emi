@@ -203,7 +203,7 @@ def _build_module_kpis(today: date) -> dict:
         },
         "hr": {
             "active_staff": EmployeeProfile.objects.filter(is_active=True).count(),
-            "pending_leave_requests": LeaveRequest.objects.filter(status=LeaveRequestStatus.DRAFT).count(),
+            **_build_hr_posture(today),
             "open_expense_claims": EmployeeExpenseClaim.objects.exclude(
                 status__in=[ExpenseClaimStatus.PAID, ExpenseClaimStatus.REJECTED]
             ).count(),
@@ -327,27 +327,114 @@ def _build_action_required_counts(today: date) -> dict:
         "service_desk": {
             "open_cases": open_service_cases,
         },
+        "hr": _build_hr_action_counts(today),
+    }
+
+
+def _build_hr_posture(today: date) -> dict:
+    from decimal import Decimal
+    from accounting.models import EmployeeProfile, EmploymentType, LeaveRequest, LeaveRequestStatus
+    from accounting.services.workforce_service import resolve_employee_payslip_cycle
+
+    monthly_staff = list(
+        EmployeeProfile.objects.filter(
+            is_active=True,
+            employment_type=EmploymentType.PERMANENT_MONTHLY,
+        ).prefetch_related("salary_sheets")
+    )
+    non_monthly_staff_count = (
+        EmployeeProfile.objects.filter(is_active=True)
+        .exclude(employment_type=EmploymentType.PERMANENT_MONTHLY)
+        .count()
+    )
+    pending_leave_qs = LeaveRequest.objects.filter(status=LeaveRequestStatus.DRAFT)
+    approved_today_qs = LeaveRequest.objects.filter(
+        status=LeaveRequestStatus.APPROVED,
+        start_date__lte=today,
+        end_date__gte=today,
+    )
+
+    payslips_due_count = 0
+    payslips_overdue_count = 0
+    gen_dates: list[str] = []
+    for emp in monthly_staff:
+        if not (emp.payroll_eligible or (emp.base_salary or Decimal("0.00")) > Decimal("0.00")):
+            continue
+        cycle = resolve_employee_payslip_cycle(emp, as_of=today)
+        if cycle["due_status"] == "OVERDUE":
+            payslips_overdue_count += 1
+            payslips_due_count += 1
+        elif cycle["due_status"] == "DUE_TODAY":
+            payslips_due_count += 1
+        if cycle.get("due_payslip_generate_date"):
+            gen_dates.append(cycle["due_payslip_generate_date"])
+        elif cycle.get("next_payslip_generate_date"):
+            gen_dates.append(cycle["next_payslip_generate_date"])
+
+    return {
+        "monthly_attendance_staff": len(monthly_staff),
+        "non_monthly_staff_count": non_monthly_staff_count,
+        "pending_leave_requests": pending_leave_qs.count(),
+        "pending_half_day_leaves": pending_leave_qs.filter(day_count=Decimal("0.5")).count(),
+        "approved_leaves_today": approved_today_qs.count(),
+        "approved_half_day_leaves_today": approved_today_qs.filter(day_count=Decimal("0.5")).count(),
+        "payslips_due_count": payslips_due_count,
+        "payslips_overdue_count": payslips_overdue_count,
+        "next_payslip_generate_date": min(gen_dates) if gen_dates else None,
+    }
+
+
+def _build_hr_action_counts(today: date) -> dict:
+    posture = _build_hr_posture(today)
+    return {
+        "pending_leaves": posture["pending_leave_requests"],
+        "pending_half_day_leaves": posture["pending_half_day_leaves"],
+        "payslips_due": posture["payslips_due_count"],
+        "payslips_overdue": posture["payslips_overdue_count"],
+        "next_payslip_generate_date": posture["next_payslip_generate_date"],
     }
 
 
 def _build_attendance_snapshot(today: date) -> dict:
-    from accounting.models import AttendanceStatus, EmployeeAttendance, EmployeeProfile
-    total_staff = EmployeeProfile.objects.filter(is_active=True).count()
-    today_records = EmployeeAttendance.objects.filter(attendance_date=today)
+    from accounting.models import AttendanceStatus, EmployeeAttendance, EmployeeProfile, EmploymentType
+    monthly_staff = EmployeeProfile.objects.filter(
+        is_active=True,
+        employment_type=EmploymentType.PERMANENT_MONTHLY,
+    ).count()
+    non_monthly_staff = (
+        EmployeeProfile.objects.filter(is_active=True)
+        .exclude(employment_type=EmploymentType.PERMANENT_MONTHLY)
+        .count()
+    )
+    today_records = EmployeeAttendance.objects.filter(
+        attendance_date=today,
+        employee__is_active=True,
+        employee__employment_type=EmploymentType.PERMANENT_MONTHLY,
+    )
     present = today_records.filter(status=AttendanceStatus.PRESENT).count()
     half_day = today_records.filter(status=AttendanceStatus.HALF_DAY).count()
     absent = today_records.filter(status=AttendanceStatus.ABSENT).count()
     on_leave = today_records.filter(status=AttendanceStatus.LEAVE).count()
     marked = present + half_day + absent + on_leave
-    not_marked = max(0, total_staff - marked)
+    not_marked = max(0, monthly_staff - marked)
+    posture = _build_hr_posture(today)
     return {
-        "total_staff": total_staff,
+        "total_staff": monthly_staff,
+        "total_all_active_staff": monthly_staff + non_monthly_staff,
+        "non_monthly_staff_count": non_monthly_staff,
         "present": present,
         "half_day": half_day,
         "absent": absent,
         "on_leave": on_leave,
         "not_marked": not_marked,
-        "attendance_rate": round(((present + half_day * 0.5) / total_staff) * 100, 1) if total_staff > 0 else 0,
+        "attendance_rate": round(((present + half_day * 0.5) / monthly_staff) * 100, 1) if monthly_staff > 0 else 0,
+        "pending_leaves": posture["pending_leave_requests"],
+        "pending_half_day_leaves": posture["pending_half_day_leaves"],
+        "approved_leaves_today": posture["approved_leaves_today"],
+        "approved_half_day_leaves_today": posture["approved_half_day_leaves_today"],
+        "payslips_due_count": posture["payslips_due_count"],
+        "payslips_overdue_count": posture["payslips_overdue_count"],
+        "next_payslip_generate_date": posture["next_payslip_generate_date"],
     }
 
 
@@ -663,6 +750,6 @@ def build_admin_dashboard(*, actor_user=None, branch_id: int | None = None):
     # ------------------------------
     # 9️⃣ Cache Result
     # ------------------------------
-    cache.set(CACHE_KEY, dashboard_data, CACHE_TIMEOUT)
+    cache.set(cache_key, dashboard_data, CACHE_TIMEOUT)
 
     return dashboard_data

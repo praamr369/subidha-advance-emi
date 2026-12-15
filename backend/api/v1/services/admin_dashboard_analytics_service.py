@@ -18,11 +18,15 @@ from accounting.models import (
     AttendanceStatus,
     EmployeeAttendance,
     EmployeeProfile,
+    EmploymentType,
+    LeaveRequest,
+    LeaveRequestStatus,
     SalarySheet,
     SalarySheetStatus,
     StaffAdvance,
     StaffAdvanceStatus,
 )
+from accounting.services.workforce_service import resolve_employee_payslip_cycle
 from billing.models import DirectSale, DirectSaleReturn, DirectSaleReturnStatus
 from core.services.operational_visibility import filter_active_payments, get_payment_collection_totals
 from inventory.models import (
@@ -534,20 +538,58 @@ def build_dashboard_business_analytics(today: date | None = None) -> dict:
 
     active_staff_qs = EmployeeProfile.objects.filter(is_active=True)
     active_staff_count = active_staff_qs.count()
+    monthly_staff_list = list(
+        active_staff_qs.filter(employment_type=EmploymentType.PERMANENT_MONTHLY).prefetch_related("salary_sheets")
+    )
+    attendance_staff_count = len(monthly_staff_list)
+    non_monthly_staff_count = max(0, active_staff_count - attendance_staff_count)
 
-    # Attendance
-    today_attendance = EmployeeAttendance.objects.filter(attendance_date=today)
+    # Attendance (Permanent Monthly staff only)
+    today_attendance = EmployeeAttendance.objects.filter(
+        attendance_date=today,
+        employee__is_active=True,
+        employee__employment_type=EmploymentType.PERMANENT_MONTHLY,
+    )
     att_present = today_attendance.filter(status=AttendanceStatus.PRESENT).count()
     att_half = today_attendance.filter(status=AttendanceStatus.HALF_DAY).count()
     att_absent = today_attendance.filter(status=AttendanceStatus.ABSENT).count()
     att_leave = today_attendance.filter(status=AttendanceStatus.LEAVE).count()
     marked_total = att_present + att_half + att_absent + att_leave
-    att_not_marked = max(0, active_staff_count - marked_total)
+    att_not_marked = max(0, attendance_staff_count - marked_total)
     attendance_rate_pct = (
-        round(((att_present + (att_half * 0.5)) / active_staff_count) * 100, 1)
-        if active_staff_count > 0
+        round(((att_present + (att_half * 0.5)) / attendance_staff_count) * 100, 1)
+        if attendance_staff_count > 0
         else 0.0
     )
+
+    pending_leaves_qs = LeaveRequest.objects.filter(status=LeaveRequestStatus.DRAFT)
+    approved_leaves_today_qs = LeaveRequest.objects.filter(
+        status=LeaveRequestStatus.APPROVED,
+        start_date__lte=today,
+        end_date__gte=today,
+    )
+    pending_leaves_count = pending_leaves_qs.count()
+    pending_half_day_leaves_count = pending_leaves_qs.filter(day_count=Decimal("0.5")).count()
+    approved_leaves_today_count = approved_leaves_today_qs.count()
+    approved_half_day_leaves_today_count = approved_leaves_today_qs.filter(day_count=Decimal("0.5")).count()
+
+    payslips_due_count = 0
+    payslips_overdue_count = 0
+    gen_dates: list[str] = []
+    for emp in monthly_staff_list:
+        if not (emp.payroll_eligible or (emp.base_salary or Decimal("0.00")) > Decimal("0.00")):
+            continue
+        cycle = resolve_employee_payslip_cycle(emp, as_of=today)
+        if cycle["due_status"] == "OVERDUE":
+            payslips_overdue_count += 1
+            payslips_due_count += 1
+        elif cycle["due_status"] == "DUE_TODAY":
+            payslips_due_count += 1
+        if cycle.get("due_payslip_generate_date"):
+            gen_dates.append(cycle["due_payslip_generate_date"])
+        elif cycle.get("next_payslip_generate_date"):
+            gen_dates.append(cycle["next_payslip_generate_date"])
+    next_payslip_generate_date = min(gen_dates) if gen_dates else None
 
     # Monthly Payroll
     month_salary_sheets = SalarySheet.objects.filter(year=today.year, month=today.month)
@@ -703,6 +745,8 @@ def build_dashboard_business_analytics(today: date | None = None) -> dict:
         },
         "staff": {
             "active_staff_count": active_staff_count,
+            "attendance_staff_count": attendance_staff_count,
+            "non_monthly_staff_count": non_monthly_staff_count,
             "attendance": {
                 "present": att_present,
                 "half_day": att_half,
@@ -711,11 +755,20 @@ def build_dashboard_business_analytics(today: date | None = None) -> dict:
                 "not_marked": att_not_marked,
                 "attendance_rate_pct": attendance_rate_pct,
             },
+            "leaves": {
+                "pending_count": pending_leaves_count,
+                "pending_half_day_count": pending_half_day_leaves_count,
+                "approved_today_count": approved_leaves_today_count,
+                "approved_half_day_today_count": approved_half_day_leaves_today_count,
+            },
             "payroll": {
                 "monthly_payroll_cost": _money_str(monthly_payroll_cost),
                 "unpaid_salary_sheets_count": unpaid_salary_sheets_count,
                 "avg_salary_per_staff": _money_str(avg_salary_per_staff),
                 "labor_to_revenue_ratio_pct": labor_to_revenue_ratio_pct,
+                "payslips_due_count": payslips_due_count,
+                "payslips_overdue_count": payslips_overdue_count,
+                "next_payslip_generate_date": next_payslip_generate_date,
             },
             "departments": departments,
             "manufacturing": {

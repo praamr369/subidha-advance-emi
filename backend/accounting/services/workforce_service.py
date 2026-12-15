@@ -4,6 +4,7 @@ import calendar
 from datetime import date, timedelta
 from decimal import Decimal
 
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -19,6 +20,7 @@ from accounting.models import (
     EmployeeExpenseClaim,
     EmployeeExpenseClaimPayment,
     EmployeeProfile,
+    EmploymentType,
     ExpenseClaimStatus,
     FinanceAccount,
     LeaveRequest,
@@ -51,6 +53,186 @@ def _days(value) -> Decimal:
 
 def _text(value) -> str:
     return str(value or "").strip()
+
+
+WEEKDAY_NAMES = ("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
+DEFAULT_SALARY_PAY_DAY = 5
+
+
+def invalidate_admin_dashboard_cache() -> None:
+    cache.delete("admin_dashboard_v1")
+    cache.delete("admin_dashboard_v1:all")
+
+
+def is_attendance_tracked_employee(employee: EmployeeProfile | None) -> bool:
+    return bool(employee and employee.employment_type == EmploymentType.PERMANENT_MONTHLY)
+
+
+def assert_attendance_tracked_employee(employee: EmployeeProfile | None) -> None:
+    if not is_attendance_tracked_employee(employee):
+        raise ValueError(
+            "Daily attendance sheet is only required for permanent monthly staff. "
+            "Non-monthly / non-permanent staff do not use daily attendance."
+        )
+
+
+def _add_months(year: int, month: int, delta: int) -> tuple[int, int]:
+    total = (year * 12 + (month - 1)) + delta
+    return total // 12, (total % 12) + 1
+
+
+def _clamped_pay_day(employee: EmployeeProfile) -> int:
+    raw = getattr(employee, "salary_pay_day", None) or DEFAULT_SALARY_PAY_DAY
+    return max(1, min(28, int(raw)))
+
+
+def cycle_dates_for_generate_date(gen_date: date, pay_day: int) -> tuple[int, int, date, date, date]:
+    prev_y, prev_m = _add_months(gen_date.year, gen_date.month, -1)
+    cycle_start = date(prev_y, prev_m, pay_day)
+    cycle_end = gen_date - timedelta(days=1)
+    if pay_day <= 15:
+        period_year, period_month = prev_y, prev_m
+    else:
+        period_year, period_month = gen_date.year, gen_date.month
+    return period_year, period_month, cycle_start, cycle_end, gen_date
+
+
+def cycle_dates_for_period(year: int, month: int, pay_day: int) -> tuple[date, date, date]:
+    if pay_day <= 15:
+        gen_y, gen_m = _add_months(year, month, 1)
+        gen_date = date(gen_y, gen_m, pay_day)
+        cycle_start = date(year, month, pay_day)
+    else:
+        prev_y, prev_m = _add_months(year, month, -1)
+        gen_date = date(year, month, pay_day)
+        cycle_start = date(prev_y, prev_m, pay_day)
+    cycle_end = gen_date - timedelta(days=1)
+    return cycle_start, cycle_end, gen_date
+
+
+def resolve_employee_payslip_cycle(employee: EmployeeProfile, *, as_of: date | None = None) -> dict:
+    today = as_of or timezone.localdate()
+    pay_day = _clamped_pay_day(employee)
+    effective_start = employee.salary_effective_from or employee.joining_date
+
+    existing_sheets = list(employee.salary_sheets.order_by("-year", "-month", "-id"))
+    existing_periods = {(s.year, s.month): s for s in existing_sheets}
+    latest_sheet = existing_sheets[0] if existing_sheets else None
+
+    last_payslip_generate_date: date | None = None
+    last_sheet_period_label: str | None = None
+    if latest_sheet is not None:
+        _, _, last_payslip_generate_date = cycle_dates_for_period(
+            latest_sheet.year, latest_sheet.month, pay_day
+        )
+        last_sheet_period_label = f"{latest_sheet.year}-{latest_sheet.month:02d}"
+
+    # Determine ungenerated cycles whose scheduled generate_date <= today.
+    due_cycles: list[dict] = []
+    if latest_sheet is not None:
+        cursor_y, cursor_m = _add_months(latest_sheet.year, latest_sheet.month, 1)
+        for _ in range(12):
+            cs, ce, gen_dt = cycle_dates_for_period(cursor_y, cursor_m, pay_day)
+            if gen_dt > today:
+                break
+            if (cursor_y, cursor_m) not in existing_periods and effective_start <= ce:
+                due_cycles.append(
+                    {
+                        "year": cursor_y,
+                        "month": cursor_m,
+                        "cycle_start": cs,
+                        "cycle_end": ce,
+                        "generate_date": gen_dt,
+                        "days_overdue": max(0, (today - gen_dt).days),
+                    }
+                )
+            cursor_y, cursor_m = _add_months(cursor_y, cursor_m, 1)
+    else:
+        # Without prior sheets, check up to the last 2 scheduled pay days <= today
+        # where the employee was already active during that cycle.
+        this_gen = date(today.year, today.month, pay_day)
+        prev_y, prev_m = _add_months(today.year, today.month, -1)
+        prev_gen = date(prev_y, prev_m, pay_day)
+        for cand_gen in (prev_gen, this_gen):
+            if cand_gen > today:
+                continue
+            py, pm, cs, ce, gen_dt = cycle_dates_for_generate_date(cand_gen, pay_day)
+            if effective_start <= ce and (py, pm) not in existing_periods:
+                due_cycles.append(
+                    {
+                        "year": py,
+                        "month": pm,
+                        "cycle_start": max(cs, effective_start),
+                        "cycle_end": ce,
+                        "generate_date": gen_dt,
+                        "days_overdue": max(0, (today - gen_dt).days),
+                    }
+                )
+
+    this_month_gen = date(today.year, today.month, pay_day)
+    if today < this_month_gen:
+        upcoming_gen = this_month_gen
+    else:
+        next_y, next_m = _add_months(today.year, today.month, 1)
+        upcoming_gen = date(next_y, next_m, pay_day)
+
+    if due_cycles:
+        active = due_cycles[0]
+        due_status = "DUE_TODAY" if active["days_overdue"] == 0 else "OVERDUE"
+        cycle_start_date = active["cycle_start"]
+        cycle_end_date = active["cycle_end"]
+        target_year = active["year"]
+        target_month = active["month"]
+        due_generate_date = active["generate_date"]
+        days_overdue = active["days_overdue"]
+        next_payslip_generate_date = upcoming_gen
+        days_until_next_payslip = max(0, (upcoming_gen - today).days)
+    else:
+        py, pm, cs, ce, gen_dt = cycle_dates_for_generate_date(upcoming_gen, pay_day)
+        # If today IS this_month_gen and that period's sheet was already generated,
+        # upcoming_gen is next month's generate date and we track the new cycle.
+        cycle_start_date = max(cs, effective_start) if effective_start > cs and effective_start <= ce else cs
+        cycle_end_date = ce
+        target_year = py
+        target_month = pm
+        due_generate_date = None
+        days_overdue = 0
+        next_payslip_generate_date = gen_dt
+        days_until_next_payslip = max(0, (gen_dt - today).days)
+        if (py, pm) in existing_periods:
+            due_status = "GENERATED"
+        elif days_until_next_payslip == 0:
+            due_status = "DUE_TODAY"
+            due_generate_date = gen_dt
+        else:
+            due_status = "UPCOMING"
+
+    return {
+        "salary_pay_day": pay_day,
+        "last_payslip_generate_date": last_payslip_generate_date.isoformat() if last_payslip_generate_date else None,
+        "last_sheet_period": last_sheet_period_label,
+        "cycle_start_date": cycle_start_date.isoformat(),
+        "cycle_end_date": cycle_end_date.isoformat(),
+        "next_payslip_generate_date": next_payslip_generate_date.isoformat(),
+        "due_payslip_generate_date": due_generate_date.isoformat() if due_generate_date else None,
+        "target_year": target_year,
+        "target_month": target_month,
+        "due_status": due_status,
+        "days_until_next_payslip": days_until_next_payslip,
+        "days_overdue": days_overdue,
+        "pending_due_count": len(due_cycles),
+        "due_cycles": [
+            {
+                "year": dc["year"],
+                "month": dc["month"],
+                "cycle_start": dc["cycle_start"].isoformat(),
+                "cycle_end": dc["cycle_end"].isoformat(),
+                "generate_date": dc["generate_date"].isoformat(),
+                "days_overdue": dc["days_overdue"],
+            }
+            for dc in due_cycles
+        ],
+    }
 
 
 def _expense_claim_payment_total(*, expense_claim_id: int) -> Decimal:
@@ -147,7 +329,35 @@ def upsert_employee_attendance(
     leave_request=None,
     recorded_by=None,
 ):
+    assert_attendance_tracked_employee(employee)
     assert_payroll_period_open_for_date(reference_date=attendance_date)
+
+    resolved_leave_request = leave_request
+    if resolved_leave_request is None:
+        if status == AttendanceStatus.HALF_DAY:
+            resolved_leave_request = (
+                LeaveRequest.objects.filter(
+                    employee=employee,
+                    status=LeaveRequestStatus.APPROVED,
+                    start_date__lte=attendance_date,
+                    end_date__gte=attendance_date,
+                    day_count=Decimal("0.5"),
+                )
+                .order_by("-id")
+                .first()
+            )
+        elif status == AttendanceStatus.LEAVE:
+            resolved_leave_request = (
+                LeaveRequest.objects.filter(
+                    employee=employee,
+                    status=LeaveRequestStatus.APPROVED,
+                    start_date__lte=attendance_date,
+                    end_date__gte=attendance_date,
+                )
+                .order_by("-id")
+                .first()
+            )
+
     attendance, created = EmployeeAttendance.objects.select_for_update().get_or_create(
         employee=employee,
         attendance_date=attendance_date,
@@ -155,7 +365,7 @@ def upsert_employee_attendance(
             "status": status,
             "worked_hours": _hours(worked_hours),
             "overtime_hours": _hours(overtime_hours),
-            "leave_request": leave_request,
+            "leave_request": resolved_leave_request,
             "notes": notes,
             "recorded_by": recorded_by,
         },
@@ -164,7 +374,7 @@ def upsert_employee_attendance(
         attendance.status = status
         attendance.worked_hours = _hours(worked_hours)
         attendance.overtime_hours = _hours(overtime_hours)
-        attendance.leave_request = leave_request
+        attendance.leave_request = resolved_leave_request
         attendance.notes = notes
         attendance.recorded_by = recorded_by
         attendance.save(
@@ -191,9 +401,11 @@ def upsert_employee_attendance(
             "status": attendance.status,
             "worked_hours": f"{attendance.worked_hours:.2f}",
             "overtime_hours": f"{attendance.overtime_hours:.2f}",
+            "leave_request_id": attendance.leave_request_id,
             "created": created,
         },
     )
+    invalidate_admin_dashboard_cache()
     return attendance, created
 
 
@@ -234,8 +446,10 @@ def upsert_leave_request_draft(*, payload: dict, leave_request_id: int | None = 
                 "leave_request_id": leave_request.id,
                 "request_no": leave_request.request_no,
                 "employee_id": leave_request.employee_id,
+                "day_count": str(leave_request.day_count),
             },
         )
+        invalidate_admin_dashboard_cache()
         return leave_request
 
     leave_request = LeaveRequest.objects.select_for_update().get(pk=leave_request_id)
@@ -272,6 +486,16 @@ def _iter_leave_dates(leave_request: LeaveRequest):
 
 
 def _sync_leave_request_attendance(*, leave_request: LeaveRequest, recorded_by=None):
+    # Non-monthly / non-permanent staff do not keep daily attendance sheets;
+    # leave approvals remain tracked on LeaveRequest without attendance rows.
+    if not is_attendance_tracked_employee(leave_request.employee):
+        return
+
+    is_half_day = (
+        leave_request.day_count == Decimal("0.5")
+        and leave_request.start_date == leave_request.end_date
+    )
+
     existing_rows = {
         row.attendance_date: row
         for row in EmployeeAttendance.objects.select_for_update().filter(
@@ -279,24 +503,41 @@ def _sync_leave_request_attendance(*, leave_request: LeaveRequest, recorded_by=N
             attendance_date__range=(leave_request.start_date, leave_request.end_date),
         )
     }
+    allowed_existing_statuses = (
+        {AttendanceStatus.HALF_DAY, AttendanceStatus.LEAVE}
+        if is_half_day
+        else {AttendanceStatus.LEAVE}
+    )
     for attendance_date in _iter_leave_dates(leave_request):
         existing = existing_rows.get(attendance_date)
         if existing and existing.leave_request_id not in {None, leave_request.id}:
             raise ValueError("One or more leave dates are already linked to another leave request.")
-        if existing and existing.status not in {AttendanceStatus.LEAVE}:
+        if existing and existing.status not in allowed_existing_statuses:
             raise ValueError("One or more leave dates already have attendance recorded.")
 
     leave_note = leave_request.reason or leave_request.leave_type.name
     if leave_request.day_count % Decimal("1.0") != Decimal("0.0"):
-        leave_note = f"{leave_note} ({leave_request.day_count} day)"
+        leave_note = f"{leave_note} (Half Day {leave_request.day_count}d)"
 
+    target_status = AttendanceStatus.HALF_DAY if is_half_day else AttendanceStatus.LEAVE
     for attendance_date in _iter_leave_dates(leave_request):
+        existing = existing_rows.get(attendance_date)
+        worked_hours = (
+            existing.worked_hours
+            if (is_half_day and existing and existing.status == AttendanceStatus.HALF_DAY)
+            else Decimal("0.00")
+        )
+        overtime_hours = (
+            existing.overtime_hours
+            if (is_half_day and existing and existing.status == AttendanceStatus.HALF_DAY)
+            else Decimal("0.00")
+        )
         upsert_employee_attendance(
             employee=leave_request.employee,
             attendance_date=attendance_date,
-            status=AttendanceStatus.LEAVE,
-            worked_hours=Decimal("0.00"),
-            overtime_hours=Decimal("0.00"),
+            status=target_status,
+            worked_hours=worked_hours,
+            overtime_hours=overtime_hours,
             leave_request=leave_request,
             notes=leave_note,
             recorded_by=recorded_by,
@@ -327,6 +568,7 @@ def approve_leave_request(*, leave_request_id: int, approved_by):
             "request_no": leave_request.request_no,
         },
     )
+    invalidate_admin_dashboard_cache()
     return leave_request, True
 
 
@@ -423,6 +665,7 @@ def reject_leave_request(*, leave_request_id: int, rejection_reason: str, reject
             "reason": rejection_reason,
         },
     )
+    invalidate_admin_dashboard_cache()
     return leave_request, True
 
 
@@ -453,6 +696,7 @@ def cancel_leave_request(*, leave_request_id: int, cancel_reason: str, cancelled
             "reason": cancel_reason,
         },
     )
+    invalidate_admin_dashboard_cache()
     return leave_request, True
 
 
@@ -485,164 +729,13 @@ def _normalized_salary_line_payloads(*, lines: list[dict]) -> list[dict]:
 
 
 def _build_generated_salary_lines(*, employee: EmployeeProfile, payroll_period: PayrollPeriod) -> list[dict]:
-    lines: list[dict] = []
-
-    if (employee.base_salary or MONEY_ZERO) > MONEY_ZERO:
-        lines.append(
-            {
-                "component_name": "Base Salary",
-                "component_type": CompensationComponentType.EARNING,
-                "source_type": SalaryLineSourceType.BASE_SALARY,
-                "source_reference": employee.employee_code,
-                "quantity": Decimal("1.00"),
-                "rate": _money(employee.base_salary),
-                "amount": _money(employee.base_salary),
-                "sort_order": 1,
-                "notes": "",
-            }
-        )
-
-    component_lines = []
-    for index, component in enumerate(
-        employee.compensation_components.filter(is_active=True).order_by("sort_order", "id"),
-        start=2,
-    ):
-        component_lines.append(
-            {
-                "component_name": component.component_name,
-                "component_type": component.component_type,
-                "source_type": SalaryLineSourceType.COMPONENT,
-                "source_reference": str(component.id),
-                "quantity": Decimal("1.00"),
-                "rate": _money(component.amount),
-                "amount": _money(component.amount),
-                "sort_order": index,
-                "notes": component.notes,
-            }
-        )
-    lines.extend(component_lines)
-
-    attendance_rows = EmployeeAttendance.objects.filter(
+    preview = calculate_payslip_preview_lines(
         employee=employee,
-        attendance_date__range=(payroll_period.start_date, payroll_period.end_date),
+        date_from=payroll_period.start_date,
+        date_to=payroll_period.end_date,
+        source_label=payroll_period.code,
     )
-    overtime_hours = sum((_hours(row.overtime_hours) for row in attendance_rows), Decimal("0.00"))
-    if overtime_hours > Decimal("0.00"):
-        period_days = Decimal((payroll_period.end_date - payroll_period.start_date).days + 1)
-        default_rate = MONEY_ZERO
-        if (employee.base_salary or MONEY_ZERO) > MONEY_ZERO and (employee.standard_daily_hours or MONEY_ZERO) > MONEY_ZERO:
-            default_rate = _money(
-                Decimal(employee.base_salary) / period_days / Decimal(employee.standard_daily_hours)
-            )
-        overtime_rate = _money(employee.overtime_rate_per_hour or default_rate)
-        overtime_amount = _money(overtime_hours * overtime_rate)
-        if overtime_amount > MONEY_ZERO:
-            lines.append(
-                {
-                    "component_name": "Overtime",
-                    "component_type": CompensationComponentType.EARNING,
-                    "source_type": SalaryLineSourceType.OVERTIME,
-                    "source_reference": payroll_period.code,
-                    "quantity": overtime_hours,
-                    "rate": overtime_rate,
-                    "amount": overtime_amount,
-                    "sort_order": len(lines) + 1,
-                    "notes": f"Approved overtime through attendance in {payroll_period.code}",
-                }
-            )
-
-    unpaid_leave_requests = LeaveRequest.objects.filter(
-        employee=employee,
-        leave_type__is_paid=False,
-        status=LeaveRequestStatus.APPROVED,
-        start_date__lte=payroll_period.end_date,
-        end_date__gte=payroll_period.start_date,
-    ).select_related("leave_type")
-    if unpaid_leave_requests.exists() and (employee.base_salary or MONEY_ZERO) > MONEY_ZERO:
-        period_days = Decimal((payroll_period.end_date - payroll_period.start_date).days + 1)
-        daily_rate = _money(Decimal(employee.base_salary) / period_days)
-        unpaid_days = Decimal("0.0")
-        for leave_request in unpaid_leave_requests:
-            overlap_start = max(leave_request.start_date, payroll_period.start_date)
-            overlap_end = min(leave_request.end_date, payroll_period.end_date)
-            overlap_span = Decimal((overlap_end - overlap_start).days + 1)
-            full_span = Decimal((leave_request.end_date - leave_request.start_date).days + 1)
-            ratio = overlap_span / full_span if full_span > Decimal("0.0") else Decimal("0.0")
-            unpaid_days += _days(leave_request.day_count * ratio)
-        unpaid_deduction_amount = _money(unpaid_days * daily_rate)
-        if unpaid_deduction_amount > MONEY_ZERO:
-            lines.append(
-                {
-                    "component_name": "Unpaid Leave Deduction",
-                    "component_type": CompensationComponentType.DEDUCTION,
-                    "source_type": SalaryLineSourceType.LEAVE_DEDUCTION,
-                    "source_reference": payroll_period.code,
-                    "quantity": unpaid_days,
-                    "rate": daily_rate,
-                    "amount": unpaid_deduction_amount,
-                    "sort_order": len(lines) + 1,
-                    "notes": "Derived from approved unpaid leave requests in the payroll period.",
-                }
-            )
-
-    try:
-        from manufacturing.models import ProductionLaborLine
-        labor_lines = ProductionLaborLine.objects.filter(
-            employee=employee,
-            is_posted=True,
-            posted_at__date__range=(payroll_period.start_date, payroll_period.end_date),
-        )
-        labor_amount = sum((_money(line.wage_amount) for line in labor_lines), Decimal("0.00"))
-        if labor_amount > MONEY_ZERO:
-            lines.append(
-                {
-                    "component_name": "Production Wages",
-                    "component_type": CompensationComponentType.EARNING,
-                    "source_type": SalaryLineSourceType.PRODUCTION_WAGE,
-                    "source_reference": payroll_period.code,
-                    "quantity": Decimal("1.00"),
-                    "rate": labor_amount,
-                    "amount": labor_amount,
-                    "sort_order": len(lines) + 1,
-                    "notes": f"Derived from {labor_lines.count()} posted manufacturing labor records in {payroll_period.code}",
-                }
-            )
-    except LookupError:
-        pass
-
-    from accounting.services.staff_advance_service import total_outstanding_staff_advance
-
-    outstanding_advance = total_outstanding_staff_advance(employee_id=employee.id)
-    if outstanding_advance > MONEY_ZERO:
-        earnings_so_far = sum(
-            (_money(line["amount"]) for line in lines if line["component_type"] == CompensationComponentType.EARNING),
-            MONEY_ZERO,
-        )
-        deductions_so_far = sum(
-            (_money(line["amount"]) for line in lines if line["component_type"] == CompensationComponentType.DEDUCTION),
-            MONEY_ZERO,
-        )
-        available_for_recovery = _money(earnings_so_far - deductions_so_far)
-        advance_deduction_amount = min(outstanding_advance, available_for_recovery) if available_for_recovery > MONEY_ZERO else MONEY_ZERO
-        if advance_deduction_amount > MONEY_ZERO:
-            lines.append(
-                {
-                    "component_name": "Staff Advance Recovery",
-                    "component_type": CompensationComponentType.DEDUCTION,
-                    "source_type": SalaryLineSourceType.STAFF_ADVANCE_DEDUCTION,
-                    "source_reference": payroll_period.code,
-                    "quantity": Decimal("1.00"),
-                    "rate": advance_deduction_amount,
-                    "amount": advance_deduction_amount,
-                    "sort_order": len(lines) + 1,
-                    "notes": (
-                        f"Outstanding advance {outstanding_advance:.2f}; recovering "
-                        f"{advance_deduction_amount:.2f} this period, capped to available net pay."
-                    ),
-                }
-            )
-
-    return lines
+    return preview["lines"]
 
 
 def _build_legacy_salary_lines(*, gross_amount, deductions_amount) -> list[dict]:
@@ -789,6 +882,7 @@ def upsert_salary_sheet_draft(*, payload: dict, salary_sheet_id: int | None = No
             "line_count": salary_sheet.lines.count(),
         },
     )
+    invalidate_admin_dashboard_cache()
     return salary_sheet
 
 
@@ -1270,3 +1364,838 @@ def build_staff_ledger(*, employee_id: int | None = None, branch_id: int | None 
         "rows": normalized_rows,
         "employees": employee_summaries,
     }
+
+
+def _optional_decimal(raw_value, *, quantizer: Decimal, field_label: str) -> Decimal | None:
+    if raw_value in (None, ""):
+        return None
+    try:
+        parsed = Decimal(str(raw_value)).quantize(quantizer)
+    except Exception as exc:
+        raise ValueError(f"Invalid numeric value for {field_label}.") from exc
+    if parsed < Decimal("0"):
+        raise ValueError(f"{field_label} cannot be negative.")
+    return parsed
+
+
+def build_employee_attendance_leave_summary(
+    *,
+    employee: EmployeeProfile,
+    start_date: date,
+    end_date: date,
+    as_of: date | None = None,
+) -> dict:
+    """Summarize attendance, weekly offs, applied/approved/half-day leaves over a date range."""
+    if end_date < start_date:
+        raise ValueError("end_date must be on or after start_date.")
+
+    today = as_of or timezone.localdate()
+    effective_start = max(start_date, employee.salary_effective_from or employee.joining_date)
+    weekly_off_name = _text(employee.weekly_off).upper()
+    weekly_off_idx = WEEKDAY_NAMES.index(weekly_off_name) if weekly_off_name in WEEKDAY_NAMES else None
+
+    attendance_rows = list(
+        EmployeeAttendance.objects.filter(
+            employee=employee,
+            attendance_date__range=(start_date, end_date),
+        )
+        .select_related("leave_request", "leave_request__leave_type")
+        .order_by("attendance_date", "id")
+    )
+    attendance_by_date = {row.attendance_date: row for row in attendance_rows}
+
+    leave_requests = list(
+        LeaveRequest.objects.filter(
+            employee=employee,
+            start_date__lte=end_date,
+            end_date__gte=start_date,
+        )
+        .exclude(status__in=[LeaveRequestStatus.CANCELLED, LeaveRequestStatus.REJECTED])
+        .select_related("leave_type")
+        .order_by("start_date", "id")
+    )
+
+    approved_leave_by_date: dict[date, LeaveRequest] = {}
+    pending_leave_by_date: dict[date, LeaveRequest] = {}
+    paid_leave_days_approved = Decimal("0.0")
+    unpaid_leave_days_approved = Decimal("0.0")
+    pending_leave_count = 0
+    pending_leave_days = Decimal("0.0")
+    half_day_leaves_applied_count = 0
+    half_day_leaves_approved_count = 0
+    half_day_leaves_total_count = 0
+
+    serialized_leaves: list[dict] = []
+    for lr in leave_requests:
+        overlap_start = max(lr.start_date, start_date)
+        overlap_end = min(lr.end_date, end_date)
+        overlap_span = Decimal((overlap_end - overlap_start).days + 1)
+        full_span = Decimal((lr.end_date - lr.start_date).days + 1)
+        ratio = overlap_span / full_span if full_span > Decimal("0.0") else Decimal("0.0")
+        effective_leave_days = _days(Decimal(lr.day_count) * ratio)
+        is_half_day = Decimal(lr.day_count) == Decimal("0.5")
+
+        cur = overlap_start
+        while cur <= overlap_end:
+            if lr.status == LeaveRequestStatus.APPROVED:
+                approved_leave_by_date[cur] = lr
+            elif lr.status == LeaveRequestStatus.DRAFT:
+                pending_leave_by_date[cur] = lr
+            cur += timedelta(days=1)
+
+        if lr.status == LeaveRequestStatus.APPROVED:
+            if lr.leave_type.is_paid:
+                paid_leave_days_approved += effective_leave_days
+            else:
+                unpaid_leave_days_approved += effective_leave_days
+            if is_half_day:
+                half_day_leaves_approved_count += 1
+        elif lr.status == LeaveRequestStatus.DRAFT:
+            pending_leave_count += 1
+            pending_leave_days += effective_leave_days
+            if is_half_day:
+                half_day_leaves_applied_count += 1
+        if is_half_day:
+            half_day_leaves_total_count += 1
+
+        serialized_leaves.append(
+            {
+                "id": lr.id,
+                "request_no": lr.request_no,
+                "leave_type_id": lr.leave_type_id,
+                "leave_type_name": lr.leave_type.name,
+                "leave_type_code": lr.leave_type.code,
+                "is_paid": lr.leave_type.is_paid,
+                "start_date": lr.start_date.isoformat(),
+                "end_date": lr.end_date.isoformat(),
+                "day_count": f"{_days(lr.day_count):.1f}",
+                "effective_days_in_cycle": f"{effective_leave_days:.1f}",
+                "is_half_day": is_half_day,
+                "status": lr.status,
+                "reason": lr.reason,
+            }
+        )
+
+    present_days = 0
+    half_day_count = 0
+    half_day_with_paid_leave = 0
+    half_day_with_unpaid_leave = 0
+    half_day_without_leave = 0
+    absent_days = 0
+    absent_uncovered_days = 0
+    leave_days = 0
+    weekly_off_days = 0
+    unmarked_working_days = 0
+    manual_leave_without_request_days = 0
+    worked_hours_total = Decimal("0.00")
+    overtime_hours_total = Decimal("0.00")
+    daily_rows: list[dict] = []
+
+    cursor = start_date
+    while cursor <= end_date:
+        row = attendance_by_date.get(cursor)
+        approved_lr = (
+            row.leave_request
+            if (row and row.leave_request_id and row.leave_request.status == LeaveRequestStatus.APPROVED)
+            else None
+        ) or approved_leave_by_date.get(cursor)
+        pending_lr = pending_leave_by_date.get(cursor)
+        is_weekly_off = weekly_off_idx is not None and cursor.weekday() == weekly_off_idx
+        within_elapsed = effective_start <= cursor <= min(end_date, today)
+
+        if row is not None:
+            worked_hours_total += _hours(row.worked_hours)
+            overtime_hours_total += _hours(row.overtime_hours)
+            if row.status == AttendanceStatus.PRESENT:
+                present_days += 1
+            elif row.status == AttendanceStatus.HALF_DAY:
+                half_day_count += 1
+                if approved_lr is not None:
+                    if approved_lr.leave_type.is_paid:
+                        half_day_with_paid_leave += 1
+                    else:
+                        half_day_with_unpaid_leave += 1
+                else:
+                    half_day_without_leave += 1
+            elif row.status == AttendanceStatus.ABSENT:
+                absent_days += 1
+                if approved_lr is None:
+                    absent_uncovered_days += 1
+            elif row.status == AttendanceStatus.LEAVE:
+                leave_days += 1
+                if approved_lr is None:
+                    manual_leave_without_request_days += 1
+        else:
+            if is_weekly_off and cursor >= effective_start:
+                weekly_off_days += 1
+            elif within_elapsed and approved_lr is None:
+                unmarked_working_days += 1
+
+        leave_info = approved_lr or pending_lr
+        daily_rows.append(
+            {
+                "date": cursor.isoformat(),
+                "weekday": WEEKDAY_NAMES[cursor.weekday()],
+                "is_weekly_off": is_weekly_off,
+                "is_future": cursor > today,
+                "attendance_id": row.id if row else None,
+                "status": row.status if row else None,
+                "worked_hours": f"{_hours(row.worked_hours):.2f}" if row else "0.00",
+                "overtime_hours": f"{_hours(row.overtime_hours):.2f}" if row else "0.00",
+                "notes": row.notes if row else "",
+                "leave_request_id": leave_info.id if leave_info else None,
+                "leave_request_no": leave_info.request_no if leave_info else None,
+                "leave_request_status": leave_info.status if leave_info else None,
+                "leave_type_name": leave_info.leave_type.name if leave_info else None,
+                "leave_is_paid": leave_info.leave_type.is_paid if leave_info else None,
+                "leave_day_count": f"{_days(leave_info.day_count):.1f}" if leave_info else None,
+                "is_half_day_leave": bool(leave_info and Decimal(leave_info.day_count) == Decimal("0.5")),
+            }
+        )
+        cursor += timedelta(days=1)
+
+    deductible_unpaid_leave_days = _days(unpaid_leave_days_approved)
+    deductible_absence_days = _days(Decimal(absent_uncovered_days) + Decimal("0.5") * Decimal(half_day_without_leave))
+    effective_present_days = _days(Decimal(present_days) + Decimal("0.5") * Decimal(half_day_count))
+
+    return {
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
+        "period_days": (end_date - start_date).days + 1,
+        "attendance_tracked": is_attendance_tracked_employee(employee),
+        "present_days": present_days,
+        "half_day_count": half_day_count,
+        "half_day_with_paid_leave": half_day_with_paid_leave,
+        "half_day_with_unpaid_leave": half_day_with_unpaid_leave,
+        "half_day_without_leave": half_day_without_leave,
+        "absent_days": absent_days,
+        "absent_uncovered_days": absent_uncovered_days,
+        "leave_days": leave_days,
+        "weekly_off_days": weekly_off_days,
+        "unmarked_working_days": unmarked_working_days,
+        "manual_leave_without_request_days": manual_leave_without_request_days,
+        "paid_leave_days_approved": f"{_days(paid_leave_days_approved):.1f}",
+        "unpaid_leave_days_approved": f"{deductible_unpaid_leave_days:.1f}",
+        "pending_leave_count": pending_leave_count,
+        "pending_leave_days": f"{_days(pending_leave_days):.1f}",
+        "half_day_leaves_applied_count": half_day_leaves_applied_count,
+        "half_day_leaves_approved_count": half_day_leaves_approved_count,
+        "half_day_leaves_total_count": half_day_leaves_total_count,
+        "effective_present_days": f"{effective_present_days:.1f}",
+        "deductible_absence_days": f"{deductible_absence_days:.1f}",
+        "worked_hours_total": f"{_hours(worked_hours_total):.2f}",
+        "overtime_hours_total": f"{_hours(overtime_hours_total):.2f}",
+        "leave_requests": serialized_leaves,
+        "daily_rows": daily_rows,
+    }
+
+
+def calculate_payslip_preview_lines(
+    *,
+    employee: EmployeeProfile,
+    date_from: date,
+    date_to: date,
+    source_label: str = "",
+    manual_override: dict | None = None,
+    as_of: date | None = None,
+) -> dict:
+    """Calculate payroll earning/deduction lines for an employee and cycle window."""
+    if date_to < date_from:
+        raise ValueError("date_to must be on or after date_from.")
+
+    override = manual_override or {}
+    period_days = Decimal((date_to - date_from).days + 1)
+    ref_label = source_label or f"{date_from.isoformat()}..{date_to.isoformat()}"
+    att_summary = build_employee_attendance_leave_summary(
+        employee=employee,
+        start_date=date_from,
+        end_date=date_to,
+        as_of=as_of,
+    )
+
+    calc_base_salary = _money(employee.base_salary)
+    override_base = _optional_decimal(
+        override.get("override_base_salary"),
+        quantizer=Decimal("0.01"),
+        field_label="Base salary override",
+    )
+    used_base_salary = override_base if override_base is not None else calc_base_salary
+
+    lines: list[dict] = []
+    override_changes: list[dict] = []
+    if override_base is not None and override_base != calc_base_salary:
+        override_changes.append(
+            {"field": "base_salary", "calculated": f"{calc_base_salary:.2f}", "applied": f"{used_base_salary:.2f}"}
+        )
+
+    if used_base_salary > MONEY_ZERO:
+        lines.append(
+            {
+                "component_name": "Base Salary",
+                "component_type": CompensationComponentType.EARNING,
+                "source_type": SalaryLineSourceType.BASE_SALARY,
+                "source_reference": employee.employee_code,
+                "quantity": Decimal("1.00"),
+                "rate": used_base_salary,
+                "amount": used_base_salary,
+                "sort_order": 1,
+                "notes": f"Manual base override for {ref_label}." if override_base is not None and override_base != calc_base_salary else "",
+            }
+        )
+
+    for index, component in enumerate(
+        employee.compensation_components.filter(is_active=True).order_by("sort_order", "id"),
+        start=2,
+    ):
+        lines.append(
+            {
+                "component_name": component.component_name,
+                "component_type": component.component_type,
+                "source_type": SalaryLineSourceType.COMPONENT,
+                "source_reference": str(component.id),
+                "quantity": Decimal("1.00"),
+                "rate": _money(component.amount),
+                "amount": _money(component.amount),
+                "sort_order": index,
+                "notes": component.notes,
+            }
+        )
+
+    calc_overtime_hours = _hours(att_summary["overtime_hours_total"])
+    override_ot = _optional_decimal(
+        override.get("override_overtime_hours"),
+        quantizer=Decimal("0.01"),
+        field_label="Overtime hours override",
+    )
+    used_overtime_hours = override_ot if override_ot is not None else calc_overtime_hours
+    if override_ot is not None and override_ot != calc_overtime_hours:
+        override_changes.append(
+            {"field": "overtime_hours", "calculated": f"{calc_overtime_hours:.2f}", "applied": f"{used_overtime_hours:.2f}"}
+        )
+
+    default_ot_rate = MONEY_ZERO
+    if used_base_salary > MONEY_ZERO and (employee.standard_daily_hours or MONEY_ZERO) > MONEY_ZERO:
+        default_ot_rate = _money(used_base_salary / period_days / Decimal(employee.standard_daily_hours))
+    overtime_rate = _money(employee.overtime_rate_per_hour or default_ot_rate)
+    overtime_amount = _money(used_overtime_hours * overtime_rate)
+    if overtime_amount > MONEY_ZERO:
+        lines.append(
+            {
+                "component_name": "Overtime",
+                "component_type": CompensationComponentType.EARNING,
+                "source_type": SalaryLineSourceType.OVERTIME,
+                "source_reference": ref_label,
+                "quantity": used_overtime_hours,
+                "rate": overtime_rate,
+                "amount": overtime_amount,
+                "sort_order": len(lines) + 1,
+                "notes": f"Approved overtime through attendance in {ref_label}",
+            }
+        )
+
+    daily_rate = _money(used_base_salary / period_days) if used_base_salary > MONEY_ZERO else MONEY_ZERO
+
+    calc_unpaid_days = _days(att_summary["unpaid_leave_days_approved"])
+    override_unpaid = _optional_decimal(
+        override.get("override_unpaid_leave_days"),
+        quantizer=Decimal("0.1"),
+        field_label="Unpaid leave days override",
+    )
+    used_unpaid_days = override_unpaid if override_unpaid is not None else calc_unpaid_days
+    if override_unpaid is not None and override_unpaid != calc_unpaid_days:
+        override_changes.append(
+            {"field": "unpaid_leave_days", "calculated": f"{calc_unpaid_days:.1f}", "applied": f"{used_unpaid_days:.1f}"}
+        )
+    if used_unpaid_days > Decimal("0.0") and daily_rate > MONEY_ZERO:
+        unpaid_deduction_amount = _money(used_unpaid_days * daily_rate)
+        if unpaid_deduction_amount > MONEY_ZERO:
+            lines.append(
+                {
+                    "component_name": "Unpaid Leave Deduction",
+                    "component_type": CompensationComponentType.DEDUCTION,
+                    "source_type": SalaryLineSourceType.LEAVE_DEDUCTION,
+                    "source_reference": ref_label,
+                    "quantity": used_unpaid_days,
+                    "rate": daily_rate,
+                    "amount": unpaid_deduction_amount,
+                    "sort_order": len(lines) + 1,
+                    "notes": "Derived from approved unpaid leave requests (including half-day) in the payroll period.",
+                }
+            )
+
+    calc_absence_days = (
+        _days(att_summary["deductible_absence_days"])
+        if is_attendance_tracked_employee(employee)
+        else Decimal("0.0")
+    )
+    waive_absence = bool(override.get("waive_absence_deduction"))
+    override_absent = _optional_decimal(
+        override.get("override_absent_days"),
+        quantizer=Decimal("0.1"),
+        field_label="Absence days override",
+    )
+    if waive_absence:
+        used_absence_days = Decimal("0.0")
+    elif override_absent is not None:
+        used_absence_days = override_absent
+    else:
+        used_absence_days = calc_absence_days
+    if used_absence_days != calc_absence_days:
+        override_changes.append(
+            {"field": "absence_days", "calculated": f"{calc_absence_days:.1f}", "applied": f"{used_absence_days:.1f}"}
+        )
+    if used_absence_days > Decimal("0.0") and daily_rate > MONEY_ZERO:
+        absence_deduction_amount = _money(used_absence_days * daily_rate)
+        if absence_deduction_amount > MONEY_ZERO:
+            lines.append(
+                {
+                    "component_name": "Absence / Uncovered Half-Day Deduction",
+                    "component_type": CompensationComponentType.DEDUCTION,
+                    "source_type": SalaryLineSourceType.LEAVE_DEDUCTION,
+                    "source_reference": ref_label,
+                    "quantity": used_absence_days,
+                    "rate": daily_rate,
+                    "amount": absence_deduction_amount,
+                    "sort_order": len(lines) + 1,
+                    "notes": (
+                        f"Uncovered ABSENT ({att_summary['absent_uncovered_days']}d) and uncovered HALF_DAY "
+                        f"({att_summary['half_day_without_leave']}x0.5d) in {ref_label}."
+                    ),
+                }
+            )
+
+    try:
+        from manufacturing.models import ProductionLaborLine
+
+        labor_lines = ProductionLaborLine.objects.filter(
+            employee=employee,
+            is_posted=True,
+            posted_at__date__range=(date_from, date_to),
+        )
+        labor_amount = sum((_money(line.wage_amount) for line in labor_lines), Decimal("0.00"))
+        if labor_amount > MONEY_ZERO:
+            lines.append(
+                {
+                    "component_name": "Production Wages",
+                    "component_type": CompensationComponentType.EARNING,
+                    "source_type": SalaryLineSourceType.PRODUCTION_WAGE,
+                    "source_reference": ref_label,
+                    "quantity": Decimal("1.00"),
+                    "rate": labor_amount,
+                    "amount": labor_amount,
+                    "sort_order": len(lines) + 1,
+                    "notes": f"Derived from {labor_lines.count()} posted manufacturing labor records in {ref_label}",
+                }
+            )
+    except LookupError:
+        pass
+
+    bonus_amount = _optional_decimal(
+        override.get("bonus_amount"),
+        quantizer=Decimal("0.01"),
+        field_label="Manual addition amount",
+    ) or MONEY_ZERO
+    if bonus_amount > MONEY_ZERO:
+        bonus_label = _text(override.get("bonus_label")) or "Manual Addition / Bonus"
+        override_changes.append(
+            {"field": "manual_addition", "calculated": "0.00", "applied": f"{bonus_amount:.2f}", "label": bonus_label}
+        )
+        lines.append(
+            {
+                "component_name": bonus_label,
+                "component_type": CompensationComponentType.EARNING,
+                "source_type": SalaryLineSourceType.MANUAL,
+                "source_reference": ref_label,
+                "quantity": Decimal("1.00"),
+                "rate": bonus_amount,
+                "amount": bonus_amount,
+                "sort_order": len(lines) + 1,
+                "notes": _text(override.get("override_reason")) or "Manual payroll adjustment",
+            }
+        )
+
+    extra_deduction_amount = _optional_decimal(
+        override.get("extra_deduction_amount"),
+        quantizer=Decimal("0.01"),
+        field_label="Manual deduction amount",
+    ) or MONEY_ZERO
+    if extra_deduction_amount > MONEY_ZERO:
+        extra_deduction_label = _text(override.get("extra_deduction_label")) or "Manual Deduction / Adjustment"
+        override_changes.append(
+            {
+                "field": "manual_deduction",
+                "calculated": "0.00",
+                "applied": f"{extra_deduction_amount:.2f}",
+                "label": extra_deduction_label,
+            }
+        )
+        lines.append(
+            {
+                "component_name": extra_deduction_label,
+                "component_type": CompensationComponentType.DEDUCTION,
+                "source_type": SalaryLineSourceType.MANUAL,
+                "source_reference": ref_label,
+                "quantity": Decimal("1.00"),
+                "rate": extra_deduction_amount,
+                "amount": extra_deduction_amount,
+                "sort_order": len(lines) + 1,
+                "notes": _text(override.get("override_reason")) or "Manual payroll adjustment",
+            }
+        )
+
+    from accounting.services.staff_advance_service import total_outstanding_staff_advance
+
+    outstanding_advance = total_outstanding_staff_advance(employee_id=employee.id)
+    calc_advance_deduction = MONEY_ZERO
+    used_advance_deduction = MONEY_ZERO
+    override_adv = _optional_decimal(
+        override.get("override_advance_recovery"),
+        quantizer=Decimal("0.01"),
+        field_label="Advance recovery override",
+    )
+    if outstanding_advance > MONEY_ZERO or (override_adv is not None and override_adv > MONEY_ZERO):
+        earnings_so_far = sum(
+            (_money(line["amount"]) for line in lines if line["component_type"] == CompensationComponentType.EARNING),
+            MONEY_ZERO,
+        )
+        deductions_so_far = sum(
+            (_money(line["amount"]) for line in lines if line["component_type"] == CompensationComponentType.DEDUCTION),
+            MONEY_ZERO,
+        )
+        available_for_recovery = max(MONEY_ZERO, _money(earnings_so_far - deductions_so_far))
+        calc_advance_deduction = min(outstanding_advance, available_for_recovery) if available_for_recovery > MONEY_ZERO else MONEY_ZERO
+        if override_adv is not None:
+            if override_adv > outstanding_advance:
+                raise ValueError(
+                    f"Advance recovery override ({override_adv:.2f}) exceeds outstanding advance ({outstanding_advance:.2f})."
+                )
+            if override_adv > available_for_recovery:
+                raise ValueError(
+                    f"Advance recovery override ({override_adv:.2f}) exceeds available net pay ({available_for_recovery:.2f})."
+                )
+            used_advance_deduction = override_adv
+        else:
+            used_advance_deduction = calc_advance_deduction
+
+        if override_adv is not None and override_adv != calc_advance_deduction:
+            override_changes.append(
+                {
+                    "field": "advance_recovery",
+                    "calculated": f"{calc_advance_deduction:.2f}",
+                    "applied": f"{used_advance_deduction:.2f}",
+                }
+            )
+        if used_advance_deduction > MONEY_ZERO:
+            lines.append(
+                {
+                    "component_name": "Staff Advance Recovery",
+                    "component_type": CompensationComponentType.DEDUCTION,
+                    "source_type": SalaryLineSourceType.STAFF_ADVANCE_DEDUCTION,
+                    "source_reference": ref_label,
+                    "quantity": Decimal("1.00"),
+                    "rate": used_advance_deduction,
+                    "amount": used_advance_deduction,
+                    "sort_order": len(lines) + 1,
+                    "notes": (
+                        f"Outstanding advance {outstanding_advance:.2f}; recovering "
+                        f"{used_advance_deduction:.2f} this period, capped to available net pay."
+                    ),
+                }
+            )
+
+    gross_amount = sum(
+        (_money(line["amount"]) for line in lines if line["component_type"] == CompensationComponentType.EARNING),
+        MONEY_ZERO,
+    )
+    deductions_amount = sum(
+        (_money(line["amount"]) for line in lines if line["component_type"] == CompensationComponentType.DEDUCTION),
+        MONEY_ZERO,
+    )
+    net_amount = _money(gross_amount - deductions_amount)
+
+    serialized_lines = [
+        {
+            "component_name": line["component_name"],
+            "component_type": line["component_type"],
+            "source_type": line["source_type"],
+            "source_reference": line["source_reference"],
+            "quantity": str(line["quantity"]),
+            "rate": f"{_money(line['rate']):.2f}",
+            "amount": f"{_money(line['amount']):.2f}",
+            "sort_order": line["sort_order"],
+            "notes": line["notes"],
+        }
+        for line in lines
+    ]
+
+    return {
+        "lines": lines,
+        "serialized_lines": serialized_lines,
+        "summary": att_summary,
+        "manual_override_applied": bool(override_changes),
+        "override_changes": override_changes,
+        "calculation": {
+            "period_days": int(period_days),
+            "daily_rate": f"{daily_rate:.2f}",
+            "overtime_rate": f"{overtime_rate:.2f}",
+            "outstanding_advance": f"{outstanding_advance:.2f}",
+            "gross_amount": f"{gross_amount:.2f}",
+            "deductions_amount": f"{deductions_amount:.2f}",
+            "net_amount": f"{net_amount:.2f}",
+            "has_negative_net": net_amount < MONEY_ZERO,
+            "calculated_values": {
+                "base_salary": f"{calc_base_salary:.2f}",
+                "overtime_hours": f"{calc_overtime_hours:.2f}",
+                "unpaid_leave_days": f"{calc_unpaid_days:.1f}",
+                "absence_days": f"{calc_absence_days:.1f}",
+                "advance_recovery": f"{calc_advance_deduction:.2f}",
+            },
+            "applied_values": {
+                "base_salary": f"{used_base_salary:.2f}",
+                "overtime_hours": f"{used_overtime_hours:.2f}",
+                "unpaid_leave_days": f"{used_unpaid_days:.1f}",
+                "absence_days": f"{used_absence_days:.1f}",
+                "advance_recovery": f"{used_advance_deduction:.2f}",
+                "bonus_amount": f"{bonus_amount:.2f}",
+                "extra_deduction_amount": f"{extra_deduction_amount:.2f}",
+            },
+        },
+    }
+
+
+def _resolve_cycle_window(
+    *,
+    employee: EmployeeProfile,
+    year: int | None = None,
+    month: int | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    as_of: date | None = None,
+) -> tuple[dict, int, int, date, date]:
+    cycle = resolve_employee_payslip_cycle(employee, as_of=as_of)
+    pay_day = _clamped_pay_day(employee)
+    if year is not None and month is not None:
+        cs, ce, _ = cycle_dates_for_period(year, month, pay_day)
+        eff_year, eff_month = int(year), int(month)
+    else:
+        eff_year = int(cycle["target_year"])
+        eff_month = int(cycle["target_month"])
+        cs = date.fromisoformat(cycle["cycle_start_date"])
+        ce = date.fromisoformat(cycle["cycle_end_date"])
+    eff_from = date_from or cs
+    eff_to = date_to or ce
+    return cycle, eff_year, eff_month, eff_from, eff_to
+
+
+def build_monthly_attendance_sheet_detail(
+    *,
+    employee: EmployeeProfile,
+    year: int | None = None,
+    month: int | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    manual_override: dict | None = None,
+    as_of: date | None = None,
+) -> dict:
+    from subscriptions.models import AuditLog
+
+    cycle, eff_year, eff_month, eff_from, eff_to = _resolve_cycle_window(
+        employee=employee,
+        year=year,
+        month=month,
+        date_from=date_from,
+        date_to=date_to,
+        as_of=as_of,
+    )
+    preview = calculate_payslip_preview_lines(
+        employee=employee,
+        date_from=eff_from,
+        date_to=eff_to,
+        source_label=_period_code(eff_year, eff_month),
+        manual_override=manual_override,
+        as_of=as_of,
+    )
+    existing_sheet = (
+        SalarySheet.objects.filter(employee=employee, year=eff_year, month=eff_month)
+        .select_related("payroll_period")
+        .first()
+    )
+    confirmation_audit = None
+    if existing_sheet is not None:
+        audit_row = (
+            AuditLog.objects.filter(
+                model_name="SalarySheet",
+                object_id=existing_sheet.id,
+                metadata__event="ACCOUNTING_SALARY_SHEET_CONFIRMED",
+            )
+            .select_related("performed_by")
+            .order_by("-created_at", "-id")
+            .first()
+        )
+        if audit_row is not None:
+            confirmation_audit = {
+                "confirmed_at": audit_row.created_at.isoformat(),
+                "confirmed_by": (
+                    getattr(audit_row.performed_by, "username", None)
+                    or getattr(audit_row.performed_by, "phone", None)
+                    or None
+                ),
+                "metadata": audit_row.metadata,
+            }
+
+    return {
+        "employee": {
+            "id": employee.id,
+            "employee_code": employee.employee_code,
+            "name": employee.name,
+            "phone": employee.phone,
+            "department": employee.department,
+            "designation": employee.designation,
+            "employment_type": employee.employment_type,
+            "branch_id": employee.branch_id,
+            "branch_name": employee.branch.name if employee.branch_id else None,
+            "salary_pay_day": _clamped_pay_day(employee),
+            "weekly_off": employee.weekly_off or "",
+            "base_salary": f"{_money(employee.base_salary):.2f}",
+            "standard_daily_hours": f"{_hours(employee.standard_daily_hours):.2f}",
+            "overtime_rate_per_hour": f"{_money(employee.overtime_rate_per_hour):.2f}" if employee.overtime_rate_per_hour is not None else None,
+        },
+        "cycle": cycle,
+        "period": {
+            "year": eff_year,
+            "month": eff_month,
+            "code": _period_code(eff_year, eff_month),
+            "date_from": eff_from.isoformat(),
+            "date_to": eff_to.isoformat(),
+            "period_days": preview["calculation"]["period_days"],
+        },
+        "attendance_summary": preview["summary"],
+        "leave_balance": leave_balance_rows(employee=employee, year=eff_year),
+        "calculation": preview["calculation"],
+        "lines": preview["serialized_lines"],
+        "manual_override_applied": preview["manual_override_applied"],
+        "override_changes": preview["override_changes"],
+        "existing_salary_sheet": (
+            {
+                "id": existing_sheet.id,
+                "year": existing_sheet.year,
+                "month": existing_sheet.month,
+                "status": existing_sheet.status,
+                "gross_amount": f"{_money(existing_sheet.gross_amount):.2f}",
+                "deductions_amount": f"{_money(existing_sheet.deductions_amount):.2f}",
+                "net_amount": f"{_money(existing_sheet.net_amount):.2f}",
+                "updated_at": existing_sheet.updated_at.isoformat(),
+                "confirmation_audit": confirmation_audit,
+            }
+            if existing_sheet is not None
+            else None
+        ),
+    }
+
+
+@transaction.atomic
+def confirm_and_generate_salary_sheet(
+    *,
+    employee: EmployeeProfile,
+    year: int | None = None,
+    month: int | None = None,
+    attendance_from: date | None = None,
+    attendance_to: date | None = None,
+    confirm: bool = False,
+    manual_override: dict | None = None,
+    confirmation_note: str = "",
+    require_attendance_tracked: bool = True,
+    performed_by=None,
+) -> tuple[SalarySheet, dict]:
+    """Verify, apply optional audited manual overrides, and confirm a DRAFT SalarySheet."""
+    if not confirm:
+        raise ValueError("Explicit confirmation (confirm=True) is required before generating the salary sheet.")
+    if require_attendance_tracked:
+        assert_attendance_tracked_employee(employee)
+
+    cycle, eff_year, eff_month, eff_from, eff_to = _resolve_cycle_window(
+        employee=employee,
+        year=year,
+        month=month,
+        date_from=attendance_from,
+        date_to=attendance_to,
+    )
+    existing_sheet = (
+        SalarySheet.objects.select_for_update(of=("self",))
+        .filter(employee=employee, year=eff_year, month=eff_month)
+        .first()
+    )
+    if existing_sheet is not None and existing_sheet.status != SalarySheetStatus.DRAFT:
+        raise ValueError(
+            f"Salary sheet for {eff_year}-{eff_month:02d} is already {existing_sheet.status} and cannot be overwritten."
+        )
+
+    preview = calculate_payslip_preview_lines(
+        employee=employee,
+        date_from=eff_from,
+        date_to=eff_to,
+        source_label=_period_code(eff_year, eff_month),
+        manual_override=manual_override,
+    )
+    if preview["calculation"]["has_negative_net"]:
+        raise ValueError("Salary deductions cannot exceed total earnings.")
+
+    override_reason = _text((manual_override or {}).get("override_reason")) or _text(confirmation_note)
+    if preview["manual_override_applied"] and not override_reason:
+        raise ValueError("An override reason is required when manually overriding calculated payslip values.")
+
+    payroll_period = get_or_create_payroll_period(year=eff_year, month=eff_month)
+    salary_sheet = upsert_salary_sheet_draft(
+        salary_sheet_id=existing_sheet.id if existing_sheet else None,
+        payload={
+            "employee": employee,
+            "payroll_period": payroll_period,
+            "year": eff_year,
+            "month": eff_month,
+            "lines": preview["lines"],
+        },
+        performed_by=performed_by,
+    )
+
+    _log_accounting_event(
+        event="ACCOUNTING_SALARY_SHEET_CONFIRMED",
+        instance=salary_sheet,
+        performed_by=performed_by,
+        metadata={
+            "salary_sheet_id": salary_sheet.id,
+            "employee_id": employee.id,
+            "employee_code": employee.employee_code,
+            "year": eff_year,
+            "month": eff_month,
+            "attendance_from": eff_from.isoformat(),
+            "attendance_to": eff_to.isoformat(),
+            "cycle": cycle,
+            "manual_override_applied": preview["manual_override_applied"],
+            "override_changes": preview["override_changes"],
+            "override_reason": override_reason,
+            "confirmation_note": _text(confirmation_note),
+            "attendance_summary": {
+                "present_days": preview["summary"]["present_days"],
+                "half_day_count": preview["summary"]["half_day_count"],
+                "absent_days": preview["summary"]["absent_days"],
+                "leave_days": preview["summary"]["leave_days"],
+                "unmarked_working_days": preview["summary"]["unmarked_working_days"],
+                "unpaid_leave_days_approved": preview["summary"]["unpaid_leave_days_approved"],
+                "deductible_absence_days": preview["summary"]["deductible_absence_days"],
+                "overtime_hours_total": preview["summary"]["overtime_hours_total"],
+            },
+            "gross_amount": preview["calculation"]["gross_amount"],
+            "deductions_amount": preview["calculation"]["deductions_amount"],
+            "net_amount": preview["calculation"]["net_amount"],
+        },
+    )
+    invalidate_admin_dashboard_cache()
+
+    detail = build_monthly_attendance_sheet_detail(
+        employee=employee,
+        year=eff_year,
+        month=eff_month,
+        date_from=eff_from,
+        date_to=eff_to,
+    )
+    return salary_sheet, detail

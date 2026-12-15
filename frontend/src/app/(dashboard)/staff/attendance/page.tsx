@@ -48,6 +48,7 @@ export default function StaffAttendancePage() {
   }, [load]);
 
   const attendanceRows = Array.isArray(data?.results) ? data.results : [];
+  const attendanceRequired = data?.attendance_required !== false;
 
   return (
     <div className="space-y-6 p-1">
@@ -55,17 +56,29 @@ export default function StaffAttendancePage() {
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold text-foreground">Attendance</h1>
           <p className="text-sm text-muted-foreground">
-            Your attendance record. Use check-in to mark yourself present today.
+            {attendanceRequired
+              ? "Your attendance record. Use check-in to mark yourself present today."
+              : "Daily attendance check-in is only required for permanent monthly staff."}
           </p>
         </div>
-        <button
-          onClick={handleCheckIn}
-          disabled={checkingIn}
-          className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
-        >
-          {checkingIn ? "Checking in…" : "Check in today"}
-        </button>
+        {attendanceRequired ? (
+          <button
+            onClick={handleCheckIn}
+            disabled={checkingIn}
+            className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
+          >
+            {checkingIn ? "Checking in…" : "Check in today"}
+          </button>
+        ) : null}
       </header>
+
+      {!loading && data && !attendanceRequired ? (
+        <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 text-sm text-blue-900">
+          Your staff profile is registered as{" "}
+          <strong>{(data.employment_type || "non-monthly").replace(/_/g, " ")}</strong>. Daily
+          attendance sheets and self check-in are not required for your employment type.
+        </div>
+      ) : null}
 
       {message && (
         <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">

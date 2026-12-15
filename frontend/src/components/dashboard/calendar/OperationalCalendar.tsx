@@ -37,7 +37,12 @@ function matchesFilter(ev: CalendarEventPayload, filter: CalendarFilterKey): boo
     case "PAYMENT":
       return st === "PAYMENT_IN" || st === "VENDOR_PAYMENT" || st === "EXPENSE";
     case "STAFF":
-      return st === "STAFF_PAYMENT";
+      return (
+        st === "STAFF_PAYMENT" ||
+        st === "STAFF_ATTENDANCE" ||
+        st === "STAFF_LEAVE" ||
+        st === "PAYSLIP_DUE"
+      );
     case "STOCK":
       return st === "STOCK";
     case "DUE":
@@ -94,7 +99,10 @@ export function OperationalCalendar() {
     switch (color) {
       case "red": return "bg-red-500";
       case "orange": return "bg-orange-500";
+      case "amber": return "bg-amber-500";
       case "blue": return "bg-blue-500";
+      case "teal": return "bg-teal-500";
+      case "green":
       case "emerald": return "bg-emerald-500";
       case "purple": return "bg-purple-500";
       default: return "bg-slate-500";
@@ -105,7 +113,10 @@ export function OperationalCalendar() {
     switch (color) {
       case "red": return "bg-red-100 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800/60";
       case "orange": return "bg-orange-100 text-orange-700 border-orange-200 dark:bg-orange-950/40 dark:text-orange-300 dark:border-orange-800/60";
+      case "amber": return "bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60";
       case "blue": return "bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800/60";
+      case "teal": return "bg-teal-100 text-teal-800 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800/60";
+      case "green":
       case "emerald": return "bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60";
       case "purple": return "bg-purple-100 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800/60";
       default: return "bg-slate-100 text-slate-700 border-slate-200 dark:bg-muted dark:text-foreground dark:border-border";

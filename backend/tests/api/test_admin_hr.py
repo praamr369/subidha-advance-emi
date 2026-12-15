@@ -1,8 +1,11 @@
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal
 
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from accounts.models import StaffIdentity
 from accounting.models import (
     AttendanceStatus,
     EmployeeAttendance,
@@ -12,6 +15,7 @@ from accounting.models import (
     LeaveType,
     LeaveRequest,
 )
+from subscriptions.services.dashboard_calendar_service import fetch_dashboard_calendar_events
 from tests.helpers import create_admin_user, create_user
 
 
@@ -281,3 +285,173 @@ class AdminHrApiTests(APITestCase):
             self.assertEqual(summary.status_code, status.HTTP_403_FORBIDDEN, summary.data)
             self.assertEqual(payroll.status_code, status.HTTP_403_FORBIDDEN, payroll.data)
             self.assertEqual(staff.status_code, status.HTTP_403_FORBIDDEN, staff.data)
+
+    def test_attendance_workspace_monthly_only_half_day_leaves_and_calendar(self):
+        today = timezone.localdate()
+        monthly_emp = EmployeeProfile.objects.create(
+            name="Monthly Staff",
+            phone="919300000101",
+            joining_date=today - timedelta(days=90),
+            employment_type=EmploymentType.PERMANENT_MONTHLY,
+            base_salary=Decimal("30000.00"),
+            payroll_eligible=True,
+            salary_pay_day=max(1, min(28, today.day)),
+        )
+        daily_emp = EmployeeProfile.objects.create(
+            name="Daily Helper",
+            phone="919300000102",
+            joining_date=today - timedelta(days=30),
+            employment_type=EmploymentType.DAILY_WAGE,
+            daily_wage_rate=Decimal("600.00"),
+        )
+        temp_emp = EmployeeProfile.objects.create(
+            name="Temp Staff",
+            phone="919300000103",
+            joining_date=today - timedelta(days=30),
+            employment_type=EmploymentType.TEMPORARY,
+            base_salary=Decimal("10000.00"),
+        )
+
+        # Marking daily/temporary attendance must fail with 400
+        bad_att = self.client.post(
+            "/api/v1/admin/hr/attendance/",
+            {"employee": daily_emp.id, "attendance_date": today.isoformat(), "status": AttendanceStatus.PRESENT},
+            format="json",
+        )
+        self.assertEqual(bad_att.status_code, status.HTTP_400_BAD_REQUEST, bad_att.data)
+
+        # Create half-day (0.5d) leave request via admin endpoint
+        casual, _ = LeaveType.objects.get_or_create(
+            code="CL",
+            defaults={"name": "Casual Leave", "is_paid": True},
+        )
+        hd_res = self.client.post(
+            "/api/v1/admin/hr/leave-requests/",
+            {
+                "employee": monthly_emp.id,
+                "leave_type": casual.id,
+                "start_date": today.isoformat(),
+                "end_date": today.isoformat(),
+                "is_half_day": True,
+                "reason": "Doctor appointment",
+            },
+            format="json",
+        )
+        self.assertEqual(hd_res.status_code, status.HTTP_201_CREATED, hd_res.data)
+        self.assertEqual(hd_res.data["day_count"], "0.5")
+        self.assertTrue(hd_res.data["is_half_day"])
+
+        # Workspace shows only 1 monthly staff, 2 non-monthly exempt, 1 pending half-day leave, and payslip due
+        ws_res = self.client.get(f"/api/v1/admin/hr/attendance/workspace/?date={today.isoformat()}")
+        self.assertEqual(ws_res.status_code, status.HTTP_200_OK, ws_res.data)
+        self.assertEqual(ws_res.data["counts"]["monthly_staff_count"], 1)
+        self.assertEqual(ws_res.data["counts"]["non_monthly_staff_count"], 2)
+        self.assertEqual(ws_res.data["counts"]["pending_leave_count"], 1)
+        self.assertEqual(ws_res.data["counts"]["pending_half_day_leave_count"], 1)
+        self.assertGreaterEqual(ws_res.data["counts"]["payslips_due_count"], 1)
+
+        # Approve half-day leave -> syncs HALF_DAY attendance row automatically
+        leave_id = hd_res.data["id"]
+        app_res = self.client.patch(
+            f"/api/v1/admin/hr/leave-requests/{leave_id}/",
+            {"action": "APPROVE"},
+            format="json",
+        )
+        self.assertEqual(app_res.status_code, status.HTTP_200_OK, app_res.data)
+        self.assertTrue(
+            EmployeeAttendance.objects.filter(
+                employee=monthly_emp,
+                attendance_date=today,
+                status=AttendanceStatus.HALF_DAY,
+                leave_request_id=leave_id,
+            ).exists()
+        )
+
+        # Dashboard and analytics track monthly count=1 cleanly (not 3)
+        dash = self.client.get("/api/v1/admin/dashboard/?refresh=1")
+        self.assertEqual(dash.status_code, status.HTTP_200_OK, dash.data)
+        self.assertEqual(dash.data["attendance"]["total_staff"], 1)
+        self.assertEqual(dash.data["attendance"]["non_monthly_staff_count"], 2)
+        self.assertEqual(dash.data["attendance"]["half_day"], 1)
+        self.assertGreaterEqual(dash.data["attendance"]["payslips_due_count"], 1)
+
+        analytics = self.client.get("/api/v1/admin/dashboard/analytics/")
+        self.assertEqual(analytics.status_code, status.HTTP_200_OK, analytics.data)
+        self.assertEqual(analytics.data["staff"]["attendance_staff_count"], 1)
+        self.assertEqual(analytics.data["staff"]["non_monthly_staff_count"], 2)
+        self.assertEqual(analytics.data["staff"]["leaves"]["approved_half_day_today_count"], 1)
+
+        # Calendar contains STAFF_ATTENDANCE, STAFF_LEAVE (Half-Day), and PAYSLIP_DUE
+        cal_events = fetch_dashboard_calendar_events(today - timedelta(days=2), today + timedelta(days=35), self.admin)
+        source_types = {ev["source_type"] for ev in cal_events}
+        self.assertIn("STAFF_ATTENDANCE", source_types)
+        self.assertIn("STAFF_LEAVE", source_types)
+        self.assertIn("PAYSLIP_DUE", source_types)
+
+        # Confirm payslip via confirm-payslip endpoint with manual override
+        ws_after = self.client.get(f"/api/v1/admin/hr/attendance/workspace/?employee={monthly_emp.id}")
+        cycle = ws_after.data["selected_employee_detail"]["cycle"]
+        conf_res = self.client.post(
+            "/api/v1/admin/hr/attendance/confirm-payslip/",
+            {
+                "employee": monthly_emp.id,
+                "year": cycle["target_year"],
+                "month": cycle["target_month"],
+                "attendance_from": cycle["cycle_start_date"],
+                "attendance_to": cycle["cycle_end_date"],
+                "confirm": True,
+                "confirmation_note": "Confirmed from API test",
+                "manual_override": {
+                    "bonus_label": "Attendance Incentive",
+                    "bonus_amount": "500.00",
+                    "override_reason": "Verified full attendance bonus",
+                },
+            },
+            format="json",
+        )
+        self.assertEqual(conf_res.status_code, status.HTTP_200_OK, conf_res.data)
+        self.assertEqual(conf_res.data["salary_sheet"]["status"], "DRAFT")
+
+    def test_staff_portal_attendance_gating_and_half_day_leave(self):
+        today = timezone.localdate()
+        casual, _ = LeaveType.objects.get_or_create(
+            code="CL",
+            defaults={"name": "Casual Leave", "is_paid": True},
+        )
+        daily_emp = EmployeeProfile.objects.create(
+            name="Staff Portal Daily",
+            phone="919300000201",
+            joining_date=today - timedelta(days=15),
+            employment_type=EmploymentType.DAILY_WAGE,
+            daily_wage_rate=Decimal("500.00"),
+        )
+        staff_user = create_user(
+            username="staff_portal_daily",
+            role="STAFF",
+            phone="919300000201",
+            password="StaffPass123!",
+        )
+        StaffIdentity.objects.create(user=staff_user, employee=daily_emp, login_enabled=True)
+        self.client.force_authenticate(staff_user)
+
+        get_att = self.client.get("/api/v1/staff/attendance/")
+        self.assertEqual(get_att.status_code, status.HTTP_200_OK, get_att.data)
+        self.assertFalse(get_att.data["attendance_required"])
+
+        post_att = self.client.post("/api/v1/staff/attendance/", {}, format="json")
+        self.assertEqual(post_att.status_code, status.HTTP_400_BAD_REQUEST, post_att.data)
+
+        post_leave = self.client.post(
+            "/api/v1/staff/leave-requests/",
+            {
+                "leave_type": casual.id,
+                "start_date": today.isoformat(),
+                "end_date": today.isoformat(),
+                "is_half_day": True,
+                "reason": "Half-day personal errand",
+            },
+            format="json",
+        )
+        self.assertEqual(post_leave.status_code, status.HTTP_201_CREATED, post_leave.data)
+        self.assertEqual(post_leave.data["day_count"], "0.5")
+        self.assertTrue(post_leave.data["is_half_day"])

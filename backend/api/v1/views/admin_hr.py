@@ -36,13 +36,22 @@ from accounting.services.hr_workspace_service import (
     approve_leave_request_action,
     create_staff_profile,
     get_hr_summary,
+    get_monthly_attendance_sheet_workspace,
     mark_attendance,
     record_salary_payment,
     reject_expense_claim_action,
     reject_leave_request_action,
     _write_audit,
 )
-from accounting.services.workforce_service import leave_balance_rows, upsert_employee_expense_claim_draft, upsert_leave_request_draft
+from accounting.services.workforce_service import (
+    assert_attendance_tracked_employee,
+    build_monthly_attendance_sheet_detail,
+    confirm_and_generate_salary_sheet,
+    leave_balance_rows,
+    resolve_employee_payslip_cycle,
+    upsert_employee_expense_claim_draft,
+    upsert_leave_request_draft,
+)
 from api.v1.permissions import IsAdmin
 from api.v1.serializers.accounting import (
     EmployeeAttendanceSerializer,
@@ -739,8 +748,194 @@ class AdminHrAttendanceListCreateView(_AdminBase):
         serializer.is_valid(raise_exception=True)
         employee = get_object_or_404(EmployeeProfile, pk=serializer.validated_data["employee"])
         attendance_date = serializer.validated_data.get("attendance_date") or timezone.localdate()
-        attendance = mark_attendance(performed_by=request.user, employee=employee, attendance_date=attendance_date, status=serializer.validated_data["status"], notes=serializer.validated_data.get("notes") or "", worked_hours=serializer.validated_data.get("worked_hours"), overtime_hours=serializer.validated_data.get("overtime_hours"))
+        try:
+            attendance = mark_attendance(
+                performed_by=request.user,
+                employee=employee,
+                attendance_date=attendance_date,
+                status=serializer.validated_data["status"],
+                notes=serializer.validated_data.get("notes") or "",
+                worked_hours=serializer.validated_data.get("worked_hours"),
+                overtime_hours=serializer.validated_data.get("overtime_hours"),
+            )
+        except (ValueError, DjangoValidationError) as exc:
+            raise serializers.ValidationError({"detail": str(exc)}) from exc
         return Response(EmployeeAttendanceSerializer(attendance, context={"request": request}).data, status=status.HTTP_201_CREATED)
+
+
+class AdminHrAttendanceWorkspaceView(_AdminBase):
+    def get(self, request):
+        raw_branch = request.query_params.get("branch")
+        branch_id = int(raw_branch) if raw_branch else resolve_request_branch_id(request)
+        employee_id = request.query_params.get("employee")
+        year = request.query_params.get("year")
+        month = request.query_params.get("month")
+        raw_date = request.query_params.get("date")
+        raw_from = request.query_params.get("from")
+        raw_to = request.query_params.get("to")
+        try:
+            payload = get_monthly_attendance_sheet_workspace(
+                branch_id=branch_id,
+                employee_id=int(employee_id) if employee_id else None,
+                target_date=date.fromisoformat(raw_date) if raw_date else None,
+                date_from=date.fromisoformat(raw_from) if raw_from else None,
+                date_to=date.fromisoformat(raw_to) if raw_to else None,
+                year=int(year) if year else None,
+                month=int(month) if month else None,
+            )
+        except ValueError as exc:
+            raise serializers.ValidationError({"detail": str(exc)}) from exc
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+class HrAttendanceBulkEntrySerializer(serializers.Serializer):
+    employee = serializers.IntegerField()
+    attendance_date = serializers.DateField(required=False)
+    status = serializers.ChoiceField(choices=AttendanceStatus.choices)
+    notes = serializers.CharField(required=False, allow_blank=True)
+    worked_hours = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
+    overtime_hours = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
+
+
+class HrAttendanceBulkMarkSerializer(serializers.Serializer):
+    entries = HrAttendanceBulkEntrySerializer(many=True, required=False)
+    employees = serializers.ListField(child=serializers.IntegerField(), required=False)
+    attendance_date = serializers.DateField(required=False)
+    status = serializers.ChoiceField(choices=AttendanceStatus.choices, required=False)
+    notes = serializers.CharField(required=False, allow_blank=True)
+    worked_hours = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
+    overtime_hours = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
+
+    def validate(self, attrs):
+        entries = attrs.get("entries")
+        employees = attrs.get("employees")
+        if not entries and not employees:
+            raise serializers.ValidationError({"detail": "Provide entries or employees for bulk attendance."})
+        if not entries and not attrs.get("status"):
+            raise serializers.ValidationError({"status": "Status is required when marking by employee IDs."})
+        return attrs
+
+
+class AdminHrAttendanceBulkMarkView(_AdminBase):
+    def post(self, request):
+        serializer = HrAttendanceBulkMarkSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        vd = serializer.validated_data
+        entries = vd.get("entries")
+        if not entries:
+            shared_date = vd.get("attendance_date") or timezone.localdate()
+            entries = [
+                {
+                    "employee": emp_id,
+                    "attendance_date": shared_date,
+                    "status": vd["status"],
+                    "notes": vd.get("notes") or "",
+                    "worked_hours": vd.get("worked_hours"),
+                    "overtime_hours": vd.get("overtime_hours"),
+                }
+                for emp_id in vd.get("employees", [])
+            ]
+
+        updated_rows = []
+        try:
+            with transaction.atomic():
+                for entry in entries:
+                    employee = get_object_or_404(EmployeeProfile, pk=entry["employee"])
+                    att_date = entry.get("attendance_date") or timezone.localdate()
+                    row = mark_attendance(
+                        performed_by=request.user,
+                        employee=employee,
+                        attendance_date=att_date,
+                        status=entry["status"],
+                        notes=entry.get("notes") or "",
+                        worked_hours=entry.get("worked_hours"),
+                        overtime_hours=entry.get("overtime_hours"),
+                    )
+                    updated_rows.append(row)
+        except (ValueError, DjangoValidationError) as exc:
+            raise serializers.ValidationError({"detail": str(exc)}) from exc
+
+        return Response(
+            {
+                "updated_count": len(updated_rows),
+                "results": EmployeeAttendanceSerializer(updated_rows, many=True, context={"request": request}).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class HrPayslipManualOverrideSerializer(serializers.Serializer):
+    override_enabled = serializers.BooleanField(required=False, default=False)
+    waive_absence_deduction = serializers.BooleanField(required=False, default=False)
+    override_base_salary = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    override_overtime_hours = serializers.DecimalField(max_digits=6, decimal_places=2, required=False, allow_null=True)
+    override_unpaid_leave_days = serializers.DecimalField(max_digits=5, decimal_places=1, required=False, allow_null=True)
+    override_absent_days = serializers.DecimalField(max_digits=5, decimal_places=1, required=False, allow_null=True)
+    override_advance_recovery = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    bonus_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    bonus_label = serializers.CharField(required=False, allow_blank=True, max_length=120)
+    extra_deduction_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
+    extra_deduction_label = serializers.CharField(required=False, allow_blank=True, max_length=120)
+    override_reason = serializers.CharField(required=False, allow_blank=True, max_length=500)
+
+
+class HrConfirmPayslipSerializer(serializers.Serializer):
+    employee = serializers.IntegerField()
+    year = serializers.IntegerField(required=False, allow_null=True)
+    month = serializers.IntegerField(required=False, allow_null=True)
+    attendance_from = serializers.DateField(required=False, allow_null=True)
+    attendance_to = serializers.DateField(required=False, allow_null=True)
+    confirm = serializers.BooleanField(required=False, default=False)
+    preview_only = serializers.BooleanField(required=False, default=False)
+    confirmation_note = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    manual_override = HrPayslipManualOverrideSerializer(required=False)
+
+
+class AdminHrConfirmPayslipView(_AdminBase):
+    def post(self, request):
+        serializer = HrConfirmPayslipSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        vd = serializer.validated_data
+        employee = get_object_or_404(EmployeeProfile, pk=vd["employee"])
+
+        if vd.get("preview_only"):
+            try:
+                assert_attendance_tracked_employee(employee)
+                detail = build_monthly_attendance_sheet_detail(
+                    employee=employee,
+                    year=vd.get("year"),
+                    month=vd.get("month"),
+                    date_from=vd.get("attendance_from"),
+                    date_to=vd.get("attendance_to"),
+                    manual_override=vd.get("manual_override"),
+                )
+            except (ValueError, DjangoValidationError) as exc:
+                raise serializers.ValidationError({"detail": str(exc)}) from exc
+            return Response({"preview": detail}, status=status.HTTP_200_OK)
+
+        try:
+            sheet, detail = confirm_and_generate_salary_sheet(
+                employee=employee,
+                year=vd.get("year"),
+                month=vd.get("month"),
+                attendance_from=vd.get("attendance_from"),
+                attendance_to=vd.get("attendance_to"),
+                confirm=bool(vd.get("confirm")),
+                manual_override=vd.get("manual_override"),
+                confirmation_note=vd.get("confirmation_note") or "",
+                require_attendance_tracked=True,
+                performed_by=request.user,
+            )
+        except (ValueError, DjangoValidationError) as exc:
+            raise serializers.ValidationError({"detail": str(exc)}) from exc
+
+        return Response(
+            {
+                "salary_sheet": SalarySheetSerializer(sheet, context={"request": request}).data,
+                "detail": detail,
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class HrLeavePatchSerializer(serializers.Serializer):
@@ -753,6 +948,8 @@ class AdminHrLeaveRequestCreateSerializer(serializers.Serializer):
     leave_type = serializers.IntegerField()
     start_date = serializers.DateField()
     end_date = serializers.DateField(required=False, allow_null=True)
+    day_count = serializers.DecimalField(max_digits=5, decimal_places=1, required=False, allow_null=True)
+    is_half_day = serializers.BooleanField(required=False, default=False)
     reason = serializers.CharField(required=False, allow_blank=True)
     notes = serializers.CharField(required=False, allow_blank=True)
 
@@ -762,10 +959,13 @@ class AdminHrLeaveRequestsListCreateView(_AdminBase):
         qs = LeaveRequest.objects.select_related("employee", "leave_type").all().order_by("-created_at", "-id")
         status_value = request.query_params.get("status")
         employee_id = request.query_params.get("employee")
+        is_half_day = request.query_params.get("is_half_day")
         if status_value:
             qs = qs.filter(status=status_value.strip().upper())
         if employee_id:
             qs = qs.filter(employee_id=employee_id)
+        if is_half_day in {"1", "true", "TRUE", "yes", "YES"}:
+            qs = qs.filter(day_count=Decimal("0.5"))
         results = list(qs[:200])
         return Response({"count": qs.count(), "results": LeaveRequestSerializer(results, many=True, context={"request": request}).data})
 
@@ -775,20 +975,31 @@ class AdminHrLeaveRequestsListCreateView(_AdminBase):
         vd = serializer.validated_data
         start_date = vd["start_date"]
         end_date = vd.get("end_date") or start_date
+        is_half_day = bool(vd.get("is_half_day")) or (vd.get("day_count") == Decimal("0.5"))
+        if is_half_day and end_date != start_date:
+            raise serializers.ValidationError(
+                {"end_date": "Half-day leave must be on a single date (start_date and end_date must match)."}
+            )
 
         employee = get_object_or_404(EmployeeProfile, pk=vd["employee"])
         leave_type = get_object_or_404(LeaveType, pk=vd["leave_type"], is_active=True)
 
+        payload = {
+            "employee": employee,
+            "leave_type": leave_type,
+            "start_date": start_date,
+            "end_date": end_date,
+            "reason": vd.get("reason", ""),
+            "notes": vd.get("notes", ""),
+        }
+        if is_half_day:
+            payload["day_count"] = Decimal("0.5")
+        elif vd.get("day_count") is not None:
+            payload["day_count"] = vd["day_count"]
+
         try:
             leave_request = upsert_leave_request_draft(
-                payload={
-                    "employee": employee,
-                    "leave_type": leave_type,
-                    "start_date": start_date,
-                    "end_date": end_date,
-                    "reason": vd.get("reason", ""),
-                    "notes": vd.get("notes", ""),
-                },
+                payload=payload,
                 performed_by=request.user,
             )
         except (ValueError, DjangoValidationError) as exc:
@@ -799,7 +1010,14 @@ class AdminHrLeaveRequestsListCreateView(_AdminBase):
             action_type="HR_LEAVE_REQUEST_CREATED_BY_ADMIN",
             model_name="LeaveRequest",
             object_id=leave_request.id,
-            metadata={"employee_id": employee.id, "leave_type_id": leave_type.id, "start_date": str(start_date), "end_date": str(end_date)},
+            metadata={
+                "employee_id": employee.id,
+                "leave_type_id": leave_type.id,
+                "start_date": str(start_date),
+                "end_date": str(end_date),
+                "day_count": str(leave_request.day_count),
+                "is_half_day": is_half_day,
+            },
         )
         return Response(LeaveRequestSerializer(leave_request, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
@@ -854,6 +1072,8 @@ class AdminHrExpenseClaimPatchView(_AdminBase):
 
 class AdminHrPayrollView(_AdminBase):
     def get(self, request):
+        from subscriptions.models import AuditLog
+
         period = PayrollPeriod.objects.order_by("-year", "-month", "-id").first()
         sheets_qs = (
             SalarySheet.objects
@@ -870,8 +1090,54 @@ class AdminHrPayrollView(_AdminBase):
             sheets_qs = sheets_qs.filter(year=int(year))
         if month:
             sheets_qs = sheets_qs.filter(month=int(month))
-        sheets = sheets_qs[:100]
-        return Response({"current_period": None if period is None else {"id": period.id, "code": period.code, "status": period.status}, "salary_sheets": SalarySheetSerializer(sheets, many=True, context={"request": request}).data})
+        sheets = list(sheets_qs[:100])
+        sheet_ids = [s.id for s in sheets]
+        confirmation_audits: dict = {}
+        if sheet_ids:
+            for audit_row in (
+                AuditLog.objects.filter(
+                    model_name="SalarySheet",
+                    object_id__in=sheet_ids,
+                    metadata__event="ACCOUNTING_SALARY_SHEET_CONFIRMED",
+                ).order_by("created_at", "id")
+            ):
+                confirmation_audits[audit_row.object_id] = audit_row
+
+        today = timezone.localdate()
+        payslips_due = []
+        for emp in (
+            EmployeeProfile.objects.filter(
+                is_active=True,
+                employment_type=EmploymentType.PERMANENT_MONTHLY,
+            )
+            .prefetch_related("salary_sheets")
+            .order_by("name", "id")
+        ):
+            if not (emp.payroll_eligible or (emp.base_salary or Decimal("0.00")) > Decimal("0.00")):
+                continue
+            cycle = resolve_employee_payslip_cycle(emp, as_of=today)
+            if cycle["due_status"] in {"DUE_TODAY", "OVERDUE"}:
+                payslips_due.append(
+                    {
+                        "employee_id": emp.id,
+                        "employee_code": emp.employee_code,
+                        "name": emp.name,
+                        "department": emp.department,
+                        **cycle,
+                    }
+                )
+
+        return Response(
+            {
+                "current_period": None if period is None else {"id": period.id, "code": period.code, "status": period.status},
+                "salary_sheets": SalarySheetSerializer(
+                    sheets,
+                    many=True,
+                    context={"request": request, "confirmation_audits": confirmation_audits},
+                ).data,
+                "payslips_due": payslips_due,
+            }
+        )
 
     def post(self, request):
         serializer = SalarySheetSerializer(data=request.data, context={"request": request})

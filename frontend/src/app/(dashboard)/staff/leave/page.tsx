@@ -21,7 +21,7 @@ export default function StaffLeavePage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [form, setForm] = useState({ leave_type: "", start_date: "", end_date: "", reason: "" });
+  const [form, setForm] = useState({ leave_type: "", start_date: "", end_date: "", is_half_day: false, reason: "" });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -58,10 +58,12 @@ export default function StaffLeavePage() {
       await createStaffLeaveRequest({
         leave_type: Number(form.leave_type),
         start_date: form.start_date,
-        end_date: form.end_date || undefined,
+        end_date: form.is_half_day ? form.start_date : form.end_date || undefined,
+        is_half_day: form.is_half_day,
+        day_count: form.is_half_day ? "0.5" : undefined,
         reason: form.reason || undefined,
       });
-      setForm({ leave_type: "", start_date: "", end_date: "", reason: "" });
+      setForm({ leave_type: "", start_date: "", end_date: "", is_half_day: false, reason: "" });
       setMessage("Leave request submitted. Awaiting admin approval.");
       await load();
     } catch (err) {
@@ -120,19 +122,53 @@ export default function StaffLeavePage() {
             <div className="mt-3 grid gap-3 sm:grid-cols-4">
               <select className="rounded-lg border border-border bg-background px-3 py-2 text-sm" value={form.leave_type} onChange={(e) => setForm((c) => ({ ...c, leave_type: e.target.value }))}>
                 <option value="">Select leave type</option>
-                {leaveTypes.map((lt) => <option key={lt.id} value={lt.id}>{lt.name} ({lt.code})</option>)}
+                {leaveTypes.map((lt) => <option key={lt.id} value={lt.id}>{lt.name} ({lt.code}) · {lt.is_paid ? "Paid" : "Unpaid"}</option>)}
               </select>
-              <input type="date" className="rounded-lg border border-border bg-background px-3 py-2 text-sm" value={form.start_date} onChange={(e) => setForm((c) => ({ ...c, start_date: e.target.value }))} />
-              <input type="date" className="rounded-lg border border-border bg-background px-3 py-2 text-sm" placeholder="End date (optional)" value={form.end_date} onChange={(e) => setForm((c) => ({ ...c, end_date: e.target.value }))} />
+              <input
+                type="date"
+                className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                value={form.start_date}
+                onChange={(e) =>
+                  setForm((c) => ({
+                    ...c,
+                    start_date: e.target.value,
+                    end_date: c.is_half_day ? e.target.value : c.end_date,
+                  }))
+                }
+              />
+              <input
+                type="date"
+                disabled={form.is_half_day}
+                className="rounded-lg border border-border bg-background px-3 py-2 text-sm disabled:opacity-50"
+                placeholder="End date (optional)"
+                value={form.is_half_day ? form.start_date : form.end_date}
+                onChange={(e) => setForm((c) => ({ ...c, end_date: e.target.value }))}
+              />
               <input className="rounded-lg border border-border bg-background px-3 py-2 text-sm" placeholder="Reason" value={form.reason} onChange={(e) => setForm((c) => ({ ...c, reason: e.target.value }))} />
             </div>
-            <button
-              onClick={handleSubmit}
-              disabled={submitting}
-              className="mt-3 rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
-            >
-              {submitting ? "Submitting…" : "Submit leave request"}
-            </button>
+            <div className="mt-3 flex flex-wrap items-center gap-4">
+              <label className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+                <input
+                  type="checkbox"
+                  checked={form.is_half_day}
+                  onChange={(e) =>
+                    setForm((c) => ({
+                      ...c,
+                      is_half_day: e.target.checked,
+                      end_date: e.target.checked ? c.start_date : c.end_date,
+                    }))
+                  }
+                />
+                Half-day leave (0.5 day)
+              </label>
+              <button
+                onClick={handleSubmit}
+                disabled={submitting}
+                className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 disabled:opacity-50"
+              >
+                {submitting ? "Submitting…" : "Submit leave request"}
+              </button>
+            </div>
           </section>
 
           <section className="overflow-x-auto rounded-2xl border border-border bg-card shadow-sm">
@@ -159,7 +195,14 @@ export default function StaffLeavePage() {
                       <td className="px-4 py-3 font-mono text-xs">{row.request_no}</td>
                       <td className="px-4 py-3">{row.leave_type_name}</td>
                       <td className="px-4 py-3">{row.start_date} → {row.end_date}</td>
-                      <td className="px-4 py-3">{row.day_count}</td>
+                      <td className="px-4 py-3">
+                        {row.day_count}d
+                        {(Boolean(row.is_half_day) || Number(row.day_count) === 0.5) ? (
+                          <span className="ml-1.5 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-800">
+                            Half Day
+                          </span>
+                        ) : null}
+                      </td>
                       <td className="px-4 py-3 font-semibold">{row.status}</td>
                       <td className="px-4 py-3 text-muted-foreground">{row.reason || "—"}</td>
                       <td className="px-4 py-3">

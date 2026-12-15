@@ -928,7 +928,9 @@ export default function AdminDashboardPage() {
   const purchaseActionCount =
     (purchaseDrafts?.count ?? 0) + (purchaseApproved?.count ?? 0);
   const payrollActionCount =
-    (salaryPayables?.count ?? 0) + (expenseClaimQueue?.count ?? 0);
+    (salaryPayables?.count ?? 0) +
+    (expenseClaimQueue?.count ?? 0) +
+    (legacy?.modules?.hr?.payslips_due_count ?? 0);
   const serviceDeskActionCount =
     openServiceCases?.count ?? serviceDeskOverview?.summary.open_count ?? 0;
   const reminderActionCount =
@@ -1263,29 +1265,53 @@ export default function AdminDashboardPage() {
                   />
                   <ModuleOperationalCard
                     title="HR & Payroll"
-                    href={ROUTES.admin.hrStaff}
+                    href={ROUTES.admin.hrAttendance}
                     icon={<Users className="h-4 w-4 text-white" />}
                     iconBg="bg-emerald-600 dark:bg-emerald-700"
                     alert={
-                      legacy.modules.hr.pending_leave_requests + legacy.modules.hr.unpaid_salary_sheets > 0
+                      legacy.modules.hr.pending_leave_requests +
+                        legacy.modules.hr.unpaid_salary_sheets +
+                        (legacy.modules.hr.payslips_due_count ?? 0) >
+                      0
                     }
                     kpis={[
-                      { value: legacy.modules.hr.active_staff, label: "Staff", tone: "neutral" },
-                      { value: legacy.modules.hr.pending_leave_requests, label: "Leave req", tone: legacy.modules.hr.pending_leave_requests > 0 ? "warning" : "success" },
-                      { value: legacy.modules.hr.unpaid_salary_sheets, label: "Unpaid sal", tone: legacy.modules.hr.unpaid_salary_sheets > 0 ? "danger" : "success" },
+                      {
+                        value: legacy.modules.hr.monthly_attendance_staff ?? legacy.modules.hr.active_staff,
+                        label: "Monthly",
+                        tone: "neutral",
+                      },
+                      {
+                        value: legacy.modules.hr.pending_leave_requests,
+                        label:
+                          (legacy.modules.hr.pending_half_day_leaves ?? 0) > 0
+                            ? `Leaves (${legacy.modules.hr.pending_half_day_leaves} HD)`
+                            : "Leaves",
+                        tone: legacy.modules.hr.pending_leave_requests > 0 ? "warning" : "success",
+                      },
+                      {
+                        value: legacy.modules.hr.payslips_due_count ?? legacy.modules.hr.unpaid_salary_sheets,
+                        label: (legacy.modules.hr.payslips_overdue_count ?? 0) > 0 ? "Slips overdue" : "Slips due",
+                        tone:
+                          (legacy.modules.hr.payslips_overdue_count ?? 0) > 0
+                            ? "danger"
+                            : (legacy.modules.hr.payslips_due_count ?? 0) > 0
+                            ? "warning"
+                            : "success",
+                      },
                     ]}
                     bar={
                       legacy.attendance && legacy.attendance.total_staff > 0 ? {
                         value: legacy.attendance.present + legacy.attendance.half_day,
                         max: legacy.attendance.total_staff,
                         color: "bg-emerald-500",
-                        label: "Staff present today",
+                        label: `Monthly attendance${legacy.modules.hr.next_payslip_generate_date ? ` · Next gen ${formatDate(legacy.modules.hr.next_payslip_generate_date)}` : ""}`,
                       } : undefined
                     }
                     actions={[
-                      { label: "Staff directory", href: ROUTES.admin.hrStaff },
-                      { label: "Run payroll", href: ROUTES.admin.hrPayroll },
+                      { label: "Attendance sheet", href: ROUTES.admin.hrAttendance },
                       { label: "Leave requests", href: ROUTES.admin.hrLeave },
+                      { label: "Run payroll", href: ROUTES.admin.hrPayroll },
+                      { label: "Staff directory", href: ROUTES.admin.hrStaff },
                     ]}
                   />
                   <ModuleOperationalCard
@@ -1386,13 +1412,18 @@ export default function AdminDashboardPage() {
             {/* Attendance Block */}
             {legacy.attendance ? (
               <WorkspaceSection
-                title="Today's Attendance"
-                description="Staff presence snapshot for today."
+                title="Today's Attendance, Leaves & Payslip Cycle"
+                description="Tracks permanent monthly staff only. Non-monthly / non-permanent staff are exempt from daily attendance counts."
               >
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
                   <div className="rounded-xl border border-border bg-card p-4 text-center">
                     <div className="text-2xl font-bold text-foreground">{legacy.attendance.total_staff}</div>
-                    <div className="mt-1 text-[11px] font-medium text-muted-foreground uppercase tracking-wide">Total Staff</div>
+                    <div className="mt-1 text-[11px] font-medium text-muted-foreground uppercase tracking-wide">Monthly Staff</div>
+                    {legacy.attendance.non_monthly_staff_count > 0 ? (
+                      <div className="mt-1 text-[10px] text-muted-foreground">
+                        +{legacy.attendance.non_monthly_staff_count} non-monthly exempt
+                      </div>
+                    ) : null}
                   </div>
                   <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 dark:bg-emerald-900/20 dark:border-emerald-800/40 p-4 text-center">
                     <div className="text-2xl font-bold text-emerald-700 dark:text-emerald-400">{legacy.attendance.present}</div>
@@ -1411,36 +1442,73 @@ export default function AdminDashboardPage() {
                     <div className="mt-1 text-[11px] font-medium text-sky-600/80 dark:text-sky-400/80 uppercase tracking-wide">On Leave</div>
                   </div>
                 </div>
-                {legacy.attendance.total_staff > 0 ? (
-                  <div className="mt-4">
-                    <div className="flex items-center justify-between text-xs text-muted-foreground mb-1.5">
-                      <span>Attendance Rate</span>
-                      <span className="font-bold text-foreground">{legacy.attendance.attendance_rate}%</span>
-                    </div>
-                    <div className="h-2.5 w-full rounded-full bg-slate-200/80 dark:bg-slate-700/60 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-emerald-500 transition-all duration-700"
-                        style={{ width: `${legacy.attendance.attendance_rate}%` }}
-                      />
-                    </div>
-                    {legacy.attendance.not_marked > 0 ? (
-                      <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
-                        {legacy.attendance.not_marked} staff not yet marked today
-                      </p>
-                    ) : null}
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <ActionButton href={ROUTES.admin.hrAttendance} variant="secondary" className="h-8 px-3 text-xs">
-                        Mark Attendance
-                      </ActionButton>
-                      <ActionButton href={ROUTES.admin.hrStaff} variant="secondary" className="h-8 px-3 text-xs">
-                        View Staff
-                      </ActionButton>
-                      <ActionButton href={ROUTES.admin.hrPayroll} variant="secondary" className="h-8 px-3 text-xs">
-                        Run Payroll
-                      </ActionButton>
-                    </div>
+                <div className="mt-3 grid gap-2 sm:grid-cols-3 text-xs">
+                  <Link
+                    href={`${ROUTES.admin.hrAttendance}?tab=leaves`}
+                    className="rounded-xl border border-border bg-muted/40 px-3 py-2.5 flex items-center justify-between hover:border-ring"
+                  >
+                    <span className="text-muted-foreground">Applied Leaves (Pending / Half-Day)</span>
+                    <span className="font-bold text-foreground">
+                      {legacy.attendance.pending_leaves} ({legacy.attendance.pending_half_day_leaves} HD)
+                    </span>
+                  </Link>
+                  <Link
+                    href={`${ROUTES.admin.hrAttendance}?tab=leaves`}
+                    className="rounded-xl border border-border bg-muted/40 px-3 py-2.5 flex items-center justify-between hover:border-ring"
+                  >
+                    <span className="text-muted-foreground">Approved Leaves Today</span>
+                    <span className="font-bold text-foreground">
+                      {legacy.attendance.approved_leaves_today} ({legacy.attendance.approved_half_day_leaves_today} HD)
+                    </span>
+                  </Link>
+                  <Link
+                    href={`${ROUTES.admin.hrAttendance}?tab=payslip`}
+                    className="rounded-xl border border-border bg-muted/40 px-3 py-2.5 flex items-center justify-between hover:border-ring"
+                  >
+                    <span className="text-muted-foreground">Payslip Generate Posture</span>
+                    <span className={legacy.attendance.payslips_overdue_count > 0 ? "font-bold text-red-600" : "font-bold text-foreground"}>
+                      {legacy.attendance.payslips_due_count} due
+                      {legacy.attendance.next_payslip_generate_date
+                        ? ` · Next ${formatDate(legacy.attendance.next_payslip_generate_date)}`
+                        : ""}
+                    </span>
+                  </Link>
+                </div>
+                <div className="mt-4">
+                  {legacy.attendance.total_staff > 0 ? (
+                    <>
+                      <div className="flex items-center justify-between text-xs text-muted-foreground mb-1.5">
+                        <span>Monthly Staff Attendance Rate</span>
+                        <span className="font-bold text-foreground">{legacy.attendance.attendance_rate}%</span>
+                      </div>
+                      <div className="h-2.5 w-full rounded-full bg-slate-200/80 dark:bg-slate-700/60 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-emerald-500 transition-all duration-700"
+                          style={{ width: `${legacy.attendance.attendance_rate}%` }}
+                        />
+                      </div>
+                      {legacy.attendance.not_marked > 0 ? (
+                        <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+                          {legacy.attendance.not_marked} monthly staff not yet marked today
+                        </p>
+                      ) : null}
+                    </>
+                  ) : null}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <ActionButton href={ROUTES.admin.hrAttendance} variant="secondary" className="h-8 px-3 text-xs">
+                      Attendance &amp; Cycle Sheet
+                    </ActionButton>
+                    <ActionButton href={`${ROUTES.admin.hrAttendance}?tab=leaves`} variant="secondary" className="h-8 px-3 text-xs">
+                      Applied &amp; Half-Day Leaves
+                    </ActionButton>
+                    <ActionButton href={`${ROUTES.admin.hrAttendance}?tab=payslip`} variant="secondary" className="h-8 px-3 text-xs">
+                      Confirm Payslips
+                    </ActionButton>
+                    <ActionButton href={ROUTES.admin.hrPayroll} variant="secondary" className="h-8 px-3 text-xs">
+                      Run Payroll
+                    </ActionButton>
                   </div>
-                ) : null}
+                </div>
               </WorkspaceSection>
             ) : null}
 
@@ -1735,10 +1803,28 @@ export default function AdminDashboardPage() {
                   />
                   <AttentionRow
                     title="Purchase and payroll posture"
-                    detail={`${purchaseActionCount} purchase bill(s), ${payrollActionCount} salary/reimbursement item(s) need controlled follow-up.`}
+                    detail={`${purchaseActionCount} purchase bill(s), ${payrollActionCount} salary/reimbursement/payslip-due item(s) need controlled follow-up.`}
                     value={String(purchaseActionCount + payrollActionCount)}
                     href={ROUTES.admin.accounting}
                     tone={purchaseActionCount + payrollActionCount > 0 ? "warning" : "success"}
+                  />
+                  <AttentionRow
+                    title="Monthly staff leaves & payslip generation"
+                    detail={`${legacy?.modules?.hr?.pending_leave_requests ?? 0} applied leave(s) (${legacy?.modules?.hr?.pending_half_day_leaves ?? 0} half-day), ${legacy?.modules?.hr?.payslips_due_count ?? 0} payslip(s) due (${legacy?.modules?.hr?.payslips_overdue_count ?? 0} overdue).${legacy?.modules?.hr?.next_payslip_generate_date ? ` Next generate: ${formatDate(legacy.modules.hr.next_payslip_generate_date)}.` : ""}`}
+                    value={String(
+                      (legacy?.modules?.hr?.pending_leave_requests ?? 0) +
+                        (legacy?.modules?.hr?.payslips_due_count ?? 0)
+                    )}
+                    href={ROUTES.admin.hrAttendance}
+                    tone={
+                      (legacy?.modules?.hr?.payslips_overdue_count ?? 0) > 0
+                        ? "danger"
+                        : (legacy?.modules?.hr?.pending_leave_requests ?? 0) +
+                            (legacy?.modules?.hr?.payslips_due_count ?? 0) >
+                          0
+                        ? "warning"
+                        : "success"
+                    }
                   />
                   <AttentionRow
                     title="Stock refill & shortage requests"

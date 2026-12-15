@@ -7,7 +7,7 @@ from django.utils.crypto import get_random_string
 from rest_framework import serializers
 
 from accounts.models import StaffIdentity, UserRole
-from accounting.models import EmployeeAttendance, EmployeeProfile, SalaryPayment, SalarySheet
+from accounting.models import EmployeeAttendance, EmployeeProfile, EmploymentType, SalaryPayment, SalarySheet
 from api.v1.serializers.accounting import EmployeeAttendanceSerializer, EmployeeProfileSerializer, SalarySheetSerializer
 from crm.models import PartyLink, PartyLinkRole
 from crm.services.party_service import serialize_party_media, sync_party_for_employee
@@ -203,6 +203,8 @@ def attendance_payload(employee: EmployeeProfile, year: int | None = None, month
     for status in queryset.values_list("status", flat=True):
         counts[status] = counts.get(status, 0) + 1
     return {
+        "attendance_required": employee.employment_type == EmploymentType.PERMANENT_MONTHLY,
+        "employment_type": employee.employment_type,
         "today": EmployeeAttendanceSerializer(today_entry).data if today_entry else None,
         "counts": counts,
         "results": EmployeeAttendanceSerializer(queryset[:62], many=True).data,

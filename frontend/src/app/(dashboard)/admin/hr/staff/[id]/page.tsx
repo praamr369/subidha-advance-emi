@@ -82,7 +82,7 @@ const DETAIL_TABS = [
 ] as const;
 type DetailTab = (typeof DETAIL_TABS)[number];
 
-const ATT_STATUSES = ["PRESENT", "HALF_DAY", "ABSENT", "LATE", "LEAVE", "HOLIDAY", "WEEKLY_OFF"] as const;
+const ATT_STATUSES = ["PRESENT", "HALF_DAY", "ABSENT", "LEAVE"] as const;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -413,7 +413,7 @@ function EditPanel({ staff, branches, onCancel, onSaved }: {
           {inp("Piece rate amount", "piece_rate_amount")}
           {inp("Piece rate unit", "piece_rate_unit_label")}
           {inp("Salary effective from", "salary_effective_from", "date")}
-          {inp("Salary pay day (1–31)", "salary_pay_day")}
+          {inp("Salary pay day (1–28)", "salary_pay_day")}
           <label className="flex flex-col gap-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Payment mode
             <select value={form.payment_mode} onChange={(e) => up("payment_mode", e.target.value)}
@@ -535,7 +535,7 @@ export default function AdminHrStaffProfilePage() {
 
   // Leave request form
   const [leaveFormOpen, setLeaveFormOpen] = useState(false);
-  const [leaveForm, setLeaveForm] = useState({ leave_type: "", start_date: "", end_date: "", reason: "" });
+  const [leaveForm, setLeaveForm] = useState({ leave_type: "", start_date: "", end_date: "", is_half_day: false, reason: "" });
   const [leaveSaving, setLeaveSaving] = useState(false);
   const [leaveFormErr, setLeaveFormErr] = useState<string | null>(null);
 
@@ -563,9 +563,7 @@ export default function AdminHrStaffProfilePage() {
     const daysInMonth = y && m ? new Date(y, m, 0).getDate() : 0;
     return {
       present: count("PRESENT"), halfDay: count("HALF_DAY"),
-      absent: count("ABSENT"), late: count("LATE"),
-      leave: count("LEAVE"), holiday: count("HOLIDAY"),
-      weeklyOff: count("WEEKLY_OFF"),
+      absent: count("ABSENT"), leave: count("LEAVE"),
       notMarked: Math.max(daysInMonth - attendance.length, 0), daysInMonth,
     };
   }, [attendance, attMonth]);
@@ -680,9 +678,17 @@ export default function AdminHrStaffProfilePage() {
     if (!staff || !leaveForm.leave_type || !leaveForm.start_date) { setLeaveFormErr("Leave type and start date are required."); return; }
     setLeaveSaving(true); setLeaveFormErr(null);
     try {
-      await createHrLeaveRequest({ employee: staff.id, leave_type: Number(leaveForm.leave_type), start_date: leaveForm.start_date, end_date: leaveForm.end_date || undefined, reason: leaveForm.reason || undefined });
+      await createHrLeaveRequest({
+        employee: staff.id,
+        leave_type: Number(leaveForm.leave_type),
+        start_date: leaveForm.start_date,
+        end_date: leaveForm.is_half_day ? leaveForm.start_date : leaveForm.end_date || undefined,
+        is_half_day: leaveForm.is_half_day,
+        day_count: leaveForm.is_half_day ? "0.5" : undefined,
+        reason: leaveForm.reason || undefined,
+      });
       setNotice("Leave request submitted.");
-      setLeaveFormOpen(false); setLeaveForm({ leave_type: "", start_date: "", end_date: "", reason: "" });
+      setLeaveFormOpen(false); setLeaveForm({ leave_type: "", start_date: "", end_date: "", is_half_day: false, reason: "" });
       await load();
     } catch (err) { setLeaveFormErr(err instanceof Error ? err.message : "Failed to submit."); }
     finally { setLeaveSaving(false); }
@@ -838,8 +844,8 @@ export default function AdminHrStaffProfilePage() {
   if (error && !staff) return <ERPPageShell title="Staff Profile"><ERPErrorState title="Profile unavailable" description={error} onRetry={() => void load()} /></ERPPageShell>;
   if (!staff) return <ERPPageShell title="Staff Profile"><ERPEmptyState title="Staff not found" /></ERPPageShell>;
 
-  const pendingLeave    = leave.filter((l) => l.status === "PENDING");
-  const pendingExpenses = expenses.filter((e) => e.status === "PENDING");
+  const pendingLeave    = leave.filter((l) => l.status === "DRAFT");
+  const pendingExpenses = expenses.filter((e) => e.status === "DRAFT");
   const pendingAdvances = advances.filter((a) => a.status === "DRAFT");
   const outstandingAdv  = advances.filter((a) => ["DISBURSED", "PARTIALLY_RECOVERED"].includes(a.status));
   const avatarBg        = staff.is_active ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground";
@@ -1056,14 +1062,12 @@ export default function AdminHrStaffProfilePage() {
               <span className="text-xs text-muted-foreground">{attendanceSummary.daysInMonth} days · {attendance.length} marked</span>
             </div>
 
-            <div className="mb-4 grid gap-2 grid-cols-4 sm:grid-cols-7">
+            <div className="mb-4 grid gap-2 grid-cols-2 sm:grid-cols-5">
               {[
                 { label: "Present",    value: attendanceSummary.present,   ok: true },
                 { label: "Half day",   value: attendanceSummary.halfDay },
-                { label: "Late",       value: attendanceSummary.late },
                 { label: "Leave",      value: attendanceSummary.leave },
                 { label: "Absent",     value: attendanceSummary.absent,    bad: true },
-                { label: "Holiday",    value: attendanceSummary.holiday },
                 { label: "Not marked", value: attendanceSummary.notMarked, bad: attendanceSummary.notMarked > 0 },
               ].map(({ label, value, ok, bad }) => (
                 <div key={label} className={`rounded-xl border px-3 py-2 text-center ${ok ? "border-emerald-200 bg-emerald-50" : bad ? "border-red-200 bg-red-50" : "border-border bg-card"}`}>
@@ -1076,43 +1080,50 @@ export default function AdminHrStaffProfilePage() {
             {attMsg   && <Notice ok onClose={() => setAttMsg(null)}>{attMsg}</Notice>}
             {attError && <Notice onClose={() => setAttError(null)}>{attError}</Notice>}
 
-            {/* Mark form */}
-            <div className="rounded-2xl border border-border bg-muted/20 p-4">
-              <p className="mb-3 text-sm font-semibold text-foreground">Mark / correct attendance</p>
-              <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-                <label htmlFor="f-date-setattform-c-c-date-e-target-value-" className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                  Date
-                  <input type="date" value={attForm.date} onChange={(e) => setAttForm((c) => ({ ...c, date: e.target.value }))}
-                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm" />
-                </label>
-                <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                  Status
-                  <select value={attForm.status} onChange={(e) => setAttForm((c) => ({ ...c, status: e.target.value }))}
-                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm">
-                    {ATT_STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}
-                  </select>
-                </label>
-                <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                  Worked hrs
-                  <input type="number" step="0.5" min="0" value={attForm.worked_hours} onChange={(e) => setAttForm((c) => ({ ...c, worked_hours: e.target.value }))}
-                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm" />
-                </label>
-                <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                  OT hrs
-                  <input type="number" step="0.5" min="0" value={attForm.overtime_hours} onChange={(e) => setAttForm((c) => ({ ...c, overtime_hours: e.target.value }))}
-                    className="h-9 rounded-lg border border-border bg-background px-3 text-sm" />
-                </label>
-                <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide lg:col-span-2">
-                  Notes
-                  <input value={attForm.notes} onChange={(e) => setAttForm((c) => ({ ...c, notes: e.target.value }))}
-                    placeholder="Optional" className="h-9 rounded-lg border border-border bg-background px-3 text-sm" />
-                </label>
+            {/* Mark form (Monthly permanent staff only) */}
+            {staff.employment_type === "PERMANENT_MONTHLY" ? (
+              <div className="rounded-2xl border border-border bg-muted/20 p-4">
+                <p className="mb-3 text-sm font-semibold text-foreground">Mark / correct attendance</p>
+                <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                  <label htmlFor="f-date-setattform-c-c-date-e-target-value-" className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    Date
+                    <input type="date" value={attForm.date} onChange={(e) => setAttForm((c) => ({ ...c, date: e.target.value }))}
+                      className="h-9 rounded-lg border border-border bg-background px-3 text-sm" />
+                  </label>
+                  <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    Status
+                    <select value={attForm.status} onChange={(e) => setAttForm((c) => ({ ...c, status: e.target.value }))}
+                      className="h-9 rounded-lg border border-border bg-background px-3 text-sm">
+                      {ATT_STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}
+                    </select>
+                  </label>
+                  <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    Worked hrs
+                    <input type="number" step="0.5" min="0" value={attForm.worked_hours} onChange={(e) => setAttForm((c) => ({ ...c, worked_hours: e.target.value }))}
+                      className="h-9 rounded-lg border border-border bg-background px-3 text-sm" />
+                  </label>
+                  <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    OT hrs
+                    <input type="number" step="0.5" min="0" value={attForm.overtime_hours} onChange={(e) => setAttForm((c) => ({ ...c, overtime_hours: e.target.value }))}
+                      className="h-9 rounded-lg border border-border bg-background px-3 text-sm" />
+                  </label>
+                  <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide lg:col-span-2">
+                    Notes
+                    <input value={attForm.notes} onChange={(e) => setAttForm((c) => ({ ...c, notes: e.target.value }))}
+                      placeholder="Optional" className="h-9 rounded-lg border border-border bg-background px-3 text-sm" />
+                  </label>
+                </div>
+                <button type="button" disabled={attSaving} onClick={() => void submitAttendance()}
+                  className="mt-3 rounded-xl bg-primary px-5 py-2 text-sm font-bold text-primary-foreground hover:opacity-90 disabled:opacity-50 transition">
+                  {attSaving ? "Saving…" : "Save attendance"}
+                </button>
               </div>
-              <button type="button" disabled={attSaving} onClick={() => void submitAttendance()}
-                className="mt-3 rounded-xl bg-primary px-5 py-2 text-sm font-bold text-primary-foreground hover:opacity-90 disabled:opacity-50 transition">
-                {attSaving ? "Saving…" : "Save attendance"}
-              </button>
-            </div>
+            ) : (
+              <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-blue-900">
+                Daily attendance marking is disabled because this staff member is{" "}
+                <strong>{(staff.employment_type || "non-monthly").replace(/_/g, " ")}</strong> (not Permanent Monthly).
+              </div>
+            )}
 
             <TinyTable empty="No attendance marked this month"
               columns={["Date", "Status", "Worked hrs", "OT hrs", "Notes"]}
@@ -1164,18 +1175,18 @@ export default function AdminHrStaffProfilePage() {
                     <select value={leaveForm.leave_type} onChange={(e) => setLeaveForm((c) => ({ ...c, leave_type: e.target.value }))}
                       className="h-9 rounded-lg border border-input bg-background px-3 text-sm">
                       <option value="">Select…</option>
-                      {leaveTypes.map((lt) => <option key={lt.id} value={lt.id}>{lt.name}</option>)}
+                      {leaveTypes.map((lt) => <option key={lt.id} value={lt.id}>{lt.name} ({lt.is_paid ? "Paid" : "Unpaid"})</option>)}
                     </select>
                   </label>
                   <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                     Start date
-                    <input type="date" value={leaveForm.start_date} onChange={(e) => setLeaveForm((c) => ({ ...c, start_date: e.target.value }))}
+                    <input type="date" value={leaveForm.start_date} onChange={(e) => setLeaveForm((c) => ({ ...c, start_date: e.target.value, end_date: c.is_half_day ? e.target.value : c.end_date }))}
                       className="h-9 rounded-lg border border-input bg-background px-3 text-sm" />
                   </label>
                   <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                     End date
-                    <input type="date" value={leaveForm.end_date} onChange={(e) => setLeaveForm((c) => ({ ...c, end_date: e.target.value }))}
-                      className="h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                    <input type="date" disabled={leaveForm.is_half_day} value={leaveForm.is_half_day ? leaveForm.start_date : leaveForm.end_date} onChange={(e) => setLeaveForm((c) => ({ ...c, end_date: e.target.value }))}
+                      className="h-9 rounded-lg border border-input bg-background px-3 text-sm disabled:opacity-50" />
                   </label>
                   <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
                     Reason
@@ -1183,6 +1194,14 @@ export default function AdminHrStaffProfilePage() {
                       className="h-9 rounded-lg border border-input bg-background px-3 text-sm" />
                   </label>
                 </div>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={leaveForm.is_half_day}
+                    onChange={(e) => setLeaveForm((c) => ({ ...c, is_half_day: e.target.checked, end_date: e.target.checked ? c.start_date : c.end_date }))}
+                  />
+                  Half-day leave (0.5 day)
+                </label>
                 {leaveFormErr && <Notice>{leaveFormErr}</Notice>}
                 <div className="flex gap-2">
                   <button type="button" disabled={leaveSaving} onClick={() => void submitLeaveRequest()}
@@ -1203,7 +1222,7 @@ export default function AdminHrStaffProfilePage() {
                 fmt(r.end_date),
                 r.day_count,
                 <ERPStatusBadge key="s" status={r.status} label={r.status} />,
-                r.status === "PENDING" ? (
+                r.status === "DRAFT" ? (
                   <div key="a" className="flex gap-1.5">
                     <button type="button" onClick={() => void actOnLeave(r.id, "APPROVE")}
                       className="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-200 transition">Approve</button>
@@ -1224,7 +1243,7 @@ export default function AdminHrStaffProfilePage() {
                 fmtCur(e.amount),
                 e.purpose,
                 <ERPStatusBadge key="s" status={e.status} label={e.status} />,
-                e.status === "PENDING" ? (
+                e.status === "DRAFT" ? (
                   <div key="a" className="flex gap-1.5">
                     <button type="button" disabled={expenseBusy === e.id} onClick={() => void actOnExpense(e.id, "APPROVE")}
                       className="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-200 disabled:opacity-50 transition">Approve</button>

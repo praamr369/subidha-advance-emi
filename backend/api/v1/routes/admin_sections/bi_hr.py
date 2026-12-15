@@ -9,7 +9,10 @@ from api.v1.views.admin_bi import AdminBiInventoryIntelligenceView
 from api.v1.views.admin_bi import AdminBiProfitabilityView
 from api.v1.views.admin_bi import AdminBiSummaryView
 from api.v1.views.admin_erp import AdminGlobalSearchView
+from api.v1.views.admin_hr import AdminHrAttendanceBulkMarkView
 from api.v1.views.admin_hr import AdminHrAttendanceListCreateView
+from api.v1.views.admin_hr import AdminHrAttendanceWorkspaceView
+from api.v1.views.admin_hr import AdminHrConfirmPayslipView
 from api.v1.views.admin_hr import AdminHrExpenseClaimPatchView
 from api.v1.views.admin_hr import AdminHrExpenseClaimsListCreateView
 from api.v1.views.admin_hr import AdminHrLeaveRequestPatchView
@@ -53,6 +56,9 @@ urlpatterns = [
     path("hr/staff-documents/<int:document_id>/", AdminHrStaffDocumentPatchView.as_view()),
     path("hr/staff-documents/<int:document_id>/review/", AdminHrStaffDocumentReviewView.as_view()),
     path("hr/attendance/", AdminHrAttendanceListCreateView.as_view()),
+    path("hr/attendance/workspace/", AdminHrAttendanceWorkspaceView.as_view()),
+    path("hr/attendance/bulk/", AdminHrAttendanceBulkMarkView.as_view()),
+    path("hr/attendance/confirm-payslip/", AdminHrConfirmPayslipView.as_view()),
     path("hr/leave-requests/", AdminHrLeaveRequestsListCreateView.as_view()),
     path("hr/leave-requests/<int:leave_request_id>/", AdminHrLeaveRequestPatchView.as_view()),
     path("hr/expense-claims/", AdminHrExpenseClaimsListCreateView.as_view()),

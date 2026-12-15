@@ -1174,7 +1174,12 @@ class LeaveRequestActionSerializer(serializers.Serializer):
 class LeaveRequestSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source="employee.name", read_only=True)
     employee_code = serializers.CharField(source="employee.employee_code", read_only=True)
+    employee_employment_type = serializers.CharField(source="employee.employment_type", read_only=True)
+    attendance_tracked = serializers.SerializerMethodField()
     leave_type_name = serializers.CharField(source="leave_type.name", read_only=True)
+    leave_type_code = serializers.CharField(source="leave_type.code", read_only=True)
+    leave_type_is_paid = serializers.BooleanField(source="leave_type.is_paid", read_only=True)
+    is_half_day = serializers.BooleanField(required=False, default=False)
     approved_by_username = serializers.CharField(source="approved_by.username", read_only=True)
     rejected_by_username = serializers.CharField(source="rejected_by.username", read_only=True)
     cancelled_by_username = serializers.CharField(source="cancelled_by.username", read_only=True)
@@ -1187,11 +1192,16 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
             "employee",
             "employee_name",
             "employee_code",
+            "employee_employment_type",
+            "attendance_tracked",
             "leave_type",
             "leave_type_name",
+            "leave_type_code",
+            "leave_type_is_paid",
             "start_date",
             "end_date",
             "day_count",
+            "is_half_day",
             "status",
             "reason",
             "notes",
@@ -1228,11 +1238,29 @@ class LeaveRequestSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def get_attendance_tracked(self, obj):
+        return bool(obj.employee_id and obj.employee.employment_type == EmploymentType.PERMANENT_MONTHLY)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["is_half_day"] = Decimal(str(instance.day_count or "0")) == Decimal("0.5")
+        return data
+
     def validate(self, attrs):
         attrs = super().validate(attrs)
         instance = getattr(self, "instance", None)
         if instance and instance.status != LeaveRequestStatus.DRAFT:
             raise serializers.ValidationError("Only draft leave requests can be edited.")
+        is_half_day = bool(attrs.pop("is_half_day", False))
+        if is_half_day:
+            start = attrs.get("start_date") or (instance.start_date if instance else None)
+            end = attrs.get("end_date") or start
+            if start and end and end != start:
+                raise serializers.ValidationError(
+                    {"end_date": "Half-day leave must be on a single date (start_date and end_date must match)."}
+                )
+            attrs["end_date"] = start
+            attrs["day_count"] = Decimal("0.5")
         return attrs
 
     def create(self, validated_data):
@@ -1291,6 +1319,7 @@ class SalarySheetSerializer(serializers.ModelSerializer):
     )
     payment_total = serializers.SerializerMethodField()
     outstanding_amount = serializers.SerializerMethodField()
+    manual_override_summary = serializers.SerializerMethodField()
     lines = SalarySheetLineSerializer(many=True, required=False)
     auto_generate = serializers.BooleanField(write_only=True, required=False, default=False)
     gross_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True, default=None)
@@ -1320,6 +1349,7 @@ class SalarySheetSerializer(serializers.ModelSerializer):
             "posted_journal_entry_no",
             "payment_total",
             "outstanding_amount",
+            "manual_override_summary",
             "lines",
             "auto_generate",
             "created_at",
@@ -1380,6 +1410,35 @@ class SalarySheetSerializer(serializers.ModelSerializer):
         total = sum(payment.amount for payment in obj.salary_payments.all())
         outstanding = obj.net_amount - total
         return f"{outstanding:.2f}"
+
+    def get_manual_override_summary(self, obj):
+        audits_map = self.context.get("confirmation_audits")
+        if isinstance(audits_map, dict):
+            audit_row = audits_map.get(obj.id)
+        else:
+            from subscriptions.models import AuditLog
+
+            audit_row = (
+                AuditLog.objects.filter(
+                    model_name="SalarySheet",
+                    object_id=obj.id,
+                    metadata__event="ACCOUNTING_SALARY_SHEET_CONFIRMED",
+                )
+                .order_by("-created_at", "-id")
+                .first()
+            )
+        if audit_row is None:
+            return None
+        meta = audit_row.metadata or {}
+        return {
+            "confirmed_at": audit_row.created_at.isoformat(),
+            "manual_override_applied": bool(meta.get("manual_override_applied")),
+            "override_reason": meta.get("override_reason") or "",
+            "confirmation_note": meta.get("confirmation_note") or "",
+            "override_changes": meta.get("override_changes") or [],
+            "attendance_from": meta.get("attendance_from"),
+            "attendance_to": meta.get("attendance_to"),
+        }
 
 
 class SalaryPaymentSerializer(serializers.ModelSerializer):
@@ -1503,7 +1562,13 @@ class EmployeeAttendanceSerializer(serializers.ModelSerializer):
     employee_name = serializers.CharField(source="employee.name", read_only=True)
     employee_code = serializers.CharField(source="employee.employee_code", read_only=True)
     employee_department = serializers.CharField(source="employee.department", read_only=True)
+    employee_employment_type = serializers.CharField(source="employee.employment_type", read_only=True)
     leave_request_no = serializers.CharField(source="leave_request.request_no", read_only=True)
+    leave_request_status = serializers.CharField(source="leave_request.status", read_only=True, default=None)
+    leave_type_name = serializers.SerializerMethodField()
+    leave_is_paid = serializers.SerializerMethodField()
+    leave_day_count = serializers.SerializerMethodField()
+    is_half_day_leave = serializers.SerializerMethodField()
     recorded_by_username = serializers.CharField(source="recorded_by.username", read_only=True)
 
     class Meta:
@@ -1514,12 +1579,18 @@ class EmployeeAttendanceSerializer(serializers.ModelSerializer):
             "employee_name",
             "employee_code",
             "employee_department",
+            "employee_employment_type",
             "attendance_date",
             "status",
             "worked_hours",
             "overtime_hours",
             "leave_request",
             "leave_request_no",
+            "leave_request_status",
+            "leave_type_name",
+            "leave_is_paid",
+            "leave_day_count",
+            "is_half_day_leave",
             "notes",
             "recorded_by",
             "recorded_by_username",
@@ -1533,6 +1604,32 @@ class EmployeeAttendanceSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def get_leave_type_name(self, obj):
+        return obj.leave_request.leave_type.name if obj.leave_request_id and obj.leave_request.leave_type_id else None
+
+    def get_leave_is_paid(self, obj):
+        return obj.leave_request.leave_type.is_paid if obj.leave_request_id and obj.leave_request.leave_type_id else None
+
+    def get_leave_day_count(self, obj):
+        return f"{Decimal(obj.leave_request.day_count):.1f}" if obj.leave_request_id else None
+
+    def get_is_half_day_leave(self, obj):
+        return bool(obj.leave_request_id and Decimal(obj.leave_request.day_count) == Decimal("0.5"))
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        employee = attrs.get("employee") or getattr(self.instance, "employee", None)
+        if employee is not None and employee.employment_type != EmploymentType.PERMANENT_MONTHLY:
+            raise serializers.ValidationError(
+                {
+                    "employee": (
+                        "Daily attendance sheet is only required for permanent monthly staff. "
+                        "Non-monthly / non-permanent staff do not use daily attendance."
+                    )
+                }
+            )
+        return attrs
 
     def create(self, validated_data):
         request = self.context.get("request")

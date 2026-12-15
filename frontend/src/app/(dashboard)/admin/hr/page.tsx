@@ -75,10 +75,10 @@ export default function AdminHrWorkspacePage() {
       ]}
       statusBadge={{ label: "Admin Only", tone: "info" }}
       stats={[
-        { label: "Active staff", value: payload ? payload.total_active_staff : "—", tone: payload ? "info" : "default" },
+        { label: "Monthly staff", value: payload ? payload.total_active_staff : "—", tone: payload ? "info" : "default" },
         { label: "Present today", value: payload ? payload.today_present : "—", tone: payload ? "success" : "default" },
-        { label: "Absent today", value: payload ? payload.today_absent : "—", tone: payload ? "warning" : "default" },
-        { label: "Leave pending", value: payload ? payload.pending_leave_requests : "—", tone: payload ? "warning" : "default" },
+        { label: "Leave pending", value: payload ? `${payload.pending_leave_requests}${payload.half_day_leaves_pending ? ` (${payload.half_day_leaves_pending} HD)` : ""}` : "—", tone: payload && payload.pending_leave_requests > 0 ? "warning" : "success" },
+        { label: "Payslips due", value: payload ? (payload.payslips_due_count ?? 0) : "—", tone: payload && (payload.payslips_overdue_count ?? 0) > 0 ? "danger" : payload && (payload.payslips_due_count ?? 0) > 0 ? "warning" : "success" },
       ]}
     >
       {loading ? <ERPLoadingState label="Loading HR workspace..." /> : null}
@@ -95,11 +95,15 @@ export default function AdminHrWorkspacePage() {
             title="HR & Staff — separation rules"
             description="Staff profile source, onboarding workflow, attendance source workflow, payroll setup, and salary payment source live here. Payroll accounting bridge status and reconciliation evidence are in Accounting & Reconciliation. No payroll journal, money movement, receipt, accounting bridge posting, or reconciliation item is created from any page in this group."
           />
-          <ERPSectionShell title="Work queue" description="Snapshot summary from existing HR registers and payroll-safe models.">
+          <ERPSectionShell title="Work queue" description="Snapshot summary from existing HR registers and payroll-safe models (monthly staff attendance & payslip cycles).">
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+              <StatCard label="Non-monthly exempt" value={payload.non_monthly_staff_count ?? 0} tone="default" />
+              <StatCard label="Payslips overdue" value={payload.payslips_overdue_count ?? 0} tone={(payload.payslips_overdue_count ?? 0) > 0 ? "danger" : "success"} />
+              <StatCard label="Next payslip date" value={payload.next_payslip_generate_date ?? "All clear"} tone="info" />
               <StatCard label="Expense claims pending" value={payload.pending_expense_claims} tone={payload.pending_expense_claims > 0 ? "warning" : "success"} />
               <StatCard label="Payroll pending" value={payload.payroll_pending} tone={payload.payroll_pending > 0 ? "info" : "success"} />
-              <StatCard label="Salary payments pending" value={payload.salary_payment_pending} tone={payload.salary_payment_pending > 0 ? "warning" : "success"} />
+              <StatCard label="Salary payments count" value={payload.salary_payment_pending} tone="default" />
+              <StatCard label="Approved leaves today" value={payload.approved_leaves_today ?? 0} tone="info" />
               <StatCard label="As of" value={new Date(payload.as_of).toLocaleString("en-IN")} tone="default" />
             </div>
           </ERPSectionShell>
