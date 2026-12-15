@@ -252,3 +252,21 @@ class WorkbenchAPITestCase(TransactionTestCase):
         # Verify changes
         customer = Customer.objects.get(id=self.customer.id)
         self.assertEqual(customer.name, "Updated Name")
+
+    def test_partner_product_request_options_and_list(self):
+        """Partner product request options/list accept User safely without AttributeError."""
+        partner = User.objects.create_user(
+            username="partner_pr_test",
+            email="partner_pr@test.com",
+            password="testpass123",
+            phone="9333333333",
+        )
+        partner.role = UserRole.PARTNER
+        partner.save(update_fields=["role"])
+
+        self.client.force_authenticate(user=partner)
+        opts_resp = self.client.get("/api/v1/partner/product-request-options/")
+        self.assertEqual(opts_resp.status_code, 200)
+
+        list_resp = self.client.get("/api/v1/partner/product-requests/")
+        self.assertEqual(list_resp.status_code, 200)

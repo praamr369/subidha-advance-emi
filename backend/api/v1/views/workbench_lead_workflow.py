@@ -63,7 +63,7 @@ class WorkbenchLeadDetailView(APIView):
                     "name": lead.name,
                     "phone": lead.phone or "N/A",
                     "email": lead.email or "N/A",
-                    "source": lead.customer_source or "Unknown",
+                    "source": lead.source or "Unknown",
                     "status": lead.status,
                     "stage": self._get_stage(lead.status),
                     "assigned_to": lead.assigned_to.get_full_name() if lead.assigned_to else "Unassigned",
@@ -152,7 +152,8 @@ class WorkbenchLeadUpdateView(APIView):
             if "assigned_to_id" in request.data:
                 assigned_to_id = request.data.get("assigned_to_id")
                 if assigned_to_id:
-                    from django.contrib.auth.models import User
+                    from django.contrib.auth import get_user_model
+                    User = get_user_model()
                     assigned_to = User.objects.get(id=assigned_to_id)
                     lead.assigned_to = assigned_to
                 else:

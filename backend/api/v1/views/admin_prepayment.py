@@ -38,7 +38,7 @@ def prepayment_calculate_view(request, subscription_id):
 
     # Calculate remaining EMIs
     total_emis = sub.tenure_months
-    paid_count = sub.emi_payments.filter(status='PAID').count()  # Assuming EMI payments tracked
+    paid_count = sub.emis.filter(status='PAID').count()
     remaining_emis = total_emis - paid_count
 
     if remaining_emis <= 0:
@@ -135,7 +135,7 @@ def prepayment_unlock_delivery_view(request, subscription_id):
 
     # Validate amount meets threshold
     total_emis = sub.tenure_months
-    paid_count = sub.emi_payments.filter(status='PAID').count()
+    paid_count = sub.emis.filter(status='PAID').count()
     remaining_emis = total_emis - paid_count
 
     if remaining_emis <= 0:
@@ -214,7 +214,7 @@ def prepayment_list_view(request):
             "customer_name": str(sub.customer),
             "prepayment_amount": str(sub.prepayment_amount),
             "prepayment_date": sub.prepayment_date.isoformat() if sub.prepayment_date else None,
-            "delivery_status": sub.delivery.status if hasattr(sub, 'delivery') else None,
+            "delivery_status": sub.delivery.status if getattr(sub, 'delivery', None) else None,
         })
 
     return Response({

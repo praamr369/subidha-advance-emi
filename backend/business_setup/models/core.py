@@ -35,6 +35,28 @@ def business_compliance_document_upload_to(instance, filename: str) -> str:
     return f"business/compliance/{doc_type}/{doc_type}-{token}{extension}"
 
 
+def _get_cached_singleton(cls, cache_key: str, fetcher):
+    """Fetch singleton from cache, only populating cache outside open DB transactions."""
+    from django.core.cache import cache
+    from django.db import connections
+
+    obj = cache.get(cache_key)
+    if obj is None:
+        obj = fetcher()
+        if obj is not None and not connections[cls.objects.db].in_atomic_block:
+            cache.set(cache_key, obj, timeout=86400)
+    return obj
+
+
+def _invalidate_singleton_cache(cache_key: str, using: str | None = None) -> None:
+    """Clear singleton cache immediately and again on transaction commit."""
+    from django.core.cache import cache
+    from django.db import DEFAULT_DB_ALIAS, transaction
+
+    cache.delete(cache_key)
+    transaction.on_commit(lambda: cache.delete(cache_key), using=using or DEFAULT_DB_ALIAS)
+
+
 class BusinessProfile(BusinessSetupTimeStampedModel):
     legal_name = models.CharField(max_length=255)
     trade_name = models.CharField(max_length=255, blank=True, default="")
@@ -140,13 +162,11 @@ class BusinessProfile(BusinessSetupTimeStampedModel):
 
     @classmethod
     def get_current(cls):
-        from django.core.cache import cache
-        bp = cache.get("business_profile_singleton")
-        if bp is None:
-            bp = cls.objects.order_by("id").first()
-            if bp:
-                cache.set("business_profile_singleton", bp, timeout=86400)
-        return bp
+        return _get_cached_singleton(
+            cls,
+            "business_profile_singleton",
+            lambda: cls.objects.order_by("id").first(),
+        )
 
     def save(self, *args, **kwargs):
         if self.pk is None:
@@ -189,13 +209,12 @@ class BusinessProfile(BusinessSetupTimeStampedModel):
         self.timezone_name = (self.timezone_name or "").strip() or "Asia/Kolkata"
         self.full_clean()
         super().save(*args, **kwargs)
-        from django.core.cache import cache
-        cache.delete("business_profile_singleton")
+        _invalidate_singleton_cache("business_profile_singleton", using=self._state.db)
 
     def delete(self, *args, **kwargs):
+        db_alias = self._state.db
         super().delete(*args, **kwargs)
-        from django.core.cache import cache
-        cache.delete("business_profile_singleton")
+        _invalidate_singleton_cache("business_profile_singleton", using=db_alias)
 
     def __str__(self):
         return self.trade_name or self.legal_name
@@ -358,13 +377,11 @@ class BusinessRulePolicy(BusinessSetupTimeStampedModel):
 
     @classmethod
     def get_current(cls):
-        from django.core.cache import cache
-        policy = cache.get("active_business_rule_policy")
-        if policy is None:
-            policy = cls.objects.filter(is_active=True).order_by("-effective_from", "-id").first()
-            if policy:
-                cache.set("active_business_rule_policy", policy, timeout=86400)
-        return policy
+        return _get_cached_singleton(
+            cls,
+            "active_business_rule_policy",
+            lambda: cls.objects.filter(is_active=True).order_by("-effective_from", "-id").first(),
+        )
 
     def clean(self):
         errors = {}
@@ -442,13 +459,12 @@ class BusinessRulePolicy(BusinessSetupTimeStampedModel):
         self.late_payment_charge_label = (self.late_payment_charge_label or "").strip() or "Late Payment Charge"
         self.full_clean()
         super().save(*args, **kwargs)
-        from django.core.cache import cache
-        cache.delete("active_business_rule_policy")
+        _invalidate_singleton_cache("active_business_rule_policy", using=self._state.db)
 
     def delete(self, *args, **kwargs):
+        db_alias = self._state.db
         super().delete(*args, **kwargs)
-        from django.core.cache import cache
-        cache.delete("active_business_rule_policy")
+        _invalidate_singleton_cache("active_business_rule_policy", using=db_alias)
 
     def __str__(self):
         return f"{self.name} [{self.risk_status}]"
@@ -464,13 +480,11 @@ class PublicBusinessProfile(BusinessSetupTimeStampedModel):
 
     @classmethod
     def get_current(cls):
-        from django.core.cache import cache
-        bp = cache.get("public_business_profile_singleton")
-        if bp is None:
-            bp = cls.objects.filter(is_active=True).first()
-            if bp:
-                cache.set("public_business_profile_singleton", bp, timeout=86400)
-        return bp
+        return _get_cached_singleton(
+            cls,
+            "public_business_profile_singleton",
+            lambda: cls.objects.filter(is_active=True).first(),
+        )
 
     display_name = models.CharField(max_length=255, blank=True, default="")
     tagline = models.CharField(max_length=255, blank=True, default="")
@@ -575,15 +589,12 @@ class PublicBusinessProfile(BusinessSetupTimeStampedModel):
 
         self.full_clean()
         super().save(*args, **kwargs)
-        from django.core.cache import cache
-        if self.is_active:
-            cache.delete("public_business_profile_singleton")
+        _invalidate_singleton_cache("public_business_profile_singleton", using=self._state.db)
 
     def delete(self, *args, **kwargs):
+        db_alias = self._state.db
         super().delete(*args, **kwargs)
-        from django.core.cache import cache
-        if self.is_active:
-            cache.delete("public_business_profile_singleton")
+        _invalidate_singleton_cache("public_business_profile_singleton", using=db_alias)
 
     def __str__(self):
         return self.display_name or "Public Business Profile"

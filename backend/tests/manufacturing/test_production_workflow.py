@@ -207,3 +207,12 @@ class ManufacturingWorkflowTests(TestCase):
                 reference_id=str(return_line.id),
             ).exists()
         )
+
+    def test_unsaved_active_bom_clean_does_not_raise_pk_value_error(self):
+        from manufacturing.models import ManufacturingBom
+
+        bom = ManufacturingBom(
+            finished_good_inventory_item=self.fg_item,
+            status=ManufacturingBomStatus.ACTIVE,
+        )
+        bom.clean()

@@ -1,3 +1,4 @@
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -9,8 +10,13 @@ from tests.helpers import create_admin_user, create_customer_user
 
 class BusinessRulePolicyApiTests(APITestCase):
     def setUp(self):
+        cache.delete("active_business_rule_policy")
         self.admin = create_admin_user(username="legal_controls_admin", phone="9198100101")
         self.customer = create_customer_user(username="legal_controls_customer", phone="9198100102")
+
+    def tearDown(self):
+        cache.delete("active_business_rule_policy")
+        super().tearDown()
 
     def test_legal_controls_are_admin_only_and_default_to_safe_blockers(self):
         self.client.force_authenticate(self.customer)

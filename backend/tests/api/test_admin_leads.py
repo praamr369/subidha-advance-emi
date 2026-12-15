@@ -423,3 +423,47 @@ class AdminLeadApiTests(APITestCase):
                 action_type=AuditLog.ActionType.LEAD_DIRECT_SALE_LINKED,
             ).exists()
         )
+
+    def test_workbench_lead_tracker_and_prepayment_endpoints_work_without_500(self):
+        customer_user = create_customer_user(username="lead_cust_user", phone="9800000077")
+        customer = create_customer_profile(user=customer_user, name="Lead Tracker Cust", phone="9800000077")
+        batch = create_batch(batch_code="LTB2026", duration_months=12, total_slots=100)
+        lucky = create_lucky_id(batch=batch, lucky_number=3)
+        sub = create_subscription(
+            customer=customer,
+            product=self.product,
+            batch=batch,
+            lucky_id=lucky,
+            tenure_months=12,
+            monthly_amount=Decimal("1000.00"),
+        )
+        lead = create_public_lead(name="Lead Workbench Cust", phone="9800000077", source="PUBLIC_SITE")
+        lead.converted_customer = customer
+        lead.save(update_fields=["converted_customer"])
+
+        self.client.force_authenticate(user=self.admin)
+
+        lead_resp = self.client.get(f"/api/v1/admin/workbench/customer/{customer.id}/lead/")
+        self.assertEqual(lead_resp.status_code, status.HTTP_200_OK, lead_resp.data)
+        self.assertEqual(lead_resp.data["data"]["source"], "PUBLIC_SITE")
+
+        upd_resp = self.client.post(
+            f"/api/v1/admin/workbench/customer/{customer.id}/lead/{lead.id}/update/",
+            {"assigned_to_id": self.cashier.id, "new_stage": "CONTACTED"},
+            format="json",
+        )
+        self.assertEqual(upd_resp.status_code, status.HTTP_200_OK, upd_resp.data)
+
+        tracker_resp = self.client.get(f"/api/v1/admin/lead-tracker/customer/{customer.id}/subscriptions/")
+        self.assertEqual(tracker_resp.status_code, status.HTTP_200_OK, tracker_resp.data)
+        self.assertEqual(len(tracker_resp.data["data"]["subscriptions"]["emi"]), 1)
+
+        calc_resp = self.client.get(f"/api/v1/admin/subscriptions/{sub.id}/prepayment/calculate/")
+        self.assertEqual(calc_resp.status_code, status.HTTP_200_OK, calc_resp.data)
+
+        unlock_resp = self.client.post(
+            f"/api/v1/admin/subscriptions/{sub.id}/prepayment/unlock-delivery/",
+            {"amount": str(calc_resp.data["prepayment_required"]), "request_delivery": False},
+            format="json",
+        )
+        self.assertEqual(unlock_resp.status_code, status.HTTP_200_OK, unlock_resp.data)

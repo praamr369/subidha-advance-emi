@@ -113,3 +113,12 @@ test("UPI Payment QR send action is wired across all outstanding, overdue, invoi
     );
   }
 });
+
+test("accountingErrorMessage guards against leaking raw HTML error pages", () => {
+  const sharedSource = readFileSync(
+    join(rootDir, "src/components/accounting/shared.tsx"),
+    "utf8"
+  );
+  assert.ok(sharedSource.includes("looksLikeHtmlError"));
+  assert.ok(sharedSource.includes("<!doctype html"));
+});

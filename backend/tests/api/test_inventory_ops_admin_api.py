@@ -145,6 +145,120 @@ class AdminInventoryOpsApiTests(APITestCase):
         self.assertIn("BED-PUB-01", all_skus)
         self.assertIn("BED-DRAFT-01", all_skus)
 
+    def test_stock_needs_list_supports_branch_header(self):
+        from decimal import Decimal
+        from branch_control.models import Branch
+        from inventory.models import PurchaseNeed, StockLocation, Warehouse
+
+        branch = Branch.objects.filter(is_primary=True).first() or Branch.objects.create(
+            code="INV-BR",
+            name="Inv Branch",
+            status="ACTIVE",
+            is_primary=False,
+        )
+        loc = StockLocation.objects.create(code="INV-BR-LOC", name="Inv Branch Loc", branch=branch)
+        wh = Warehouse.objects.create(code="INV-BR-WH", name="Inv Branch Wh", stock_location=loc)
+        need = PurchaseNeed.objects.create(
+            product=self.product,
+            product_name_snapshot=self.product.name,
+            warehouse=wh,
+            branch=None,
+            required_quantity=Decimal("2.000"),
+            available_quantity=Decimal("0.000"),
+            shortage_quantity=Decimal("2.000"),
+        )
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.get(
+            "/api/v1/admin/inventory/stock-needs/",
+            HTTP_X_BRANCH_ID=str(branch.id),
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        returned_ids = [row["id"] for row in response.data["results"]]
+        self.assertIn(need.id, returned_ids)
+
+    def test_accounting_purchase_bills_workspace_endpoints_with_branch_header(self):
+        from decimal import Decimal
+        from django.utils import timezone
+        from accounting.models import Vendor
+        from branch_control.models import Branch
+        from inventory.models import InventoryItem, PurchaseBill, PurchaseBillLine, StockLocation, VendorBill, VendorBillLine
+        from tests.helpers import create_payment_collection_finance_account
+
+        branch = Branch.objects.filter(is_primary=True).first() or Branch.objects.create(
+            code="PB-BR",
+            name="PB Branch",
+            status="ACTIVE",
+            is_primary=False,
+        )
+        fa = create_payment_collection_finance_account(code="PB-FA-1", name="PB Cash", kind="CASH")
+        fa.branch = branch
+        fa.save(update_fields=["branch"])
+        loc = StockLocation.objects.create(code="PB-LOC", name="PB Loc", branch=branch, is_active=True)
+        vendor = Vendor.objects.create(name="PB Vendor", phone="9088888881", vendor_code="VND-PB-1", is_active=True)
+        inv_item = InventoryItem.objects.create(
+            product=self.product,
+            sku="PB-ITEM-1",
+            stock_tracking_enabled=True,
+            default_stock_location=loc,
+            is_active=True,
+        )
+        today = timezone.localdate()
+        pb = PurchaseBill.objects.create(
+            bill_no="PB-REG-001",
+            bill_date=today,
+            vendor=vendor,
+            branch=branch,
+            stock_location=loc,
+            finance_account=fa,
+            subtotal=Decimal("1000.00"),
+            tax_total=Decimal("0.00"),
+            grand_total=Decimal("1000.00"),
+        )
+        PurchaseBillLine.objects.create(
+            purchase_bill=pb,
+            line_type="GOODS",
+            inventory_item=inv_item,
+            description=self.product.name,
+            quantity=Decimal("1.000"),
+            unit_cost=Decimal("1000.00"),
+            taxable_value=Decimal("1000.00"),
+            tax_amount=Decimal("0.00"),
+            line_total=Decimal("1000.00"),
+        )
+        vb = VendorBill.objects.create(
+            bill_no="VB-REG-001",
+            bill_date=today,
+            vendor=vendor,
+            stock_location=loc,
+            subtotal=Decimal("500.00"),
+            tax_total=Decimal("0.00"),
+            grand_total=Decimal("500.00"),
+        )
+        VendorBillLine.objects.create(
+            vendor_bill=vb,
+            line_type="SERVICE",
+            inventory_item=None,
+            description="Freight",
+            quantity=Decimal("1.000"),
+            unit_cost=Decimal("500.00"),
+            taxable_value=Decimal("500.00"),
+            tax_amount=Decimal("0.00"),
+            line_total=Decimal("500.00"),
+        )
+
+        self.client.force_authenticate(user=self.admin)
+        for url in [
+            "/api/v1/accounting/purchase-bills/",
+            "/api/v1/accounting/vendors/?is_active=1",
+            "/api/v1/accounting/finance-accounts/?is_active=1",
+            "/api/v1/admin/inventory/locations/?is_active=1",
+            "/api/v1/admin/inventory/items/?is_active=1&stock_tracking_enabled=1&page_size=500",
+            "/api/v1/admin/compliance/tax-profile/",
+            "/api/v1/inventory/vendor-bills/?page_size=100",
+        ]:
+            resp = self.client.get(url, HTTP_X_BRANCH_ID=str(branch.id))
+            self.assertEqual(resp.status_code, status.HTTP_200_OK, url)
+
 
 class AdminSalesDirectSaleOpsApiTests(APITestCase):
     def setUp(self):

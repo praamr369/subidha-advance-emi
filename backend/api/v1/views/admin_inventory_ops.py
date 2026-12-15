@@ -268,7 +268,7 @@ class AdminInventoryStockNeedListCreateView(_AdminBase):
 
         branch_id = resolve_request_branch_id(request)
         if branch_id:
-            qs = qs.filter(Q(branch_id=branch_id) | Q(warehouse__branch_id=branch_id))
+            qs = qs.filter(Q(branch_id=branch_id) | Q(warehouse__stock_location__branch_id=branch_id))
         try:
             limit = min(max(int(request.query_params.get("limit", "50")), 1), 200)
         except ValueError:

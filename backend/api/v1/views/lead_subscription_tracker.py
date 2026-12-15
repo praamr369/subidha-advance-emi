@@ -67,7 +67,7 @@ class LeadSubscriptionTrackerView(APIView):
                         "emi": [
                             {
                                 "id": sub.id,
-                                "amount": str(sub.grand_total) if sub.grand_total else "0",
+                                "amount": str(sub.total_amount) if sub.total_amount else "0",
                                 "status": sub.status,
                                 "created_at": sub.created_at.isoformat(),
                                 "plan_type": "EMI",
@@ -77,7 +77,7 @@ class LeadSubscriptionTrackerView(APIView):
                         "rent": [
                             {
                                 "id": sub.id,
-                                "amount": str(sub.grand_total) if sub.grand_total else "0",
+                                "amount": str(sub.total_amount) if sub.total_amount else "0",
                                 "status": sub.status,
                                 "created_at": sub.created_at.isoformat(),
                                 "plan_type": "RENT",
@@ -87,7 +87,7 @@ class LeadSubscriptionTrackerView(APIView):
                         "lease": [
                             {
                                 "id": sub.id,
-                                "amount": str(sub.grand_total) if sub.grand_total else "0",
+                                "amount": str(sub.total_amount) if sub.total_amount else "0",
                                 "status": sub.status,
                                 "created_at": sub.created_at.isoformat(),
                                 "plan_type": "LEASE",
@@ -110,9 +110,9 @@ class LeadSubscriptionTrackerView(APIView):
                         "total_lease_active": lease_subscriptions.filter(status="ACTIVE").count(),
                         "total_direct_sales": direct_sales.count(),
                         "total_revenue": str(
-                            sum([s.grand_total or 0 for s in emi_subscriptions] +
-                                [s.grand_total or 0 for s in rent_subscriptions] +
-                                [s.grand_total or 0 for s in lease_subscriptions] +
+                            sum([s.total_amount or 0 for s in emi_subscriptions] +
+                                [s.total_amount or 0 for s in rent_subscriptions] +
+                                [s.total_amount or 0 for s in lease_subscriptions] +
                                 [s.grand_total or 0 for s in direct_sales])
                         ),
                     }

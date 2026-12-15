@@ -208,3 +208,58 @@ class Phase5ControlCenterApiTests(APITestCase):
         self.assertEqual(export.status_code, status.HTTP_200_OK)
         self.assertEqual(export["Content-Type"], "text/csv")
 
+    def test_reconciliation_endpoints_support_branch_header_and_payment_filters(self):
+        from branch_control.models import Branch
+
+        branch = Branch.objects.filter(is_primary=True).first() or Branch.objects.create(
+            code="P5-MAIN",
+            name="P5 Main",
+            status="ACTIVE",
+            is_primary=False,
+        )
+        self.payment.branch = branch
+        self.payment.save(update_fields=["branch"])
+
+        self.client.force_authenticate(user=self.admin)
+        for url in [
+            "/api/v1/admin/accounting/reconciliation-control/",
+            "/api/v1/admin/accounting/reconciliation-control/?payment_method=CASH&unreconciled_only=true",
+            "/api/v1/admin/accounting/unreconciled/",
+            "/api/v1/admin/accounting/unreconciled/?payment_method=CASH",
+            "/api/v1/admin/reports/reconciliation-analysis/",
+            "/api/v1/admin/reports/reconciliation-analysis/?payment_method=CASH",
+        ]:
+            response = self.client.get(url, HTTP_X_BRANCH_ID=str(branch.id))
+            self.assertEqual(response.status_code, status.HTTP_200_OK, url)
+
+    def test_phase5_reports_support_branch_header(self):
+        from branch_control.models import Branch
+
+        branch = Branch.objects.filter(is_primary=True).first() or Branch.objects.create(
+            code="P5-BR",
+            name="P5 Branch",
+            status="ACTIVE",
+            is_primary=False,
+        )
+        self.client.force_authenticate(user=self.admin)
+        for url in [
+            "/api/v1/admin/reports/executive-summary/",
+            "/api/v1/admin/reports/finance-performance/",
+            "/api/v1/admin/reports/contract-performance/",
+            "/api/v1/admin/reports/advance-emi-performance/",
+            "/api/v1/admin/reports/rent-lease-performance/",
+            "/api/v1/admin/reports/direct-sale-performance/",
+            "/api/v1/admin/reports/inventory-performance/",
+            "/api/v1/admin/reports/delivery-performance/",
+            "/api/v1/admin/reports/customer-crm-performance/",
+            "/api/v1/admin/reports/partner-performance/",
+            "/api/v1/admin/reports/waiver-loss-analysis/",
+            "/api/v1/admin/reports/reconciliation-analysis/",
+            "/api/v1/admin/reports/overdue-aging/",
+            "/api/v1/admin/reports/revenue-trend/",
+            "/api/v1/admin/reports/collection-trend/",
+            "/api/v1/admin/reports/product-demand-analysis/",
+        ]:
+            response = self.client.get(url, HTTP_X_BRANCH_ID=str(branch.id))
+            self.assertEqual(response.status_code, status.HTTP_200_OK, url)
+

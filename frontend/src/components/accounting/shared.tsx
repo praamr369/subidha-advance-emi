@@ -93,13 +93,17 @@ export function accountingDate(value?: string | null): string {
   });
 }
 
+function looksLikeHtmlError(value: string): boolean {
+  return /<!doctype html|<html|<head|<body|<title/i.test(value);
+}
+
 function collectErrorMessages(
   value: unknown,
   prefix?: string,
 ): string[] {
   if (typeof value === "string") {
     const cleaned = value.trim();
-    if (!cleaned) return [];
+    if (!cleaned || looksLikeHtmlError(cleaned)) return [];
     return [prefix ? `${prefix}: ${cleaned}` : cleaned];
   }
 

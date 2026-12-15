@@ -173,7 +173,7 @@ class PartnerProductRequestOptionsView(APIView):
     permission_classes = [IsAuthenticated, IsPartner]
 
     def get(self, request):
-        partner = _get_partner_user(request.user)
+        partner = _get_partner_user(request)
         customer_qs = _partner_customer_queryset(partner)
         return Response(
             _request_options_payload(
@@ -187,7 +187,7 @@ class PartnerProductRequestListView(APIView):
     permission_classes = [IsAuthenticated, IsPartner]
 
     def get(self, request):
-        partner = _get_partner_user(request.user)
+        partner = _get_partner_user(request)
         qs = _request_queryset_for_response().filter(partner=partner)
         return Response(
             build_paginated_payload(
@@ -201,7 +201,7 @@ class PartnerProductRequestListView(APIView):
 
     @transaction.atomic
     def post(self, request):
-        partner = _get_partner_user(request.user)
+        partner = _get_partner_user(request)
         serializer = PartnerProductRequestCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data

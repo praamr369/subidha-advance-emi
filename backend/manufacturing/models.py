@@ -160,7 +160,7 @@ class ManufacturingBom(ManufacturingTimeStampedModel):
                 errors["finished_good_inventory_item"] = "Finished good BOM items cannot be raw-material profiles."
         if self.effective_from and self.effective_to and self.effective_to < self.effective_from:
             errors["effective_to"] = "Effective-to date cannot be earlier than effective-from date."
-        if self.status == ManufacturingBomStatus.ACTIVE and not self.lines.exists() and self.pk:
+        if self.pk and self.status == ManufacturingBomStatus.ACTIVE and not self.lines.exists():
             errors["status"] = "BOM must contain at least one line before activation."
         if errors:
             raise ValidationError(errors)

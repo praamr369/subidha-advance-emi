@@ -88,25 +88,25 @@ def _apply_common_subscription_filters(qs, flt: AdminReportFilter):
     return qs
 
 
-def _apply_common_payment_filters(qs, flt: AdminReportFilter):
+def _apply_common_payment_filters(qs, flt: AdminReportFilter, *, relation_prefix: str = ""):
     if flt.date_from:
-        qs = qs.filter(payment_date__gte=flt.date_from)
+        qs = qs.filter(**{f"{relation_prefix}payment_date__gte": flt.date_from})
     if flt.date_to:
-        qs = qs.filter(payment_date__lte=flt.date_to)
+        qs = qs.filter(**{f"{relation_prefix}payment_date__lte": flt.date_to})
     if flt.payment_method:
-        qs = qs.filter(method=flt.payment_method)
+        qs = qs.filter(**{f"{relation_prefix}method": flt.payment_method})
     if flt.customer_id:
-        qs = qs.filter(customer_id=flt.customer_id)
+        qs = qs.filter(**{f"{relation_prefix}customer_id": flt.customer_id})
     if flt.partner_id:
-        qs = qs.filter(subscription__partner_id=flt.partner_id)
+        qs = qs.filter(**{f"{relation_prefix}subscription__partner_id": flt.partner_id})
     if flt.contract_type and flt.contract_type in {*PlanType.values}:
-        qs = qs.filter(subscription__plan_type=flt.contract_type)
+        qs = qs.filter(**{f"{relation_prefix}subscription__plan_type": flt.contract_type})
     if flt.product_id:
-        qs = qs.filter(subscription__product_id=flt.product_id)
+        qs = qs.filter(**{f"{relation_prefix}subscription__product_id": flt.product_id})
     if flt.branch_id:
-        qs = qs.filter(branch_id=flt.branch_id)
+        qs = qs.filter(**{f"{relation_prefix}branch_id": flt.branch_id})
     if flt.collected_by_id:
-        qs = qs.filter(collected_by_id=flt.collected_by_id)
+        qs = qs.filter(**{f"{relation_prefix}collected_by_id": flt.collected_by_id})
     return qs
 
 
@@ -289,7 +289,7 @@ def build_accounting_payables(*, flt: Phase5Filter) -> dict:
 
 def build_accounting_reconciliation_control(*, flt: Phase5Filter) -> dict:
     rows = PaymentReconciliation.objects.select_related("payment", "payment__customer", "payment__subscription")
-    rows = _apply_common_payment_filters(rows, flt)
+    rows = _apply_common_payment_filters(rows, flt, relation_prefix="payment__")
     if flt.unreconciled_only:
         rows = rows.filter(Q(status=ReconciliationStatus.PENDING) | Q(is_flagged=True))
     return {
@@ -300,7 +300,7 @@ def build_accounting_reconciliation_control(*, flt: Phase5Filter) -> dict:
 
 def build_accounting_unreconciled(*, flt: Phase5Filter) -> dict:
     rows = PaymentReconciliation.objects.filter(Q(status=ReconciliationStatus.PENDING) | Q(is_flagged=True)).select_related("payment", "payment__customer", "payment__subscription")
-    rows = _apply_common_payment_filters(rows, flt).order_by("-created_at")[:200]
+    rows = _apply_common_payment_filters(rows, flt, relation_prefix="payment__").order_by("-created_at")[:200]
     return {
         "count": len(rows),
         "results": [
@@ -608,7 +608,11 @@ def build_waiver_loss_analysis_report(*, flt: Phase5Filter, actor_user=None) -> 
 
 
 def build_reconciliation_analysis_report(*, flt: Phase5Filter, actor_user=None) -> dict:
-    qs = _apply_common_payment_filters(PaymentReconciliation.objects.select_related("payment"), flt)
+    qs = _apply_common_payment_filters(
+        PaymentReconciliation.objects.select_related("payment"),
+        flt,
+        relation_prefix="payment__",
+    )
     rows = qs.values("status").annotate(count=Count("id")).order_by("status")
     return build_chart_payload(
         labels=[row["status"] for row in rows],
