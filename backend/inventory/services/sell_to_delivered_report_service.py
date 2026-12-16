@@ -576,7 +576,7 @@ def get_sell_to_delivered_pipeline(
         if branch_id is not None:
             subs_qs = subs_qs.filter(branch_id=branch_id)
         for sub in subs_qs[:150]:
-            c_items = list(sub.contract_items.all())
+            c_items = [ci for ci in sub.contract_items.all() if getattr(ci, "status", "ACTIVE") != "CLOSED"]
             product_qtys = (
                 [(ci.product, Decimal(str(ci.quantity or 1))) for ci in c_items]
                 if c_items

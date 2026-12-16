@@ -169,7 +169,7 @@ def ensure_security_deposit_demand(*, subscription: Subscription, performed_by=N
     deposit_amount = q2(Decimal(str(getattr(profile, "security_deposit_amount", None) or MONEY_ZERO)))
     if deposit_amount == MONEY_ZERO:
         try:
-            items_dep = sum((it.security_deposit_amount or MONEY_ZERO) for it in subscription.contract_items.all())
+            items_dep = sum((it.security_deposit_amount or MONEY_ZERO) for it in subscription.contract_items.exclude(status="CLOSED"))
             if items_dep > MONEY_ZERO:
                 deposit_amount = q2(items_dep)
                 if profile:

@@ -211,8 +211,8 @@ def get_subscription_deposit_summary(subscription) -> dict:
     if expected <= MONEY_ZERO:
         try:
             items = getattr(subscription, "contract_items", None)
-            if items and hasattr(items, "all"):
-                item_sum = sum((it.security_deposit_amount or MONEY_ZERO) for it in items.all())
+            if items and hasattr(items, "exclude"):
+                item_sum = sum((it.security_deposit_amount or MONEY_ZERO) for it in items.exclude(status="CLOSED"))
                 if item_sum > MONEY_ZERO:
                     expected = q2(item_sum)
         except Exception:
@@ -291,8 +291,8 @@ def get_subscription_deposit_summary(subscription) -> dict:
     elif is_rent_lease:
         try:
             items = getattr(subscription, "contract_items", None)
-            if items and hasattr(items, "all"):
-                first_item = items.first()
+            if items and hasattr(items, "exclude"):
+                first_item = items.exclude(status="CLOSED").first()
                 if first_item and getattr(first_item, "security_deposit_percent", None):
                     percent = str(first_item.security_deposit_percent)
         except Exception:

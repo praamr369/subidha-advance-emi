@@ -334,7 +334,11 @@ def _build_due_subscription_rows(
         is_overdue = _is_pending_row_overdue(next_due, reference_date=reference_date)
 
         # Resolve bundle product title if multiple contract items
-        contract_items_list = _related_rows(subscription, "contract_items", ("id",)) if getattr(subscription, "plan_type", None) in (PlanType.RENT, PlanType.LEASE) else []
+        contract_items_list = (
+            [it for it in _related_rows(subscription, "contract_items", ("id",)) if getattr(it, "status", "ACTIVE") != "CLOSED"]
+            if getattr(subscription, "plan_type", None) in (PlanType.RENT, PlanType.LEASE)
+            else []
+        )
         prod_name = getattr(subscription.product, "name", "")
         if len(contract_items_list) > 1:
             prod_name = f"{prod_name} (+{len(contract_items_list) - 1} items)" if prod_name else f"Bundle ({len(contract_items_list)} items)"

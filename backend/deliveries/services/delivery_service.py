@@ -303,8 +303,8 @@ def get_subscription_item_delivery_progress(subscription: Subscription) -> dict:
     from inventory.services.demand_planning_service import stock_status_for_delivery
 
     contract_items = (
-        list(subscription.contract_items.select_related("product").all())
-        if hasattr(subscription, "contract_items") and subscription.contract_items.exists()
+        list(subscription.contract_items.exclude(status="CLOSED").select_related("product").all())
+        if hasattr(subscription, "contract_items") and subscription.contract_items.exclude(status="CLOSED").exists()
         else []
     )
 

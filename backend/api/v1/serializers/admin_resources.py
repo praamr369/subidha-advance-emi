@@ -2452,7 +2452,7 @@ class SubscriptionAdminSerializer(serializers.ModelSerializer):
     def get_contract_items(self, obj):
         if obj.plan_type not in (PlanType.RENT, PlanType.LEASE):
             return []
-        items = obj.contract_items.select_related("product").all()
+        items = obj.contract_items.exclude(status="CLOSED").select_related("product").all()
         return [
             {
                 "id": it.id,
@@ -3095,7 +3095,7 @@ class SubscriptionAdminDetailSerializer(SubscriptionAdminSerializer):
     def get_contract_items(self, obj):
         if obj.plan_type not in (PlanType.RENT, PlanType.LEASE):
             return []
-        items = obj.contract_items.select_related("product").all()
+        items = obj.contract_items.exclude(status="CLOSED").select_related("product").all()
         return [
             {
                 "id": it.id,
@@ -3309,7 +3309,7 @@ class SubscriptionAdminDetailSerializer(SubscriptionAdminSerializer):
         rent_due = amount(monthly_rows, "amount")
         rent_paid = amount(monthly_rows, "collected_amount")
         if rent_due <= Decimal("0.00"):
-            items = obj.contract_items.all()
+            items = obj.contract_items.exclude(status="CLOSED")
             rent_due = sum((getattr(item, "monthly_amount", Decimal("0.00")) or Decimal("0.00") for item in items), Decimal("0.00")) * max(int(obj.tenure_months or 0), 1)
         return {
             "deposit_due": str(deposit_due),

@@ -4863,8 +4863,8 @@ class SubscriptionAdminViewSet(AdminOnlyModelViewSet):
         full_signing_url = request.build_absolute_uri(relative_url)
 
         items_summary = []
-        if hasattr(subscription, "contract_items") and subscription.contract_items.exists():
-            for itm in subscription.contract_items.select_related("product").all():
+        if hasattr(subscription, "contract_items") and subscription.contract_items.exclude(status="CLOSED").exists():
+            for itm in subscription.contract_items.exclude(status="CLOSED").select_related("product").all():
                 pname = getattr(itm.product, "name", "Furniture Item")
                 items_summary.append({
                     "id": itm.id,

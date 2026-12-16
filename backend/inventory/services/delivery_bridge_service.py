@@ -151,7 +151,7 @@ def sync_delivery_inventory_bridge(*, delivery, performed_by=None) -> dict:
 
     has_explicit_acc_items = (
         any(getattr(di, "is_accessory", False) for di in batch_items)
-        or (hasattr(subscription, "contract_items") and subscription.contract_items.filter(is_accessory=True).exists())
+        or (hasattr(subscription, "contract_items") and subscription.contract_items.exclude(status="CLOSED").filter(is_accessory=True).exists())
         or bool((getattr(subscription, "product_snapshot", None) or {}).get("accessories_configured"))
     )
 

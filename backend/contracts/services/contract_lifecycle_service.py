@@ -629,8 +629,8 @@ def modify_pre_activation_contract(
             "deposit_reference_no": deposit_reference_no,
         }
 
-        # Synchronize ContractItem rows
-        existing_items = list(subscription.contract_items.order_by("id"))
+        # Synchronize ContractItem rows (reuse ACTIVE rows; keep CLOSED rows as historical audit trail)
+        existing_items = list(subscription.contract_items.filter(status="ACTIVE").order_by("id"))
         synced_items = []
         for idx, it in enumerate(normalized_items):
             p_idx = it.get("parent_item_index")
@@ -675,9 +675,9 @@ def modify_pre_activation_contract(
         if len(existing_items) > len(normalized_items):
             for excess_item in existing_items[len(normalized_items):]:
                 excess_item.status = "CLOSED"
-                excess_item.quantity = 0
+                excess_item.parent_item = None
                 excess_item.notes = "Removed during pre-activation edit"
-                excess_item.save(update_fields=["status", "quantity", "notes", "updated_at"])
+                excess_item.save(update_fields=["status", "parent_item", "notes"])
 
         # Update Profiles
         if plan_type == PlanType.RENT:

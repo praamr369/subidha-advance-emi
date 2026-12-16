@@ -161,7 +161,7 @@ def _render_contract_pdf(*, subscription, profile, contract_kind: str) -> bytes:
     )
 
     contract_items = (
-        list(subscription.contract_items.select_related("product").order_by("id"))
+        list(subscription.contract_items.exclude(status="CLOSED").select_related("product").order_by("id"))
         if hasattr(subscription, "contract_items")
         else []
     )

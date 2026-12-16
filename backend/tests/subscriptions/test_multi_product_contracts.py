@@ -688,6 +688,89 @@ class PreActivationContractModificationTests(TestCase):
         self.assertEqual(first_rent.due_date, new_future_start)
         self.assertLess(dep_demand.due_date, first_rent.due_date)
 
+    def test_modify_pre_activation_reducing_items_closes_excess_without_quantity_error(self):
+        from rest_framework.test import APIClient
+
+        sub = create_rent_contract(
+            customer=self.customer1,
+            items=[
+                {"product": self.product1, "quantity": 1, "unit_base_price": "10000.00"},
+                {"product": self.product2, "quantity": 2, "unit_base_price": "6000.00"},
+                {"product": self.product1, "quantity": 3, "unit_base_price": "10000.00"},
+            ],
+            tenure_months=12,
+            security_deposit_percent=Decimal("20.00"),
+            performed_by=self.user,
+            save_as_draft=True,
+        )
+
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+
+        # Reduce from 3 items down to 1 item before activation
+        resp_reduce = client.post(
+            f"/api/v1/admin/contracts/{sub.id}/modify/",
+            {
+                "customer": self.customer1.id,
+                "product": self.product1.id,
+                "plan_type": "RENT",
+                "tenure_months": 12,
+                "items": [
+                    {
+                        "product": self.product1.id,
+                        "quantity": 1,
+                        "unit_base_price": "10000.00",
+                        "monthly_yield_percent": "5.00",
+                        "security_deposit_percent": "20.00",
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(resp_reduce.status_code, 200, resp_reduce.content)
+        reduced_data = resp_reduce.json()
+        self.assertEqual(len(reduced_data["contract_items"]), 1)
+        self.assertEqual(reduced_data["bundle_items_count"], 1)
+        self.assertFalse(reduced_data["is_bundle"])
+        self.assertEqual(Decimal(str(reduced_data["monthly_amount"])), Decimal("500.00"))
+        self.assertEqual(sub.contract_items.filter(status="ACTIVE").count(), 1)
+        closed_items = list(sub.contract_items.filter(status="CLOSED"))
+        self.assertEqual(len(closed_items), 2)
+        self.assertTrue(all(ci.quantity >= 1 for ci in closed_items))
+
+        # Subsequent pre-activation edit back up to 2 items leaves closed audit rows intact
+        resp_expand = client.post(
+            f"/api/v1/admin/contracts/{sub.id}/modify/",
+            {
+                "customer": self.customer1.id,
+                "product": self.product1.id,
+                "plan_type": "RENT",
+                "tenure_months": 12,
+                "items": [
+                    {
+                        "product": self.product1.id,
+                        "quantity": 1,
+                        "unit_base_price": "10000.00",
+                        "monthly_yield_percent": "5.00",
+                        "security_deposit_percent": "20.00",
+                    },
+                    {
+                        "product": self.product2.id,
+                        "quantity": 2,
+                        "unit_base_price": "6000.00",
+                        "monthly_yield_percent": "5.00",
+                        "security_deposit_percent": "20.00",
+                    },
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(resp_expand.status_code, 200, resp_expand.content)
+        expanded_data = resp_expand.json()
+        self.assertEqual(len(expanded_data["contract_items"]), 2)
+        self.assertEqual(sub.contract_items.filter(status="ACTIVE").count(), 2)
+        self.assertEqual(sub.contract_items.filter(status="CLOSED").count(), 2)
+
 
 
 

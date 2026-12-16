@@ -2250,32 +2250,35 @@ export default function SubscriptionCreatePage({
     try {
       let created: CreatedSubscriptionResponse;
 
+      const buildContractItemsPayload = () =>
+        (isRentPlan || isLeasePlan) && contractItems.length > 0
+          ? contractItems.map((it) => {
+              const pIdx =
+                it.is_accessory && it.parent_item_id
+                  ? contractItems.findIndex((cand) => cand.id === it.parent_item_id)
+                  : -1;
+              return {
+                product: it.product.id,
+                quantity: Math.max(1, Math.round(Number(it.quantity) || 1)),
+                unit_base_price: it.unit_base_price,
+                monthly_yield_percent: it.monthly_yield_percent || yieldRatePercent,
+                security_deposit_percent: it.security_deposit_percent || securityDepositPercent,
+                security_deposit_amount: it.security_deposit_amount || undefined,
+                is_accessory: Boolean(it.is_accessory || it.parent_item_id),
+                parent_item_index: pIdx >= 0 ? pIdx : null,
+                charge_mode: it.charge_mode || "",
+              };
+            })
+          : undefined;
+
       if (isEditMode && subscriptionId) {
         const primaryProd =
           (isRentPlan || isLeasePlan) && contractItems.length > 0
-            ? contractItems[0].product
+            ? (contractItems.find((it) => !it.is_accessory && !it.parent_item_id)?.product ||
+              contractItems[0].product)
             : product!;
 
-        const itemsPayload =
-          (isRentPlan || isLeasePlan) && contractItems.length > 0
-            ? contractItems.map((it) => {
-                const pIdx =
-                  it.is_accessory && it.parent_item_id
-                    ? contractItems.findIndex((cand) => cand.id === it.parent_item_id)
-                    : -1;
-                return {
-                  product: it.product.id,
-                  quantity: it.quantity,
-                  unit_base_price: it.unit_base_price,
-                  monthly_yield_percent: it.monthly_yield_percent || yieldRatePercent,
-                  security_deposit_percent: it.security_deposit_percent || securityDepositPercent,
-                  security_deposit_amount: it.security_deposit_amount || undefined,
-                  is_accessory: Boolean(it.is_accessory),
-                  parent_item_index: pIdx >= 0 ? pIdx : null,
-                  charge_mode: it.charge_mode || "",
-                };
-              })
-            : undefined;
+        const itemsPayload = buildContractItemsPayload();
 
           const body: Record<string, unknown> = {
             customer: customer.id,
@@ -2381,26 +2384,7 @@ export default function SubscriptionCreatePage({
         });
       } else if (isRentPlan) {
         const primaryProd = contractItems.find((it) => !it.is_accessory && !it.parent_item_id)?.product || (contractItems.length > 0 ? contractItems[0].product : product!);
-        const itemsPayload =
-          contractItems.length > 0
-            ? contractItems.map((it) => {
-                const pIdx =
-                  it.is_accessory && it.parent_item_id
-                    ? contractItems.findIndex((cand) => cand.id === it.parent_item_id)
-                    : -1;
-                return {
-                  product: it.product.id,
-                  quantity: it.quantity,
-                  unit_base_price: it.unit_base_price,
-                  monthly_yield_percent: it.monthly_yield_percent || yieldRatePercent,
-                  security_deposit_percent: it.security_deposit_percent || securityDepositPercent,
-                  security_deposit_amount: it.security_deposit_amount || undefined,
-                  is_accessory: Boolean(it.is_accessory || it.parent_item_id),
-                  parent_item_index: pIdx >= 0 ? pIdx : null,
-                  charge_mode: it.charge_mode || "",
-                };
-              })
-            : undefined;
+        const itemsPayload = buildContractItemsPayload();
         const rentServicesPayload = contractServices.map((svc) => ({
           service_id: svc.service_id,
           charge_mode: svc.charge_mode,
@@ -2443,26 +2427,7 @@ export default function SubscriptionCreatePage({
         });
       } else {
         const primaryProd = contractItems.find((it) => !it.is_accessory && !it.parent_item_id)?.product || (contractItems.length > 0 ? contractItems[0].product : product!);
-        const itemsPayload =
-          contractItems.length > 0
-            ? contractItems.map((it) => {
-                const pIdx =
-                  it.is_accessory && it.parent_item_id
-                    ? contractItems.findIndex((cand) => cand.id === it.parent_item_id)
-                    : -1;
-                return {
-                  product: it.product.id,
-                  quantity: it.quantity,
-                  unit_base_price: it.unit_base_price,
-                  monthly_yield_percent: it.monthly_yield_percent || yieldRatePercent,
-                  security_deposit_percent: it.security_deposit_percent || securityDepositPercent,
-                  security_deposit_amount: it.security_deposit_amount || undefined,
-                  is_accessory: Boolean(it.is_accessory || it.parent_item_id),
-                  parent_item_index: pIdx >= 0 ? pIdx : null,
-                  charge_mode: it.charge_mode || "",
-                };
-              })
-            : undefined;
+        const itemsPayload = buildContractItemsPayload();
 
         const leaseServicesPayload = contractServices.map((svc) => ({
           service_id: svc.service_id,
@@ -4543,9 +4508,17 @@ export default function SubscriptionCreatePage({
 
         {error ? (
           <ERPErrorState
-            title={isEmiPlan ? "Unable to create subscription" : "Unable to create contract"}
+            title={
+              isEditMode
+                ? isEmiPlan
+                  ? "Unable to update subscription"
+                  : "Unable to update contract"
+                : isEmiPlan
+                  ? "Unable to create subscription"
+                  : "Unable to create contract"
+            }
             description={error}
-            onRetry={canActivate ? handleSubmit : undefined}
+            onRetry={isEditMode || canActivate ? () => void handleSubmit() : undefined}
           />
         ) : null}
 

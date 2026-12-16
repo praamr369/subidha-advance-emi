@@ -189,7 +189,7 @@ def generate_contract_pdf_for_subscription(*, subscription: Subscription, perfor
     )
 
     contract_items = (
-        list(subscription.contract_items.select_related("product").order_by("id"))
+        list(subscription.contract_items.exclude(status="CLOSED").select_related("product").order_by("id"))
         if hasattr(subscription, "contract_items")
         else []
     )

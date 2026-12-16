@@ -449,8 +449,8 @@ def _route_returned_asset(inspection, asset, performed_by, custom_asset_code: st
     if asset is None:
         subscription = inspection.subscription
         products_to_tag = []
-        if hasattr(subscription, "contract_items") and subscription.contract_items.exists():
-            for c_item in subscription.contract_items.select_related("product"):
+        if hasattr(subscription, "contract_items") and subscription.contract_items.exclude(status="CLOSED").exists():
+            for c_item in subscription.contract_items.exclude(status="CLOSED").select_related("product"):
                 for _ in range(c_item.quantity):
                     products_to_tag.append(c_item.product)
         elif subscription.product:

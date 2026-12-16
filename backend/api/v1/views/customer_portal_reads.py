@@ -105,9 +105,10 @@ def customer_deposits_view(request):
         if dep_amt <= Decimal("0.00"):
             items = getattr(sub, "contract_items", None)
             if items:
-                dep_amt = sum((it.security_deposit_amount or Decimal("0.00")) for it in items.all())
+                active_items = [it for it in items.all() if getattr(it, "status", "ACTIVE") != "CLOSED"]
+                dep_amt = sum((it.security_deposit_amount or Decimal("0.00")) for it in active_items)
                 if dep_amt <= Decimal("0.00"):
-                    base_total = sum((it.total_base_price or Decimal("0.00")) for it in items.all())
+                    base_total = sum((it.total_base_price or Decimal("0.00")) for it in active_items)
                     if base_total > Decimal("0.00"):
                         dep_amt = (base_total * Decimal("0.20")).quantize(Decimal("0.01"))
         if dep_amt <= Decimal("0.00"):

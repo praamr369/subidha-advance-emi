@@ -247,6 +247,7 @@ class BaseSubscriptionSerializer(serializers.ModelSerializer):
         if obj.plan_type not in (PlanType.RENT, PlanType.LEASE):
             return []
         items = _related_rows(obj, "contract_items", ("id",)) if hasattr(obj, "_prefetched_objects_cache") and "contract_items" in obj._prefetched_objects_cache else list(obj.contract_items.select_related("product").all())
+        items = [it for it in items if getattr(it, "status", "ACTIVE") != "CLOSED"]
         if items:
             return [
                 {

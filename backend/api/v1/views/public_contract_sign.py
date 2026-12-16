@@ -137,8 +137,8 @@ def public_contract_sign_view(request, token: str):
         dep_summary = get_subscription_deposit_summary(subscription)
 
         items_summary = []
-        if hasattr(subscription, "contract_items") and subscription.contract_items.exists():
-            for itm in subscription.contract_items.select_related("product").all():
+        if hasattr(subscription, "contract_items") and subscription.contract_items.exclude(status="CLOSED").exists():
+            for itm in subscription.contract_items.exclude(status="CLOSED").select_related("product").all():
                 pname = getattr(itm.product, "name", "Furniture Item")
                 items_summary.append({
                     "id": itm.id,
