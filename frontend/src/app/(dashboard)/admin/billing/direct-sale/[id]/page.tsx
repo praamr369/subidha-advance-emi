@@ -29,6 +29,7 @@ import { formatRupee } from "@/lib/utils/currency";
 import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
 import { getDirectSale, type DirectSale } from "@/services/billing";
 import DynamicUpiQrModal from "@/components/payments/DynamicUpiQrModal";
+import ReviewRequestWhatsAppButton from "@/components/reviews/ReviewRequestWhatsAppButton";
 
 function formatDate(val: string | null | undefined): string {
   if (!val) return "—";
@@ -291,6 +292,11 @@ export default function AdminDirectSaleDetailPage() {
                 <Share2 className="h-3.5 w-3.5 text-emerald-600" />
                 WhatsApp Share
               </button>
+              <ReviewRequestWhatsAppButton
+                customerName={customerName}
+                customerPhone={customerPhone}
+                contextLabel={`Direct Sale Bill ${sale.billing_invoice_no || sale.sale_no || `#${sale.id}`}`}
+              />
               <Link
                 href={`${ROUTES.admin.billingDirectSaleWorkspace}/${sale.id}/print`}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted transition"

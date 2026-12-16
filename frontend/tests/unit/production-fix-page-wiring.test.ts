@@ -122,3 +122,26 @@ test("accountingErrorMessage guards against leaking raw HTML error pages", () =>
   assert.ok(sharedSource.includes("looksLikeHtmlError"));
   assert.ok(sharedSource.includes("<!doctype html"));
 });
+
+test("ReviewRequestWhatsAppButton builds webapp and Google review WhatsApp links and is wired to bills, contracts, and customers", () => {
+  const buttonSource = readFileSync(
+    join(rootDir, "src/components/reviews/ReviewRequestWhatsAppButton.tsx"),
+    "utf8"
+  );
+  assert.ok(buttonSource.includes("getPublicReviews"));
+  assert.ok(buttonSource.includes("google_write_url"));
+  assert.ok(buttonSource.includes("/reviews"));
+  assert.ok(buttonSource.includes("buildClientDirectWhatsAppUrl"));
+  assert.ok(!/lucky\s*(plan|draw|id)/i.test(buttonSource));
+
+  const wiredPages = [
+    "src/app/(dashboard)/admin/billing/direct-sale/[id]/page.tsx",
+    "src/app/(dashboard)/admin/subscriptions/[id]/page.tsx",
+    "src/app/(dashboard)/admin/customers/[id]/page.tsx",
+  ];
+  for (const relPath of wiredPages) {
+    const pageSource = readFileSync(join(rootDir, relPath), "utf8");
+    assert.ok(pageSource.includes("ReviewRequestWhatsAppButton"), `Missing ReviewRequestWhatsAppButton in ${relPath}`);
+    assert.ok(pageSource.includes("customerPhone="), `Missing customerPhone prop in ${relPath}`);
+  }
+});

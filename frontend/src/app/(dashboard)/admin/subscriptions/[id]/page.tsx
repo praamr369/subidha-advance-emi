@@ -38,6 +38,7 @@ import { SubscriptionDocumentUploadPanel } from "@/components/subscriptions/Subs
 import { CustomerSignatureLinkModal } from "@/components/contracts/CustomerSignatureLinkModal";
 import DynamicUpiQrModal from "@/components/payments/DynamicUpiQrModal";
 import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import ReviewRequestWhatsAppButton from "@/components/reviews/ReviewRequestWhatsAppButton";
 import { GenerateRentLeaseLedgerModal } from "./GenerateRentLeaseLedgerModal";
 import { SettleRentLeaseContractModal } from "./SettleRentLeaseContractModal";
 import { CollectSecurityDepositModal } from "./CollectSecurityDepositModal";
@@ -1289,6 +1290,14 @@ export default function AdminSubscriptionDetailPage() {
 
         {!loading && !error && subscription && financialSummary && reconciliationFlags ? (
           <>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <ReviewRequestWhatsAppButton
+                customerName={subscription.customer_name}
+                customerPhone={subscription.customer_phone}
+                contextLabel={`${formatPlanTypeLabel(subscription.plan_type)} ${subscription.subscription_number || `#${subscription.id}`}`}
+                productName={subscription.product_name}
+              />
+            </div>
             {/* Phase 9B-NF7B — Object detail cockpit: contract source workflow
                 ownership. Additive copy only. EMI schedule, winner, and waiver
                 semantics are unchanged; money, delivery, and accounting truth

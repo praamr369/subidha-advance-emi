@@ -48,6 +48,7 @@ import ProductPostureCard, {
 } from "@/components/customers/ProductPostureCard";
 import type { CollectionPrimaryAction } from "@/services/receivables";
 import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import ReviewRequestWhatsAppButton from "@/components/reviews/ReviewRequestWhatsAppButton";
 import DynamicUpiQrModal, { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
 
 // =====================================================
@@ -1951,7 +1952,12 @@ export default function AdminCustomerDetailPage() {
           title="Workspace controls"
           description="Refresh customer truth from the server without leaving this profile."
         >
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <ReviewRequestWhatsAppButton
+              customerName={customer?.name}
+              customerPhone={customer?.phone}
+              contextLabel="your Subidha Furniture order & service"
+            />
             <button
               type="button"
               onClick={() => void loadPage()}
