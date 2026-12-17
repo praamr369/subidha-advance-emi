@@ -1188,6 +1188,15 @@ class BillingInvoiceSerializer(serializers.ModelSerializer):
             "subscription",
             "direct_sale",
             "direct_sale_no",
+            "billing_invoice_no",
+            "subscription_number",
+            "payment_method",
+            "payment_reference_no",
+            "collected_by_username",
+            "balance_after_payment",
+            "payment_status",
+            "payment_count",
+            "ledger_type",
             "billing_channel",
             "source_type",
             "source_reference",
@@ -1237,6 +1246,15 @@ class BillingInvoiceSerializer(serializers.ModelSerializer):
             "document_no",
             "direct_sale",
             "direct_sale_no",
+            "billing_invoice_no",
+            "subscription_number",
+            "payment_method",
+            "payment_reference_no",
+            "collected_by_username",
+            "balance_after_payment",
+            "payment_status",
+            "payment_count",
+            "ledger_type",
             "authorized_signature",
             "authorized_signed_at",
             "customer_signature",
@@ -1594,6 +1612,90 @@ class BillingDebitNoteSerializer(serializers.ModelSerializer):
         return instance
 
 
+def resolve_receipt_payment_summary(obj: ReceiptDocument) -> dict:
+    """Resolve payment method, collector, balance after payment, status, count, and ledger type."""
+    from decimal import Decimal
+    from payments.models import Emi, EmiStatus, Payment
+
+    payment = getattr(obj, "payment", None)
+    finance_account = getattr(obj, "finance_account", None)
+    direct_sale = getattr(obj, "direct_sale", None)
+    billing_invoice = getattr(obj, "billing_invoice", None)
+    subscription = getattr(obj, "subscription", None)
+
+    payment_method = None
+    if payment and getattr(payment, "method", None):
+        payment_method = str(payment.method)
+    elif finance_account and getattr(finance_account, "kind", None):
+        payment_method = str(finance_account.kind)
+    elif finance_account and getattr(finance_account, "name", None):
+        payment_method = str(finance_account.name)
+
+    payment_reference_no = (
+        getattr(payment, "reference_no", None)
+        or getattr(obj, "source_reference", None)
+        or None
+    )
+
+    collected_by_username = None
+    if payment and getattr(payment, "collected_by", None):
+        collected_by_username = payment.collected_by.username
+    elif getattr(obj, "created_by", None):
+        collected_by_username = obj.created_by.username
+    elif direct_sale and getattr(direct_sale, "created_by", None):
+        collected_by_username = direct_sale.created_by.username
+    elif billing_invoice and getattr(billing_invoice, "created_by", None):
+        collected_by_username = billing_invoice.created_by.username
+
+    balance_after_payment = None
+    payment_status = None
+    payment_count = 0
+
+    if direct_sale is not None:
+        bal = getattr(direct_sale, "balance_due", None)
+        if bal is None:
+            grand = getattr(direct_sale, "grand_total", Decimal("0.00")) or Decimal("0.00")
+            paid = getattr(direct_sale, "paid_amount", Decimal("0.00")) or Decimal("0.00")
+            bal = max(grand - paid, Decimal("0.00"))
+        balance_after_payment = f"{Decimal(bal):.2f}"
+        payment_status = getattr(direct_sale, "payment_status", None) or (
+            "PAID" if Decimal(bal) <= Decimal("0.00") else "PARTIAL"
+        )
+        payment_count = direct_sale.receipts.filter(status=BillingDocumentStatus.POSTED).count()
+    elif billing_invoice is not None:
+        bal = getattr(billing_invoice, "balance_due", None)
+        if bal is None:
+            grand = getattr(billing_invoice, "grand_total", Decimal("0.00")) or Decimal("0.00")
+            paid = getattr(billing_invoice, "paid_amount", Decimal("0.00")) or Decimal("0.00")
+            bal = max(grand - paid, Decimal("0.00"))
+        balance_after_payment = f"{Decimal(bal):.2f}"
+        payment_status = getattr(billing_invoice, "payment_status", None) or (
+            "PAID" if Decimal(bal) <= Decimal("0.00") else "PARTIAL"
+        )
+        payment_count = billing_invoice.receipts.filter(status=BillingDocumentStatus.POSTED).count()
+    elif subscription is not None:
+        unpaid_emis = Emi.objects.filter(
+            subscription=subscription,
+            status__in=[EmiStatus.PENDING, EmiStatus.OVERDUE],
+        )
+        bal = sum((e.amount or Decimal("0.00")) for e in unpaid_emis)
+        balance_after_payment = f"{Decimal(bal):.2f}"
+        payment_status = "PAID" if Decimal(bal) <= Decimal("0.00") else "PARTIAL"
+        payment_count = Payment.objects.filter(subscription=subscription).count()
+
+    ledger_type = getattr(obj, "source_type", None) or "MANUAL"
+
+    return {
+        "payment_method": payment_method,
+        "payment_reference_no": payment_reference_no,
+        "collected_by_username": collected_by_username,
+        "balance_after_payment": balance_after_payment,
+        "payment_status": payment_status,
+        "payment_count": payment_count,
+        "ledger_type": ledger_type,
+    }
+
+
 class ReceiptDocumentSerializer(serializers.ModelSerializer):
     posted_journal_entry_no = serializers.CharField(source="posted_journal_entry.entry_no", read_only=True)
     branch_code = serializers.CharField(source="branch.code", read_only=True)
@@ -1602,6 +1704,44 @@ class ReceiptDocumentSerializer(serializers.ModelSerializer):
     cash_counter_name = serializers.CharField(source="cash_counter.name", read_only=True)
     finance_account_name = serializers.CharField(source="finance_account.name", read_only=True)
     direct_sale_no = serializers.CharField(source="direct_sale.sale_no", read_only=True)
+    billing_invoice_no = serializers.CharField(source="billing_invoice.invoice_no", read_only=True)
+    subscription_number = serializers.CharField(source="subscription.subscription_number", read_only=True)
+    payment_method = serializers.SerializerMethodField()
+    payment_reference_no = serializers.SerializerMethodField()
+    collected_by_username = serializers.SerializerMethodField()
+    balance_after_payment = serializers.SerializerMethodField()
+    payment_status = serializers.SerializerMethodField()
+    payment_count = serializers.SerializerMethodField()
+    ledger_type = serializers.SerializerMethodField()
+
+    def _payment_summary(self, obj) -> dict:
+        cache_attr = "_cached_payment_summary"
+        summary = getattr(obj, cache_attr, None)
+        if summary is None:
+            summary = resolve_receipt_payment_summary(obj)
+            setattr(obj, cache_attr, summary)
+        return summary
+
+    def get_payment_method(self, obj):
+        return self._payment_summary(obj)["payment_method"]
+
+    def get_payment_reference_no(self, obj):
+        return self._payment_summary(obj)["payment_reference_no"]
+
+    def get_collected_by_username(self, obj):
+        return self._payment_summary(obj)["collected_by_username"]
+
+    def get_balance_after_payment(self, obj):
+        return self._payment_summary(obj)["balance_after_payment"]
+
+    def get_payment_status(self, obj):
+        return self._payment_summary(obj)["payment_status"]
+
+    def get_payment_count(self, obj):
+        return self._payment_summary(obj)["payment_count"]
+
+    def get_ledger_type(self, obj):
+        return self._payment_summary(obj)["ledger_type"]
 
     class Meta:
         model = ReceiptDocument
@@ -1620,14 +1760,32 @@ class ReceiptDocumentSerializer(serializers.ModelSerializer):
             "finance_account",
             "finance_account_name",
             "billing_invoice",
+            "billing_invoice_no",
             "direct_sale",
             "direct_sale_no",
+            "billing_invoice_no",
+            "subscription_number",
+            "payment_method",
+            "payment_reference_no",
+            "collected_by_username",
+            "balance_after_payment",
+            "payment_status",
+            "payment_count",
+            "ledger_type",
             "customer",
             "subscription",
+            "subscription_number",
             "payment",
             "source_type",
             "source_reference",
             "amount",
+            "payment_method",
+            "payment_reference_no",
+            "collected_by_username",
+            "balance_after_payment",
+            "payment_status",
+            "payment_count",
+            "ledger_type",
             "customer_name_snapshot",
             "customer_phone_snapshot",
             "tax_profile_snapshot",
@@ -1644,6 +1802,15 @@ class ReceiptDocumentSerializer(serializers.ModelSerializer):
             "receipt_no",
             "direct_sale",
             "direct_sale_no",
+            "billing_invoice_no",
+            "subscription_number",
+            "payment_method",
+            "payment_reference_no",
+            "collected_by_username",
+            "balance_after_payment",
+            "payment_status",
+            "payment_count",
+            "ledger_type",
             "source_type",
             "source_reference",
             "status",

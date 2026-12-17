@@ -34,6 +34,9 @@ type ReceiptPrintPayload = ReceiptDocument & {
   payment_reference_no?: string | null;
   collected_by_username?: string | null;
   balance_after_payment?: string | null;
+  payment_status?: string | null;
+  payment_count?: number | null;
+  ledger_type?: string | null;
   billing_invoice_no?: string | null;
   subscription_number?: string | null;
 };
@@ -324,10 +327,23 @@ export default function BillingReceiptPrintPage() {
             rows={[
               { label: "Amount Paid", value: formatDocumentMoney(receipt.amount), strong: true },
               { label: "Payment Method", value: safeDocumentText(receipt.payment_method || receipt.finance_account_name) },
+              { label: "Payment Status", value: safeDocumentText(receipt.payment_status, displayStatus) },
+              {
+                label: "Payments Made",
+                value: receipt.payment_count != null && receipt.payment_count > 0 ? `${receipt.payment_count} time(s)` : "—",
+              },
+              { label: "Ledger Type", value: safeDocumentText(receipt.ledger_type || receipt.source_type) },
               { label: "Transaction / Reference ID", value: safeDocumentText(receipt.payment_reference_no || receipt.source_reference) },
               { label: "Collected By", value: safeDocumentText(receipt.collected_by_username) },
               { label: "Finance Account", value: safeDocumentText(receipt.finance_account_name) },
-              { label: "Balance After Payment", value: safeDocumentText(receipt.balance_after_payment) },
+              {
+                label: "Balance After Payment",
+                value:
+                  receipt.balance_after_payment !== null && receipt.balance_after_payment !== undefined
+                    ? formatDocumentMoney(receipt.balance_after_payment)
+                    : "—",
+                strong: true,
+              },
             ]}
           />
           <DocumentTermsBlock

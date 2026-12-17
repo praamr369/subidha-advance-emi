@@ -560,13 +560,20 @@ def render_receipt_pdf(*, receipt) -> bytes:
         )
         return height - (42 * mm)
 
+    from api.v1.serializers.billing import resolve_receipt_payment_summary
+
     payment = getattr(receipt, "payment", None)
     customer = getattr(receipt, "customer", None)
     customer_name = receipt.customer_name_snapshot or getattr(customer, "name", "Customer")
     customer_phone = receipt.customer_phone_snapshot or getattr(customer, "phone", "")
-    collected_by = getattr(getattr(payment, "collected_by", None), "username", None) or "N/A"
+    summary = resolve_receipt_payment_summary(receipt)
+    collected_by = summary["collected_by_username"] or "N/A"
     finance_account_name = getattr(getattr(receipt, "finance_account", None), "name", None) or "N/A"
-    payment_method = getattr(payment, "method", getattr(receipt, "payment_method", "CASH"))
+    payment_method = summary["payment_method"] or "CASH"
+    balance_after = summary["balance_after_payment"]
+    payment_status = summary["payment_status"] or str(receipt.status)
+    payment_count = summary["payment_count"]
+    ledger_type = summary["ledger_type"]
 
     y = height - (42 * mm)
     y = draw_modern_title_strip(
@@ -590,6 +597,10 @@ def render_receipt_pdf(*, receipt) -> bytes:
             ("Phone (Masked)", _mask_phone(customer_phone) or "—"),
             ("Amount Received", f"INR {receipt.amount:,.2f}"),
             ("Payment Method", str(payment_method)),
+            ("Payment Status", str(payment_status)),
+            ("Balance After Payment", f"INR {float(balance_after):,.2f}" if balance_after is not None else "—"),
+            ("Payments Count", str(payment_count) if payment_count else "—"),
+            ("Ledger Type", str(ledger_type)),
             ("Settlement Account", str(finance_account_name)),
             ("Collected By", str(collected_by)),
             ("Source Reference", str(receipt.source_reference or "—")),
