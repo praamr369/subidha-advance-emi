@@ -131,7 +131,8 @@ test("ReviewRequestWhatsAppButton builds webapp and Google review WhatsApp links
   assert.ok(buttonSource.includes("getPublicReviews"));
   assert.ok(buttonSource.includes("google_write_url"));
   assert.ok(buttonSource.includes("/reviews"));
-  assert.ok(buttonSource.includes("buildClientDirectWhatsAppUrl"));
+  assert.ok(buttonSource.includes("openWhatsAppDirectModal"));
+  assert.ok(buttonSource.includes("customMessage"));
   assert.ok(!/lucky\s*(plan|draw|id)/i.test(buttonSource));
 
   const wiredPages = [

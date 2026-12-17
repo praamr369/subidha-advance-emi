@@ -247,6 +247,13 @@ const TEMPLATE_OPTIONS: EventTemplateOption[] = [
     category: "CUSTOMER",
   },
   {
+    value: "REVIEW_REQUEST",
+    label: "Review Request (Google + Webapp)",
+    icon: Sparkles,
+    description: "Ask customer for a review on our Webapp & Google Business Profile.",
+    category: "CUSTOMER",
+  },
+  {
     value: "WARRANTY_CLAIM",
     label: "Warranty / Repair",
     icon: Wrench,
@@ -1350,6 +1357,18 @@ export default function WhatsAppDirectSenderModal({
       (typeof window !== "undefined" ? `${window.location.origin}/login` : "https://subidha.com/login");
 
     switch (eventType) {
+      case "REVIEW_REQUEST": {
+        const origin =
+          typeof window !== "undefined" && window.location?.origin
+            ? window.location.origin
+            : "https://subidhafurnitureasansol.com";
+        const webappReviewUrl = `${origin}/reviews`;
+        const subject = [ref && ref !== "Review Request" ? ref : "", productName.trim() ? `(${productName.trim()})` : ""]
+          .filter(Boolean)
+          .join(" ") || "your furniture order";
+        return `Namaste ${name},\n\nThank you for choosing ${company} for ${subject}!\nWe hope you are loving our products and service.\n\nCould you please take 30 seconds to share your valuable review?\n• Review on our Webapp: ${webappReviewUrl}\n\nYour feedback helps us serve you better.\nThank you!\n${company}`;
+      }
+
       case "CUSTOMER_WELCOME": {
         const uid = username.trim() || phone.trim() || ref;
         const pHint = passwordHint.trim() || "Login with your registered password / OTP";
