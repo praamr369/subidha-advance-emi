@@ -97,7 +97,7 @@ export default function ReviewRequestWhatsAppButton({
           eventType: "REVIEW_REQUEST",
           ref: contextLabel || "Review Request",
           product: productName || undefined,
-          customMessage: reviewMessage,
+          text: reviewMessage,
           docUrl: "/reviews",
         })
       }
