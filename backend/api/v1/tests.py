@@ -1745,6 +1745,20 @@ class Phase9DPdfDocumentSafetyTests(TestCase):
         self.assertIn("application/pdf", response["Content-Type"])
         self.assertIn(self.receipt.receipt_no.encode(), response.content)
 
+    def test_billing_receipt_detail_includes_payment_summary_fields(self):
+        self.sale.confirmed_by = self.admin
+        self.sale.save(update_fields=["confirmed_by"])
+        self.client.force_authenticate(self.admin)
+        response = self.client.get(f"/api/v1/billing/receipts/{self.receipt.id}/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["balance_after_payment"], "150.00")
+        self.assertEqual(data["payment_status"], "PARTIAL")
+        self.assertEqual(data["payment_count"], 0)
+        self.assertEqual(data["ledger_type"], "DIRECT_SALE")
+        self.assertEqual(data["collected_by_username"], self.admin.username)
+        self.assertEqual(data["billing_invoice_no"], self.invoice.document_no)
+
     def test_admin_delivery_pdf_contains_delivery_reference(self):
         self.client.force_authenticate(self.admin)
         response = self.client.get(f"/api/v1/admin/deliveries/{self.delivery.id}/pdf/")

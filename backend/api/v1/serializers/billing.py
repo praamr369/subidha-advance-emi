@@ -1622,22 +1622,24 @@ def resolve_receipt_payment_summary(obj: ReceiptDocument) -> dict:
     collected_by_username = None
     if payment and getattr(payment, "collected_by", None):
         collected_by_username = payment.collected_by.username
-    elif getattr(obj, "created_by", None):
-        collected_by_username = obj.created_by.username
-    elif direct_sale and getattr(direct_sale, "created_by", None):
-        collected_by_username = direct_sale.created_by.username
-    elif billing_invoice and getattr(billing_invoice, "created_by", None):
-        collected_by_username = billing_invoice.created_by.username
+    elif getattr(obj, "posted_journal_entry", None) and getattr(obj.posted_journal_entry, "posted_by", None):
+        collected_by_username = obj.posted_journal_entry.posted_by.username
+    elif getattr(obj, "posted_journal_entry", None) and getattr(obj.posted_journal_entry, "approved_by", None):
+        collected_by_username = obj.posted_journal_entry.approved_by.username
+    elif direct_sale and getattr(direct_sale, "confirmed_by", None):
+        collected_by_username = direct_sale.confirmed_by.username
+    elif billing_invoice and getattr(billing_invoice, "approved_by", None):
+        collected_by_username = billing_invoice.approved_by.username
 
     balance_after_payment = None
     payment_status = None
     payment_count = 0
 
     if direct_sale is not None:
-        bal = getattr(direct_sale, "balance_due", None)
+        bal = getattr(direct_sale, "balance_total", None)
         if bal is None:
             grand = getattr(direct_sale, "grand_total", Decimal("0.00")) or Decimal("0.00")
-            paid = getattr(direct_sale, "paid_amount", Decimal("0.00")) or Decimal("0.00")
+            paid = getattr(direct_sale, "received_total", Decimal("0.00")) or Decimal("0.00")
             bal = max(grand - paid, Decimal("0.00"))
         balance_after_payment = f"{Decimal(bal):.2f}"
         payment_status = getattr(direct_sale, "payment_status", None) or (
@@ -1645,10 +1647,10 @@ def resolve_receipt_payment_summary(obj: ReceiptDocument) -> dict:
         )
         payment_count = direct_sale.receipts.filter(status=BillingDocumentStatus.POSTED).count()
     elif billing_invoice is not None:
-        bal = getattr(billing_invoice, "balance_due", None)
+        bal = getattr(billing_invoice, "balance_total", None)
         if bal is None:
             grand = getattr(billing_invoice, "grand_total", Decimal("0.00")) or Decimal("0.00")
-            paid = getattr(billing_invoice, "paid_amount", Decimal("0.00")) or Decimal("0.00")
+            paid = getattr(billing_invoice, "received_total", Decimal("0.00")) or Decimal("0.00")
             bal = max(grand - paid, Decimal("0.00"))
         balance_after_payment = f"{Decimal(bal):.2f}"
         payment_status = getattr(billing_invoice, "payment_status", None) or (
@@ -1686,7 +1688,7 @@ class ReceiptDocumentSerializer(serializers.ModelSerializer):
     cash_counter_name = serializers.CharField(source="cash_counter.name", read_only=True)
     finance_account_name = serializers.CharField(source="finance_account.name", read_only=True)
     direct_sale_no = serializers.CharField(source="direct_sale.sale_no", read_only=True)
-    billing_invoice_no = serializers.CharField(source="billing_invoice.invoice_no", read_only=True)
+    billing_invoice_no = serializers.CharField(source="billing_invoice.document_no", read_only=True)
     subscription_number = serializers.CharField(source="subscription.subscription_number", read_only=True)
     payment_method = serializers.SerializerMethodField()
     payment_reference_no = serializers.SerializerMethodField()
