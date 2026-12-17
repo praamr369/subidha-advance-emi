@@ -22,6 +22,7 @@ import {
   clearSyncedOutboxItems,
   deleteOutboxItem,
   getAllOutboxItems,
+  getMasterCacheStats,
   getSyncJournalEntries,
   subscribeOfflineOutbox,
   type OutboxItem,
@@ -34,11 +35,23 @@ import {
   syncOfflineOutbox,
   type SyncProgressState,
 } from "@/lib/offline/offline-sync";
+import {
+  getNetworkStatus,
+  probeServerHealth,
+  setManualOfflineMode,
+  subscribeNetworkStatus,
+  type NetworkStatusSnapshot,
+} from "@/lib/offline/network-status";
 import { cn } from "@/lib/utils";
 
 export default function AdminOfflineControlCenter() {
   const [isOpen, setIsOpen] = useState(false);
-  const [isOnline, setIsOnline] = useState(true);
+  const [netStatus, setNetStatus] = useState<NetworkStatusSnapshot>(() => getNetworkStatus());
+  const isOnline = netStatus.effectiveOnline;
+  const [cacheStats, setCacheStats] = useState<{ count: number; lastUpdatedAt: string | null }>({
+    count: 0,
+    lastUpdatedAt: null,
+  });
   const [outboxItems, setOutboxItems] = useState<OutboxItem[]>([]);
   const [journalEntries, setJournalEntries] = useState<SyncJournalEntry[]>([]);
   const [syncState, setSyncState] = useState<SyncProgressState>({
@@ -63,19 +76,19 @@ export default function AdminOfflineControlCenter() {
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    setIsOnline(navigator.onLine);
-
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
+    const unsubNet = subscribeNetworkStatus((snap) => {
+      setNetStatus(snap);
+    });
 
     const refreshData = async () => {
-      const items = await getAllOutboxItems();
+      const [items, journal, stats] = await Promise.all([
+        getAllOutboxItems(),
+        getSyncJournalEntries(30),
+        getMasterCacheStats(),
+      ]);
       setOutboxItems(items);
-      const journal = await getSyncJournalEntries(30);
       setJournalEntries(journal);
+      setCacheStats(stats);
     };
 
     refreshData();
@@ -92,8 +105,7 @@ export default function AdminOfflineControlCenter() {
     const cleanupSyncEngine = initOfflineSyncEngine();
 
     return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
+      unsubNet();
       unsubOutbox();
       unsubSync();
       cleanupSyncEngine();
@@ -107,11 +119,16 @@ export default function AdminOfflineControlCenter() {
   const deficitAlerts = journalEntries.filter((e) => e.status === "RESOLVED_WITH_WARNING");
 
   const handleManualSync = async () => {
-    await syncOfflineOutbox();
-    const items = await getAllOutboxItems();
+    await probeServerHealth(3500);
+    await syncOfflineOutbox({ includeFailed: true });
+    const [items, journal, stats] = await Promise.all([
+      getAllOutboxItems(),
+      getSyncJournalEntries(30),
+      getMasterCacheStats(),
+    ]);
     setOutboxItems(items);
-    const journal = await getSyncJournalEntries(30);
     setJournalEntries(journal);
+    setCacheStats(stats);
   };
 
   const handlePreCache = async () => {
@@ -119,8 +136,10 @@ export default function AdminOfflineControlCenter() {
     setPreCacheMessage(null);
     try {
       const res = await preCacheStoreMasterData();
+      const stats = await getMasterCacheStats();
+      setCacheStats(stats);
       if (res.success) {
-        setPreCacheMessage(`✓ Pre-cached ${res.cachedCount} master catalogues & offline routes (Billing, Production, Inventory, CRM) for offline use.`);
+        setPreCacheMessage(`✓ Pre-cached ${res.cachedCount} master datasets & offline routes (Sell, Purchase, Staff, Inventory, Accounting, Finance).`);
       } else {
         setPreCacheMessage(res.error || "Pre-caching failed. Verify network.");
       }
@@ -227,27 +246,50 @@ export default function AdminOfflineControlCenter() {
 
             {/* Quick Status Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-3 text-xs sm:px-6">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-foreground">Connection:</span>
                 {isOnline ? (
                   <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
                     <span className="h-2 w-2 rounded-full bg-emerald-500" /> Online
+                    {netStatus.latencyMs !== null ? ` (${netStatus.latencyMs}ms)` : ""}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400">
-                    <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping" /> Counter Offline
+                    <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping" />
+                    {netStatus.manualOfflineMode
+                      ? "Manual Offline Mode"
+                      : !netStatus.isBrowserOnline
+                      ? "Wi-Fi Disconnected"
+                      : "Server Unreachable (Offline)"}
                   </span>
                 )}
                 <span className="text-muted-foreground">|</span>
-                <span className="text-muted-foreground">Pending Queue:</span>
+                <span className="text-muted-foreground">Pending:</span>
                 <span className="font-bold text-foreground">{pendingCount}</span>
+                <span className="text-muted-foreground">|</span>
+                <span className="text-muted-foreground">Cached:</span>
+                <span className="font-bold text-foreground">{cacheStats.count}</span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setManualOfflineMode(!netStatus.manualOfflineMode)}
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium cursor-pointer",
+                    netStatus.manualOfflineMode
+                      ? "border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                      : "border-border bg-card text-foreground hover:bg-muted"
+                  )}
+                  title="Force offline mode when Wi-Fi is unstable during power cuts"
+                >
+                  <WifiOff className="h-3 w-3" />
+                  {netStatus.manualOfflineMode ? "Go Online" : "Work Offline"}
+                </button>
                 <button
                   type="button"
                   onClick={handleManualSync}
-                  disabled={syncState.isSyncing || !isOnline}
+                  disabled={syncState.isSyncing || netStatus.manualOfflineMode || !netStatus.isBrowserOnline}
                   className="inline-flex h-7 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw className={cn("h-3 w-3", syncState.isSyncing && "animate-spin")} />
@@ -257,8 +299,8 @@ export default function AdminOfflineControlCenter() {
                   type="button"
                   onClick={handlePreCache}
                   disabled={isPreCaching || !isOnline}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted cursor-pointer"
-                  title="Cache products, stock, and customers locally for offline operation"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50 cursor-pointer"
+                  title="Cache products, stock, customers, purchases, HR, accounting & finance locally"
                 >
                   <HardDriveDownload className={cn("h-3 w-3", isPreCaching && "animate-spin")} />
                   Pre-Cache Data

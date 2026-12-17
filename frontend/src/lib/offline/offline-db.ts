@@ -14,6 +14,9 @@ export type OutboxTransactionKind =
   | "CUSTOMER_CREATION"
   | "DELIVERY_UPDATE"
   | "PRODUCTION_ACTION"
+  | "HR_ACTION"
+  | "ACCOUNTING_ENTRY"
+  | "FINANCE_TRANSFER"
   | "GENERIC_MUTATION";
 
 export type OutboxStatus = "PENDING" | "SYNCING" | "SYNCED" | "FAILED";
@@ -27,11 +30,13 @@ export interface OutboxItem {
   headers?: Record<string, string>;
   idempotency_key: string;
   client_memo_no: string;
+  provisional_id?: string | number;
   summary: string;
   total_amount?: string | number;
   created_at: string;
   status: OutboxStatus;
   retry_count: number;
+  permanent_error?: boolean;
   last_error?: string | null;
   server_response?: unknown;
 }
@@ -67,9 +72,18 @@ function isBrowser(): boolean {
 /**
  * Normalizes URL / path so that cache keys match regardless of
  * full domain or whether `/api/v1` prefix is included.
+ * Preserves `branch:<id>:` scoping prefix cleanly.
  */
 export function normalizeCacheKey(key: string): string {
   let normalized = key.trim();
+  let branchPrefix = "";
+
+  const branchMatch = normalized.match(/^(branch:[^:]+:)(.*)$/);
+  if (branchMatch) {
+    branchPrefix = branchMatch[1];
+    normalized = branchMatch[2].trim();
+  }
+
   try {
     if (normalized.startsWith("http://") || normalized.startsWith("https://")) {
       const url = new URL(normalized);
@@ -89,7 +103,12 @@ export function normalizeCacheKey(key: string): string {
     normalized = `/${normalized}`;
   }
 
-  return normalized;
+  return `${branchPrefix}${normalized}`;
+}
+
+function stripBranchPrefix(normalizedKey: string): string {
+  const match = normalizedKey.match(/^branch:[^:]+:(.*)$/);
+  return match ? match[1] : normalizedKey;
 }
 
 export function openOfflineDb(): Promise<IDBDatabase> {
@@ -264,11 +283,151 @@ export async function mergeDeltaCache<T>(rawKey: string, incomingData: T): Promi
   await setCachedData(key, incomingData);
 }
 
+function extractRowsFromCachedPayload(data: unknown): Record<string, unknown>[] | null {
+  if (Array.isArray(data)) {
+    return data as Record<string, unknown>[];
+  }
+  if (
+    data &&
+    typeof data === "object" &&
+    "results" in data &&
+    Array.isArray((data as { results?: unknown }).results)
+  ) {
+    return (data as { results: Record<string, unknown>[] }).results;
+  }
+  if (
+    data &&
+    typeof data === "object" &&
+    "items" in data &&
+    Array.isArray((data as { items?: unknown }).items)
+  ) {
+    return (data as { items: Record<string, unknown>[] }).items;
+  }
+  return null;
+}
+
+function rowMatchesTerm(row: Record<string, unknown>, term: string, exactPhone?: string): boolean {
+  if (exactPhone) {
+    const phoneVal = String(row.phone ?? row.mobile ?? row.customer_phone ?? "").replace(/\D/g, "");
+    const cleanTarget = exactPhone.replace(/\D/g, "");
+    if (cleanTarget && phoneVal.includes(cleanTarget)) return true;
+  }
+  if (!term) return true;
+  const q = term.toLowerCase();
+  const candidateFields = [
+    row.name,
+    row.full_name,
+    row.phone,
+    row.mobile,
+    row.email,
+    row.customer_code,
+    row.product_code,
+    row.sku,
+    row.barcode,
+    row.sale_no,
+    row.invoice_no,
+    row.receipt_no,
+    row.vendor_name,
+    row.po_number,
+    row.bill_number,
+    row.employee_code,
+    row.designation,
+    row.code,
+    row.title,
+    row.category,
+  ];
+  for (const field of candidateFields) {
+    if (typeof field === "string" && field.toLowerCase().includes(q)) {
+      return true;
+    }
+    if (typeof field === "number" && String(field).toLowerCase().includes(q)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function tryLocalSearchFallback<T>(
+  allEntries: MasterCacheEntry<unknown>[],
+  unscopedKey: string,
+  now: number
+): T | null {
+  const [rawPath, rawSearch = ""] = unscopedKey.split("?");
+  const basePath = rawPath.replace(/\/+$/, "");
+  const params = new URLSearchParams(rawSearch);
+  const searchTerm = (
+    params.get("q") ||
+    params.get("search") ||
+    params.get("query") ||
+    ""
+  ).trim();
+  const phoneTerm = (params.get("phone") || "").trim();
+
+  const isSearchPath = basePath.endsWith("/search");
+  if (!searchTerm && !phoneTerm && !isSearchPath) {
+    return null;
+  }
+
+  let candidateBasePaths: string[] = [basePath];
+  if (basePath === "/admin/customers/search" || basePath === "/customers/search") {
+    candidateBasePaths = ["/admin/customers", "/customers", "/crm/parties"];
+  } else if (
+    basePath === "/admin/billing/products/search" ||
+    basePath === "/cashier/billing/products/search" ||
+    basePath === "/admin/products/search"
+  ) {
+    candidateBasePaths = [
+      "/admin/billing/products/search",
+      "/billing/products",
+      "/catalog/products",
+      "/admin/inventory/items",
+      "/inventory/items",
+    ];
+  } else if (basePath === "/admin/inventory/items/search") {
+    candidateBasePaths = ["/admin/inventory/items", "/inventory/items"];
+  }
+
+  // Prefer the entry with the most rows for the matching resource
+  let bestRows: Record<string, unknown>[] | null = null;
+  let bestSample: unknown = null;
+  for (const entry of allEntries) {
+    if (entry.expires_at && entry.expires_at < now) continue;
+    const entryUnscoped = stripBranchPrefix(entry.key);
+    const entryBase = entryUnscoped.split("?")[0].replace(/\/+$/, "");
+    if (!candidateBasePaths.includes(entryBase)) continue;
+    const rows = extractRowsFromCachedPayload(entry.data);
+    if (rows && (!bestRows || rows.length > bestRows.length)) {
+      bestRows = rows;
+      bestSample = entry.data;
+    }
+  }
+
+  if (!bestRows) return null;
+
+  const filtered =
+    searchTerm || phoneTerm
+      ? bestRows.filter((row) => rowMatchesTerm(row, searchTerm, phoneTerm))
+      : bestRows;
+
+  if (Array.isArray(bestSample)) {
+    return filtered as unknown as T;
+  }
+  return {
+    count: filtered.length,
+    next: null,
+    previous: null,
+    results: filtered,
+    exact_match: Boolean(phoneTerm && filtered.length === 1),
+    offline_filtered: true,
+  } as unknown as T;
+}
+
 export async function getCachedData<T>(rawKey: string): Promise<T | null> {
   if (!isBrowser()) return null;
   try {
     const db = await openOfflineDb();
     const key = normalizeCacheKey(rawKey);
+    const unscopedKey = stripBranchPrefix(key);
 
     return await new Promise<T | null>((resolve) => {
       const tx = db.transaction("master_cache", "readonly");
@@ -287,7 +446,7 @@ export async function getCachedData<T>(rawKey: string): Promise<T | null> {
         }
 
         // Check if this is a request for an offline provisional memo (e.g. for offline receipt printing)
-        const memoMatch = key.match(/(OFF-[A-Z0-9-]+)/);
+        const memoMatch = unscopedKey.match(/(OFF-[A-Z0-9-]+)/);
         if (memoMatch) {
           const memoNo = memoMatch[1];
           const outboxTx = db.transaction("offline_outbox", "readonly");
@@ -308,13 +467,13 @@ export async function getCachedData<T>(rawKey: string): Promise<T | null> {
                 billing_invoice_no: `PROVISIONAL (${memoNo})`,
                 sale_date: match.created_at.split("T")[0],
                 financial_year: `${new Date().getFullYear()}-${new Date().getFullYear() + 1}`,
-                customer_name: payload?.customer_name || "Direct Customer",
-                customer_snapshot_name: payload?.customer_name || "Direct Customer",
-                customer_snapshot_phone: payload?.customer_phone || "",
-                customer_snapshot_city: "Asansol",
-                customer_snapshot_state: "West Bengal",
+                customer_name: payload?.customer_name || payload?.customer_name_snapshot || "Direct Customer",
+                customer_snapshot_name: payload?.customer_name || payload?.customer_name_snapshot || "Direct Customer",
+                customer_snapshot_phone: payload?.customer_phone || payload?.customer_phone_snapshot || "",
+                customer_snapshot_city: payload?.customer_snapshot_city || "Asansol",
+                customer_snapshot_state: payload?.customer_snapshot_state || "West Bengal",
                 status: "CONFIRMED",
-                tax_mode: "GST",
+                tax_mode: payload?.tax_mode || "GST",
                 delivery_required: false,
                 is_offline_provisional: true,
                 lines: (payload?.lines || []).map((l: any, i: number) => ({
@@ -330,9 +489,9 @@ export async function getCachedData<T>(rawKey: string): Promise<T | null> {
                   igst_amount: "0.00",
                   sku_snapshot: l.product_code || l.sku || "",
                 })),
-                taxable_amount: String(payload?.taxable_amount || match.total_amount || "0"),
+                taxable_amount: String(payload?.taxable_amount || payload?.taxable_total || match.total_amount || "0"),
                 total_amount: String(match.total_amount || "0"),
-                balance_amount: "0.00",
+                balance_amount: String(payload?.balance_total || "0.00"),
               };
               resolve(offlineDoc as T);
               return;
@@ -343,48 +502,88 @@ export async function getCachedData<T>(rawKey: string): Promise<T | null> {
           return;
         }
 
-        // Fuzzy path & query parameter agnostic fallback:
-        // If key has query params (e.g. ?page_size=50), match cached records under the same base path
-        const basePath = key.split("?")[0].replace(/\/+$/, "");
+        // Exact unscoped fallback + safe exact-basePath / local search fallback
+        const basePath = unscopedKey.split("?")[0].replace(/\/+$/, "");
         const allReq = store.getAll();
         allReq.onsuccess = () => {
           const allEntries = (allReq.result as MasterCacheEntry<T>[]) || [];
           const now = Date.now();
 
-          // 1. Direct base path match or any query variant under the same base path
-          const match = allEntries.find((e) => {
-            const entryBase = e.key.split("?")[0].replace(/\/+$/, "");
-            return (entryBase === basePath || e.key.startsWith(basePath)) && (!e.expires_at || e.expires_at >= now);
-          });
-          if (match) {
-            resolve(match.data);
+          // 1. Exact unscoped key match (when branch-scoped key wasn't cached separately)
+          if (unscopedKey !== key) {
+            const unscopedExact = allEntries.find(
+              (e) => e.key === unscopedKey && (!e.expires_at || e.expires_at >= now)
+            );
+            if (unscopedExact) {
+              resolve(unscopedExact.data);
+              return;
+            }
+          }
+
+          // 2. Local offline search over cached lists when a search query is active
+          const searchResult = tryLocalSearchFallback<T>(allEntries, unscopedKey, now);
+          if (searchResult !== null) {
+            resolve(searchResult);
             return;
           }
 
-          // 2. Sibling module match (e.g. /customers vs /crm/customers)
-          const lastSegment = basePath.split("/").filter(Boolean).pop();
-          if (lastSegment && lastSegment.length > 3) {
-            const segMatch = allEntries.find((e) => {
-              const entryBase = e.key.split("?")[0].replace(/\/+$/, "");
-              return entryBase.endsWith(`/${lastSegment}`) && (!e.expires_at || e.expires_at >= now);
-            });
-            if (segMatch) {
-              resolve(segMatch.data);
-              return;
-            }
+          // 3. Safe query-agnostic basePath match (strictly equal basePath; prefers branch-matching entry)
+          const sameBranchPrefix = key.match(/^(branch:[^:]+:)/)?.[1] || "";
+          const candidates = allEntries.filter((e) => {
+            if (e.expires_at && e.expires_at < now) return false;
+            const entryUnscoped = stripBranchPrefix(e.key);
+            const entryBase = entryUnscoped.split("?")[0].replace(/\/+$/, "");
+            return entryBase === basePath;
+          });
+
+          if (candidates.length > 0) {
+            const branchMatch = sameBranchPrefix
+              ? candidates.find((e) => e.key.startsWith(sameBranchPrefix))
+              : undefined;
+            const chosen = branchMatch || candidates[0];
+            resolve(chosen.data);
+            return;
           }
 
           resolve(null);
         };
         allReq.onerror = () => resolve(null);
-        return;
-
-        resolve(null);
       };
       req.onerror = () => resolve(null);
     });
   } catch {
     return null;
+  }
+}
+
+export async function getMasterCacheStats(): Promise<{
+  count: number;
+  lastUpdatedAt: string | null;
+}> {
+  if (!isBrowser()) return { count: 0, lastUpdatedAt: null };
+  try {
+    const db = await openOfflineDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction("master_cache", "readonly");
+      const store = tx.objectStore("master_cache");
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const now = Date.now();
+        const valid = ((req.result as MasterCacheEntry[]) || []).filter(
+          (e) => !e.expires_at || e.expires_at >= now
+        );
+        let latest: string | null = null;
+        for (const entry of valid) {
+          if (!latest || entry.updated_at > latest) {
+            latest = entry.updated_at;
+          }
+        }
+        resolve({ count: valid.length, lastUpdatedAt: latest });
+      };
+      req.onerror = () => resolve({ count: 0, lastUpdatedAt: null });
+    });
+  } catch {
+    return { count: 0, lastUpdatedAt: null };
   }
 }
 
@@ -441,7 +640,7 @@ export async function getAllOutboxItems(): Promise<OutboxItem[]> {
   }
 }
 
-export async function getPendingOutboxItems(): Promise<OutboxItem[]> {
+export async function getPendingOutboxItems(includePermanentFailed = false): Promise<OutboxItem[]> {
   if (!isBrowser()) return [];
   try {
     const db = await openOfflineDb();
@@ -450,9 +649,13 @@ export async function getPendingOutboxItems(): Promise<OutboxItem[]> {
       const store = tx.objectStore("offline_outbox");
       const req = store.getAll();
       req.onsuccess = () => {
-        const items = ((req.result as OutboxItem[]) || []).filter(
-          (i) => i.status === "PENDING" || i.status === "FAILED"
-        );
+        const items = ((req.result as OutboxItem[]) || []).filter((i) => {
+          if (i.status === "PENDING") return true;
+          if (i.status === "FAILED") {
+            return includePermanentFailed ? true : !i.permanent_error;
+          }
+          return false;
+        });
         items.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
         resolve(items);
       };
@@ -463,6 +666,69 @@ export async function getPendingOutboxItems(): Promise<OutboxItem[]> {
   }
 }
 
+export async function resetStaleSyncingItems(): Promise<number> {
+  if (!isBrowser()) return 0;
+  try {
+    const db = await openOfflineDb();
+    const items = await getAllOutboxItems();
+    const stuck = items.filter((i) => i.status === "SYNCING");
+    if (!stuck.length) return 0;
+
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("offline_outbox", "readwrite");
+      const store = tx.objectStore("offline_outbox");
+      for (const item of stuck) {
+        item.status = "PENDING";
+        store.put(item);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+
+    notifySyncSubscribers();
+    return stuck.length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Purges non-business ephemeral mutations (such as `/realtime/ticket/` SSE
+ * ticket requests) that older clients accidentally queued in the outbox.
+ */
+export async function cleanupPollutedOutboxItems(): Promise<number> {
+  if (!isBrowser()) return 0;
+  try {
+    const db = await openOfflineDb();
+    const items = await getAllOutboxItems();
+    const polluted = items.filter((i) => {
+      const p = (i.path || "").toLowerCase();
+      return (
+        p.includes("/realtime/ticket") ||
+        p.includes("/auth/refresh") ||
+        p.includes("/auth/login") ||
+        p.includes("/auth/logout")
+      );
+    });
+    if (!polluted.length) return 0;
+
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("offline_outbox", "readwrite");
+      const store = tx.objectStore("offline_outbox");
+      for (const item of polluted) {
+        store.delete(item.id);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+
+    notifySyncSubscribers();
+    return polluted.length;
+  } catch {
+    return 0;
+  }
+}
+
 export async function updateOutboxItemStatus(
   id: string,
   status: OutboxStatus,
@@ -470,6 +736,7 @@ export async function updateOutboxItemStatus(
     last_error?: string | null;
     server_response?: unknown;
     incrementRetry?: boolean;
+    permanent_error?: boolean;
   } = {}
 ): Promise<void> {
   if (!isBrowser()) return;
@@ -493,6 +760,11 @@ export async function updateOutboxItemStatus(
         }
         if (options.server_response !== undefined) {
           item.server_response = options.server_response;
+        }
+        if (options.permanent_error !== undefined) {
+          item.permanent_error = options.permanent_error;
+        } else if (status === "SYNCED" || status === "PENDING") {
+          item.permanent_error = false;
         }
         if (options.incrementRetry) {
           item.retry_count = (item.retry_count || 0) + 1;

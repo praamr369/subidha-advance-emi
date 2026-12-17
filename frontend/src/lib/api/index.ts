@@ -12,8 +12,15 @@ import {
   adjustLocalStockCache,
   enqueueOutboxItem,
   getCachedData,
+  mergeDeltaCache,
   setCachedData,
 } from "@/lib/offline/offline-db";
+import {
+  isEffectiveOffline,
+  markServerReachable,
+  markServerUnreachable,
+  probeServerHealth,
+} from "@/lib/offline/network-status";
 
 export class ApiError extends Error {
   status: number;
@@ -471,7 +478,7 @@ async function performAccessTokenRefresh(): Promise<string | null> {
     // or server returned 5xx / gateway / network error,
     // NEVER clear the user's session! Retain the existing token so admin offline work continues uninterrupted.
     if (typeof window !== "undefined") {
-      if (!navigator.onLine) {
+      if (!navigator.onLine || isEffectiveOffline()) {
         return getAccessToken();
       }
       const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
@@ -553,6 +560,42 @@ export async function apiFetch<T = unknown>(
   return request;
 }
 
+function extractOfflineIdempotencyKey(
+  headers: Record<string, string>,
+  prefix: string
+): string {
+  const existing =
+    headers["Idempotency-Key"] ||
+    headers["idempotency-key"] ||
+    headers["X-Idempotency-Key"] ||
+    headers["x-idempotency-key"];
+  if (existing && existing.trim()) return existing.trim();
+  const uuid = globalThis.crypto?.randomUUID?.();
+  if (uuid) return `${prefix}_${uuid}`;
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function parseMutationPayload(body: unknown): any {
+  try {
+    return typeof body === "string" ? JSON.parse(body) : (body as any) || {};
+  } catch {
+    return (body as any) || {};
+  }
+}
+
+function isNonOfflineBypassAuthPath(path: string): boolean {
+  const lower = path.toLowerCase();
+  return (
+    lower.includes("/auth/login") ||
+    lower.includes("/auth/refresh") ||
+    lower.includes("/auth/logout") ||
+    lower.includes("/auth/google") ||
+    lower.includes("/auth/register") ||
+    lower.includes("/auth/forgot-password") ||
+    lower.includes("/auth/reset-password")
+  );
+}
+
 async function handleOfflineMutation<T>(
   path: string,
   method: string,
@@ -561,22 +604,33 @@ async function handleOfflineMutation<T>(
 ): Promise<T | null> {
   const normPath = path.toLowerCase();
 
+  // Ephemeral realtime ticket — never queue in outbox
+  if (normPath.includes("/realtime/ticket")) {
+    return {
+      ticket: "",
+      expires_in: 0,
+      stream_path: "",
+      stream_lifetime_seconds: 0,
+    } as unknown as T;
+  }
+
+  // Never queue auth credentials, read-only previews, calculations, or analytics
+  if (
+    isNonOfflineBypassAuthPath(normPath) ||
+    normPath.includes("/analytics/") ||
+    normPath.includes("/preview") ||
+    normPath.includes("/calculate") ||
+    normPath.includes("/health")
+  ) {
+    return null;
+  }
+
   // 1. Direct Sale / POS Checkout
   if (normPath.includes("direct-sale") && (method === "POST" || method === "PATCH")) {
-    let parsedPayload: any = {};
-    try {
-      parsedPayload = typeof body === "string" ? JSON.parse(body) : (body as any) || {};
-    } catch {
-      parsedPayload = (body as any) || {};
-    }
+    const parsedPayload = parseMutationPayload(body);
 
     const memoNo = `OFF-POS-${Date.now().toString(36).toUpperCase()}`;
-    const idempotencyKey =
-      headers["Idempotency-Key"] ||
-      headers["idempotency-key"] ||
-      headers["X-Idempotency-Key"] ||
-      headers["x-idempotency-key"] ||
-      `offline_sale_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const idempotencyKey = extractOfflineIdempotencyKey(headers, "offline_sale");
 
     // Optimistic local stock reduction for each sold product
     if (Array.isArray(parsedPayload?.lines)) {
@@ -590,15 +644,17 @@ async function handleOfflineMutation<T>(
     }
 
     const totalAmt =
+      parsedPayload?.grand_total ||
       parsedPayload?.total_amount ||
       parsedPayload?.gross_amount ||
+      parsedPayload?.taxable_total ||
       parsedPayload?.taxable_amount ||
       "0";
 
     await enqueueOutboxItem({
       kind: "DIRECT_SALE",
       path,
-      method: method as any,
+      method: method as "POST" | "PATCH",
       payload: parsedPayload,
       headers,
       idempotency_key: idempotencyKey,
@@ -612,12 +668,16 @@ async function handleOfflineMutation<T>(
         id: -1,
         sale_no: memoNo,
         billing_invoice_no: `PROVISIONAL (${memoNo})`,
-        customer_name: parsedPayload?.customer_name || "Direct Customer",
+        customer_name: parsedPayload?.customer_name_snapshot || parsedPayload?.customer_name || "Direct Customer",
         total_amount: String(totalAmt),
         requirement_count: 0,
         is_offline_provisional: true,
         delivery_display: "Counter Handover (Offline Saved)",
       },
+      id: -1,
+      sale_no: memoNo,
+      billing_invoice_no: `PROVISIONAL (${memoNo})`,
+      is_offline_provisional: true,
       stock_status: "OFFLINE_RECORDED",
       delivery_request: null,
       stock_need: null,
@@ -627,85 +687,99 @@ async function handleOfflineMutation<T>(
     } as unknown as T;
   }
 
-  // 2. Stock Adjustment / Count
-  if (normPath.includes("stock-adjustment") && method === "POST") {
-    let parsedPayload: any = {};
-    try {
-      parsedPayload = typeof body === "string" ? JSON.parse(body) : (body as any) || {};
-    } catch {
-      parsedPayload = (body as any) || {};
-    }
+  // 2. Stock Adjustment / Transfer / Count
+  if (
+    (normPath.includes("stock-adjustment") ||
+      normPath.includes("/inventory/adjustments") ||
+      normPath.includes("/inventory/stock-transfers")) &&
+    (method === "POST" || method === "PATCH")
+  ) {
+    const parsedPayload = parseMutationPayload(body);
 
     const memoNo = `OFF-STK-${Date.now().toString(36).toUpperCase()}`;
-    const idempotencyKey =
-      headers["Idempotency-Key"] || `offline_stk_${Date.now()}`;
+    const idempotencyKey = extractOfflineIdempotencyKey(headers, "offline_stk");
 
     await enqueueOutboxItem({
       kind: "STOCK_ADJUSTMENT",
       path,
-      method: "POST",
+      method: method as "POST" | "PATCH",
       payload: parsedPayload,
       headers,
       idempotency_key: idempotencyKey,
       client_memo_no: memoNo,
-      summary: `Offline Stock Adjustment (${memoNo})`,
+      summary: `Offline Stock Operation (${memoNo})`,
     });
 
     return {
       id: -1,
       adjustment_number: memoNo,
-      status: "DRAFT_OFFLINE",
-      is_offline_provisional: true,
-      notes: "Saved offline. Sync pending.",
-    } as unknown as T;
-  }
-
-  // 3. Purchase Entry / Bill
-  if (normPath.includes("purchase") && (method === "POST" || method === "PATCH")) {
-    let parsedPayload: any = {};
-    try {
-      parsedPayload = typeof body === "string" ? JSON.parse(body) : (body as any) || {};
-    } catch {
-      parsedPayload = (body as any) || {};
-    }
-
-    const memoNo = `OFF-PUR-${Date.now().toString(36).toUpperCase()}`;
-    const idempotencyKey =
-      headers["Idempotency-Key"] || `offline_pur_${Date.now()}`;
-
-    await enqueueOutboxItem({
-      kind: "PURCHASE_ENTRY",
-      path,
-      method: method as any,
-      payload: parsedPayload,
-      headers,
-      idempotency_key: idempotencyKey,
-      client_memo_no: memoNo,
-      summary: `Offline Purchase Bill (${memoNo})`,
-      total_amount: parsedPayload?.total_amount || 0,
-    });
-
-    return {
-      id: -1,
-      bill_number: memoNo,
+      transfer_number: memoNo,
       status: "OFFLINE_RECORDED",
       is_offline_provisional: true,
       notes: "Saved offline. Sync pending.",
     } as unknown as T;
   }
 
-  // 4. Payment Collection
-  if ((normPath.includes("collection") || normPath.includes("payment")) && method === "POST") {
-    let parsedPayload: any = {};
-    try {
-      parsedPayload = typeof body === "string" ? JSON.parse(body) : (body as any) || {};
-    } catch {
-      parsedPayload = (body as any) || {};
-    }
+  // 3. Purchase Entry / Request / Order / GRN / Vendor Bill
+  if (
+    (normPath.includes("purchase") ||
+      normPath.includes("goods-receipt") ||
+      normPath.includes("vendor-bill")) &&
+    (method === "POST" || method === "PATCH")
+  ) {
+    const parsedPayload = parseMutationPayload(body);
+
+    const memoNo = `OFF-PUR-${Date.now().toString(36).toUpperCase()}`;
+    const idempotencyKey = extractOfflineIdempotencyKey(headers, "offline_pur");
+    const provisionalId = -Date.now();
+    const totalAmt = parsedPayload?.total_amount || parsedPayload?.grand_total || 0;
+
+    await enqueueOutboxItem({
+      kind: "PURCHASE_ENTRY",
+      path,
+      method: method as "POST" | "PATCH",
+      payload: parsedPayload,
+      headers,
+      idempotency_key: idempotencyKey,
+      client_memo_no: memoNo,
+      provisional_id: provisionalId,
+      summary: `Offline Purchase Entry (${memoNo})`,
+      total_amount: totalAmt,
+    });
+
+    const provisionalRecord = {
+      id: provisionalId,
+      po_number: memoNo,
+      request_number: memoNo,
+      receipt_number: memoNo,
+      bill_number: memoNo,
+      status: "OFFLINE_RECORDED",
+      is_offline_provisional: true,
+      notes: "Saved offline. Sync pending.",
+      ...parsedPayload,
+    };
+
+    return {
+      ...provisionalRecord,
+      updated: true,
+      purchase_order: provisionalRecord,
+      purchase_request: provisionalRecord,
+      goods_receipt: provisionalRecord,
+      vendor_bill: provisionalRecord,
+    } as unknown as T;
+  }
+
+  // 4. Payment Collection & Cashier Receipts
+  if (
+    (normPath.includes("collection") ||
+      normPath.includes("/payments") ||
+      normPath.includes("/collect")) &&
+    method === "POST"
+  ) {
+    const parsedPayload = parseMutationPayload(body);
 
     const memoNo = `OFF-PAY-${Date.now().toString(36).toUpperCase()}`;
-    const idempotencyKey =
-      headers["Idempotency-Key"] || `offline_pay_${Date.now()}`;
+    const idempotencyKey = extractOfflineIdempotencyKey(headers, "offline_pay");
 
     await enqueueOutboxItem({
       kind: "PAYMENT_COLLECTION",
@@ -727,18 +801,118 @@ async function handleOfflineMutation<T>(
     } as unknown as T;
   }
 
-  // 5. Customer / Party Creation
+  // 5. Finance Transfers & Advances
+  if (
+    (normPath.includes("/finance/transfers") ||
+      normPath.includes("/customer-advances") ||
+      normPath.includes("/owner-funds")) &&
+    (method === "POST" || method === "PATCH")
+  ) {
+    const parsedPayload = parseMutationPayload(body);
+    const memoNo = `OFF-FIN-${Date.now().toString(36).toUpperCase()}`;
+    const idempotencyKey = extractOfflineIdempotencyKey(headers, "offline_fin");
+    const provisionalId = -Date.now();
+
+    await enqueueOutboxItem({
+      kind: "FINANCE_TRANSFER",
+      path,
+      method: method as "POST" | "PATCH",
+      payload: parsedPayload,
+      headers,
+      idempotency_key: idempotencyKey,
+      client_memo_no: memoNo,
+      provisional_id: provisionalId,
+      summary: `Offline Finance Entry (${memoNo}) - ₹${parsedPayload?.amount || "0"}`,
+      total_amount: parsedPayload?.amount || 0,
+    });
+
+    return {
+      id: provisionalId,
+      transfer_id: provisionalId,
+      movement_no: memoNo,
+      status: "OFFLINE_RECORDED",
+      created: true,
+      is_offline_provisional: true,
+    } as unknown as T;
+  }
+
+  // 6. Accounting Entries (Expenses, Journals, Vendor Settlements)
+  if (normPath.includes("/accounting/") && (method === "POST" || method === "PATCH")) {
+    const parsedPayload = parseMutationPayload(body);
+    const memoNo = `OFF-ACC-${Date.now().toString(36).toUpperCase()}`;
+    const idempotencyKey = extractOfflineIdempotencyKey(headers, "offline_acc");
+    const provisionalId = -Date.now();
+
+    await enqueueOutboxItem({
+      kind: "ACCOUNTING_ENTRY",
+      path,
+      method: method as "POST" | "PATCH",
+      payload: parsedPayload,
+      headers,
+      idempotency_key: idempotencyKey,
+      client_memo_no: memoNo,
+      provisional_id: provisionalId,
+      summary: `Offline Accounting Entry (${memoNo})`,
+      total_amount: parsedPayload?.amount || parsedPayload?.total_amount || 0,
+    });
+
+    return {
+      id: provisionalId,
+      entry_number: memoNo,
+      voucher_no: memoNo,
+      status: "OFFLINE_RECORDED",
+      updated: true,
+      is_offline_provisional: true,
+    } as unknown as T;
+  }
+
+  // 7. Staff & HR Operations (Attendance, Leave, Expense Claims, Staff Create)
+  if (normPath.includes("/admin/hr/") && (method === "POST" || method === "PATCH")) {
+    const parsedPayload = parseMutationPayload(body);
+    const memoNo = `OFF-HR-${Date.now().toString(36).toUpperCase()}`;
+    const idempotencyKey = extractOfflineIdempotencyKey(headers, "offline_hr");
+    const provisionalId = -Date.now();
+
+    await enqueueOutboxItem({
+      kind: "HR_ACTION",
+      path,
+      method: method as "POST" | "PATCH",
+      payload: parsedPayload,
+      headers,
+      idempotency_key: idempotencyKey,
+      client_memo_no: memoNo,
+      provisional_id: provisionalId,
+      summary: `Offline Staff/HR Action (${memoNo})`,
+    });
+
+    return {
+      id: provisionalId,
+      employee: { id: provisionalId, ...parsedPayload },
+      status: "OFFLINE_RECORDED",
+      updated_count: Array.isArray(parsedPayload?.records) ? parsedPayload.records.length : 1,
+      results: [],
+      is_offline_provisional: true,
+      message: "Saved offline. Will sync with HR records when connected.",
+    } as unknown as T;
+  }
+
+  // 8. Customer / Party Creation
   if ((normPath.includes("customer") || normPath.includes("parties")) && method === "POST") {
-    let parsedPayload: any = {};
-    try {
-      parsedPayload = typeof body === "string" ? JSON.parse(body) : (body as any) || {};
-    } catch {
-      parsedPayload = (body as any) || {};
-    }
+    const parsedPayload = parseMutationPayload(body);
 
     const memoNo = `OFF-CUST-${Date.now().toString(36).toUpperCase()}`;
-    const idempotencyKey =
-      headers["Idempotency-Key"] || `offline_cust_${Date.now()}`;
+    const idempotencyKey = extractOfflineIdempotencyKey(headers, "offline_cust");
+    const provisionalId = -Date.now();
+
+    const provisionalCustomer = {
+      id: provisionalId,
+      name: parsedPayload?.name || "Direct Customer",
+      phone: parsedPayload?.phone || "",
+      email: parsedPayload?.email || "",
+      city: parsedPayload?.city || "",
+      is_offline_provisional: true,
+      status: "OFFLINE_RECORDED",
+    };
 
     await enqueueOutboxItem({
       kind: "CUSTOMER_CREATION",
@@ -748,35 +922,33 @@ async function handleOfflineMutation<T>(
       headers,
       idempotency_key: idempotencyKey,
       client_memo_no: memoNo,
-      summary: `Offline Customer Created: ${parsedPayload?.name || "Direct Customer"} (${parsedPayload?.phone || ""})`,
+      provisional_id: provisionalId,
+      summary: `Offline Customer Created: ${provisionalCustomer.name} (${provisionalCustomer.phone})`,
     });
 
+    // Make newly created offline customer immediately searchable offline
+    mergeDeltaCache("/admin/customers/?page_size=150", { results: [provisionalCustomer] }).catch(() => {});
+    mergeDeltaCache("/customers/?page_size=150", { results: [provisionalCustomer] }).catch(() => {});
+
     return {
-      id: -Date.now(),
-      name: parsedPayload?.name || "Direct Customer",
-      phone: parsedPayload?.phone || "",
-      is_offline_provisional: true,
-      status: "OFFLINE_RECORDED",
+      ...provisionalCustomer,
+      created: true,
+      detail: "Customer saved locally (offline). Will sync automatically.",
+      customer: provisionalCustomer,
     } as unknown as T;
   }
 
-  // 6. Delivery Updates & Dispatch
+  // 9. Delivery Updates & Dispatch
   if (normPath.includes("deliver") && (method === "POST" || method === "PATCH")) {
-    let parsedPayload: any = {};
-    try {
-      parsedPayload = typeof body === "string" ? JSON.parse(body) : (body as any) || {};
-    } catch {
-      parsedPayload = (body as any) || {};
-    }
+    const parsedPayload = parseMutationPayload(body);
 
     const memoNo = `OFF-DELIV-${Date.now().toString(36).toUpperCase()}`;
-    const idempotencyKey =
-      headers["Idempotency-Key"] || `offline_deliv_${Date.now()}`;
+    const idempotencyKey = extractOfflineIdempotencyKey(headers, "offline_deliv");
 
     await enqueueOutboxItem({
       kind: "DELIVERY_UPDATE",
       path,
-      method: method as any,
+      method: method as "POST" | "PATCH",
       payload: parsedPayload,
       headers,
       idempotency_key: idempotencyKey,
@@ -791,38 +963,37 @@ async function handleOfflineMutation<T>(
     } as unknown as T;
   }
 
-  // 7. Manufacturing & Production Jobs
-  if ((normPath.includes("manufacturing") || normPath.includes("production")) && (method === "POST" || method === "PATCH" || method === "PUT")) {
-    let parsedPayload: any = {};
-    try {
-      parsedPayload = typeof body === "string" ? JSON.parse(body) : (body as any) || {};
-    } catch {
-      parsedPayload = (body as any) || {};
-    }
+  // 10. Manufacturing & Production Jobs
+  if (
+    (normPath.includes("manufacturing") || normPath.includes("production")) &&
+    (method === "POST" || method === "PATCH" || method === "PUT")
+  ) {
+    const parsedPayload = parseMutationPayload(body);
 
     const memoNo = `OFF-JOB-${Date.now().toString(36).toUpperCase()}`;
-    const idempotencyKey =
-      headers["Idempotency-Key"] || `offline_mfg_${Date.now()}`;
+    const idempotencyKey = extractOfflineIdempotencyKey(headers, "offline_mfg");
+    const provisionalId = -Date.now();
 
     await enqueueOutboxItem({
       kind: "PRODUCTION_ACTION",
       path,
-      method: method as any,
+      method: method as "POST" | "PATCH" | "PUT",
       payload: parsedPayload,
       headers,
       idempotency_key: idempotencyKey,
       client_memo_no: memoNo,
+      provisional_id: provisionalId,
       summary: `Offline Production Action (${memoNo}) - ${path}`,
     });
 
     return {
-      id: -Date.now(),
+      id: provisionalId,
       job_no: memoNo,
       status: "DRAFT",
       is_offline_provisional: true,
       updated: true,
       job: {
-        id: -Date.now(),
+        id: provisionalId,
         job_no: memoNo,
         status: "DRAFT",
         is_offline_provisional: true,
@@ -832,23 +1003,17 @@ async function handleOfflineMutation<T>(
     } as unknown as T;
   }
 
-  // 8. Generic Safe Admin Mutation
+  // 11. Generic Safe Admin Mutation
   if (method === "POST" || method === "PATCH" || method === "PUT") {
-    let parsedPayload: any = {};
-    try {
-      parsedPayload = typeof body === "string" ? JSON.parse(body) : (body as any) || {};
-    } catch {
-      parsedPayload = (body as any) || {};
-    }
+    const parsedPayload = parseMutationPayload(body);
 
     const memoNo = `OFF-MUT-${Date.now().toString(36).toUpperCase()}`;
-    const idempotencyKey =
-      headers["Idempotency-Key"] || `offline_mut_${Date.now()}`;
+    const idempotencyKey = extractOfflineIdempotencyKey(headers, "offline_mut");
 
     await enqueueOutboxItem({
       kind: "GENERIC_MUTATION",
       path,
-      method: method as any,
+      method: method as "POST" | "PATCH" | "PUT",
       payload: parsedPayload,
       headers,
       idempotency_key: idempotencyKey,
@@ -904,6 +1069,7 @@ function getGracefulOfflineFallback<T>(path: string): T {
       critical: [],
       results: [],
       count: 0,
+      offline_uncached: true,
     } as unknown as T;
   }
 
@@ -914,33 +1080,176 @@ function getGracefulOfflineFallback<T>(path: string): T {
       completed_today_count: 0,
       total_boms_count: 0,
       recent_jobs: [],
+      offline_uncached: true,
     } as unknown as T;
   }
 
-  // 5. Paginated endpoints (page_size, page=, results)
+  // 5. Purchase pipeline summary
+  if (normPath.includes("purchase-pipeline-summary")) {
+    return {
+      purchase_requests: { total: 0, open: 0 },
+      purchase_orders: { open_value: "0.00", awaiting_receipt: 0 },
+      goods_receipts: { received: 0, unbilled: 0 },
+      vendor_bills: { posted_value: "0.00", draft: 0 },
+      vendor_payments: { paid_value: "0.00", outstanding_payable: "0.00" },
+      offline_uncached: true,
+    } as unknown as T;
+  }
+
+  // 6. HR summary & attendance workspace
+  if (normPath.includes("/admin/hr/summary")) {
+    return {
+      total_active_staff: 0,
+      today_present: 0,
+      pending_leave_requests: 0,
+      half_day_leaves_pending: 0,
+      payslips_due_count: 0,
+      payslips_overdue_count: 0,
+      non_monthly_staff_count: 0,
+      next_payslip_generate_date: null,
+      pending_expense_claims: 0,
+      payroll_pending: 0,
+      salary_payment_pending: 0,
+      approved_leaves_today: 0,
+      as_of: new Date().toISOString(),
+      offline_uncached: true,
+    } as unknown as T;
+  }
+
+  if (normPath.includes("/admin/hr/attendance/workspace")) {
+    return {
+      date: new Date().toISOString().slice(0, 10),
+      employees: [],
+      results: [],
+      leaves: [],
+      non_monthly_employees: [],
+      summary: {},
+      offline_uncached: true,
+    } as unknown as T;
+  }
+
+  // 7. Finance dashboard, money in hand & reconciliation overview
+  if (normPath.includes("/admin/finance/dashboard")) {
+    return {
+      filters_applied: {},
+      cards: {
+        today_total_collection: "0.00",
+        today_cash_collection: "0.00",
+        today_upi_collection: "0.00",
+        today_bank_collection: "0.00",
+        pending_dues: "0.00",
+        overdue_payments: "0.00",
+        advance_emi_collection: "0.00",
+        rent_lease_monthly_collection: "0.00",
+        waiver_loss_exposure: "0.00",
+        direct_sale_revenue: "0.00",
+        direct_sale_outstanding: "0.00",
+        unreconciled_transactions: 0,
+        receipts_generated_today: 0,
+        invoices_pending: 0,
+      },
+      payment_method_split_today: [],
+      payment_method_split_range: [],
+      overdue_aging: [],
+      offline_uncached: true,
+    } as unknown as T;
+  }
+
+  if (normPath.includes("/admin/finance/money-in-hand")) {
+    return {
+      accounts: [],
+      total_balance: "0.00",
+      sources: [],
+      recent_receipts: [],
+      offline_uncached: true,
+    } as unknown as T;
+  }
+
+  if (normPath.includes("/admin/reconciliation/overview")) {
+    return {
+      pending_finance_accounts: 0,
+      pending_settlement_amount: "0.00",
+      unapplied_advance_total: "0.00",
+      flagged_reconciliation_count: 0,
+      pending_accounts: [],
+      offline_uncached: true,
+    } as unknown as T;
+  }
+
+  // 8. Accounting ledger health & inventory dashboard
+  if (normPath.includes("/admin/accounting/ledger-health")) {
+    return {
+      status: "OK",
+      is_balanced: true,
+      total_debit: "0.00",
+      total_credit: "0.00",
+      difference: "0.00",
+      checks: [],
+      offline_uncached: true,
+    } as unknown as T;
+  }
+
+  if (normPath.includes("/inventory/dashboard")) {
+    return {
+      summary: { total_skus: 0, total_stock_value: "0.00", low_stock_count: 0, out_of_stock_count: 0 },
+      categories: {},
+      shortages: [],
+      recent_movements: [],
+      offline_uncached: true,
+    } as unknown as T;
+  }
+
+  // 9. Paginated list & search endpoints across all modules
   if (
     normPath.includes("page_size") ||
     normPath.includes("page=") ||
+    normPath.includes("/search") ||
     normPath.includes("/jobs") ||
     normPath.includes("/boms") ||
     normPath.includes("/direct-sales") ||
     normPath.includes("/invoices") ||
-    normPath.includes("/customers")
+    normPath.includes("/receipts") ||
+    normPath.includes("/customers") ||
+    normPath.includes("/subscriptions") ||
+    normPath.includes("/payments") ||
+    normPath.includes("/purchase-requests") ||
+    normPath.includes("/purchase-orders") ||
+    normPath.includes("/goods-receipts") ||
+    normPath.includes("/vendor-bills") ||
+    normPath.includes("/vendors") ||
+    normPath.includes("/staff") ||
+    normPath.includes("/attendance") ||
+    normPath.includes("/leave-requests") ||
+    normPath.includes("/expense-claims") ||
+    normPath.includes("/payroll") ||
+    normPath.includes("/salary-payments") ||
+    normPath.includes("/items") ||
+    normPath.includes("/adjustments") ||
+    normPath.includes("/ledger") ||
+    normPath.includes("/finished-goods") ||
+    normPath.includes("/raw-materials") ||
+    normPath.includes("/accessories") ||
+    normPath.includes("/chart-of-accounts") ||
+    normPath.includes("/finance-accounts") ||
+    normPath.includes("/journal-entries") ||
+    normPath.includes("/expenses") ||
+    normPath.includes("/transfers")
   ) {
     return {
       count: 0,
       next: null,
       previous: null,
       results: [],
+      offline_uncached: true,
     } as unknown as T;
   }
 
-  // 6. Generic list fallback
+  // 10. Generic list fallback
   if (normPath.endsWith("s/") || normPath.endsWith("s")) {
     return [] as unknown as T;
   }
 
-  // 7. Generic empty object fallback
+  // 11. Generic empty object fallback
   return {} as unknown as T;
 }
 
@@ -1019,8 +1328,8 @@ async function apiFetchInternal<T>(
     getRequestTimeoutMs(method, configuredTimeoutMs)
   );
 
-  // Fast offline bypass if browser is explicitly offline
-  if (typeof window !== "undefined" && !navigator.onLine) {
+  // Fast offline bypass when browser is offline, server is unreachable, or manual offline mode is active
+  if (typeof window !== "undefined" && isEffectiveOffline() && !isNonOfflineBypassAuthPath(path)) {
     if (method === "GET") {
       const cached = await getCachedData<T>(cacheKey);
       if (cached !== null && cached !== undefined) {
@@ -1037,6 +1346,7 @@ async function apiFetchInternal<T>(
 
   let response: Response;
   let parsed: ParsedResponseBody;
+  const reqStart = typeof performance !== "undefined" ? performance.now() : 0;
   try {
     response = await fetch(buildApiUrl(path), {
       cache: "no-store",
@@ -1047,7 +1357,19 @@ async function apiFetchInternal<T>(
     });
     parsed = await parseResponseBody(response);
   } catch (networkErr: unknown) {
+    // If the caller explicitly cancelled/unmounted this request, rethrow without treating as offline
+    if (callerSignal?.aborted) {
+      throw networkErr;
+    }
+
     if (typeof window !== "undefined") {
+      if (!navigator.onLine) {
+        markServerUnreachable();
+      } else {
+        // Wi-Fi may be connected to a router with dead ISP/server — probe health fast so other requests bypass immediately
+        void probeServerHealth(2500);
+      }
+
       if (method === "GET") {
         const cached = await getCachedData<T>(cacheKey);
         if (cached !== null && cached !== undefined) {
@@ -1067,6 +1389,10 @@ async function apiFetchInternal<T>(
   }
 
   const body = parsed.body;
+
+  if (response.status < 500 && typeof window !== "undefined") {
+    markServerReachable(reqStart ? Math.round(performance.now() - reqStart) : undefined);
+  }
 
   if (response.ok && method === "GET" && typeof window !== "undefined") {
     // Cache successful GET API response asynchronously in IndexedDB

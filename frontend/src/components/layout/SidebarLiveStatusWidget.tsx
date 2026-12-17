@@ -2,14 +2,36 @@
 
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { Activity, AlertTriangle, ShieldCheck, WifiOff } from "lucide-react";
-import { API_BASE_URL } from "@/lib/env";
+
+import {
+  getNetworkStatus,
+  initNetworkMonitor,
+  probeServerHealth,
+  subscribeNetworkStatus,
+  type HealthIndicatorStatus,
+} from "@/lib/offline/network-status";
 
 type HealthState = {
-  status: "optimal" | "normal" | "slow" | "offline" | "checking";
+  status: HealthIndicatorStatus;
   latencyMs: number | null;
   label: string;
   isHttps: boolean;
 };
+
+function labelForStatus(status: HealthIndicatorStatus): string {
+  switch (status) {
+    case "optimal":
+      return "System Optimal";
+    case "normal":
+      return "System Normal";
+    case "slow":
+      return "High Latency";
+    case "offline":
+      return "Offline";
+    default:
+      return "Checking...";
+  }
+}
 
 export default function SidebarLiveStatusWidget({
   isMobile = false,
@@ -19,95 +41,46 @@ export default function SidebarLiveStatusWidget({
   collapsed?: boolean;
 }) {
   const [pulse, setPulse] = useState(false);
-  const [health, setHealth] = useState<HealthState>({
-    status: "checking",
-    latencyMs: null,
-    label: "Checking...",
-    isHttps: typeof window !== "undefined" ? window.location.protocol === "https:" : true,
+  const [health, setHealth] = useState<HealthState>(() => {
+    const snap = getNetworkStatus();
+    return {
+      status: snap.status,
+      latencyMs: snap.latencyMs,
+      label: labelForStatus(snap.status),
+      isHttps: typeof window !== "undefined" ? window.location.protocol === "https:" : true,
+    };
   });
 
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const checkHealth = useCallback(async () => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
-    const isHttps = typeof window !== "undefined" ? window.location.protocol === "https:" : true;
-    const start = performance.now();
-
-    try {
-      // Ping canonical public health endpoint
-      const res = await fetch(`${API_BASE_URL}/health/`, {
-        method: "GET",
-        cache: "no-store",
-        signal: controller.signal,
-      });
-
-      const elapsed = Math.round(performance.now() - start);
-
-      if (res.ok) {
-        let label = "System Optimal";
-        let status: HealthState["status"] = "optimal";
-
-        if (elapsed > 600) {
-          status = "slow";
-          label = "High Latency";
-        } else if (elapsed > 250) {
-          status = "normal";
-          label = "System Normal";
-        }
-
-        setHealth({
-          status,
-          latencyMs: elapsed,
-          label,
-          isHttps,
-        });
-
-        // Trigger heartbeat pulse on successful response
-        setPulse(true);
-        setTimeout(() => setPulse(false), 900);
-      } else {
-        setHealth({
-          status: "offline",
-          latencyMs: null,
-          label: "Service Degraded",
-          isHttps,
-        });
-      }
-    } catch (err: unknown) {
-      if ((err as Error)?.name === "AbortError") return;
-      setHealth({
-        status: "offline",
-        latencyMs: null,
-        label: "Offline",
-        isHttps,
-      });
+    const ok = await probeServerHealth(3500);
+    if (ok) {
+      setPulse(true);
+      if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
+      pulseTimerRef.current = setTimeout(() => setPulse(false), 900);
     }
   }, []);
 
   useEffect(() => {
-    const initialProbe = window.setTimeout(() => {
-      void checkHealth();
-    }, 0);
+    const stopMonitor = initNetworkMonitor();
+    const isHttps = typeof window !== "undefined" ? window.location.protocol === "https:" : true;
 
-    const interval = setInterval(() => {
-      // Avoid excessive pings when document is backgrounded
-      if (typeof document !== "undefined" && document.hidden) return;
-      void checkHealth();
-    }, 15000);
+    const unsub = subscribeNetworkStatus((snap) => {
+      setHealth({
+        status: snap.status,
+        latencyMs: snap.latencyMs,
+        label: snap.manualOfflineMode ? "Offline (Manual)" : labelForStatus(snap.status),
+        isHttps,
+      });
+    });
 
     return () => {
-      window.clearTimeout(initialProbe);
-      clearInterval(interval);
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
+      stopMonitor();
+      unsub();
+      if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);
     };
-  }, [checkHealth]);
+  }, []);
 
   const toneConfig = {
     optimal: {

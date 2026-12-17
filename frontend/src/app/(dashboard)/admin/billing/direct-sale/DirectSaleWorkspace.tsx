@@ -1948,12 +1948,14 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
     try {
       const payload = buildSubmitPayload();
       let createdSaleId: number | null = null;
+      let isOfflineProvisional = false;
       if (orchestrationCreate) {
         const envelope = await createAdminDirectSaleOrchestrated(payload, {
           idempotencyKey: createAttemptKey.current,
         });
-        const created = envelope.sale;
-        createdSaleId = created.id ?? null;
+        const created = envelope.sale as typeof envelope.sale & { is_offline_provisional?: boolean };
+        isOfflineProvisional = Boolean(created?.is_offline_provisional) || (created?.id ?? 0) < 0;
+        createdSaleId = isOfflineProvisional ? null : (created.id ?? null);
         const invNo = created.billing_invoice_no?.trim();
         const reqCount = typeof created.requirement_count === "number" ? created.requirement_count : null;
         const deliveryLabel = created.delivery_display?.trim();
@@ -1974,7 +1976,9 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
         const created = await createDirectSale(payload, {
           idempotencyKey: createAttemptKey.current,
         });
-        createdSaleId = created.id;
+        const offlineFlag = Boolean((created as unknown as { is_offline_provisional?: boolean })?.is_offline_provisional);
+        isOfflineProvisional = offlineFlag || (created.id ?? 0) < 0;
+        createdSaleId = isOfflineProvisional ? null : created.id;
         const invNo = created.billing_invoice_no?.trim();
         const reqCount = typeof created.requirement_count === "number" ? created.requirement_count : null;
         const deliveryLabel = created.delivery_display?.trim();
@@ -1993,7 +1997,7 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
         if (createMode) {
           router.push(`${pathname}?focus_sale=${createdSaleId}`);
         }
-      } else {
+      } else if (!isOfflineProvisional) {
         router.push(pathname);
       }
     } catch (err) {

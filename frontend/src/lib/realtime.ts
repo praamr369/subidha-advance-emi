@@ -2,6 +2,7 @@
 
 import { apiFetch } from "@/lib/api";
 import { API_BASE_URL } from "@/lib/constants";
+import { isEffectiveOnline, subscribeNetworkStatus } from "@/lib/offline/network-status";
 
 export type RealtimeNotificationsPayload = { unread_count: number };
 export type RealtimeBadgesPayload = Record<string, number>;
@@ -61,7 +62,7 @@ function teardown() {
 async function connect(): Promise<void> {
   if (connecting || subscribers.size === 0 || typeof window === "undefined") return;
   if (typeof window.EventSource === "undefined") return; // very old browsers: REST polling still works
-  if (typeof navigator !== "undefined" && !navigator.onLine) return; // Never connect SSE while offline
+  if (!isEffectiveOnline()) return; // Never connect SSE while offline or server unreachable
   connecting = true;
   try {
     const ticketRes = await apiFetch<TicketResponse>("/realtime/ticket/", {
@@ -99,15 +100,15 @@ async function connect(): Promise<void> {
     source.onerror = () => {
       source?.close();
       source = null;
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        // Paused while offline; window "online" handler will resume
+      if (!isEffectiveOnline()) {
+        // Paused while offline; network monitor reconnection handler will resume
         return;
       }
       scheduleReconnect(retryDelayMs);
       retryDelayMs = Math.min(retryDelayMs * 2, 30_000);
     };
   } catch {
-    if (typeof navigator !== "undefined" && !navigator.onLine) {
+    if (!isEffectiveOnline()) {
       return;
     }
     scheduleReconnect(retryDelayMs);
@@ -119,12 +120,15 @@ async function connect(): Promise<void> {
 
 // Global network listener to pause and resume SSE seamlessly
 if (typeof window !== "undefined") {
-  window.addEventListener("offline", () => {
-    teardown();
-  });
-  window.addEventListener("online", () => {
-    retryDelayMs = 2_000;
-    scheduleReconnect(1_000);
+  let prevEffectiveOnline = isEffectiveOnline();
+  subscribeNetworkStatus((snap) => {
+    if (!snap.effectiveOnline && prevEffectiveOnline) {
+      teardown();
+    } else if (snap.effectiveOnline && !prevEffectiveOnline) {
+      retryDelayMs = 2_000;
+      scheduleReconnect(1_000);
+    }
+    prevEffectiveOnline = snap.effectiveOnline;
   });
 }
 

@@ -7,6 +7,7 @@ import {
   setRefreshToken,
 } from "@/lib/auth/tokens";
 import { refreshTokenRequest } from "@/services/auth.service";
+import { isEffectiveOffline } from "@/lib/offline/network-status";
 
 function buildApiUrl(path: string): string {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
@@ -56,7 +57,22 @@ async function refreshAccessToken(): Promise<string | null> {
     }
 
     return body.access;
-  } catch {
+  } catch (err: unknown) {
+    if (typeof window !== "undefined") {
+      if (!navigator.onLine || isEffectiveOffline()) {
+        return getAccessToken();
+      }
+      const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+      if (
+        msg.includes("fetch") ||
+        msg.includes("network") ||
+        msg.includes("offline") ||
+        msg.includes("timeout") ||
+        msg.includes("abort")
+      ) {
+        return getAccessToken();
+      }
+    }
     clearSession();
     return null;
   }
