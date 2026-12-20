@@ -273,11 +273,48 @@ export type BrochureQuotationType =
 export type BrochureQuotationLine = {
   id?: number;
   product_id: number | null;
-  product_snapshot: Partial<BrochureProduct>;
+  product_snapshot: Partial<BrochureProduct> & {
+    pim_product_id?: number | null;
+    pim_code?: string;
+    sku?: string;
+    is_child?: boolean;
+    parent_id?: number | null;
+    parent_code?: string;
+    parent_name?: string;
+    brand?: string;
+    image_url?: string | null;
+    specs?: string[];
+    dimensions?: string;
+    warranty?: string;
+    deposit_percent?: string;
+    plan_label?: string;
+    promotional_benefit?: string;
+    multi_scheme_quotes?: {
+      direct_sale?: { available?: boolean; price?: string; label?: string };
+      rent?: {
+        available?: boolean;
+        deposit_percent?: string;
+        deposit_amount?: string;
+        tenures?: Record<string, { tenure_months: number; monthly_amount: string; deposit_amount?: string; upfront_amount?: string }>;
+      };
+      lease?: {
+        available?: boolean;
+        deposit_percent?: string;
+        deposit_amount?: string;
+        tenures?: Record<string, { tenure_months: number; monthly_amount: string; deposit_amount?: string; upfront_amount?: string }>;
+      };
+      sfemi?: {
+        available?: boolean;
+        tenures?: Record<string, { tenure_months: number; monthly_amount: string; is_special_promotion?: boolean; plan_label?: string; promotional_benefit?: string }>;
+        promotional_terms?: string;
+      };
+    };
+  };
   product_code: string;
   product_name: string;
   description: string;
   plan_type: Exclude<BrochureQuotationType, "MIXED">;
+  plan_display?: string;
   quantity: number;
   unit_price: string;
   monthly_amount: string;
@@ -288,6 +325,25 @@ export type BrochureQuotationLine = {
   availability_label: string;
   sort_order?: number;
 };
+
+export function displayQuotationPlan(
+  plan: BrochureQuotationType | string | null | undefined
+): string {
+  switch (String(plan ?? "").toUpperCase()) {
+    case "DIRECT_SALE":
+      return "Direct Sale";
+    case "RENT":
+      return "Rent";
+    case "LEASE":
+      return "Lease";
+    case "LUCKY_EMI":
+      return "SFEMI Advance EMI";
+    case "MIXED":
+      return "Multi-Plan";
+    default:
+      return String(plan ?? "").replaceAll("_", " ") || "Custom";
+  }
+}
 
 export type BrochureQuotationStatusHistory = {
   id: number;
@@ -323,6 +379,7 @@ export type BrochureQuotation = BrochureQuotationTotals & {
   location: string;
   address_text: string;
   quotation_type: BrochureQuotationType;
+  quotation_type_display?: string;
   status: BrochureQuotationStatus;
   validity_date: string | null;
   expected_delivery_date: string | null;
@@ -337,7 +394,14 @@ export type BrochureQuotation = BrochureQuotationTotals & {
   lines: BrochureQuotationLine[];
   status_history: BrochureQuotationStatusHistory[];
   enquiry_summary: { id: number; enquiry_no: string; status: string } | null;
-  brochure_summary: { id: number; brochure_no: string; title: string } | null;
+  brochure_summary: {
+    id: number;
+    brochure_no: string;
+    title: string;
+    brochure_type?: BrochureType;
+    public_url?: string;
+    pdf_url?: string;
+  } | null;
   crm_summary: { party_id: number | null; lead_id: number | null };
   pdf_url: string;
   public_url: string;
@@ -367,14 +431,16 @@ export type BrochureQuotationListParams = Partial<{
 
 export type BrochureQuotationWriteLine = Omit<
   BrochureQuotationLine,
-  "id" | "line_total" | "product_snapshot"
+  "id" | "line_total" | "product_snapshot" | "plan_display"
 > & {
-  product_snapshot?: Partial<BrochureProduct>;
+  pim_product_id?: number | null;
+  product_snapshot?: BrochureQuotationLine["product_snapshot"];
 };
 
 export type BrochureQuotationCreatePayload = {
   enquiry_id?: number | null;
   brochure_id?: number | null;
+  customer_id?: number | null;
   customer_name: string;
   phone: string;
   email?: string;
@@ -394,16 +460,31 @@ export type PublicBrochureQuotation = BrochureQuotationTotals & {
   quotation_no: string;
   status: BrochureQuotationStatus;
   validity_date: string | null;
+  expected_delivery_date?: string | null;
   customer_display_name: string;
   quotation_type: BrochureQuotationType;
+  quotation_type_display?: string;
+  brochure_summary?: {
+    brochure_no: string;
+    title: string;
+    public_url?: string;
+    pdf_url?: string;
+  } | null;
   lines: BrochureQuotationLine[];
   terms_text: string;
   pdf_url: string;
   business_contact: {
     business_name: string;
+    legal_name?: string;
+    legal_meta?: string;
+    tagline?: string;
     phone: string;
     email: string;
+    website?: string;
     address: string;
+    business_hours?: string;
+    tax_line?: string;
+    social_summary?: string;
   };
   disclaimer: string;
   created_at: string;
@@ -641,11 +722,13 @@ export async function updateBrochureQuotation(
   payload: Partial<
     Pick<
       BrochureQuotation,
+      | "brochure_id"
       | "customer_name"
       | "phone"
       | "email"
       | "location"
       | "address_text"
+      | "quotation_type"
       | "validity_date"
       | "expected_delivery_date"
       | "discount_amount"
@@ -653,7 +736,7 @@ export async function updateBrochureQuotation(
       | "terms_text"
       | "internal_note"
     >
-  > & { lines?: BrochureQuotationWriteLine[] }
+  > & { customer_id?: number | null; lines?: BrochureQuotationWriteLine[] }
 ): Promise<BrochureQuotation> {
   return request<BrochureQuotation>(`/admin/brochures/quotations/${id}/`, {
     method: "PATCH",

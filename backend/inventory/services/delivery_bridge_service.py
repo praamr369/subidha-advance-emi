@@ -111,6 +111,54 @@ def _sync_accessory_stock_entry(
     return 0
 
 
+def resolve_delivery_stock_items(delivery) -> tuple[list[tuple], list]:
+    """Resolve authoritative (product, quantity) pairs for a SubscriptionDelivery.
+
+    Aggregates duplicate product lines so reference_id ``{delivery.id}-{product.id}``
+    never collides/drops quantity. Falls back to active contract_items when a delivery
+    has no explicit SubscriptionDeliveryItem rows (multi-item rent/lease/EMI contracts),
+    and finally to ``(subscription.product, 1.000)`` for legacy single-item records.
+    """
+    subscription = delivery.subscription
+    batch_items = (
+        list(delivery.delivery_items.select_related("product", "product__inventory_profile").all())
+        if hasattr(delivery, "delivery_items")
+        else []
+    )
+
+    raw_items: list[tuple] = []
+    if batch_items:
+        for d_item in batch_items:
+            if d_item.product_id:
+                raw_items.append((d_item.product, Decimal(str(d_item.quantity))))
+    elif hasattr(subscription, "contract_items"):
+        active_contract_items = list(
+            subscription.contract_items.exclude(status="CLOSED")
+            .select_related("product", "product__inventory_profile")
+            .all()
+        )
+        if active_contract_items:
+            for c_item in active_contract_items:
+                if c_item.product_id:
+                    raw_items.append((c_item.product, Decimal(str(c_item.quantity))))
+        elif getattr(subscription, "product", None):
+            raw_items.append((subscription.product, Decimal("1.000")))
+    elif getattr(subscription, "product", None):
+        raw_items.append((subscription.product, Decimal("1.000")))
+
+    # Aggregate quantities per product_id while preserving order.
+    grouped: dict[int, tuple] = {}
+    for product, qty in raw_items:
+        pid = product.id
+        if pid in grouped:
+            existing_product, existing_qty = grouped[pid]
+            grouped[pid] = (existing_product, existing_qty + qty)
+        else:
+            grouped[pid] = (product, qty)
+
+    return list(grouped.values()), batch_items
+
+
 @transaction.atomic
 def sync_delivery_inventory_bridge(*, delivery, performed_by=None) -> dict:
     subscription = delivery.subscription
@@ -133,14 +181,8 @@ def sync_delivery_inventory_bridge(*, delivery, performed_by=None) -> dict:
     else:
         return {"created": False, "skipped": True, "reason": "status_not_stock_relevant"}
 
-    # Build the list of (product, quantity) to move
-    batch_items = list(delivery.delivery_items.select_related("product").all()) if hasattr(delivery, "delivery_items") else []
-    items_to_move: list[tuple] = []
-    if batch_items:
-        for d_item in batch_items:
-            items_to_move.append((d_item.product, Decimal(str(d_item.quantity))))
-    elif subscription.product:
-        items_to_move.append((subscription.product, Decimal("1.000")))
+    # Build the aggregated list of (product, quantity) to move
+    items_to_move, batch_items = resolve_delivery_stock_items(delivery)
 
     if not items_to_move:
         return {"created": False, "skipped": True, "reason": "no_products_to_move"}

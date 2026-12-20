@@ -847,10 +847,20 @@ class AdminBrochureQuotationListCreateView(APIView):
     def post(self, request):
         serializer = BrochureQuotationCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        public_origin = request.build_absolute_uri("/").rstrip("/")
         quotation = create_quotation(
             payload=dict(serializer.validated_data),
             created_by=request.user,
+            public_origin=public_origin,
         )
+        try:
+            quotation = regenerate_quotation_pdf(
+                quotation,
+                public_url=quotation_public_url(quotation, request),
+            )
+        except Exception:
+            # Never block quotation creation if PDF rendering encounters a transient issue
+            pass
         quotation = _quotation_queryset().get(pk=quotation.pk)
         return Response(
             BrochureQuotationAdminSerializer(
@@ -880,10 +890,12 @@ class AdminBrochureQuotationDetailView(APIView):
             partial=True,
         )
         serializer.is_valid(raise_exception=True)
+        public_origin = request.build_absolute_uri("/").rstrip("/")
         quotation = update_quotation(
             quotation=quotation,
             payload=dict(serializer.validated_data),
             changed_by=request.user,
+            public_origin=public_origin,
         )
         quotation = _quotation_queryset().get(pk=quotation.pk)
         return Response(

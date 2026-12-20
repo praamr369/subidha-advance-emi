@@ -143,8 +143,21 @@ def record_handover(
 
     if subscription.plan_type in (PlanType.RENT, PlanType.LEASE):
         from contracts.services.rent_lease_billing_service import ensure_minimum_first_month_demand
+        from inventory.services.delivery_bridge_service import sync_delivery_inventory_bridge
+        from subscriptions.models import DeliveryStatus, SubscriptionDelivery
 
         ensure_minimum_first_month_demand(subscription=subscription, performed_by=handed_over_by)
+
+        # Ensure any already-DELIVERED SubscriptionDelivery for this contract
+        # has its stock-ledger handover entry synced (idempotent).
+        for del_row in SubscriptionDelivery.objects.filter(
+            subscription=subscription,
+            status=DeliveryStatus.DELIVERED,
+        ):
+            sync_delivery_inventory_bridge(
+                delivery=del_row,
+                performed_by=handed_over_by,
+            )
 
     log_audit(
         action_type=AuditLog.ActionType.CONTRACT_POSSESSION_UPDATED,

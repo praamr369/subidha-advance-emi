@@ -37,6 +37,12 @@ import {
   X,
 } from "lucide-react";
 
+import {
+  createBrochureQuotation,
+  type BrochureQuotation,
+  type BrochureQuotationType,
+  type BrochureQuotationWriteLine,
+} from "@/services/brochures";
 import { buildClientDirectWhatsAppUrl, openWhatsAppUrl } from "@/services/whatsapp";
 
 import {
@@ -502,6 +508,8 @@ export default function ProductCatalogShareModal({
   const [statusNotification, setStatusNotification] = useState<string | null>(null);
   const [serverQuote, setServerQuote] = useState<PriceListQuoteResponse | null>(null);
   const [isLoadingQuote, setIsLoadingQuote] = useState<boolean>(false);
+  const [isSavingQuotation, setIsSavingQuotation] = useState<boolean>(false);
+  const [createdQuotation, setCreatedQuotation] = useState<BrochureQuotation | null>(null);
 
   // Origin for public links
   const origin =
@@ -1334,6 +1342,134 @@ export default function ProductCatalogShareModal({
     void navigator.clipboard.writeText(text);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 2500);
+  };
+
+  const handleSaveAsQuotation = async () => {
+    const cleanName = customerName.trim();
+    const cleanPhone = customerPhone.trim();
+    if (!cleanName || !cleanPhone) {
+      setStatusNotification(
+        "Enter Customer Name and WhatsApp / Phone above before saving a customer quotation."
+      );
+      setTimeout(() => setStatusNotification(null), 5000);
+      return;
+    }
+    if (activeItems.length === 0) {
+      setStatusNotification("Select at least one product to create a quotation.");
+      setTimeout(() => setStatusNotification(null), 4000);
+      return;
+    }
+
+    const enabledPlans: Array<Exclude<BrochureQuotationType, "MIXED">> = [];
+    if (schemes.direct_sale) enabledPlans.push("DIRECT_SALE");
+    if (schemes.rent) enabledPlans.push("RENT");
+    if (schemes.lease) enabledPlans.push("LEASE");
+    if (schemes.sfemi) enabledPlans.push("LUCKY_EMI");
+    const primaryPlan: Exclude<BrochureQuotationType, "MIXED"> =
+      enabledPlans[0] || "DIRECT_SALE";
+    const quotationType: BrochureQuotationType =
+      enabledPlans.length === 1 ? primaryPlan : "MIXED";
+
+    const quoteLookup = new Map<number, PriceListQuoteItem>();
+    for (const qItem of serverQuote?.items ?? []) {
+      quoteLookup.set(qItem.id, qItem);
+    }
+
+    const itemsToQuote = activeItems.slice(0, 60);
+    const lines: BrochureQuotationWriteLine[] = itemsToQuote.map((item, idx) => {
+      const sItem = quoteLookup.get(item.id);
+      const q = sItem?.quotes;
+      const defaultRentTenure = selectedRentTenures[0] || 12;
+      const defaultLeaseTenure = selectedLeaseTenures[0] || 12;
+      const defaultSfemiTenure = selectedSfemiTenures.includes(15)
+        ? 15
+        : selectedSfemiTenures[0] || 15;
+
+      let monthly = "0.00";
+      let tenure: number | null = null;
+      let deposit = "0.00";
+
+      if (primaryPlan === "RENT") {
+        tenure = defaultRentTenure;
+        const tObj = q?.rent?.tenures?.[String(defaultRentTenure)];
+        monthly = tObj?.monthly_amount ?? item.rentMonthly.toFixed(2);
+        deposit = tObj?.deposit_amount ?? q?.rent?.deposit_amount ?? item.rentDeposit.toFixed(2);
+      } else if (primaryPlan === "LEASE") {
+        tenure = defaultLeaseTenure;
+        const tObj = q?.lease?.tenures?.[String(defaultLeaseTenure)];
+        monthly = tObj?.monthly_amount ?? item.leaseMonthly.toFixed(2);
+        deposit = tObj?.deposit_amount ?? q?.lease?.deposit_amount ?? item.leaseDeposit.toFixed(2);
+      } else if (primaryPlan === "LUCKY_EMI") {
+        tenure = defaultSfemiTenure;
+        const tObj = q?.sfemi?.tenures?.[String(defaultSfemiTenure)];
+        monthly = tObj?.monthly_amount ?? item.sfemiMonthly.toFixed(2);
+        deposit = "0.00";
+      }
+
+      return {
+        product_id: null,
+        pim_product_id: item.id,
+        product_code: item.sku || item.code,
+        product_name: item.fullName || item.name,
+        description: (item.specs || []).slice(0, 4).join(" · "),
+        plan_type: primaryPlan,
+        quantity: 1,
+        unit_price: item.basePrice.toFixed(2),
+        monthly_amount: monthly,
+        tenure_months: tenure,
+        security_deposit: deposit,
+        discount_amount: "0.00",
+        availability_label:
+          item.currentStock > 0
+            ? `In stock (${item.currentStock})`
+            : "Made to order / Confirm stock",
+        sort_order: (idx + 1) * 10,
+        product_snapshot: {
+          pim_product_id: item.id,
+          pim_code: item.code,
+          sku: item.sku,
+          is_child: item.isChild,
+          parent_id: item.parentId,
+          parent_code: item.parentCode ?? undefined,
+          parent_name: item.parentName ?? undefined,
+          brand: item.brand,
+          category: item.category,
+          image_url: item.imageUrl,
+          specs: item.specs,
+          public_product_url: item.publicUrl,
+          sale_price: item.basePrice.toFixed(2),
+          multi_scheme_quotes: q,
+        },
+      };
+    });
+
+    const validityDate = new Date();
+    validityDate.setDate(validityDate.getDate() + quotationValidityDays);
+
+    setIsSavingQuotation(true);
+    try {
+      const created = await createBrochureQuotation({
+        customer_name: cleanName,
+        phone: cleanPhone,
+        quotation_type: quotationType,
+        validity_date: validityDate.toISOString().slice(0, 10),
+        terms_text: taxNote.trim()
+          ? `${taxNote.trim()}\nFinal booking is subject to admin confirmation and stock availability.`
+          : undefined,
+        lines,
+      });
+      setCreatedQuotation(created);
+      setStatusNotification(
+        `Saved quotation ${created.quotation_no} (${itemsToQuote.length} item${itemsToQuote.length === 1 ? "" : "s"}${activeItems.length > 60 ? ", capped at 60" : ""}) with PDF & QR link!`
+      );
+    } catch (reason) {
+      setStatusNotification(
+        reason instanceof Error ? `Failed to save quotation: ${reason.message}` : "Failed to save quotation."
+      );
+      setTimeout(() => setStatusNotification(null), 6000);
+    } finally {
+      setIsSavingQuotation(false);
+    }
   };
 
   // WhatsApp Send helper: Guaranteed to never fail with ERR_CONNECTION_CLOSED
@@ -4592,6 +4728,34 @@ export default function ProductCatalogShareModal({
         </div>
 
         {/* Modal Footer */}
+        {createdQuotation ? (
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 border-t border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs">
+            <span className="font-semibold text-emerald-900 dark:text-emerald-200">
+              Quotation <strong>{createdQuotation.quotation_no}</strong> saved for{" "}
+              {createdQuotation.customer_name} (PDF &amp; QR link ready).
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {createdQuotation.pdf_url ? (
+                <a
+                  href={createdQuotation.pdf_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-600/30 bg-card px-2.5 py-1 font-semibold hover:bg-muted"
+                >
+                  <Download className="h-3 w-3" /> PDF
+                </a>
+              ) : null}
+              <a
+                href={`/admin/brochures/quotations?quotation_id=${createdQuotation.id}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 font-semibold text-white hover:bg-emerald-800"
+              >
+                <ExternalLink className="h-3 w-3" /> Open Quotation
+              </a>
+            </div>
+          </div>
+        ) : null}
         <div className="no-print flex flex-wrap items-center justify-between gap-2 border-t border-border px-3.5 sm:px-5 py-3 bg-muted/20">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span>
@@ -4603,13 +4767,27 @@ export default function ProductCatalogShareModal({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={onClose}
               className="rounded-xl border border-border px-4 py-2 text-xs font-medium hover:bg-muted text-foreground transition cursor-pointer"
             >
               Close
+            </button>
+            <button
+              type="button"
+              disabled={isSavingQuotation}
+              onClick={() => void handleSaveAsQuotation()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-900 dark:text-amber-200 px-3.5 py-2 text-xs font-semibold transition cursor-pointer disabled:opacity-60"
+              title="Save selected items, rates, and customer details as a persisted Quotation with full PDF & share link"
+            >
+              {isSavingQuotation ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FileText className="h-3.5 w-3.5" />
+              )}
+              {isSavingQuotation ? "Saving..." : "Save as Quotation"}
             </button>
             <button
               type="button"

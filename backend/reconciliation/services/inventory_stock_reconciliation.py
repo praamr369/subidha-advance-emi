@@ -620,17 +620,10 @@ def run_inventory_stock_checks(*, run, totals: dict) -> dict:
     deliveries = deliveries.filter(status__in=[DeliveryStatus.DELIVERED, DeliveryStatus.RETURNED])
     totals["checked"] += deliveries.count()
 
-    for delivery in deliveries:
-        subscription = delivery.subscription
-        product = getattr(subscription, "product", None)
-        inventory_item = getattr(product, "inventory_profile", None) if product else None
-        if inventory_item is None or not inventory_item.stock_tracking_enabled:
-            continue
-        if not inventory_item.delivery_stock_bridge_enabled:
-            continue
+    from inventory.services.delivery_bridge_service import resolve_delivery_stock_items
 
+    for delivery in deliveries:
         expected_ref_model = "SubscriptionDelivery"
-        expected_ref_id = str(delivery.id)
         if not _allowlisted(expected_ref_model):
             continue
 
@@ -646,82 +639,102 @@ def run_inventory_stock_checks(*, run, totals: dict) -> dict:
             expected_movement_type = RETURN_IN_MOVEMENT_TYPE_BY_PLAN.get(
                 plan_type, StockMovementType.EMI_RETURN_IN
             )
-        entry = (
-            StockLedger.objects.filter(
-                inventory_item_id=inventory_item.id,
-                movement_type=expected_movement_type,
-                reference_model=expected_ref_model,
-                reference_id=expected_ref_id,
-            )
-            .only("id", "quantity_in", "quantity_out", "movement_date")
-            .first()
-        )
-        expected_qty = Decimal("1.000")
-        if entry is None:
-            item = ReconciliationItem.objects.create(
-                run=run,
-                module=MODULE_DELIVERY,
-                source_type="SubscriptionDelivery",
-                source_id=str(delivery.id),
-                source_label=delivery.delivery_reference or f"DLV-{delivery.id}",
-                severity=ReconciliationSeverity.HIGH,
-                status=ReconciliationItemStatus.MISSING_LEDGER,
-                exception_code="SUBSCRIPTION_DELIVERY_STOCK_BRIDGE_MISSING",
-                exception_message="SubscriptionDelivery is in a stock-relevant terminal status but expected allowlisted StockLedger bridge entry is missing.",
-                recommended_action="Sync the delivery inventory bridge via the standard delivery workflow (no auto-correction).",
-                expected_quantity=_qty(expected_qty),
-                actual_quantity=QUANTITY_ZERO,
-                quantity_delta=_qty(expected_qty) * Decimal("-1"),
-                metadata={
-                    "subscription_delivery_id": delivery.id,
-                    "subscription_id": delivery.subscription_id,
-                    "delivery_status": delivery.status,
-                    "inventory_item_id": inventory_item.id,
-                    "movement_type": expected_movement_type,
-                    "reference_model": expected_ref_model,
-                    "reference_id": expected_ref_id,
-                    "allowlist_evidence": STOCK_LEDGER_REFERENCE_ALLOWLIST[expected_ref_model].evidence_label,
-                },
-            )
-            ReconciliationEvidence.objects.create(
-                item=item,
-                evidence_type="SubscriptionDelivery",
-                object_id=str(delivery.id),
-                label=delivery.delivery_reference or f"DLV-{delivery.id}",
-                status=delivery.status,
-                metadata={"subscription_id": delivery.subscription_id},
-            )
-            totals["exceptions"] += 1
-            totals["high_risk"] += 1
+
+        items_to_check, _ = resolve_delivery_stock_items(delivery)
+        if not items_to_check:
             continue
 
-        actual_qty = _qty(entry.quantity_out if expected_movement_type in ALL_HANDOVER_OUT_TYPES else entry.quantity_in)
-        if _qty(expected_qty) != actual_qty:
-            item = ReconciliationItem.objects.create(
-                run=run,
-                module=MODULE_DELIVERY,
-                source_type="SubscriptionDelivery",
-                source_id=str(delivery.id),
-                source_label=delivery.delivery_reference or f"DLV-{delivery.id}",
-                severity=ReconciliationSeverity.HIGH,
-                status=ReconciliationItemStatus.QUANTITY_MISMATCH,
-                exception_code="SUBSCRIPTION_DELIVERY_STOCK_BRIDGE_QUANTITY_MISMATCH",
-                exception_message="SubscriptionDelivery bridge expects a deterministic quantity of 1.000 but StockLedger quantity differs.",
-                recommended_action="Investigate delivery bridge stock posting integrity (no auto-correction).",
-                expected_quantity=_qty(expected_qty),
-                actual_quantity=actual_qty,
-                quantity_delta=_qty(actual_qty - _qty(expected_qty)),
-                metadata={
-                    "subscription_delivery_id": delivery.id,
-                    "inventory_item_id": inventory_item.id,
-                    "stock_ledger_id": entry.id,
-                    "movement_type": expected_movement_type,
-                    "reference_model": expected_ref_model,
-                    "reference_id": expected_ref_id,
-                },
+        is_multi_item = len(items_to_check) > 1
+        for product, item_qty in items_to_check:
+            inventory_item = getattr(product, "inventory_profile", None) if product else None
+            if inventory_item is None or not inventory_item.stock_tracking_enabled:
+                continue
+            if not inventory_item.delivery_stock_bridge_enabled:
+                continue
+
+            expected_ref_id = f"{delivery.id}-{product.id}" if is_multi_item else str(delivery.id)
+            expected_qty = _qty(item_qty)
+
+            entry = (
+                StockLedger.objects.filter(
+                    inventory_item_id=inventory_item.id,
+                    movement_type=expected_movement_type,
+                    reference_model=expected_ref_model,
+                    reference_id=expected_ref_id,
+                )
+                .only("id", "quantity_in", "quantity_out", "movement_date")
+                .first()
             )
-            totals["exceptions"] += 1
-            totals["high_risk"] += 1
+            if entry is None:
+                item = ReconciliationItem.objects.create(
+                    run=run,
+                    module=MODULE_DELIVERY,
+                    source_type="SubscriptionDelivery",
+                    source_id=str(delivery.id),
+                    source_label=delivery.delivery_reference or f"DLV-{delivery.id}",
+                    severity=ReconciliationSeverity.HIGH,
+                    status=ReconciliationItemStatus.MISSING_LEDGER,
+                    exception_code="SUBSCRIPTION_DELIVERY_STOCK_BRIDGE_MISSING",
+                    exception_message="SubscriptionDelivery is in a stock-relevant terminal status but expected allowlisted StockLedger bridge entry is missing.",
+                    recommended_action="Sync the delivery inventory bridge via the standard delivery workflow (no auto-correction).",
+                    expected_quantity=expected_qty,
+                    actual_quantity=QUANTITY_ZERO,
+                    quantity_delta=expected_qty * Decimal("-1"),
+                    metadata={
+                        "subscription_delivery_id": delivery.id,
+                        "subscription_id": delivery.subscription_id,
+                        "product_id": product.id,
+                        "delivery_status": delivery.status,
+                        "inventory_item_id": inventory_item.id,
+                        "movement_type": expected_movement_type,
+                        "reference_model": expected_ref_model,
+                        "reference_id": expected_ref_id,
+                        "allowlist_evidence": STOCK_LEDGER_REFERENCE_ALLOWLIST[expected_ref_model].evidence_label,
+                    },
+                )
+                ReconciliationEvidence.objects.create(
+                    item=item,
+                    evidence_type="SubscriptionDelivery",
+                    object_id=str(delivery.id),
+                    label=delivery.delivery_reference or f"DLV-{delivery.id}",
+                    status=delivery.status,
+                    metadata={"subscription_id": delivery.subscription_id, "product_id": product.id},
+                )
+                totals["exceptions"] += 1
+                totals["high_risk"] += 1
+                continue
+
+            actual_qty = _qty(entry.quantity_out if expected_movement_type in ALL_HANDOVER_OUT_TYPES else entry.quantity_in)
+            if expected_qty != actual_qty:
+                item = ReconciliationItem.objects.create(
+                    run=run,
+                    module=MODULE_DELIVERY,
+                    source_type="SubscriptionDelivery",
+                    source_id=str(delivery.id),
+                    source_label=delivery.delivery_reference or f"DLV-{delivery.id}",
+                    severity=ReconciliationSeverity.HIGH,
+                    status=ReconciliationItemStatus.QUANTITY_MISMATCH,
+                    exception_code="SUBSCRIPTION_DELIVERY_STOCK_BRIDGE_QUANTITY_MISMATCH",
+                    exception_message=(
+                        f"SubscriptionDelivery bridge expects quantity {expected_qty} "
+                        f"but StockLedger quantity is {actual_qty}."
+                    ),
+                    recommended_action="Investigate delivery bridge stock posting integrity (no auto-correction).",
+                    expected_quantity=expected_qty,
+                    actual_quantity=actual_qty,
+                    quantity_delta=_qty(actual_qty - expected_qty),
+                    metadata={
+                        "subscription_delivery_id": delivery.id,
+                        "product_id": product.id,
+                        "inventory_item_id": inventory_item.id,
+                        "stock_ledger_id": entry.id,
+                        "movement_type": expected_movement_type,
+                        "reference_model": expected_ref_model,
+                        "reference_id": expected_ref_id,
+                    },
+                )
+                totals["exceptions"] += 1
+                totals["high_risk"] += 1
 
     # I9) Direct sale exchange replacement stock evidence (POSTED + persisted replacement list -> allowlisted ledger expected).
     exchange_returns = DirectSaleReturn.objects.select_related("direct_sale").filter(status=DirectSaleReturnStatus.POSTED)

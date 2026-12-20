@@ -404,3 +404,118 @@ class BrochureQuotationTests(APITestCase):
                 self.client.get("/api/v1/admin/brochures/quotations/").status_code,
                 200,
             )
+
+    def test_pim_linked_brochure_quotation_generates_pdf_and_sfemi_copy(self):
+        from products_pim.models import PimProduct, ProductCategory
+
+        category = ProductCategory.objects.create(
+            name="Bedroom", slug="bedroom-quote-test"
+        )
+        pim = PimProduct.objects.create(
+            code="BED-KING-TEST",
+            name="Royal King Bed",
+            category=category,
+            base_price=Decimal("45000.00"),
+            rent_monthly_yield_percent=Decimal("5.00"),
+            lease_monthly_yield_percent=Decimal("3.50"),
+            is_active=True,
+            is_published=True,
+            source_product=self.product,
+        )
+        res = self.client.post(
+            "/api/v1/admin/brochures/quotations/",
+            {
+                "brochure_id": self.brochure.id,
+                "customer_name": "Walkin Buyer",
+                "phone": "9800001122",
+                "quotation_type": "LUCKY_EMI",
+                "lines": [
+                    {
+                        "pim_product_id": pim.id,
+                        "plan_type": "LUCKY_EMI",
+                        "quantity": 1,
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201, res.data)
+        data = res.json()
+        self.assertEqual(data["quotation_type_display"], "SFEMI Advance EMI")
+        self.assertTrue(data["pdf_url"])
+        self.assertEqual(data["brochure_summary"]["brochure_no"], self.brochure.brochure_no)
+        line = data["lines"][0]
+        self.assertEqual(line["plan_display"], "SFEMI Advance EMI")
+        self.assertEqual(line["tenure_months"], 15)
+        self.assertEqual(line["monthly_amount"], "3000.00")
+        self.assertEqual(line["product_snapshot"]["pim_product_id"], pim.id)
+        self.assertIn("multi_scheme_quotes", line["product_snapshot"])
+        self.assertIn("SFEMI", data["whatsapp_message"])
+        self.assertNotIn("Lucky Plan", data["whatsapp_message"])
+        self.assertNotIn("Lucky Draw", data["whatsapp_message"])
+
+        # Public view includes linked brochure and remains safe & SFEMI-compliant
+        quotation = BrochureQuotation.objects.get(pk=data["id"])
+        pub = self.client.get(
+            f"/api/v1/public/quotations/{quotation.public_token}/"
+        )
+        self.assertEqual(pub.status_code, 200)
+        pub_data = pub.json()
+        self.assertEqual(pub_data["quotation_type_display"], "SFEMI Advance EMI")
+        self.assertEqual(
+            pub_data["brochure_summary"]["brochure_no"], self.brochure.brochure_no
+        )
+        pub_text = str(pub_data).lower()
+        for forbidden in (
+            "internal_note",
+            "crm_party",
+            "crm_lead",
+            "vendor",
+            "internal_cost",
+            "ledger",
+            "purchase",
+            "lucky plan",
+            "lucky draw",
+        ):
+            self.assertNotIn(forbidden, pub_text)
+
+    def test_existing_customer_link_backfills_contact_and_resolves_customer_id(self):
+        from subscriptions.models import Customer
+
+        cust_user = create_customer_user(
+            username="linked_quote_cust",
+            phone="9700003344",
+        )
+        customer, _ = Customer.objects.get_or_create(
+            user=cust_user,
+            defaults={
+                "name": "Linked Customer",
+                "phone": "9700003344",
+                "city": "Asansol",
+            },
+        )
+        customer.name = "Linked Customer"
+        customer.phone = "9700003344"
+        customer.city = "Asansol"
+        customer.save(update_fields=["name", "phone", "city"])
+
+        res = self.client.post(
+            "/api/v1/admin/brochures/quotations/",
+            {
+                "customer_id": customer.id,
+                "quotation_type": "DIRECT_SALE",
+                "lines": [
+                    {
+                        "product_id": self.product.id,
+                        "plan_type": "DIRECT_SALE",
+                        "quantity": 1,
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertEqual(res.data["customer_name"], "Linked Customer")
+        self.assertEqual(res.data["phone"], "9700003344")
+        self.assertEqual(res.data["location"], "Asansol")
+        self.assertEqual(res.data["customer_id"], customer.id)

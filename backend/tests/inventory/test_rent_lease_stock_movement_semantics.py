@@ -239,3 +239,204 @@ class RentLeaseStockMovementTests(TestCase):
         event_key, _label, _reason = _classify_stock_ledger_event(row)
         self.assertEqual(event_key, "rental_asset_handover_out")
         self.assertNotIn(event_key, COGS_STOCK_LEDGER_EVENT_KEYS)
+
+    # -- global auto-deduction regression guards -------------------------
+
+    def test_prepare_inventory_profile_enables_bridge_for_rent_and_lease_only_products(self):
+        from inventory.services.inventory_profile_service import (
+            prepare_inventory_profile_for_product,
+        )
+
+        rent_only = create_product(
+            name="Rent Only Bed",
+            product_code="RL-ONLY-001",
+            base_price=Decimal("15000.00"),
+        )
+        Product.objects.filter(pk=rent_only.pk).update(
+            is_emi_enabled=False,
+            is_direct_sale_enabled=False,
+            is_rent_enabled=True,
+            is_lease_enabled=False,
+        )
+        item, created = prepare_inventory_profile_for_product(product_id=rent_only.pk)
+        self.assertTrue(created)
+        self.assertTrue(item.delivery_stock_bridge_enabled)
+
+        # Existing profile incorrectly left False must refresh to True.
+        InventoryItem.objects.filter(pk=item.pk).update(delivery_stock_bridge_enabled=False)
+        item, created = prepare_inventory_profile_for_product(product_id=rent_only.pk)
+        self.assertFalse(created)
+        self.assertTrue(item.delivery_stock_bridge_enabled)
+
+        lease_only = create_product(
+            name="Lease Only Bed",
+            product_code="LS-ONLY-001",
+            base_price=Decimal("25000.00"),
+        )
+        Product.objects.filter(pk=lease_only.pk).update(
+            is_emi_enabled=False,
+            is_direct_sale_enabled=False,
+            is_rent_enabled=False,
+            is_lease_enabled=True,
+        )
+        lease_item, _ = prepare_inventory_profile_for_product(product_id=lease_only.pk)
+        self.assertTrue(lease_item.delivery_stock_bridge_enabled)
+
+    def test_multi_item_rent_delivery_without_delivery_items_deducts_all_contract_items(self):
+        from deliveries.models import SubscriptionDelivery
+
+        second_product = create_product(
+            name="Folding Bed",
+            product_code="RL-STOCK-002",
+            base_price=Decimal("8000.00"),
+        )
+        Product.objects.filter(pk=second_product.pk).update(is_rent_enabled=True)
+        second_product.refresh_from_db()
+        second_item = InventoryItem.objects.create(
+            product=second_product,
+            sku="RL-STOCK-002",
+            unit_of_measure="PCS",
+            default_stock_location=self.location,
+            opening_stock_qty=Decimal("5.000"),
+            standard_unit_cost=Decimal("4000.00"),
+        )
+
+        subscription = create_rent_contract(
+            customer=self.customer,
+            tenure_months=3,
+            security_deposit_percent=Decimal("20.00"),
+            items=[
+                {"product": self.product, "quantity": 2},
+                {"product": second_product, "quantity": 3},
+            ],
+            performed_by=self.admin,
+            save_as_draft=True,
+        )
+        delivery = SubscriptionDelivery.objects.create(
+            subscription=subscription,
+            batch_number=1,
+            status=DeliveryStatus.DELIVERED,
+            delivery_reference="DLV-MULTI-TEST-1",
+            delivered_at=datetime(2026, 2, 10, tzinfo=dt_timezone.utc),
+        )
+
+        result = sync_delivery_inventory_bridge(delivery=delivery, performed_by=self.admin)
+        self.assertTrue(result["created"])
+        self.assertEqual(result["entries_created"], 2)
+
+        self.item.refresh_from_db()
+        second_item.refresh_from_db()
+        self.assertEqual(self.item.current_stock_quantity(), Decimal("1.000"))
+        self.assertEqual(second_item.current_stock_quantity(), Decimal("2.000"))
+
+    def test_duplicate_product_delivery_lines_aggregate_quantity(self):
+        from deliveries.models import SubscriptionDelivery, SubscriptionDeliveryItem
+
+        subscription = self._rent_sub()
+        delivery = SubscriptionDelivery.objects.create(
+            subscription=subscription,
+            batch_number=1,
+            status=DeliveryStatus.DELIVERED,
+            delivery_reference="DLV-DUP-TEST-1",
+            delivered_at=datetime(2026, 2, 12, tzinfo=dt_timezone.utc),
+        )
+        SubscriptionDeliveryItem.objects.create(delivery=delivery, product=self.product, quantity=1)
+        SubscriptionDeliveryItem.objects.create(delivery=delivery, product=self.product, quantity=2)
+
+        result = sync_delivery_inventory_bridge(delivery=delivery, performed_by=self.admin)
+        self.assertTrue(result["created"])
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.current_stock_quantity(), Decimal("0.000"))
+
+    def test_pod_sync_steps_pending_delivery_and_deducts_rent_stock(self):
+        from api.v1.views.admin_pod import sync_delivery_success_state
+        from deliveries.models import SubscriptionDelivery
+        from subscriptions.models import Delivery, DeliveryOrderStatus
+
+        subscription = create_rent_contract(
+            customer=self.customer,
+            product=self.product,
+            tenure_months=3,
+            security_deposit_percent=Decimal("20.00"),
+            performed_by=self.admin,
+            save_as_draft=True,
+        )
+        sub_del = SubscriptionDelivery.objects.create(
+            subscription=subscription,
+            batch_number=1,
+            status=DeliveryStatus.SCHEDULED,
+            scheduled_date=date(2026, 2, 15),
+            delivery_reference="DLV-POD-RENT-1",
+        )
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from subscriptions.models import ProofOfDelivery, PODStatus
+
+        order = Delivery.objects.create(
+            subscription=subscription,
+            delivery_address="Test Address",
+            status=DeliveryOrderStatus.SCHEDULED,
+        )
+        dummy_img = SimpleUploadedFile("pod.jpg", b"\xff\xd8\xff\xe0\x00\x10JFIF", content_type="image/jpeg")
+        ProofOfDelivery.objects.create(
+            delivery=order,
+            delivery_date=datetime(2026, 2, 15, 10, 0, tzinfo=dt_timezone.utc),
+            driver_name="Driver Test",
+            driver_phone="9999999999",
+            customer_signature_name="Rent Stock Customer",
+            photo_1=dummy_img,
+            signature_image=dummy_img,
+            status=PODStatus.CAPTURED,
+        )
+
+        sync_delivery_success_state(
+            delivery=order,
+            delivery_date=datetime(2026, 2, 15, 10, 0, tzinfo=dt_timezone.utc),
+            customer_sig_name="Rent Stock Customer",
+            driver_phone="9999999999",
+            notes="Handed over at doorstep",
+            performed_by=self.admin,
+        )
+
+        sub_del.refresh_from_db()
+        self.assertEqual(sub_del.status, DeliveryStatus.DELIVERED)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.current_stock_quantity(), Decimal("2.000"))
+        self.assertTrue(
+            StockLedger.objects.filter(
+                inventory_item=self.item,
+                movement_type=StockMovementType.RENT_HANDOVER_OUT,
+                reference_model="SubscriptionDelivery",
+                reference_id=str(sub_del.id),
+            ).exists()
+        )
+
+    def test_record_handover_heals_delivered_delivery_missing_stock_entry(self):
+        from deliveries.models import SubscriptionDelivery
+        from deliveries.services.product_possession_service import record_handover
+        from subscriptions.models import ProductPossession
+
+        subscription = self._rent_sub()
+        sub_del = SubscriptionDelivery.objects.create(
+            subscription=subscription,
+            batch_number=1,
+            status=DeliveryStatus.DELIVERED,
+            delivery_reference="DLV-HEAL-1",
+            delivered_at=datetime(2026, 2, 18, tzinfo=dt_timezone.utc),
+        )
+        possession = ProductPossession.objects.get(subscription=subscription)
+        record_handover(
+            possession=possession,
+            handed_over_by=self.admin,
+            handover_date=date(2026, 2, 18),
+        )
+
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.current_stock_quantity(), Decimal("2.000"))
+        self.assertTrue(
+            StockLedger.objects.filter(
+                inventory_item=self.item,
+                movement_type=StockMovementType.RENT_HANDOVER_OUT,
+                reference_model="SubscriptionDelivery",
+                reference_id=str(sub_del.id),
+            ).exists()
+        )

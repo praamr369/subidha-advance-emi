@@ -178,12 +178,43 @@ def sync_delivery_success_state(*, delivery: Delivery, delivery_date, customer_s
     delivery.save(update_fields=["status", "delivered_date"])
 
     # 2. Sync any active SubscriptionDelivery for this subscription
-    sub_deliveries = SubscriptionDelivery.objects.filter(
-        subscription=delivery.subscription,
-        status__in=SubscriptionDelivery.ACTIVE_STATUSES,
+    from deliveries.services.delivery_service import (
+        sync_subscription_fulfillment_status,
+        transition_subscription_delivery_status,
+    )
+    from inventory.services.delivery_bridge_service import sync_delivery_inventory_bridge
+    from deliveries.services.rental_asset_lifecycle_service import sync_delivery_rental_asset
+
+    delivery_date_only = delivery_date.date() if hasattr(delivery_date, "date") else delivery_date
+    sub_deliveries = list(
+        SubscriptionDelivery.objects.filter(
+            subscription=delivery.subscription,
+            status__in=SubscriptionDelivery.ACTIVE_STATUSES,
+        )
     )
     for sub_del in sub_deliveries:
         try:
+            # Step cleanly through legal transitions so audit, fulfillment,
+            # rental asset, and stock-ledger bridge all fire properly.
+            if sub_del.status == DeliveryStatus.PENDING:
+                sub_del = transition_subscription_delivery_status(
+                    delivery=sub_del,
+                    next_status=DeliveryStatus.SCHEDULED,
+                    performed_by=performed_by,
+                    scheduled_date=sub_del.scheduled_date or delivery_date_only,
+                )
+            if sub_del.status == DeliveryStatus.SCHEDULED:
+                sub_del = transition_subscription_delivery_status(
+                    delivery=sub_del,
+                    next_status=DeliveryStatus.DISPATCHED,
+                    performed_by=performed_by,
+                )
+            if sub_del.status == DeliveryStatus.DISPATCHED:
+                sub_del = transition_subscription_delivery_status(
+                    delivery=sub_del,
+                    next_status=DeliveryStatus.OUT_FOR_DELIVERY,
+                    performed_by=performed_by,
+                )
             mark_subscription_delivery_delivered(
                 delivery=sub_del,
                 performed_by=performed_by,
@@ -191,7 +222,13 @@ def sync_delivery_success_state(*, delivery: Delivery, delivery_date, customer_s
                 receiver_phone=driver_phone,
                 notes=notes,
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "POD delivery transition fell back to direct DELIVERED for delivery=%s (sub=%s): %s",
+                sub_del.id,
+                sub_del.subscription_id,
+                exc,
+            )
             sub_del.status = DeliveryStatus.DELIVERED
             sub_del.delivered_at = delivery_date
             sub_del.receiver_name = customer_sig_name
@@ -199,6 +236,47 @@ def sync_delivery_success_state(*, delivery: Delivery, delivery_date, customer_s
             if notes:
                 sub_del.notes = notes
             sub_del.save(update_fields=["status", "delivered_at", "receiver_name", "receiver_phone", "notes"])
+            sync_subscription_fulfillment_status(sub_del.subscription)
+            try:
+                bridge_res = sync_delivery_inventory_bridge(
+                    delivery=sub_del,
+                    performed_by=performed_by,
+                )
+                if bridge_res.get("skipped"):
+                    logger.warning(
+                        "Stock bridge skipped on POD fallback for delivery=%s (sub=%s): %s",
+                        sub_del.id,
+                        sub_del.subscription_id,
+                        bridge_res.get("reason"),
+                    )
+            except Exception as bridge_exc:
+                logger.exception(
+                    "Stock bridge FAILED on POD fallback for delivery=%s (sub=%s): %s",
+                    sub_del.id,
+                    sub_del.subscription_id,
+                    bridge_exc,
+                )
+            try:
+                sync_delivery_rental_asset(delivery=sub_del, performed_by=performed_by)
+            except Exception:
+                pass
+
+    # Also idempotently heal any already-DELIVERED SubscriptionDelivery whose
+    # stock ledger entry was missed earlier.
+    already_delivered = SubscriptionDelivery.objects.filter(
+        subscription=delivery.subscription,
+        status=DeliveryStatus.DELIVERED,
+    ).exclude(id__in=[d.id for d in sub_deliveries])
+    for sub_del in already_delivered:
+        try:
+            sync_delivery_inventory_bridge(delivery=sub_del, performed_by=performed_by)
+        except Exception as bridge_exc:
+            logger.exception(
+                "Stock bridge resync FAILED for already-delivered delivery=%s (sub=%s): %s",
+                sub_del.id,
+                sub_del.subscription_id,
+                bridge_exc,
+            )
 
     # 3. Handover ProductPossession custody
     possession = ProductPossession.objects.filter(subscription=delivery.subscription).first()

@@ -367,6 +367,24 @@ SAFE_SNAPSHOT_FIELDS = {
     "public_product_url",
     "featured",
     "sort_order",
+    # Customer-safe PIM & multi-scheme catalog handover metadata
+    "pim_product_id",
+    "pim_code",
+    "sku",
+    "is_child",
+    "parent_id",
+    "parent_code",
+    "parent_name",
+    "brand",
+    "image_url",
+    "specs",
+    "dimensions",
+    "warranty",
+    "deposit_percent",
+    "annual_yield_percent",
+    "plan_label",
+    "promotional_benefit",
+    "multi_scheme_quotes",
 }
 
 
@@ -639,16 +657,75 @@ def quotation_public_url(quotation: BrochureQuotation, request=None) -> str:
 
 
 def quotation_whatsapp_message(quotation: BrochureQuotation, request=None) -> str:
-    return (
-        "Hello, your Subidha Furniture quotation is ready:\n"
-        f"{quotation_public_url(quotation, request)}\n\n"
-        f"Quotation No: {quotation.quotation_no}\n"
-        "Please review the products, pricing, deposit, delivery charges, and terms. "
-        "Final booking is subject to admin confirmation and stock availability."
-    )
+    from brochures.services.brochure_quotation_service import display_plan_label
+
+    business_name = "Subidha Furniture"
+    business_phone = ""
+    try:
+        from subscriptions.services.pdf_branding_service import get_branding_context
+
+        branding = get_branding_context()
+        business_name = branding.business_name or business_name
+        business_phone = branding.phone or ""
+    except Exception:
+        pass
+
+    public_url = quotation_public_url(quotation, request)
+    lines = [
+        f"*{business_name.upper()} — CUSTOMER QUOTATION*",
+        f"Prepared for: *{quotation.customer_name}*",
+        f"Quotation No: `{quotation.quotation_no}`",
+        f"Plan Type: *{display_plan_label(quotation.quotation_type)}*",
+    ]
+    if quotation.validity_date:
+        lines.append(f"Valid Until: {quotation.validity_date.strftime('%d %b %Y')}")
+    lines.append("------------------------------------------")
+
+    for idx, line in enumerate(quotation.lines.all(), 1):
+        snap = line.product_snapshot or {}
+        sku_label = f" (SKU: `{line.product_code}`)" if line.product_code else ""
+        lines.append(f"{idx}. *{line.product_name}*{sku_label}")
+        if snap.get("specs") and isinstance(snap["specs"], list):
+            lines.append(f"   Specs: {' | '.join(str(s) for s in snap['specs'][:3])}")
+        plan_text = display_plan_label(line.plan_type)
+        if line.plan_type == BrochureQuotationLine.PlanType.DIRECT_SALE:
+            lines.append(f"   {plan_text}: Qty {line.quantity} x Rs. {line.unit_price:,.2f} = *Rs. {line.line_total:,.2f}*")
+        else:
+            tenure_str = f" ({line.tenure_months} mos)" if line.tenure_months else ""
+            lines.append(f"   {plan_text}{tenure_str}: Qty {line.quantity} x *Rs. {line.monthly_amount:,.2f}/mo*")
+            if line.security_deposit and line.security_deposit > 0:
+                lines.append(f"   Refundable Deposit: Rs. {line.security_deposit:,.2f} per unit")
+            if line.plan_type == BrochureQuotationLine.PlanType.LUCKY_EMI and (line.tenure_months or 15) == 15:
+                lines.append("   15-Month SFEMI Promotional Benefit: Remaining Future EMIs Waived!")
+        if line.discount_amount and line.discount_amount > 0:
+            lines.append(f"   Discount: -Rs. {line.discount_amount:,.2f}")
+        if snap.get("public_product_url"):
+            lines.append(f"   Product Link: {snap['public_product_url']}")
+        lines.append("")
+
+    lines.append("------------------------------------------")
+    lines.append(f"Total Payable Now: *Rs. {quotation.total_payable_now:,.2f}*")
+    if quotation.recurring_monthly_total and quotation.recurring_monthly_total > 0:
+        lines.append(f"Recurring Monthly: *Rs. {quotation.recurring_monthly_total:,.2f}/mo*")
+    if quotation.delivery_charge and quotation.delivery_charge > 0:
+        lines.append(f"Delivery Charge: Rs. {quotation.delivery_charge:,.2f}")
+    if quotation.discount_amount and quotation.discount_amount > 0:
+        lines.append(f"Quotation Discount: -Rs. {quotation.discount_amount:,.2f}")
+    lines.append(f"Grand / Projected Total: *Rs. {quotation.grand_total:,.2f}*")
+    lines.append("")
+    lines.append(f"View Full Quotation & Download PDF:\n{public_url}")
+    if quotation.brochure_id and quotation.brochure:
+        brochure_link = brochure_public_url(quotation.brochure, request)
+        lines.append(f"\nLinked Brochure ({quotation.brochure.title}):\n{brochure_link}")
+    if business_phone:
+        lines.append(f"\nCall/WhatsApp: {business_phone}")
+    lines.append("Final booking is subject to admin confirmation and stock availability.")
+    return "\n".join(lines)
 
 
 class BrochureQuotationLineSerializer(serializers.ModelSerializer):
+    plan_display = serializers.SerializerMethodField()
+
     class Meta:
         model = BrochureQuotationLine
         fields = [
@@ -659,6 +736,7 @@ class BrochureQuotationLineSerializer(serializers.ModelSerializer):
             "product_name",
             "description",
             "plan_type",
+            "plan_display",
             "quantity",
             "unit_price",
             "monthly_amount",
@@ -671,9 +749,15 @@ class BrochureQuotationLineSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def get_plan_display(self, obj):
+        from brochures.services.brochure_quotation_service import display_plan_label
+
+        return display_plan_label(obj.plan_type)
+
 
 class PublicBrochureQuotationLineSerializer(serializers.ModelSerializer):
     product_snapshot = serializers.SerializerMethodField()
+    plan_display = serializers.SerializerMethodField()
 
     class Meta:
         model = BrochureQuotationLine
@@ -683,6 +767,7 @@ class PublicBrochureQuotationLineSerializer(serializers.ModelSerializer):
             "product_name",
             "description",
             "plan_type",
+            "plan_display",
             "quantity",
             "unit_price",
             "monthly_amount",
@@ -693,6 +778,11 @@ class PublicBrochureQuotationLineSerializer(serializers.ModelSerializer):
             "availability_label",
         ]
         read_only_fields = fields
+
+    def get_plan_display(self, obj):
+        from brochures.services.brochure_quotation_service import display_plan_label
+
+        return display_plan_label(obj.plan_type)
 
     def get_product_snapshot(self, obj):
         return {
@@ -737,6 +827,7 @@ class BrochureQuotationAdminSerializer(serializers.ModelSerializer):
     # Existing customer the quotation is for (null for a new prospect), so the
     # admin panel can show that customer's per-product money position.
     customer_id = serializers.SerializerMethodField()
+    quotation_type_display = serializers.SerializerMethodField()
     totals = serializers.SerializerMethodField()
 
     class Meta:
@@ -752,6 +843,7 @@ class BrochureQuotationAdminSerializer(serializers.ModelSerializer):
             "location",
             "address_text",
             "quotation_type",
+            "quotation_type_display",
             "status",
             "validity_date",
             "expected_delivery_date",
@@ -806,11 +898,20 @@ class BrochureQuotationAdminSerializer(serializers.ModelSerializer):
     def get_brochure_summary(self, obj):
         if not obj.brochure:
             return None
+        request = self.context.get("request")
         return {
             "id": obj.brochure_id,
             "brochure_no": obj.brochure.brochure_no,
             "title": obj.brochure.title,
+            "brochure_type": obj.brochure.brochure_type,
+            "public_url": brochure_public_url(obj.brochure, request),
+            "pdf_url": brochure_pdf_url(obj.brochure, request),
         }
+
+    def get_quotation_type_display(self, obj):
+        from brochures.services.brochure_quotation_service import display_plan_label
+
+        return display_plan_label(obj.quotation_type)
 
     def get_crm_summary(self, obj):
         return {
@@ -865,6 +966,7 @@ class BrochureQuotationAdminSerializer(serializers.ModelSerializer):
 
 class BrochureQuotationLineWriteSerializer(serializers.Serializer):
     product_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    pim_product_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     product_snapshot = serializers.JSONField(required=False, default=dict)
     product_code = serializers.CharField(max_length=80, required=False, allow_blank=True)
     product_name = serializers.CharField(
@@ -895,10 +997,11 @@ class BrochureQuotationLineWriteSerializer(serializers.Serializer):
 class BrochureQuotationCreateSerializer(serializers.Serializer):
     enquiry_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     brochure_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    customer_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     crm_party_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     crm_lead_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
-    customer_name = serializers.CharField(max_length=120)
-    phone = serializers.CharField(max_length=30)
+    customer_name = serializers.CharField(max_length=120, required=False, allow_blank=True)
+    phone = serializers.CharField(max_length=30, required=False, allow_blank=True)
     email = serializers.EmailField(required=False, allow_blank=True)
     location = serializers.CharField(max_length=180, required=False, allow_blank=True)
     address_text = serializers.CharField(required=False, allow_blank=True)
@@ -928,15 +1031,35 @@ class BrochureQuotationCreateSerializer(serializers.Serializer):
             ).first()
             if attrs["brochure"] is None:
                 raise serializers.ValidationError({"brochure_id": "Brochure not found."})
+        customer_id = attrs.get("customer_id")
+        if customer_id:
+            from subscriptions.models import Customer
+
+            customer = Customer.objects.filter(pk=customer_id).first()
+            if customer is None:
+                raise serializers.ValidationError({"customer_id": "Customer not found."})
+            if not (attrs.get("customer_name") or "").strip():
+                attrs["customer_name"] = customer.name or "Customer"
+            if not (attrs.get("phone") or "").strip():
+                attrs["phone"] = customer.phone or ""
+        if not (attrs.get("customer_name") or "").strip():
+            raise serializers.ValidationError({"customer_name": "Customer name is required."})
+        if not (attrs.get("phone") or "").strip():
+            raise serializers.ValidationError({"phone": "Phone number is required."})
         return attrs
 
 
 class BrochureQuotationUpdateSerializer(serializers.Serializer):
+    brochure_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    customer_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     customer_name = serializers.CharField(max_length=120, required=False)
     phone = serializers.CharField(max_length=30, required=False)
     email = serializers.EmailField(required=False, allow_blank=True)
     location = serializers.CharField(max_length=180, required=False, allow_blank=True)
     address_text = serializers.CharField(required=False, allow_blank=True)
+    quotation_type = serializers.ChoiceField(
+        choices=BrochureQuotation.QuotationType.choices, required=False
+    )
     validity_date = serializers.DateField(required=False, allow_null=True)
     expected_delivery_date = serializers.DateField(required=False, allow_null=True)
     discount_amount = serializers.DecimalField(
@@ -949,6 +1072,18 @@ class BrochureQuotationUpdateSerializer(serializers.Serializer):
     internal_note = serializers.CharField(required=False, allow_blank=True)
     lines = BrochureQuotationLineWriteSerializer(many=True, allow_empty=False, required=False)
 
+    def validate(self, attrs):
+        if "brochure_id" in attrs:
+            brochure_id = attrs.pop("brochure_id")
+            if brochure_id is None:
+                attrs["brochure"] = None
+            else:
+                brochure = BrochureDocument.objects.filter(pk=brochure_id).first()
+                if brochure is None:
+                    raise serializers.ValidationError({"brochure_id": "Brochure not found."})
+                attrs["brochure"] = brochure
+        return attrs
+
 
 class BrochureQuotationStatusActionSerializer(serializers.Serializer):
     note = serializers.CharField(required=False, allow_blank=True)
@@ -959,6 +1094,8 @@ class PublicBrochureQuotationSerializer(serializers.ModelSerializer):
     pdf_url = serializers.SerializerMethodField()
     business_contact = serializers.SerializerMethodField()
     customer_display_name = serializers.SerializerMethodField()
+    quotation_type_display = serializers.SerializerMethodField()
+    brochure_summary = serializers.SerializerMethodField()
     disclaimer = serializers.CharField(
         default=(
             "This quotation is not an invoice, receipt, contract, subscription, or "
@@ -974,8 +1111,11 @@ class PublicBrochureQuotationSerializer(serializers.ModelSerializer):
             "quotation_no",
             "status",
             "validity_date",
+            "expected_delivery_date",
             "customer_display_name",
             "quotation_type",
+            "quotation_type_display",
+            "brochure_summary",
             "lines",
             "subtotal_amount",
             "discount_amount",
@@ -994,6 +1134,22 @@ class PublicBrochureQuotationSerializer(serializers.ModelSerializer):
 
     def get_pdf_url(self, obj):
         return quotation_pdf_url(obj, self.context.get("request"))
+
+    def get_quotation_type_display(self, obj):
+        from brochures.services.brochure_quotation_service import display_plan_label
+
+        return display_plan_label(obj.quotation_type)
+
+    def get_brochure_summary(self, obj):
+        if not obj.brochure:
+            return None
+        request = self.context.get("request")
+        return {
+            "brochure_no": obj.brochure.brochure_no,
+            "title": obj.brochure.title,
+            "public_url": brochure_public_url(obj.brochure, request),
+            "pdf_url": brochure_pdf_url(obj.brochure, request),
+        }
 
     def get_customer_display_name(self, obj):
         parts = obj.customer_name.split()
