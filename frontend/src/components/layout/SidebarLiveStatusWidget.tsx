@@ -54,7 +54,7 @@ export default function SidebarLiveStatusWidget({
   const pulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const checkHealth = useCallback(async () => {
-    const ok = await probeServerHealth(3500);
+    const ok = await probeServerHealth(3500, { force: true });
     if (ok) {
       setPulse(true);
       if (pulseTimerRef.current) clearTimeout(pulseTimerRef.current);

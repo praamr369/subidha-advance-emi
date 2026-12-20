@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import { WifiOff, Wifi, RefreshCw } from "lucide-react";
 
 import {
@@ -12,8 +13,20 @@ import {
   type NetworkStatusSnapshot,
 } from "@/lib/offline/network-status";
 
+const SSR_INITIAL_SNAPSHOT: NetworkStatusSnapshot = {
+  isBrowserOnline: true,
+  isServerReachable: true,
+  manualOfflineMode: false,
+  effectiveOnline: true,
+  status: "checking",
+  latencyMs: null,
+  lastCheckedAt: null,
+  lastReachableAt: null,
+};
+
 export function OfflineNetworkBanner() {
-  const [net, setNet] = useState<NetworkStatusSnapshot>(() => getNetworkStatus());
+  const pathname = usePathname() || "";
+  const [net, setNet] = useState<NetworkStatusSnapshot>(SSR_INITIAL_SNAPSHOT);
   const [showReconnected, setShowReconnected] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -43,7 +56,7 @@ export function OfflineNetworkBanner() {
     let reconnectedTimer: ReturnType<typeof setTimeout> | null = null;
     let syncNoticeTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const unsub = subscribeNetworkStatus((snap) => {
+    const applySnapshot = (snap: NetworkStatusSnapshot) => {
       setNet(snap);
       if (!snap.effectiveOnline) {
         wasOfflineRef.current = true;
@@ -54,7 +67,18 @@ export function OfflineNetworkBanner() {
         if (reconnectedTimer) clearTimeout(reconnectedTimer);
         reconnectedTimer = setTimeout(() => setShowReconnected(false), 5000);
       }
-    });
+    };
+
+    const unsub = subscribeNetworkStatus(applySnapshot);
+
+    const handleNetworkEvent = (event: Event) => {
+      const detail = (event as CustomEvent<NetworkStatusSnapshot>).detail;
+      if (detail && typeof detail.effectiveOnline === "boolean") {
+        applySnapshot(detail);
+      } else {
+        applySnapshot(getNetworkStatus());
+      }
+    };
 
     const handleSyncComplete = (event: Event) => {
       const customEvent = event as CustomEvent<{ synced: number; failed: number }>;
@@ -68,6 +92,7 @@ export function OfflineNetworkBanner() {
       }
     };
 
+    window.addEventListener("subidha-network-status-changed", handleNetworkEvent);
     window.addEventListener("subidha-sync-complete", handleSyncComplete);
 
     return () => {
@@ -75,15 +100,14 @@ export function OfflineNetworkBanner() {
       unsub();
       if (reconnectedTimer) clearTimeout(reconnectedTimer);
       if (syncNoticeTimer) clearTimeout(syncNoticeTimer);
+      window.removeEventListener("subidha-network-status-changed", handleNetworkEvent);
       window.removeEventListener("subidha-sync-complete", handleSyncComplete);
     };
   }, []);
 
   if (!net.effectiveOnline) {
     const isCounterAdmin =
-      typeof window !== "undefined" &&
-      (window.location.pathname.startsWith("/admin") ||
-        window.location.pathname.startsWith("/cashier"));
+      pathname.startsWith("/admin") || pathname.startsWith("/cashier");
 
     const label = net.manualOfflineMode
       ? "Manual Offline Mode Active — All work is saved locally and will sync when you go back online."
@@ -117,7 +141,7 @@ export function OfflineNetworkBanner() {
             disabled={retrying}
             onClick={async () => {
               setRetrying(true);
-              await probeServerHealth(3500);
+              await probeServerHealth(3500, { force: true });
               setRetrying(false);
             }}
             className="ml-1 shrink-0 rounded-lg bg-white/20 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-white/30 disabled:opacity-60 cursor-pointer"

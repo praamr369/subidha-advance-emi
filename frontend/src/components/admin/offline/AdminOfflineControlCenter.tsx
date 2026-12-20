@@ -119,7 +119,7 @@ export default function AdminOfflineControlCenter() {
   const deficitAlerts = journalEntries.filter((e) => e.status === "RESOLVED_WITH_WARNING");
 
   const handleManualSync = async () => {
-    await probeServerHealth(3500);
+    await probeServerHealth(3500, { force: true });
     await syncOfflineOutbox({ includeFailed: true });
     const [items, journal, stats] = await Promise.all([
       getAllOutboxItems(),

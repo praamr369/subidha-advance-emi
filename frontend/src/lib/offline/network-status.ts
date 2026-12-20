@@ -29,25 +29,25 @@ export interface NetworkStatusSnapshot {
   lastReachableAt: number | null;
 }
 
-const MANUAL_OFFLINE_KEY = "subidha:manual-offline-mode";
-
-let isBrowserOnline =
-  typeof navigator !== "undefined" ? navigator.onLine : true;
-let isServerReachable =
-  typeof navigator !== "undefined" ? navigator.onLine : true;
-let manualOfflineMode = false;
-let status: HealthIndicatorStatus = isBrowserOnline ? "checking" : "offline";
-let latencyMs: number | null = null;
-let lastCheckedAt: number | null = null;
-let lastReachableAt: number | null = isBrowserOnline ? Date.now() : null;
-
-let inFlightProbe: Promise<boolean> | null = null;
-let monitorInitialized = false;
-let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-let monitorRefCount = 0;
-
 type NetworkListener = (snapshot: NetworkStatusSnapshot) => void;
-const listeners = new Set<NetworkListener>();
+
+interface NetworkMonitorState {
+  isBrowserOnline: boolean;
+  isServerReachable: boolean;
+  manualOfflineMode: boolean;
+  status: HealthIndicatorStatus;
+  latencyMs: number | null;
+  lastCheckedAt: number | null;
+  lastReachableAt: number | null;
+  inFlightProbe: Promise<boolean> | null;
+  monitorInitialized: boolean;
+  heartbeatTimer: ReturnType<typeof setInterval> | null;
+  monitorRefCount: number;
+  listeners: Set<NetworkListener>;
+}
+
+const MANUAL_OFFLINE_KEY = "subidha:manual-offline-mode";
+const GLOBAL_STATE_KEY = "__SUBIDHA_NETWORK_MONITOR_STATE__";
 
 function readManualOfflinePreference(): boolean {
   if (typeof window === "undefined") return false;
@@ -58,33 +58,72 @@ function readManualOfflinePreference(): boolean {
   }
 }
 
-if (typeof window !== "undefined") {
-  manualOfflineMode = readManualOfflinePreference();
-  if (manualOfflineMode || !isBrowserOnline) {
-    status = "offline";
+function getState(): NetworkMonitorState {
+  const g = globalThis as Record<string, unknown>;
+  const existing = g[GLOBAL_STATE_KEY] as NetworkMonitorState | undefined;
+  if (existing) {
+    return existing;
   }
+
+  const browserOnline =
+    typeof navigator !== "undefined" ? navigator.onLine : true;
+  const manualOffline =
+    typeof window !== "undefined" ? readManualOfflinePreference() : false;
+
+  const initial: NetworkMonitorState = {
+    isBrowserOnline: browserOnline,
+    isServerReachable: browserOnline,
+    manualOfflineMode: manualOffline,
+    status: manualOffline || !browserOnline ? "offline" : "checking",
+    latencyMs: null,
+    lastCheckedAt: null,
+    lastReachableAt: browserOnline ? Date.now() : null,
+    inFlightProbe: null,
+    monitorInitialized: false,
+    heartbeatTimer: null,
+    monitorRefCount: 0,
+    listeners: new Set<NetworkListener>(),
+  };
+
+  if (typeof window !== "undefined") {
+    g[GLOBAL_STATE_KEY] = initial;
+  }
+
+  return initial;
 }
 
 export function getNetworkStatus(): NetworkStatusSnapshot {
-  const effectiveOnline =
-    isBrowserOnline && isServerReachable && !manualOfflineMode;
+  if (typeof window === "undefined") {
+    return {
+      isBrowserOnline: true,
+      isServerReachable: true,
+      manualOfflineMode: false,
+      effectiveOnline: true,
+      status: "checking",
+      latencyMs: null,
+      lastCheckedAt: null,
+      lastReachableAt: null,
+    };
+  }
+  const state = getState();
+  const effectiveOnline = state.isServerReachable && !state.manualOfflineMode;
   return {
-    isBrowserOnline,
-    isServerReachable,
-    manualOfflineMode,
+    isBrowserOnline: state.isBrowserOnline,
+    isServerReachable: state.isServerReachable,
+    manualOfflineMode: state.manualOfflineMode,
     effectiveOnline,
-    status: effectiveOnline ? status : "offline",
-    latencyMs: effectiveOnline ? latencyMs : null,
-    lastCheckedAt,
-    lastReachableAt,
+    status: effectiveOnline ? state.status : "offline",
+    latencyMs: effectiveOnline ? state.latencyMs : null,
+    lastCheckedAt: state.lastCheckedAt,
+    lastReachableAt: state.lastReachableAt,
   };
 }
 
 export function isEffectiveOnline(): boolean {
   if (typeof window === "undefined") return true;
-  if (!navigator.onLine) return false;
-  if (manualOfflineMode) return false;
-  return isServerReachable;
+  const state = getState();
+  if (state.manualOfflineMode) return false;
+  return state.isServerReachable;
 }
 
 export function isEffectiveOffline(): boolean {
@@ -92,8 +131,9 @@ export function isEffectiveOffline(): boolean {
 }
 
 function emit(): void {
+  const state = getState();
   const snap = getNetworkStatus();
-  listeners.forEach((listener) => {
+  state.listeners.forEach((listener) => {
     try {
       listener(snap);
     } catch {
@@ -108,31 +148,34 @@ function emit(): void {
 }
 
 export function subscribeNetworkStatus(listener: NetworkListener): () => void {
-  listeners.add(listener);
+  const state = getState();
+  state.listeners.add(listener);
   listener(getNetworkStatus());
   return () => {
-    listeners.delete(listener);
+    state.listeners.delete(listener);
   };
 }
 
 export function markServerReachable(measuredLatencyMs?: number): void {
+  const state = getState();
   const wasEffectiveOnline = isEffectiveOnline();
-  isBrowserOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
-  isServerReachable = true;
-  lastReachableAt = Date.now();
-  lastCheckedAt = Date.now();
+  state.isBrowserOnline =
+    typeof navigator !== "undefined" ? navigator.onLine : true;
+  state.isServerReachable = true;
+  state.lastReachableAt = Date.now();
+  state.lastCheckedAt = Date.now();
 
   if (typeof measuredLatencyMs === "number" && Number.isFinite(measuredLatencyMs)) {
-    latencyMs = Math.max(0, Math.round(measuredLatencyMs));
-    if (latencyMs > 600) {
-      status = "slow";
-    } else if (latencyMs > 250) {
-      status = "normal";
+    state.latencyMs = Math.max(0, Math.round(measuredLatencyMs));
+    if (state.latencyMs > 600) {
+      state.status = "slow";
+    } else if (state.latencyMs > 250) {
+      state.status = "normal";
     } else {
-      status = "optimal";
+      state.status = "optimal";
     }
-  } else if (status === "offline" || status === "checking") {
-    status = "optimal";
+  } else if (state.status === "offline" || state.status === "checking") {
+    state.status = "optimal";
   }
 
   emit();
@@ -143,19 +186,24 @@ export function markServerReachable(measuredLatencyMs?: number): void {
 }
 
 export function markServerUnreachable(): void {
-  const wasReachable = isServerReachable;
-  isServerReachable = false;
-  latencyMs = null;
-  lastCheckedAt = Date.now();
-  status = "offline";
-  if (wasReachable) {
+  const state = getState();
+  const wasReachable = state.isServerReachable;
+  const prevBrowserOnline = state.isBrowserOnline;
+  state.isBrowserOnline =
+    typeof navigator !== "undefined" ? navigator.onLine : state.isBrowserOnline;
+  state.isServerReachable = false;
+  state.latencyMs = null;
+  state.lastCheckedAt = Date.now();
+  state.status = "offline";
+  if (wasReachable || prevBrowserOnline !== state.isBrowserOnline) {
     emit();
   }
 }
 
 export function setManualOfflineMode(enabled: boolean): void {
+  const state = getState();
   const wasOnline = isEffectiveOnline();
-  manualOfflineMode = enabled;
+  state.manualOfflineMode = enabled;
   if (typeof window !== "undefined") {
     try {
       if (enabled) {
@@ -171,28 +219,35 @@ export function setManualOfflineMode(enabled: boolean): void {
   emit();
 
   if (!enabled && !wasOnline) {
-    void probeServerHealth(3500);
+    void probeServerHealth(3500, { force: true });
   }
 }
 
 /**
  * Performs a fast, bounded health probe against `/health/`.
  * Deduplicated in-flight so simultaneous failures don't storm the network.
+ * Pass `{ force: true }` on explicit user retry or initial boot so a false
+ * `navigator.onLine === false` (seen on some Chromium/Linux PWAs) cannot lock
+ * the UI offline when the backend is actually reachable.
  */
-export async function probeServerHealth(timeoutMs = 3500): Promise<boolean> {
+export async function probeServerHealth(
+  timeoutMs = 3500,
+  options?: { force?: boolean }
+): Promise<boolean> {
   if (typeof window === "undefined") return true;
 
-  isBrowserOnline = navigator.onLine;
-  if (!isBrowserOnline) {
+  const state = getState();
+  state.isBrowserOnline = navigator.onLine;
+  if (!options?.force && !state.isBrowserOnline) {
     markServerUnreachable();
     return false;
   }
 
-  if (inFlightProbe) {
-    return inFlightProbe;
+  if (state.inFlightProbe) {
+    return state.inFlightProbe;
   }
 
-  inFlightProbe = (async () => {
+  state.inFlightProbe = (async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     const start = performance.now();
@@ -219,11 +274,11 @@ export async function probeServerHealth(timeoutMs = 3500): Promise<boolean> {
       markServerUnreachable();
       return false;
     } finally {
-      inFlightProbe = null;
+      state.inFlightProbe = null;
     }
   })();
 
-  return inFlightProbe;
+  return state.inFlightProbe;
 }
 
 /**
@@ -232,37 +287,38 @@ export async function probeServerHealth(timeoutMs = 3500): Promise<boolean> {
 export function initNetworkMonitor(): () => void {
   if (typeof window === "undefined") return () => {};
 
-  monitorRefCount++;
-  if (monitorInitialized) {
+  const state = getState();
+  state.monitorRefCount++;
+  if (state.monitorInitialized) {
     return () => {
-      monitorRefCount = Math.max(0, monitorRefCount - 1);
-      if (monitorRefCount === 0 && heartbeatTimer) {
-        clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
-        monitorInitialized = false;
+      state.monitorRefCount = Math.max(0, state.monitorRefCount - 1);
+      if (state.monitorRefCount === 0 && state.heartbeatTimer) {
+        clearInterval(state.heartbeatTimer);
+        state.heartbeatTimer = null;
+        state.monitorInitialized = false;
       }
     };
   }
 
-  monitorInitialized = true;
-  isBrowserOnline = navigator.onLine;
+  state.monitorInitialized = true;
+  state.isBrowserOnline = navigator.onLine;
 
   const handleBrowserOnline = () => {
-    isBrowserOnline = true;
+    state.isBrowserOnline = true;
     emit();
-    void probeServerHealth(3500);
+    void probeServerHealth(3500, { force: true });
   };
 
   const handleBrowserOffline = () => {
-    isBrowserOnline = false;
+    state.isBrowserOnline = false;
     markServerUnreachable();
   };
 
   const handleVisibilityOrFocus = () => {
     if (typeof document !== "undefined" && document.hidden) return;
     if (navigator.onLine) {
-      const stale = !lastCheckedAt || Date.now() - lastCheckedAt > 8000;
-      if (stale || !isServerReachable) {
+      const stale = !state.lastCheckedAt || Date.now() - state.lastCheckedAt > 8000;
+      if (stale || !state.isServerReachable) {
         void probeServerHealth(3500);
       }
     }
@@ -273,40 +329,48 @@ export function initNetworkMonitor(): () => void {
   window.addEventListener("focus", handleVisibilityOrFocus);
   document.addEventListener("visibilitychange", handleVisibilityOrFocus);
 
-  // Initial probe
-  void probeServerHealth(3500);
+  // Initial probe — forced so a false `navigator.onLine === false` on boot
+  // cannot keep the app locked in offline mode when the server is reachable.
+  void probeServerHealth(3500, { force: true });
 
   // Adaptive heartbeat: faster (8s) when server was unreachable so reconnection is snappy,
   // steady (15s) when online to catch UPS-router / dead-fiber electric cuts early.
-  heartbeatTimer = setInterval(() => {
+  state.heartbeatTimer = setInterval(() => {
     if (typeof document !== "undefined" && document.hidden) return;
+    const now = Date.now();
     if (!navigator.onLine) {
-      if (isServerReachable || isBrowserOnline) {
-        isBrowserOnline = false;
+      // If a real HTTP request/probe proved the server is reachable despite a false
+      // `navigator.onLine === false`, verify via a forced probe instead of flipping
+      // offline blindly (prevents 5-second flapping).
+      if (state.isServerReachable) {
+        if (!state.lastCheckedAt || now - state.lastCheckedAt >= 15000) {
+          void probeServerHealth(3500, { force: true });
+        }
+      } else if (state.isBrowserOnline) {
+        state.isBrowserOnline = false;
         markServerUnreachable();
       }
       return;
     }
 
-    const now = Date.now();
-    const intervalNeeded = isServerReachable ? 15000 : 8000;
-    if (!lastCheckedAt || now - lastCheckedAt >= intervalNeeded) {
+    const intervalNeeded = state.isServerReachable ? 15000 : 8000;
+    if (!state.lastCheckedAt || now - state.lastCheckedAt >= intervalNeeded) {
       void probeServerHealth(3500);
     }
   }, 5000);
 
   return () => {
-    monitorRefCount = Math.max(0, monitorRefCount - 1);
-    if (monitorRefCount === 0) {
+    state.monitorRefCount = Math.max(0, state.monitorRefCount - 1);
+    if (state.monitorRefCount === 0) {
       window.removeEventListener("online", handleBrowserOnline);
       window.removeEventListener("offline", handleBrowserOffline);
       window.removeEventListener("focus", handleVisibilityOrFocus);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
-      if (heartbeatTimer) {
-        clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
+      if (state.heartbeatTimer) {
+        clearInterval(state.heartbeatTimer);
+        state.heartbeatTimer = null;
       }
-      monitorInitialized = false;
+      state.monitorInitialized = false;
     }
   };
 }
