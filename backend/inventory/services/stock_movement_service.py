@@ -100,13 +100,17 @@ def post_movement(
     else:
         qty_in, qty_out = qty, QUANTITY_ZERO
 
+    from inventory.services.stock_service import resolve_default_stock_location
+
+    resolved_location = resolve_default_stock_location(inventory_item, stock_location)
     entry = StockLedger(
         inventory_item=inventory_item,
         movement_type=movement_type,
         quantity_in=qty_in,
         quantity_out=qty_out,
         movement_date=movement_date or timezone.localdate(),
-        stock_location=stock_location or inventory_item.default_stock_location,
+        stock_location=resolved_location,
+        warehouse_name=getattr(resolved_location, "name", "") or "",
         reference_model=reference_model or "MANUAL",
         reference_id=str(reference_id) if reference_id is not None else "0",
         posted_by=posted_by,

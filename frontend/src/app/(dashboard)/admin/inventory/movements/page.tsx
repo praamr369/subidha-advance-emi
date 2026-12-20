@@ -38,8 +38,10 @@ import {
 const MOVEMENT_TYPES = [
   "OPENING_BALANCE_IN",
   "PURCHASE_IN",
+  "PURCHASE_RECEIVE",
   "SALE_OUT",
   "EMI_DELIVERY_OUT",
+  "DELIVERY_OUT",
   "EMI_RETURN_IN",
   "RENT_HANDOVER_OUT",
   "RENT_RETURN_IN",
@@ -48,21 +50,72 @@ const MOVEMENT_TYPES = [
   "CUSTOMER_RETURN",
   "SALE_RETURN_IN",
   "PRODUCTION_ISSUE_OUT",
+  "PRODUCTION_CONSUME",
   "PRODUCTION_RETURN_IN",
   "PRODUCTION_RECEIPT_IN",
+  "PRODUCTION_OUTPUT",
   "PURCHASE_RETURN_OUT",
+  "VENDOR_RETURN",
   "ADJUSTMENT_IN",
   "ADJUSTMENT_OUT",
+  "STOCK_ADJUSTMENT",
   "TRANSFER_IN",
   "TRANSFER_OUT",
+  "DAMAGE",
+  "MAINTENANCE_HOLD",
+  "MAINTENANCE_RELEASE",
+  "QUALITY_HOLD",
+  "QUALITY_RELEASE",
 ];
 
-function buildBillingMovementHref(row: StockLedgerRow): string | null {
-  if (row.reference_model !== "BillingInvoiceLine") {
-    return null;
+function buildMovementFallbackHref(row: StockLedgerRow): string | null {
+  const rm = String(row.reference_model || "");
+  const [rawId] = String(row.reference_id || "").split(/[:\-]/);
+  const id = rawId && /^\d+$/.test(rawId) ? rawId : "";
+  if (rm === "BillingInvoiceLine" || rm === "BillingInvoice") {
+    return id ? buildAdminBillingDocumentRoute(id) : null;
   }
-  const [invoiceId] = String(row.reference_id || "").split(":");
-  return invoiceId ? buildAdminBillingDocumentRoute(invoiceId) : null;
+  if (rm === "DirectSale" || rm === "DirectSaleLine") {
+    return id ? `/admin/billing/direct-sale/${id}` : ROUTES.admin.billingDirectSales;
+  }
+  if (rm === "B2BVendorSaleLine" || rm === "B2BVendorSaleLineCancel" || rm === "B2BVendorSale") {
+    return id ? `/admin/billing/b2b-sales/${id}` : ROUTES.admin.billingB2bSales;
+  }
+  if (rm === "PurchaseBillLine" || rm === "PurchaseBill") {
+    const q = encodeURIComponent(String(row.notes || "").trim());
+    return q ? `${ROUTES.admin.purchaseBills}?search=${q}` : ROUTES.admin.purchaseBills;
+  }
+  if (rm === "PurchaseReturnLine" || rm === "PurchaseReturn") {
+    return "/admin/purchases/vendor-returns";
+  }
+  if (rm === "GoodsReceiptLine" || rm === "GoodsReceipt") {
+    return "/admin/purchases/receipts";
+  }
+  if (rm === "SubscriptionDelivery") {
+    return id ? `/admin/deliveries/${id}` : ROUTES.admin.deliveries;
+  }
+  if (rm === "Subscription") {
+    return id ? `/admin/subscriptions/${id}` : ROUTES.admin.subscriptions;
+  }
+  if (rm === "OpeningStockEntry" || rm === "OpeningStockImport") {
+    return "/admin/inventory/opening-stock";
+  }
+  if (rm === "StockAdjustmentLine" || rm === "StockAdjustment") {
+    return "/admin/inventory/adjustments";
+  }
+  if (rm === "ProductionMaterialIssueLine" || rm === "ProductionReceiptLine") {
+    return ROUTES.admin.manufacturingJobs;
+  }
+  if (rm.startsWith("MaintenanceOrder")) {
+    return ROUTES.admin.maintenance;
+  }
+  if (rm === "BillingCreditNoteLine") {
+    return "/admin/billing/credit-notes";
+  }
+  if (rm === "BillingDebitNoteLine") {
+    return "/admin/billing/debit-notes";
+  }
+  return null;
 }
 
 const columns: EnterpriseColumnDef<StockLedgerRow>[] = [
@@ -75,16 +128,29 @@ const columns: EnterpriseColumnDef<StockLedgerRow>[] = [
   { key: "quantity_out", header: "Qty Out" },
   {
     key: "reference_model",
-    header: "Reference",
+    header: "Reference / Linked Bill",
     render: (row) => {
-      const href = buildBillingMovementHref(row);
-      const label = `${row.reference_model} ${row.reference_id}`;
-      return href ? (
-        <Link href={href} className="text-primary underline-offset-4 hover:underline">
-          {label}
-        </Link>
-      ) : (
-        label
+      const primaryHref = row.source_href || buildMovementFallbackHref(row);
+      const primaryLabel = row.source_label || `${row.reference_model} ${row.reference_id || ""}`.trim();
+      const rawRef = `${row.reference_model}${row.reference_id ? ` ${row.reference_id}` : ""}`.trim();
+      return (
+        <div className="flex flex-col gap-0.5 text-xs">
+          {primaryHref ? (
+            <Link href={primaryHref} className="font-medium text-primary underline-offset-4 hover:underline">
+              {primaryLabel}
+            </Link>
+          ) : (
+            <span className="font-medium">{primaryLabel || "—"}</span>
+          )}
+          {row.secondary_label && row.secondary_href ? (
+            <Link href={row.secondary_href} className="text-[11px] text-primary/80 underline-offset-4 hover:underline">
+              {row.secondary_label}
+            </Link>
+          ) : null}
+          {rawRef && rawRef !== primaryLabel ? (
+            <span className="text-[10px] text-muted-foreground">{rawRef}</span>
+          ) : null}
+        </div>
       );
     },
   },
@@ -163,7 +229,7 @@ export default function InventoryMovementsPage() {
         start_date: startDate || undefined,
         end_date: endDate || undefined,
         search: debouncedSearch || undefined,
-        reference_model: debouncedReferenceSearch || undefined,
+        reference_search: debouncedReferenceSearch || undefined,
         movement_type: selectedMovementTypes.length > 0 ? selectedMovementTypes.join(",") : undefined,
         location_id: locationId || undefined,
         branch: activeBranchId || undefined,

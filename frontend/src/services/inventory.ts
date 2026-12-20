@@ -473,6 +473,11 @@ export type StockLedgerResult = {
   stock_location: string;
   reference_model: string;
   reference_id: number | string | null;
+  source_type?: string | null;
+  source_label?: string | null;
+  source_href?: string | null;
+  secondary_label?: string | null;
+  secondary_href?: string | null;
   notes: string;
   created_at: string | null;
   product_cost?: string;
@@ -578,6 +583,11 @@ export type StockLedgerRow = {
   stock_location: string;
   reference_model: string;
   reference_id: number | string | null;
+  source_type?: string | null;
+  source_label?: string | null;
+  source_href?: string | null;
+  secondary_label?: string | null;
+  secondary_href?: string | null;
   notes: string;
   created_at: string | null;
 };
@@ -607,6 +617,7 @@ export type StockLedgerMovementsResponse = MovementsListResponse;
 export async function listInventoryMovements(params?: {
   movement_type?: string;
   reference_model?: string;
+  reference_search?: string;
   item_id?: number;
   location_id?: number;
   branch?: number | string;
@@ -619,6 +630,7 @@ export async function listInventoryMovements(params?: {
   const query = new URLSearchParams();
   if (params?.movement_type) query.append("movement_type", params.movement_type);
   if (params?.reference_model) query.append("reference_model", params.reference_model);
+  if (params?.reference_search) query.append("reference_search", params.reference_search);
   if (params?.item_id) query.append("item_id", String(params.item_id));
   if (params?.location_id) query.append("location_id", String(params.location_id));
   if (params?.branch) query.append("branch", String(params.branch));

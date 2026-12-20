@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, useCallback } from "react";
 import { Download, ChevronLeft, ChevronRight, Loader2, RefreshCw, CheckCircle2, AlertCircle } from "lucide-react";
 
@@ -33,11 +34,18 @@ const MOVEMENT_TYPE_OPTIONS = [
   { value: "PRODUCTION_RECEIPT_IN", label: "Production Receipt In" },
   { value: "PRODUCTION_OUTPUT", label: "Production Output" },
   { value: "PURCHASE_RETURN_OUT", label: "Purchase Return Out" },
+  { value: "VENDOR_RETURN", label: "Vendor Return / Repair" },
+  { value: "DELIVERY_OUT", label: "Delivery Out" },
+  { value: "PRODUCTION_CONSUME", label: "Production Consume" },
   { value: "ADJUSTMENT_IN", label: "Adjustment In" },
   { value: "ADJUSTMENT_OUT", label: "Adjustment Out" },
   { value: "TRANSFER_IN", label: "Transfer In" },
   { value: "TRANSFER_OUT", label: "Transfer Out" },
   { value: "DAMAGE", label: "Damage" },
+  { value: "MAINTENANCE_HOLD", label: "Maintenance Hold" },
+  { value: "MAINTENANCE_RELEASE", label: "Maintenance Release" },
+  { value: "QUALITY_HOLD", label: "Quality Hold" },
+  { value: "QUALITY_RELEASE", label: "Quality Release" },
   { value: "STOCK_ADJUSTMENT", label: "Stock Adjustment" },
 ];
 
@@ -437,15 +445,31 @@ export default function StockLedgerPage() {
                           </span>
                         ) : "—"}
                       </td>
-                      <td className="px-4 py-3 text-muted-foreground">{row.stock_location || "—"}</td>
+                      <td className="px-4 py-3 text-muted-foreground">{row.stock_location || "Default"}</td>
                       <td className="px-4 py-3">
-                        {row.reference_model ? (
-                          <span className="text-xs">
-                            <span className="font-medium">{row.reference_model}</span>
-                            {row.reference_id && (
-                              <span className="text-muted-foreground"> #{row.reference_id}</span>
+                        {row.source_label || row.reference_model ? (
+                          <div className="flex flex-col gap-0.5 text-xs">
+                            {row.source_href ? (
+                              <Link href={row.source_href} className="font-medium text-primary underline-offset-4 hover:underline">
+                                {row.source_label || `${row.reference_model}${row.reference_id ? ` #${row.reference_id}` : ""}`}
+                              </Link>
+                            ) : (
+                              <span className="font-medium">
+                                {row.source_label || row.reference_model}
+                              </span>
                             )}
-                          </span>
+                            {row.secondary_label && row.secondary_href ? (
+                              <Link href={row.secondary_href} className="text-[11px] text-primary/80 underline-offset-4 hover:underline">
+                                {row.secondary_label}
+                              </Link>
+                            ) : null}
+                            {row.reference_model && row.source_label && row.source_label !== `${row.reference_model} ${row.reference_id || ""}`.trim() ? (
+                              <span className="text-[10px] text-muted-foreground">
+                                {row.reference_model}
+                                {row.reference_id ? ` #${row.reference_id}` : ""}
+                              </span>
+                            ) : null}
+                          </div>
                         ) : (
                           <span className="text-muted-foreground">—</span>
                         )}

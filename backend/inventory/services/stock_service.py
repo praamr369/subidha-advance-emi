@@ -276,6 +276,50 @@ def upsert_purchase_bill_draft(
     return purchase_bill
 
 
+def resolve_default_stock_location(
+    inventory_item,
+    stock_location: StockLocation | None = None,
+) -> StockLocation | None:
+    """Resolve the stock location for a StockLedger entry so movements are never orphaned with NULL location.
+
+    Priority:
+    1. Explicit ``stock_location`` passed by caller.
+    2. ``inventory_item.default_stock_location``
+    3. ``inventory_item.preferred_stock_location``
+    4. Primary active branch's active SHOWROOM (or first active location).
+    5. The sole active StockLocation if the database has only one.
+    """
+    if stock_location is not None:
+        return stock_location
+    if inventory_item is not None:
+        if getattr(inventory_item, "default_stock_location_id", None):
+            return inventory_item.default_stock_location
+        if getattr(inventory_item, "preferred_stock_location_id", None):
+            return inventory_item.preferred_stock_location
+    primary_showroom = (
+        StockLocation.objects.filter(
+            is_active=True,
+            branch__is_primary=True,
+            location_type="SHOWROOM",
+        )
+        .order_by("id")
+        .first()
+    )
+    if primary_showroom is not None:
+        return primary_showroom
+    primary_any = (
+        StockLocation.objects.filter(is_active=True, branch__is_primary=True)
+        .order_by("id")
+        .first()
+    )
+    if primary_any is not None:
+        return primary_any
+    active_locs = list(StockLocation.objects.filter(is_active=True).order_by("id")[:2])
+    if len(active_locs) == 1:
+        return active_locs[0]
+    return None
+
+
 def create_stock_ledger_entry(
     *,
     inventory_item,
@@ -290,7 +334,10 @@ def create_stock_ledger_entry(
     posted_by=None,
     posted_journal_entry=None,
 ) -> tuple[StockLedger, bool]:
-    stock_location = stock_location or inventory_item.default_stock_location
+    explicit_location = stock_location is not None or bool(
+        getattr(inventory_item, "default_stock_location_id", None)
+    )
+    stock_location = resolve_default_stock_location(inventory_item, stock_location)
 
     lookup = {
         "inventory_item": inventory_item,
@@ -312,7 +359,7 @@ def create_stock_ledger_entry(
     }
     qty_out = _quantity(quantity_out)
     if movement_type in outbound_guard_types and qty_out > Decimal("0.000"):
-        if stock_location is None:
+        if stock_location is None or not explicit_location:
             location_available = _quantity(inventory_item.current_stock_quantity())
         else:
             aggregate = (
@@ -1403,7 +1450,9 @@ def build_stock_ledger(
     if location_id:
         queryset = queryset.filter(stock_location_id=location_id)
     if branch_id:
-        queryset = queryset.filter(stock_location__branch_id=branch_id)
+        queryset = queryset.filter(
+            Q(stock_location__branch_id=branch_id) | Q(stock_location__isnull=True)
+        )
     if movement_type:
         movement_types = [value.strip().upper() for value in str(movement_type).split(",") if value.strip()]
         if movement_types:
@@ -1430,12 +1479,14 @@ def build_stock_ledger(
     if credit_note_id:
         queryset = queryset.filter(reference_model="BillingCreditNoteLine", reference_id__startswith=f"{credit_note_id}:")
 
-    # Deep search: product name, SKU, or product code
+    # Deep search: product name, SKU, product code, notes, or reference ID
     if search:
         queryset = queryset.filter(
             Q(inventory_item__product__name__icontains=search)
             | Q(inventory_item__sku__icontains=search)
             | Q(inventory_item__product__product_code__icontains=search)
+            | Q(reference_id__icontains=search)
+            | Q(notes__icontains=search)
         )
 
     # Reference traceability: search by invoice ID or delivery ID
@@ -1463,15 +1514,19 @@ def build_stock_ledger(
 
     num_pages = (total_count + page_size - 1) // page_size
 
+    from inventory.services.stock_ledger_service import resolve_stock_ledger_references
     from inventory.services.valuation_service import compute_product_costing_summary
 
+    page_rows = list(paginated_queryset)
+    ref_map = resolve_stock_ledger_references(page_rows)
     costing_cache = {}
     results = []
-    for row in paginated_queryset:
+    for row in page_rows:
         inv_id = row.inventory_item_id
         if inv_id not in costing_cache:
             costing_cache[inv_id] = compute_product_costing_summary(inventory_item=row.inventory_item)
         c = costing_cache[inv_id]
+        ref_meta = ref_map.get(row.id) or {}
         results.append(
             {
                 "id": row.id,
@@ -1489,6 +1544,11 @@ def build_stock_ledger(
                 "branch_id": getattr(row.stock_location, "branch_id", None),
                 "reference_model": row.reference_model,
                 "reference_id": row.reference_id,
+                "source_type": ref_meta.get("source_type"),
+                "source_label": ref_meta.get("source_label"),
+                "source_href": ref_meta.get("source_href"),
+                "secondary_label": ref_meta.get("secondary_label"),
+                "secondary_href": ref_meta.get("secondary_href"),
                 "notes": row.notes,
                 "posted_by_username": getattr(row.posted_by, "username", None),
                 "posted_journal_entry_id": row.posted_journal_entry_id,

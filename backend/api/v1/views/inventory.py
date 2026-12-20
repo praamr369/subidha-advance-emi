@@ -1756,9 +1756,15 @@ class AdminStockLedgerListView(APIView):
         search = (request.query_params.get("q") or request.query_params.get("search") or "").strip()
         movement_type = (request.query_params.get("movement_type") or "").strip()
         reference_model = (request.query_params.get("reference_model") or "").strip()
+        reference_search = (request.query_params.get("reference_search") or "").strip()
         date_from = (request.query_params.get("start_date") or request.query_params.get("date_from") or "").strip()
         date_to = (request.query_params.get("end_date") or request.query_params.get("date_to") or "").strip()
-        inventory_item_id = (request.query_params.get("inventory_item_id") or "").strip()
+        inventory_item_id = (
+            request.query_params.get("inventory_item_id")
+            or request.query_params.get("item_id")
+            or ""
+        ).strip()
+        location_id = (request.query_params.get("location_id") or "").strip()
         branch_id = resolve_request_branch_id(request)
 
         if export_format == "csv":
@@ -1770,9 +1776,11 @@ class AdminStockLedgerListView(APIView):
                 search_query=search,
                 movement_type_filter=movement_type,
                 reference_model_filter=reference_model,
+                reference_search=reference_search,
                 date_from=date_from,
                 date_to=date_to,
                 inventory_item_id=inventory_item_id,
+                location_id=location_id,
                 branch_id=branch_id,
             )
             output = io.StringIO()
@@ -1799,9 +1807,11 @@ class AdminStockLedgerListView(APIView):
             search_query=search,
             movement_type_filter=movement_type,
             reference_model_filter=reference_model,
+            reference_search=reference_search,
             date_from=date_from,
             date_to=date_to,
             inventory_item_id=inventory_item_id,
+            location_id=location_id,
             branch_id=branch_id,
             page=page,
             page_size=page_size,
