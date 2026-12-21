@@ -14,7 +14,6 @@ import {
   Check,
   Search,
   X,
-  ChevronRight,
   Database,
   RefreshCw,
   QrCode,
@@ -29,9 +28,9 @@ import ReturnedAssetReleaseButton from "@/components/customer-intelligence/Retur
 import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
 import AdminKycPersonalVerificationPanel from "@/components/kyc/AdminKycPersonalVerificationPanel";
 import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
-import { DetailPanel, KpiCard, QuickActionGrid } from "@/components/ui/operations";
+import { DetailPanel } from "@/components/ui/operations";
 import ERPPageShell from "@/components/erp/ERPPageShell";
-import { DetailItem as DetailValue, WorkspaceSection as SectionCard, WorkspaceSection } from "@/components/ui/workspace";
+import { DetailItem as DetailValue, WorkspaceSection as SectionCard } from "@/components/ui/workspace";
 import { WorkbenchFilterChips } from "@/components/workbench/WorkbenchFilterChips";
 import { UniversalQuickWidgetsEmbed } from "@/components/profile/Profile360";
 import OtpDeliveryReadinessCard from "@/domains/customers/components/OtpDeliveryReadinessCard";

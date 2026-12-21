@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback } from "react";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import ERPSectionShell from "@/components/erp/ERPSectionShell";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
@@ -336,7 +336,7 @@ export default function LeadConversionPage() {
               ) : (
                 <ERPSectionShell title="⚠️ No Customer Mapped" description="Lead not yet converted">
                   <div className="text-center py-8 text-muted-foreground">
-                    <p>This lead hasn't been converted to a customer yet.</p>
+                    <p>This lead hasn&apos;t been converted to a customer yet.</p>
                   </div>
                 </ERPSectionShell>
               )}

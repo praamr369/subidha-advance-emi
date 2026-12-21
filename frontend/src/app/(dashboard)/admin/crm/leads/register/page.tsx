@@ -89,7 +89,7 @@ export default function LeadRegisterPage() {
     if (customerId) {
       fetchSubscriptionData();
     }
-  }, [fetchSubscriptionData]);
+  }, [customerId, fetchSubscriptionData]);
 
   return (
     <ERPPageShell

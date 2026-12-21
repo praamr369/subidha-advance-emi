@@ -526,11 +526,6 @@ export default function AdminCustomersPage() {
     [customerImportFile, customerImportPreviewState]
   );
 
-  const activeCustomers = useMemo(
-    () => rows.filter((row) => row.status === "ACTIVE").length,
-    [rows]
-  );
-
   const pendingKyc = useMemo(
     () => rows.filter((row) => row.kyc_status === "PENDING").length,
     [rows]
