@@ -94,6 +94,8 @@ class CustomerAddressDetailView(APIView):
         
         serializer = AddressCreateSerializer(address, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        if serializer.validated_data.get("is_primary"):
+            address.customer.addresses.filter(is_primary=True).exclude(id=address.id).update(is_primary=False)
         serializer.save()
         
         response_serializer = AddressDetailSerializer(address)

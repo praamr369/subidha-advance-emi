@@ -3,18 +3,35 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Home, Package, Calculator, Gift, User } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { ROUTES } from "@/lib/routes";
 
+function resolveAccountHref(isAuthenticated: boolean, role?: string | null): { href: string; label: string } {
+  if (!isAuthenticated) {
+    return { href: ROUTES.public.login, label: "Account" };
+  }
+  const normalized = String(role || "").toUpperCase();
+  if (normalized === "CUSTOMER") return { href: "/customer", label: "My Hub" };
+  if (normalized === "ADMIN") return { href: "/admin", label: "Admin" };
+  if (normalized === "CASHIER") return { href: "/cashier", label: "Cashier" };
+  if (normalized === "PARTNER") return { href: "/partner", label: "Partner" };
+  if (normalized === "VENDOR") return { href: "/vendor", label: "Vendor" };
+  if (normalized === "STAFF") return { href: "/staff", label: "Staff" };
+  return { href: "/customer", label: "My Hub" };
+}
+
 export default function PublicBottomNav() {
   const pathname = usePathname();
+  const { isAuthenticated, role, user } = useAuth();
+  const accountTab = resolveAccountHref(isAuthenticated, role || user?.role);
 
   const tabs = [
     { href: ROUTES.public.home, icon: Home, label: "Home" },
     { href: ROUTES.public.products, icon: Package, label: "Products" },
     { href: ROUTES.public.howItWorks, icon: Calculator, label: "EMI" },
     { href: ROUTES.public.luckyPlan, icon: Gift, label: "SFEMI" },
-    { href: ROUTES.public.login, icon: User, label: "Account" },
+    { href: accountTab.href, icon: User, label: accountTab.label },
   ];
 
   return (

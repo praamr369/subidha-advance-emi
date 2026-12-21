@@ -5,8 +5,9 @@ import { Search, X, Loader2, ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-import { listPublicProducts } from "@/services/public";
+import { listPublicProducts, trackPublicVisitorEvent } from "@/services/public";
 import type { PublicProduct } from "@/services/public";
+import { getOrCreateVisitorId } from "@/components/public/PublicVisitorTracker";
 import { ROUTES } from "@/lib/routes";
 
 // Static routes that can be searched locally
@@ -68,10 +69,20 @@ export default function GlobalSearch() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (query.trim()) {
+    const q = query.trim();
+    if (q) {
       setIsOpen(false);
+      const visitorId = getOrCreateVisitorId();
+      if (visitorId) {
+        trackPublicVisitorEvent({
+          session_id: visitorId,
+          path: `/products?search=${encodeURIComponent(q)}`,
+          event_type: "PAGE_VIEW",
+          search_query: q,
+        }).catch(() => {});
+      }
       // Navigate to products page with search query
-      router.push(`${ROUTES.public.products}?search=${encodeURIComponent(query.trim())}`);
+      router.push(`${ROUTES.public.products}?search=${encodeURIComponent(q)}`);
     }
   };
 
@@ -90,7 +101,7 @@ export default function GlobalSearch() {
           // types, and screen readers are inconsistent about announcing it.
           aria-label="Search products and help"
           placeholder="Search for furniture, appliances, or help..."
-          className="h-full w-full bg-transparent px-2 text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
+          className="h-full w-full bg-transparent px-2 text-sm text-foreground outline-none focus:outline-none focus:ring-0 focus-visible:outline-none placeholder:text-muted-foreground/70"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);

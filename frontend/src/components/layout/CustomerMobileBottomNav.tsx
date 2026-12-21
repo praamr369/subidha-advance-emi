@@ -67,7 +67,7 @@ type Props = {
 export default function CustomerMobileBottomNav({ pathname, onOpenMenu }: Props) {
   return (
     <nav
-      className="fixed bottom-0 inset-x-0 z-40 flex h-16 max-w-150 mx-auto items-stretch border-t border-border bg-card/95 backdrop-blur-md shadow-[0_-1px_0_0_rgba(0,0,0,0.06),0_-8px_24px_-12px_rgba(0,0,0,0.12)] pb-[env(safe-area-inset-bottom,0px)]"
+      className="fixed bottom-0 inset-x-0 z-40 flex h-16 w-full items-stretch border-t border-border bg-card/95 backdrop-blur-md shadow-[0_-1px_0_0_rgba(0,0,0,0.06),0_-8px_24px_-12px_rgba(0,0,0,0.12)] pb-[env(safe-area-inset-bottom,0px)]"
       aria-label="Customer navigation"
     >
       {TABS.map((tab) => {

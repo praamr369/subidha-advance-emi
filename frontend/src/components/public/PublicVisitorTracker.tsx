@@ -38,9 +38,12 @@ export default function PublicVisitorTracker() {
     const visitorId = getOrCreateVisitorId();
     if (!visitorId) return;
 
+    const searchString = typeof window !== "undefined" ? window.location.search : "";
+    const fullPath = `${pathname}${searchString}`.slice(0, 255);
+
     // Avoid duplicate triggers on immediate re-renders
-    if (lastTracked.current === pathname) return;
-    lastTracked.current = pathname;
+    if (lastTracked.current === fullPath) return;
+    lastTracked.current = fullPath;
 
     let eventType = "PAGE_VIEW";
     if (pathname.includes("/products/")) {
@@ -49,11 +52,22 @@ export default function PublicVisitorTracker() {
       eventType = "REGISTER_PAGE_VIEW";
     }
 
+    let searchQuery = "";
+    if (searchString) {
+      try {
+        const sp = new URLSearchParams(searchString);
+        searchQuery = (sp.get("search") || sp.get("q") || "").trim().slice(0, 160);
+      } catch {
+        searchQuery = "";
+      }
+    }
+
     // Fire tracking beacon in a non-blocking background task
     trackPublicVisitorEvent({
       session_id: visitorId,
-      path: pathname,
+      path: fullPath,
       event_type: eventType,
+      search_query: searchQuery || undefined,
       referrer: typeof document !== "undefined" ? document.referrer : "",
     }).catch(() => {
       // Fail silently without disrupting user experience

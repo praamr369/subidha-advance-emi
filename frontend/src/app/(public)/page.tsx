@@ -10,6 +10,7 @@ import HomeHero from "@/components/public/home/HomeHero";
 import HomeHowItWorks from "@/components/public/home/HomeHowItWorks";
 import HomePlans from "@/components/public/home/HomePlans";
 import HomeProductShowcase from "@/components/public/home/HomeProductShowcase";
+import RecommendedProducts from "@/components/public/RecommendedProducts";
 import HomeQuickLinks from "@/components/public/home/HomeQuickLinks";
 import HomeSectionHeading from "@/components/public/home/HomeSectionHeading";
 import HomeVision from "@/components/public/home/HomeVision";
@@ -81,6 +82,7 @@ export default async function PublicHome() {
           <HomeQuickLinks copy={copy.quickLinks} />
           <HomePlans copy={copy.plans} />
           <HomeProductShowcase copy={copy.products} products={products} totalCount={productCount} />
+          <RecommendedProducts mode="public" limit={8} />
           <HomeBulletin copy={copy.bulletin} stats={stats} winner={latestWinner} />
           <HomeHowItWorks copy={copy.howItWorks} />
           <HomeVision copy={copy.vision} />

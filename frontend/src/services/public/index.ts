@@ -1,3 +1,4 @@
+import { getAccessToken } from "@/lib/auth/session";
 import { API_BASE_URL } from "@/lib/constants";
 import { resolveApiMediaUrl } from "@/lib/media";
 import type { ArModel } from "@/lib/model-viewer";
@@ -808,19 +809,66 @@ export async function reactToProduct(
   );
 }
 
+export type PublicRecommendationItem = {
+  id: number;
+  product_code?: string;
+  slug?: string;
+  name: string;
+  category?: string;
+  base_price?: number | string | null;
+  image?: string | null;
+  reason?: string;
+  score?: number;
+  emi_available?: boolean;
+  direct_sale_enabled?: boolean;
+  rent_enabled?: boolean;
+  lease_enabled?: boolean;
+};
+
+export type PublicRecommendationsResponse = {
+  results: PublicRecommendationItem[];
+  personalized: boolean;
+  signals_used: string[];
+};
+
+export async function getPublicRecommendations(
+  limit = 8,
+  sessionId?: string
+): Promise<PublicRecommendationsResponse> {
+  const params = new URLSearchParams();
+  params.set("limit", String(limit));
+  if (sessionId) params.set("session_id", sessionId);
+  const headers: Record<string, string> = {};
+  if (typeof window !== "undefined") {
+    const token = getAccessToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
+  return fetchPublic<PublicRecommendationsResponse>(
+    `/public/recommendations/?${params.toString()}`,
+    { headers },
+    "Unable to load recommendations right now."
+  );
+}
+
 export async function trackPublicVisitorEvent(payload: {
   session_id: string;
   path: string;
   event_type?: string;
   product_id?: number | null;
+  search_query?: string;
   referrer?: string;
   hp_field?: string;
-}): Promise<{ status: string; session_id: string }> {
-  return fetchPublic<{ status: string; session_id: string }>(
+}): Promise<{ status: string; session_id: string; product_id?: number | null }> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (typeof window !== "undefined") {
+    const token = getAccessToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
+  return fetchPublic<{ status: string; session_id: string; product_id?: number | null }>(
     "/public/analytics/track/",
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(payload),
     },
     "Unable to record visitor analytics."

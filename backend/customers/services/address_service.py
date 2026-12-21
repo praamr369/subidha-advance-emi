@@ -28,30 +28,56 @@ def lookup_pincode(pincode: str) -> dict:
     except PincodeDatabase.DoesNotExist:
         raise ValidationError({"postal_code": "Pincode not found in database."})
 
+@transaction.atomic
 def create_address(customer: Customer, **fields) -> Address:
-    """Create a new address for customer"""
-    
+    """Create a new address for customer, preserving explicit GPS coordinates."""
+
     if 'postal_code' not in fields:
         raise ValidationError({"postal_code": "Postal code is required."})
-    
-    # Validate pincode
-    pincode = fields.get('postal_code')
-    pincode_data = lookup_pincode(pincode)  # Will raise if invalid
-    
-    # Auto-fill city, state, district from pincode lookup
-    fields.setdefault('city', pincode_data['city'])
-    fields.setdefault('district', pincode_data['district'])
-    fields.setdefault('state', pincode_data['state'])
-    fields.setdefault('latitude', pincode_data['latitude'])
-    fields.setdefault('longitude', pincode_data['longitude'])
-    
+
+    # Validate pincode format
+    pincode = str(fields.get('postal_code')).strip()
+    if not validate_pincode(pincode):
+        raise ValidationError({"postal_code": "Invalid pincode format. Must be 6 digits."})
+    fields['postal_code'] = pincode
+
+    # Look up pincode metadata when available; do not fail if pincode table is incomplete
+    # as long as city and state are supplied by the customer.
+    try:
+        pincode_data = lookup_pincode(pincode)
+    except ValidationError:
+        pincode_data = None
+
+    if pincode_data:
+        if not fields.get('city'):
+            fields['city'] = pincode_data['city']
+        if not fields.get('district'):
+            fields['district'] = pincode_data['district']
+        if not fields.get('state'):
+            fields['state'] = pincode_data['state']
+        # Preserve explicit phone GPS pin; fall back to pincode centroid only when omitted.
+        if fields.get('latitude') is None and fields.get('longitude') is None:
+            fields['latitude'] = pincode_data['latitude']
+            fields['longitude'] = pincode_data['longitude']
+    else:
+        if not fields.get('city'):
+            raise ValidationError({"city": "City is required when pincode is not in database."})
+        if not fields.get('state'):
+            raise ValidationError({"state": "State is required when pincode is not in database."})
+
+    fields.setdefault('country', 'India')
+    make_primary = bool(fields.get('is_primary', False))
+
+    if make_primary:
+        customer.addresses.filter(is_primary=True).update(is_primary=False)
+
     address = Address.objects.create(customer=customer, **fields)
-    
-    # If this is the first address, make it primary
-    if customer.addresses.count() == 1:
+
+    # If this is the first address, make it primary automatically
+    if customer.addresses.count() == 1 and not address.is_primary:
         address.is_primary = True
         address.save(update_fields=['is_primary'])
-    
+
     return address
 
 def check_service_availability(vendor_id: int, postal_code: str) -> dict:

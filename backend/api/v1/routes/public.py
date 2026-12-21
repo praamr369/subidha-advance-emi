@@ -797,6 +797,7 @@ class PublicVisitorTrackSerializer(serializers.Serializer):
         default="PAGE_VIEW",
     )
     product_id = serializers.IntegerField(required=False, allow_null=True)
+    search_query = serializers.CharField(max_length=160, required=False, allow_blank=True, default="")
     referrer = serializers.CharField(max_length=255, required=False, allow_blank=True, default="")
     hp_field = serializers.CharField(required=False, allow_blank=True, default="")
 
@@ -815,8 +816,23 @@ def _is_automated_bot(user_agent: str) -> bool:
     return any(token in ua for token in KNOWN_BOT_TOKENS)
 
 
+def _resolve_authenticated_customer(user):
+    """Safely resolve Customer for an authenticated user without blank-phone hijacking."""
+    from customers.models import Customer
+
+    if not user or not getattr(user, "is_authenticated", False):
+        return None
+    customer = Customer.objects.filter(user=user).first()
+    if customer is not None:
+        return customer
+    phone = (getattr(user, "phone", None) or "").strip()
+    if len(phone) >= 8:
+        return Customer.objects.filter(phone=phone).first()
+    return None
+
+
 class PublicVisitorTrackView(APIView):
-    authentication_classes = []
+    authentication_classes = [JWTAuthentication, SessionAuthentication]
     permission_classes = [AllowAny]
     throttle_classes = [PublicAnalyticsThrottle]
 
@@ -832,6 +848,7 @@ class PublicVisitorTrackView(APIView):
         if _is_automated_bot(ua):
             return Response({"status": "ignored_bot"}, status=status.HTTP_200_OK)
 
+        from urllib.parse import urlencode
         from crm.models import WebappVisitorEvent
         from customers.models import Customer
 
@@ -840,16 +857,32 @@ class PublicVisitorTrackView(APIView):
         event_type = data.get("event_type", "PAGE_VIEW")
         referrer = (data.get("referrer") or "").strip()[:255]
         product_id = data.get("product_id")
+        search_query = (data.get("search_query") or "").strip()[:160]
+
+        if search_query and "search=" not in path and "q=" not in path:
+            sep = "&" if "?" in path else "?"
+            path = f"{path}{sep}{urlencode({'search': search_query})}"[:255]
 
         product = None
         if product_id:
             product = Product.objects.filter(id=product_id).first()
+        elif event_type == "PRODUCT_VIEW" and "/products/" in path:
+            # Resolve product automatically from /products/<slug_or_id> when caller omits product_id
+            raw_ident = path.split("/products/", 1)[1].split("?", 1)[0].split("/", 1)[0].strip()
+            if raw_ident:
+                if raw_ident.isdigit():
+                    product = Product.objects.filter(id=int(raw_ident)).first()
+                if not product:
+                    product = (
+                        Product.objects.filter(product_code__iexact=raw_ident).first()
+                        or Product.objects.filter(name__iexact=raw_ident.replace("-", " ")).first()
+                    )
 
         customer = None
         is_registered = False
         if request.user and request.user.is_authenticated:
             is_registered = True
-            customer = Customer.objects.filter(user=request.user).first() or Customer.objects.filter(phone=getattr(request.user, "phone", None)).first()
+            customer = _resolve_authenticated_customer(request.user)
         else:
             existing_reg = WebappVisitorEvent.objects.filter(session_id=session_id, is_registered=True).first()
             if existing_reg:
@@ -871,7 +904,10 @@ class PublicVisitorTrackView(APIView):
             is_registered=is_registered,
         )
 
-        return Response({"status": "tracked", "session_id": session_id}, status=status.HTTP_200_OK)
+        return Response(
+            {"status": "tracked", "session_id": session_id, "product_id": product.id if product else None},
+            status=status.HTTP_200_OK,
+        )
 
 
 class PublicProductReactSerializer(serializers.Serializer):
@@ -1021,8 +1057,325 @@ from api.v1.views.mobile_handover import (  # noqa: E402
     submit_handover_session_view,
 )
 
+def build_product_recommendations(*, request, customer=None, user=None, session_id="", limit=8):
+    """Rank live finished-good products using real behavior signals (zero mock data)."""
+    from collections import Counter
+    from datetime import timedelta
+    from urllib.parse import parse_qs, urlparse
+
+    from django.db.models import Count
+    from django.utils import timezone
+
+    from api.v1.permissions import IsCustomer  # noqa: F401
+    from billing.models import DirectSaleLine
+    from crm.models import ProductReaction, ProductRequest, SubscriptionRequest, WebappVisitorEvent
+
+    try:
+        limit = max(1, min(int(limit), 24))
+    except (TypeError, ValueError):
+        limit = 8
+
+    public_publish_filter = Q(pim__isnull=True) | Q(pim__is_published=True)
+    candidates = list(
+        Product.objects.filter(is_active=True, item_type="FINISHED_GOOD")
+        .filter(public_publish_filter)
+        .distinct()
+        .exclude(inventory_profile__stock_item_type__in=["RAW_MATERIAL", "ACCESSORY"])
+        .select_related("category_master")[:250]
+    )
+    if not candidates:
+        return {"results": [], "personalized": False, "signals_used": []}
+
+    since_90d = timezone.now() - timedelta(days=90)
+    viewed_product_counts: Counter[int] = Counter()
+    viewed_category_counts: Counter[int] = Counter()
+    requested_product_ids: set[int] = set()
+    requested_category_ids: Counter[int] = Counter()
+    purchased_product_ids: set[int] = set()
+    purchased_category_ids: Counter[int] = Counter()
+    liked_product_ids: set[int] = set()
+    disliked_product_ids: set[int] = set()
+    liked_category_ids: Counter[int] = Counter()
+    search_terms: list[str] = []
+    signals_used: list[str] = []
+
+    # 1. Visitor / Customer browsing & search history
+    event_q = Q()
+    if customer is not None:
+        event_q |= Q(customer=customer)
+    if session_id:
+        event_q |= Q(session_id=session_id)
+
+    if event_q:
+        events = list(
+            WebappVisitorEvent.objects.filter(event_q, created_at__gte=since_90d)
+            .select_related("product")
+            .order_by("-created_at")[:120]
+        )
+        for ev in events:
+            if ev.event_type == "PRODUCT_VIEW" and ev.product_id:
+                viewed_product_counts[ev.product_id] += 1
+                if ev.product and ev.product.category_master_id:
+                    viewed_category_counts[ev.product.category_master_id] += 1
+            if ev.path and ("search=" in ev.path or "?q=" in ev.path or "&q=" in ev.path):
+                parsed_qs = parse_qs(urlparse(ev.path).query)
+                for key in ("search", "q"):
+                    for val in parsed_qs.get(key, []):
+                        cleaned = val.strip().lower()
+                        if len(cleaned) >= 2 and cleaned not in search_terms:
+                            search_terms.append(cleaned)
+        if viewed_product_counts:
+            signals_used.append("product_views")
+        if search_terms:
+            signals_used.append("search_history")
+
+    # 2. Customer orders, subscriptions, and product/subscription requests
+    if customer is not None:
+        sub_rows = list(
+            Subscription.objects.filter(customer=customer)
+            .select_related("product")
+            .values_list("product_id", "product__category_master_id")[:50]
+        )
+        ds_rows = list(
+            DirectSaleLine.objects.filter(direct_sale__customer=customer)
+            .select_related("product")
+            .values_list("product_id", "product__category_master_id")[:50]
+        )
+        for pid, cid in sub_rows + ds_rows:
+            if pid:
+                purchased_product_ids.add(pid)
+            if cid:
+                purchased_category_ids[cid] += 1
+        if purchased_product_ids:
+            signals_used.append("orders")
+
+        pr_rows = list(
+            ProductRequest.objects.filter(customer=customer)
+            .values_list("product_id", "product__category_master_id")[:50]
+        )
+        sr_rows = list(
+            SubscriptionRequest.objects.filter(customer=customer)
+            .values_list("product_id", "product__category_master_id")[:50]
+        )
+        for pid, cid in pr_rows + sr_rows:
+            if pid:
+                requested_product_ids.add(pid)
+            if cid:
+                requested_category_ids[cid] += 1
+        if requested_product_ids:
+            signals_used.append("requests")
+
+    # 3. Likes / dislikes
+    react_q = Q()
+    if user is not None and getattr(user, "is_authenticated", False):
+        react_q |= Q(user=user)
+    if session_id:
+        react_q |= Q(session_id=session_id)
+    if react_q:
+        reactions = list(
+            ProductReaction.objects.filter(react_q)
+            .values_list("product_id", "product__category_master_id", "is_like")[:100]
+        )
+        for pid, cid, is_like in reactions:
+            if is_like:
+                liked_product_ids.add(pid)
+                if cid:
+                    liked_category_ids[cid] += 1
+            else:
+                disliked_product_ids.add(pid)
+        if liked_product_ids:
+            signals_used.append("reactions")
+
+    # 4. Global showroom popularity baseline (used for cold start + tie-breaking)
+    pop_views = dict(
+        WebappVisitorEvent.objects.filter(
+            event_type="PRODUCT_VIEW",
+            product_id__isnull=False,
+            created_at__gte=since_90d,
+        )
+        .values("product_id")
+        .annotate(c=Count("id"))
+        .values_list("product_id", "c")[:200]
+    )
+    pop_likes = dict(
+        ProductReaction.objects.filter(is_like=True)
+        .values("product_id")
+        .annotate(c=Count("id"))
+        .values_list("product_id", "c")[:200]
+    )
+
+    personalized = bool(signals_used)
+    if not personalized:
+        signals_used.append("popular")
+
+    scored = []
+    for p in candidates:
+        if p.id in disliked_product_ids:
+            continue
+        score = 0.0
+        reason = "Popular in showroom"
+        best_signal = 0.0
+
+        cat_id = p.category_master_id
+        cat_name = p.category_master.name if p.category_master else ""
+        haystack = f"{p.name} {p.product_code or ''} {cat_name}".lower()
+
+        if p.id in liked_product_ids:
+            score += 6.0
+            if 6.0 > best_signal:
+                best_signal = 6.0
+                reason = "You liked this product"
+
+        if p.id in requested_product_ids and p.id not in purchased_product_ids:
+            score += 5.5
+            if 5.5 > best_signal:
+                best_signal = 5.5
+                reason = "Matches your recent request"
+
+        stop_words = {
+            "for", "the", "and", "with", "new", "buy", "price", "best", "online",
+            "near", "subidha", "furniture", "in", "of", "to", "emi", "rent", "lease",
+        }
+        for term in search_terms[:8]:
+            if not term:
+                continue
+            if term in haystack:
+                score += 5.0
+                if 5.0 > best_signal:
+                    best_signal = 5.0
+                    reason = f"Based on your search: {term}"
+                break
+            tokens = [t for t in term.replace("-", " ").split() if len(t) >= 3 and t not in stop_words]
+            matched_token = next((t for t in tokens if t in haystack), None)
+            if matched_token:
+                score += 3.5
+                if 3.5 > best_signal:
+                    best_signal = 3.5
+                    reason = f"Based on your search: {term}"
+                break
+
+        view_hits = viewed_product_counts.get(p.id, 0)
+        if view_hits:
+            pts = min(4.5, 2.5 + view_hits * 0.5)
+            score += pts
+            if pts > best_signal:
+                best_signal = pts
+                reason = "Recently viewed by you"
+
+        if cat_id:
+            if requested_category_ids.get(cat_id):
+                pts = min(4.0, 2.5 + requested_category_ids[cat_id] * 0.5)
+                score += pts
+                if pts > best_signal:
+                    best_signal = pts
+                    reason = f"More in {cat_name or 'your requested category'}"
+            if liked_category_ids.get(cat_id):
+                pts = min(3.5, 2.0 + liked_category_ids[cat_id] * 0.5)
+                score += pts
+                if pts > best_signal:
+                    best_signal = pts
+                    reason = f"Similar to {cat_name or 'items'} you liked"
+            if viewed_category_counts.get(cat_id):
+                pts = min(3.0, 1.5 + viewed_category_counts[cat_id] * 0.3)
+                score += pts
+                if pts > best_signal:
+                    best_signal = pts
+                    reason = f"Because you browsed {cat_name or 'this category'}"
+            if purchased_category_ids.get(cat_id) and p.id not in purchased_product_ids:
+                pts = 2.0
+                score += pts
+                if pts > best_signal:
+                    best_signal = pts
+                    reason = f"Goes well with your {cat_name or 'previous order'}"
+
+        # Slightly de-prioritize already-purchased products so fresh picks lead
+        if p.id in purchased_product_ids:
+            score -= 1.5
+
+        # Popularity tie-breaker
+        pop_score = min(2.0, pop_views.get(p.id, 0) * 0.1 + pop_likes.get(p.id, 0) * 0.25)
+        score += pop_score
+
+        scored.append((score, pop_score, p.id, p, reason))
+
+    scored.sort(key=lambda row: (row[0], row[1], row[2]), reverse=True)
+    top_rows = scored[:limit]
+    top_products = [row[3] for row in top_rows]
+    serialized = PublicProductSerializer(top_products, many=True, context={"request": request}).data
+    by_id = {item["id"]: item for item in serialized}
+
+    results = []
+    for score, _pop, _pid, p, reason in top_rows:
+        item = by_id.get(p.id, {})
+        results.append(
+            {
+                "id": p.id,
+                "product_code": p.product_code,
+                "slug": p.product_code or str(p.id),
+                "name": item.get("seo_name") or p.name,
+                "category": item.get("category") or (p.category_master.name if p.category_master else ""),
+                "base_price": item.get("base_price") if item.get("base_price") is not None else str(p.base_price),
+                "image": item.get("image"),
+                "reason": reason,
+                "score": round(score, 2),
+                "emi_available": bool(p.is_emi_enabled),
+                "direct_sale_enabled": bool(p.is_direct_sale_enabled),
+                "rent_enabled": bool(p.is_rent_enabled),
+                "lease_enabled": bool(p.is_lease_enabled),
+            }
+        )
+
+    return {
+        "results": results,
+        "personalized": personalized,
+        "signals_used": signals_used,
+    }
+
+
+class PublicProductRecommendationsView(APIView):
+    authentication_classes = [JWTAuthentication, SessionAuthentication]
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from customers.models import Customer
+
+        session_id = (request.query_params.get("session_id") or "").strip()[:64]
+        limit = request.query_params.get("limit", 8)
+        customer = _resolve_authenticated_customer(request.user) if request.user and request.user.is_authenticated else None
+        payload = build_product_recommendations(
+            request=request,
+            customer=customer,
+            user=request.user,
+            session_id=session_id,
+            limit=limit,
+        )
+        return Response(payload, status=status.HTTP_200_OK)
+
+
+from api.v1.permissions import IsCustomer  # noqa: E402
+from rest_framework.permissions import IsAuthenticated  # noqa: E402
+
+
+class CustomerProductRecommendationsView(APIView):
+    permission_classes = [IsAuthenticated, IsCustomer]
+
+    def get(self, request):
+        session_id = (request.query_params.get("session_id") or "").strip()[:64]
+        limit = request.query_params.get("limit", 8)
+        customer = _resolve_authenticated_customer(request.user)
+        payload = build_product_recommendations(
+            request=request,
+            customer=customer,
+            user=request.user,
+            session_id=session_id,
+            limit=limit,
+        )
+        return Response(payload, status=status.HTTP_200_OK)
+
+
 urlpatterns = [
     path("stats/", PublicStatsView.as_view(), name="public-stats"),
+    path("recommendations/", PublicProductRecommendationsView.as_view(), name="public-recommendations"),
     path("business-profile/", PublicBusinessProfileView.as_view(), name="public-business-profile"),
     path("announcements/", PublicAnnouncementsView.as_view(), name="public-announcements"),
     path("policies/", PublicPolicyPageListView.as_view(), name="public-policy-list"),

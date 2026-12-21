@@ -29,7 +29,7 @@ export default function CustomerPageShell({
   return (
     <div className={cn("min-h-screen bg-background", className)}>
       {/* Page header */}
-      <div className="sticky top-14 z-20 border-b border-border bg-background/95 backdrop-blur-sm px-4 pt-3 pb-3">
+      <div className="border-b border-border bg-background/95 px-4 pt-4 pb-3 sm:px-6 lg:px-4">
         {backHref ? (
           <Link
             href={backHref}

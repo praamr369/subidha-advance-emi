@@ -30,6 +30,7 @@ import {
 import DashboardWidgetBoard from "@/components/dashboard/DashboardWidgetBoard";
 import ActionButton from "@/components/ui/ActionButton";
 import UpiPayDialog from "@/components/payments/UpiPayDialog";
+import RecommendedProducts from "@/components/public/RecommendedProducts";
 import { listPublicProducts, type PublicProduct } from "@/services/public";
 import { resolveApiMediaUrl } from "@/lib/media";
 import StatusBadge from "@/components/ui/status-badge";
@@ -797,26 +798,29 @@ export default function CustomerDashboardPage() {
             </div>
           ) : null}
 
+          {/* ── 8.5 Personalized Behavior-Based Recommendations ── */}
+          <RecommendedProducts mode="customer" limit={8} />
+
           {/* ── 9. Browse Products Catalog Preview ── */}
           {publicProducts.length > 0 ? (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-sm font-bold text-foreground">Explore Catalog</h2>
-                  <p className="text-[11px] text-muted-foreground">Available for EMI, Rent, Lease, or Direct Purchase</p>
+                  <p className="text-[11px] text-muted-foreground">Available for SFEMI, Rent, Lease, or Direct Purchase</p>
                 </div>
-                <Link href="/customer/catalog" className="text-xs font-bold text-primary hover:underline">
-                  View catalog →
+                <Link href="/products" className="text-xs font-bold text-primary hover:underline">
+                  View public store →
                 </Link>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
                 {publicProducts.slice(0, 4).map((product) => {
                   const imgUrl = resolveApiMediaUrl(product.image ?? null);
                   return (
                     <Link
                       key={product.id}
-                      href={`/customer/catalog/${product.id}`}
+                      href={`/products/${encodeURIComponent(product.product_code || String(product.id))}`}
                       className="group overflow-hidden rounded-2xl border border-border bg-card shadow-xs transition hover:shadow-md active:scale-[0.98]"
                     >
                       {imgUrl ? (

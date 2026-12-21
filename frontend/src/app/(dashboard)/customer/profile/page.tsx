@@ -2,7 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { formatRupee } from "@/lib/utils/currency";
-import { FileText, GitBranch, RefreshCw } from "lucide-react";
+import { CheckCircle2, ExternalLink, FileText, GitBranch, Loader2, LocateFixed, MapPin, Plus, RefreshCw, Star } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 
@@ -18,9 +18,15 @@ import {
   type CustomerProfileResponse,
 } from "@/services/customer";
 import {
+  createCustomerAddress,
+  listCustomerAddresses,
   listCustomerKycDocuments,
   submitCustomerKycDocument,
   listCustomerReferrals,
+  lookupCustomerPincode,
+  setPrimaryCustomerAddress,
+  updateCustomerAddress,
+  type CustomerAddressRecord,
   type CustomerKycDocumentRecord,
   type CustomerReferralRecord,
 } from "@/services/customer/index";
@@ -71,6 +77,25 @@ export default function CustomerProfilePage() {
 
   const [referrals, setReferrals] = useState<CustomerReferralRecord[]>([]);
 
+  // Saved GPS Addresses state
+  const [addresses, setAddresses] = useState<CustomerAddressRecord[]>([]);
+  const [addrType, setAddrType] = useState<"HOME" | "OFFICE" | "OTHER">("HOME");
+  const [addrLine1, setAddrLine1] = useState("");
+  const [addrLine2, setAddrLine2] = useState("");
+  const [addrCity, setAddrCity] = useState("");
+  const [addrDistrict, setAddrDistrict] = useState("");
+  const [addrState, setAddrState] = useState("");
+  const [addrPin, setAddrPin] = useState("");
+  const [addrLat, setAddrLat] = useState<string>("");
+  const [addrLng, setAddrLng] = useState<string>("");
+  const [addrAccuracy, setAddrAccuracy] = useState<number | null>(null);
+  const [addrPrimary, setAddrPrimary] = useState(false);
+  const [geoLoading, setGeoLoading] = useState(false);
+  const [addrSaving, setAddrSaving] = useState(false);
+  const [addrUpdatingId, setAddrUpdatingId] = useState<number | null>(null);
+  const [pinLoading, setPinLoading] = useState(false);
+  const [addrMsg, setAddrMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
   const [newUsername, setNewUsername] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [usernameSaving, setUsernameSaving] = useState(false);
@@ -93,13 +118,14 @@ export default function CustomerProfilePage() {
   const query = useQuery({
     queryKey: ['customerProfile'],
     queryFn: async () => {
-      const [profileResult, kycResult, referralResult] = await Promise.allSettled([
+      const [profileResult, kycResult, referralResult, addressResult] = await Promise.allSettled([
         getCustomerProfile(),
         listCustomerKycDocuments(),
         listCustomerReferrals(),
+        listCustomerAddresses(),
       ]);
       if (profileResult.status === "rejected") throw profileResult.reason;
-      return { profileResult, kycResult, referralResult };
+      return { profileResult, kycResult, referralResult, addressResult };
     }
   });
 
@@ -121,8 +147,158 @@ export default function CustomerProfilePage() {
       if (query.data.referralResult.status === "fulfilled") {
         setReferrals(query.data.referralResult.value.results);
       }
+      if (query.data.addressResult.status === "fulfilled") {
+        setAddresses(query.data.addressResult.value);
+      }
     }
   }, [query.data]);
+
+  function capturePhoneGps(onSuccess?: (lat: number, lng: number, accuracy: number) => void) {
+    setAddrMsg(null);
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setAddrMsg({ type: "error", text: "GPS geolocation is not supported on this device/browser." });
+      return;
+    }
+    setGeoLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const acc = Math.round(pos.coords.accuracy || 0);
+        setGeoLoading(false);
+        if (onSuccess) {
+          onSuccess(lat, lng, acc);
+        } else {
+          setAddrLat(lat.toFixed(6));
+          setAddrLng(lng.toFixed(6));
+          setAddrAccuracy(acc);
+          setAddrMsg({
+            type: "success",
+            text: `GPS pin captured (${lat.toFixed(6)}, ${lng.toFixed(6)})${acc ? `, accuracy ~${acc}m` : ""}. Now save address to upload.`,
+          });
+        }
+      },
+      (err) => {
+        setGeoLoading(false);
+        const msg =
+          err.code === err.PERMISSION_DENIED
+            ? "Location permission denied. Please allow location access in browser/phone settings."
+            : err.code === err.TIMEOUT
+            ? "GPS request timed out. Move near a window or open area and try again."
+            : "Unable to detect device GPS location right now.";
+        setAddrMsg({ type: "error", text: msg });
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  }
+
+  async function handlePincodeAutofill() {
+    const cleanPin = addrPin.trim();
+    if (!/^\d{6}$/.test(cleanPin)) {
+      setAddrMsg({ type: "error", text: "Enter a valid 6-digit Indian pincode first." });
+      return;
+    }
+    setPinLoading(true);
+    setAddrMsg(null);
+    try {
+      const info = await lookupCustomerPincode(cleanPin);
+      if (info.city) setAddrCity(info.city);
+      if (info.district) setAddrDistrict(info.district);
+      if (info.state) setAddrState(info.state);
+      if (!addrLat.trim() && info.latitude != null && info.longitude != null) {
+        setAddrLat(Number(info.latitude).toFixed(6));
+        setAddrLng(Number(info.longitude).toFixed(6));
+      }
+      setAddrMsg({ type: "success", text: `Pincode ${cleanPin} matched: ${info.city}, ${info.state}.` });
+    } catch (err) {
+      setAddrMsg({ type: "error", text: toErrorMessage(err) });
+    } finally {
+      setPinLoading(false);
+    }
+  }
+
+  async function handleAddressSave(e: React.FormEvent) {
+    e.preventDefault();
+    setAddrMsg(null);
+    if (!addrLine1.trim() || !addrCity.trim() || !/^\d{6}$/.test(addrPin.trim())) {
+      setAddrMsg({ type: "error", text: "Address line 1, city, and 6-digit pincode are required." });
+      return;
+    }
+    setAddrSaving(true);
+    try {
+      const saved = await createCustomerAddress({
+        address_type: addrType,
+        line1: addrLine1.trim(),
+        line2: addrLine2.trim(),
+        city: addrCity.trim(),
+        district: addrDistrict.trim(),
+        state: addrState.trim(),
+        postal_code: addrPin.trim(),
+        country: "India",
+        latitude: addrLat.trim() ? Number(addrLat) : null,
+        longitude: addrLng.trim() ? Number(addrLng) : null,
+        is_primary: addrPrimary,
+        is_delivery_address: true,
+        is_billing_address: true,
+      });
+      setAddresses((prev) => {
+        const next = saved.is_primary ? prev.map((a) => ({ ...a, is_primary: false })) : prev;
+        return [saved, ...next];
+      });
+      setAddrLine1("");
+      setAddrLine2("");
+      setAddrCity("");
+      setAddrDistrict("");
+      setAddrState("");
+      setAddrPin("");
+      setAddrLat("");
+      setAddrLng("");
+      setAddrAccuracy(null);
+      setAddrPrimary(false);
+      setAddrMsg({ type: "success", text: "Address & GPS pin saved to your account." });
+    } catch (err) {
+      setAddrMsg({ type: "error", text: toErrorMessage(err) });
+    } finally {
+      setAddrSaving(false);
+    }
+  }
+
+  async function handleSetPrimary(addressId: number) {
+    setAddrUpdatingId(addressId);
+    setAddrMsg(null);
+    try {
+      const updated = await setPrimaryCustomerAddress(addressId);
+      setAddresses((prev) =>
+        prev.map((a) => ({ ...a, is_primary: a.id === updated.id }))
+      );
+      setAddrMsg({ type: "success", text: "Primary delivery address updated." });
+    } catch (err) {
+      setAddrMsg({ type: "error", text: toErrorMessage(err) });
+    } finally {
+      setAddrUpdatingId(null);
+    }
+  }
+
+  function handleUpdateExistingGps(addressId: number) {
+    capturePhoneGps(async (lat, lng, acc) => {
+      setAddrUpdatingId(addressId);
+      try {
+        const updated = await updateCustomerAddress(addressId, {
+          latitude: lat,
+          longitude: lng,
+        });
+        setAddresses((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+        setAddrMsg({
+          type: "success",
+          text: `GPS pin updated (${lat.toFixed(6)}, ${lng.toFixed(6)})${acc ? `, ~${acc}m accuracy` : ""}.`,
+        });
+      } catch (err) {
+        setAddrMsg({ type: "error", text: toErrorMessage(err) });
+      } finally {
+        setAddrUpdatingId(null);
+      }
+    });
+  }
 
   async function handleKycSubmit() {
     if (!kycFile) { setKycError("Please select a document file."); return; }
@@ -316,6 +492,237 @@ export default function CustomerProfilePage() {
                 </button>
               </form>
             </CPageCard>
+          </CPageSection>
+
+          {/* Saved GPS Delivery Addresses */}
+          <CPageSection title="Saved Delivery Addresses & GPS Location" className="scroll-mt-24">
+            <div id="saved-addresses" className="space-y-3">
+              {addrMsg ? (
+                <div
+                  className={`rounded-2xl border px-4 py-3 text-xs font-semibold ${
+                    addrMsg.type === "success"
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300"
+                      : "border-red-300 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-950/30 dark:text-red-300"
+                  }`}
+                >
+                  {addrMsg.text}
+                </div>
+              ) : null}
+
+              {addresses.length > 0 ? (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {addresses.map((addr) => {
+                    const hasGps = addr.latitude != null && addr.longitude != null && addr.latitude !== "" && addr.longitude !== "";
+                    const mapHref = hasGps
+                      ? `https://www.google.com/maps?q=${addr.latitude},${addr.longitude}`
+                      : null;
+                    return (
+                      <CPageCard key={addr.id}>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded-md bg-muted px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-foreground">
+                                {addr.address_type}
+                              </span>
+                              {addr.is_primary ? (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
+                                  <Star className="size-3" /> Primary
+                                </span>
+                              ) : null}
+                              {hasGps ? (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
+                                  <CheckCircle2 className="size-3" /> GPS Tagged
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="mt-2 text-sm font-semibold text-foreground">{addr.line1}</p>
+                            {addr.line2 ? <p className="text-xs text-muted-foreground">{addr.line2}</p> : null}
+                            <p className="text-xs text-muted-foreground">
+                              {addr.city}{addr.district ? `, ${addr.district}` : ""}, {addr.state} - {addr.postal_code}
+                            </p>
+                            {hasGps ? (
+                              <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                                Pin: {Number(addr.latitude).toFixed(6)}, {Number(addr.longitude).toFixed(6)}
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-3">
+                          <button
+                            type="button"
+                            disabled={geoLoading || addrUpdatingId === addr.id}
+                            onClick={() => handleUpdateExistingGps(addr.id)}
+                            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-primary/30 bg-primary/5 px-3.5 py-2 text-xs font-semibold text-primary hover:bg-primary/10 disabled:opacity-50 touch-manipulation"
+                          >
+                            <LocateFixed className="size-3.5" />
+                            {addrUpdatingId === addr.id ? "Updating…" : hasGps ? "Update GPS Pin" : "Tag Phone GPS"}
+                          </button>
+                          {mapHref ? (
+                            <a
+                              href={mapHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-border px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-muted touch-manipulation"
+                            >
+                              <ExternalLink className="size-3.5" /> Open Map
+                            </a>
+                          ) : null}
+                          {!addr.is_primary ? (
+                            <button
+                              type="button"
+                              disabled={addrUpdatingId === addr.id}
+                              onClick={() => void handleSetPrimary(addr.id)}
+                              className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-border px-3.5 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 touch-manipulation"
+                            >
+                              Set Primary
+                            </button>
+                          ) : null}
+                        </div>
+                      </CPageCard>
+                    );
+                  })}
+                </div>
+              ) : (
+                <CPageCard>
+                  <p className="text-sm text-muted-foreground">No saved GPS delivery addresses yet. Add your address below and tag your current phone location for faster delivery.</p>
+                </CPageCard>
+              )}
+
+              <CPageCard>
+                <form onSubmit={(e) => void handleAddressSave(e)} className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <MapPin className="size-4 text-primary" />
+                      <h3 className="text-sm font-bold text-foreground">Add New Address with Phone GPS</h3>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={geoLoading}
+                      onClick={() => capturePhoneGps()}
+                      className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-primary-foreground shadow-xs transition hover:opacity-90 active:scale-95 disabled:opacity-50 touch-manipulation"
+                    >
+                      {geoLoading ? <Loader2 className="size-3.5 animate-spin" /> : <LocateFixed className="size-3.5" />}
+                      {geoLoading ? "Detecting GPS…" : "Use My Current Location"}
+                    </button>
+                  </div>
+
+                  {addrLat && addrLng ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+                      <span className="font-mono font-semibold">
+                        Tagged GPS: {addrLat}, {addrLng}{addrAccuracy ? ` (±${addrAccuracy}m)` : ""}
+                      </span>
+                      <a
+                        href={`https://www.google.com/maps?q=${addrLat},${addrLng}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-bold underline"
+                      >
+                        Preview Map <ExternalLink className="size-3" />
+                      </a>
+                    </div>
+                  ) : null}
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="addr-type" className="mb-1 block text-xs font-semibold text-muted-foreground">Address Type</label>
+                      <select
+                        id="addr-type"
+                        value={addrType}
+                        onChange={(e) => setAddrType(e.target.value as "HOME" | "OFFICE" | "OTHER")}
+                        className={inputCls}
+                      >
+                        <option value="HOME">Home</option>
+                        <option value="OFFICE">Office</option>
+                        <option value="OTHER">Other</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="addr-pin" className="mb-1 block text-xs font-semibold text-muted-foreground">Pincode *</label>
+                      <div className="flex gap-2">
+                        <input
+                          id="addr-pin"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="postal-code"
+                          maxLength={6}
+                          value={addrPin}
+                          onChange={(e) => setAddrPin(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                          placeholder="713301"
+                          className={inputCls}
+                        />
+                        <button
+                          type="button"
+                          disabled={pinLoading || addrPin.length !== 6}
+                          onClick={() => void handlePincodeAutofill()}
+                          className="min-h-[48px] shrink-0 rounded-2xl border border-border bg-muted/50 px-4 text-xs font-bold text-foreground hover:bg-muted disabled:opacity-50 touch-manipulation"
+                        >
+                          {pinLoading ? "…" : "Lookup"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="addr-line1" className="mb-1 block text-xs font-semibold text-muted-foreground">House / Flat / Street Address *</label>
+                    <input
+                      id="addr-line1"
+                      type="text"
+                      autoComplete="street-address"
+                      value={addrLine1}
+                      onChange={(e) => setAddrLine1(e.target.value)}
+                      placeholder="House No, Road, Locality"
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="addr-line2" className="mb-1 block text-xs font-semibold text-muted-foreground">Landmark / Near By</label>
+                    <input
+                      id="addr-line2"
+                      type="text"
+                      value={addrLine2}
+                      onChange={(e) => setAddrLine2(e.target.value)}
+                      placeholder="Opposite temple, market, school, etc."
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <label htmlFor="addr-city" className="mb-1 block text-xs font-semibold text-muted-foreground">City *</label>
+                      <input id="addr-city" type="text" autoComplete="address-level2" value={addrCity} onChange={(e) => setAddrCity(e.target.value)} className={inputCls} />
+                    </div>
+                    <div>
+                      <label htmlFor="addr-district" className="mb-1 block text-xs font-semibold text-muted-foreground">District</label>
+                      <input id="addr-district" type="text" value={addrDistrict} onChange={(e) => setAddrDistrict(e.target.value)} className={inputCls} />
+                    </div>
+                    <div>
+                      <label htmlFor="addr-state" className="mb-1 block text-xs font-semibold text-muted-foreground">State *</label>
+                      <input id="addr-state" type="text" autoComplete="address-level1" value={addrState} onChange={(e) => setAddrState(e.target.value)} className={inputCls} />
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                    <input
+                      type="checkbox"
+                      checked={addrPrimary}
+                      onChange={(e) => setAddrPrimary(e.target.checked)}
+                      className="size-4 rounded border-border accent-primary"
+                    />
+                    Make this my primary delivery address
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={addrSaving}
+                    className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-primary py-3 text-sm font-bold text-primary-foreground transition active:scale-95 disabled:opacity-50 touch-manipulation"
+                  >
+                    <Plus className="size-4" />
+                    {addrSaving ? "Saving Address…" : "Save Address & GPS Pin"}
+                  </button>
+                </form>
+              </CPageCard>
+            </div>
           </CPageSection>
 
           {/* KYC */}

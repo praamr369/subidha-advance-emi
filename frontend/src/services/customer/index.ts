@@ -1739,3 +1739,133 @@ export async function initiateCustomerOnlinePayment(
   });
 }
 
+// ---------------------------------------------------------------------------
+// Customer Saved Addresses & Phone GPS Geolocation Tagging
+// ---------------------------------------------------------------------------
+
+export type CustomerAddressRecord = {
+  id: number;
+  address_type: "HOME" | "OFFICE" | "OTHER" | string;
+  line1: string;
+  line2?: string;
+  city: string;
+  district?: string;
+  state: string;
+  postal_code: string;
+  country?: string;
+  latitude?: string | number | null;
+  longitude?: string | number | null;
+  is_primary?: boolean;
+  is_delivery_address?: boolean;
+  is_billing_address?: boolean;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type CustomerAddressPayload = {
+  address_type?: "HOME" | "OFFICE" | "OTHER";
+  line1: string;
+  line2?: string;
+  city: string;
+  district?: string;
+  state?: string;
+  postal_code: string;
+  country?: string;
+  latitude?: number | string | null;
+  longitude?: number | string | null;
+  is_primary?: boolean;
+  is_delivery_address?: boolean;
+  is_billing_address?: boolean;
+};
+
+export type PincodeLookupResponse = {
+  postal_code: string;
+  city: string;
+  district?: string;
+  state: string;
+  region?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+};
+
+export async function listCustomerAddresses(): Promise<CustomerAddressRecord[]> {
+  const data = await apiFetch<CustomerAddressRecord[] | { results?: CustomerAddressRecord[] }>(
+    "/customer/addresses/"
+  );
+  if (Array.isArray(data)) return data;
+  return Array.isArray(data?.results) ? data.results : [];
+}
+
+export async function createCustomerAddress(
+  payload: CustomerAddressPayload
+): Promise<CustomerAddressRecord> {
+  return apiFetch<CustomerAddressRecord>("/customer/addresses/", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function updateCustomerAddress(
+  addressId: number,
+  payload: Partial<CustomerAddressPayload>
+): Promise<CustomerAddressRecord> {
+  return apiFetch<CustomerAddressRecord>(`/customer/addresses/${addressId}/`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
+export async function setPrimaryCustomerAddress(
+  addressId: number
+): Promise<CustomerAddressRecord> {
+  return apiFetch<CustomerAddressRecord>(`/customer/addresses/${addressId}/set-primary/`, {
+    method: "POST",
+  });
+}
+
+export async function lookupCustomerPincode(
+  postalCode: string
+): Promise<PincodeLookupResponse> {
+  return apiFetch<PincodeLookupResponse>(`/customer/pincodes/${encodeURIComponent(postalCode)}/`);
+}
+
+// ---------------------------------------------------------------------------
+// Personalized Product Recommendations (Behavior-Based)
+// ---------------------------------------------------------------------------
+
+export type CustomerRecommendationItem = {
+  id: number;
+  product_code?: string;
+  slug?: string;
+  name: string;
+  category?: string;
+  base_price?: number | string | null;
+  monthly_emi?: number | string | null;
+  image?: string | null;
+  reason?: string;
+  score?: number;
+  emi_available?: boolean;
+  direct_sale_enabled?: boolean;
+  rent_enabled?: boolean;
+  lease_enabled?: boolean;
+};
+
+export type CustomerRecommendationsResponse = {
+  results: CustomerRecommendationItem[];
+  personalized: boolean;
+  signals_used: string[];
+};
+
+export async function getCustomerRecommendations(
+  limit = 8,
+  sessionId?: string
+): Promise<CustomerRecommendationsResponse> {
+  const params = new URLSearchParams();
+  params.set("limit", String(limit));
+  if (sessionId) params.set("session_id", sessionId);
+  return apiFetch<CustomerRecommendationsResponse>(
+    `/customer/recommendations/?${params.toString()}`
+  );
+}
+
+

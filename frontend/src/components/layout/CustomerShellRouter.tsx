@@ -20,23 +20,53 @@ import {
   FileText,
   Gift,
   HelpCircle,
+  Home,
   LogOut,
+  MapPin,
+  Menu,
   Package,
   RefreshCw,
   RotateCcw,
   ScrollText,
   ShieldCheck,
   Star,
+  Store,
   Truck,
   User,
 } from "lucide-react";
 import Link from "next/link";
+import { cn } from "@/lib/utils";
+
+const CUSTOMER_QUICK_TABS = [
+  { href: "/customer", label: "Dashboard", exact: true },
+  { href: "/", label: "Public Store", exact: true },
+  { href: "/products", label: "All Products" },
+  { href: "/customer/direct-sales", label: "Orders & Direct Sales" },
+  { href: "/customer/contracts", label: "Contracts & Terms" },
+  { href: "/customer/emis", label: "EMI Schedule" },
+  { href: "/customer/payments", label: "Payments" },
+  { href: "/customer/receipts", label: "Receipts" },
+  { href: "/customer/invoices", label: "Invoices" },
+  { href: "/customer/deliveries", label: "Deliveries" },
+  { href: "/customer/warranty/check", label: "Warranty" },
+  { href: "/customer/warranty/service-history", label: "Service History" },
+  { href: "/customer/support", label: "Support" },
+  { href: "/customer/profile", label: "Profile & GPS Address" },
+] as const;
 
 function isPrintDocumentRoute(pathname: string): boolean {
   return /\/print\/?$/.test(pathname) || /\/contract\/print\/?$/.test(pathname);
 }
 
-export default function CustomerShellRouter({ children }: { children: ReactNode }) {
+export default function CustomerShellRouter({
+  children,
+  publicNav,
+  publicFooter,
+}: {
+  children: ReactNode;
+  publicNav?: ReactNode;
+  publicFooter?: ReactNode;
+}) {
   const pathname = usePathname() || "";
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { user } = useAuth();
@@ -52,46 +82,98 @@ export default function CustomerShellRouter({ children }: { children: ReactNode 
 
   return (
     <RoleGuard allowedRoles={["CUSTOMER"]}>
-      <div className="relative overflow-x-clip bg-background min-h-screen max-w-150 mx-auto border-x border-border shadow-sm flex flex-col">
-        {/* Mobile Top Header */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-background/90 px-4 backdrop-blur-xl">
-          <div className="flex items-center gap-2.5">
-            <WorkspaceBrandMark size={32} variant="onLight" className="rounded-lg shadow-xs" />
-            <div>
-              <div className="text-xs font-bold leading-none tracking-tight text-foreground">
-                {brandConfig.companyName}
-              </div>
-              <div className="mt-1 inline-block rounded bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary">
-                {displayName}
+      <div className="relative flex min-h-screen w-full flex-col overflow-x-clip bg-background">
+        {/* Shared Public Storefront Header (with Customer Account Menu) */}
+        {publicNav ? (
+          <div className="w-full">{publicNav}</div>
+        ) : (
+          <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-background/90 px-4 backdrop-blur-xl">
+            <div className="flex items-center gap-2.5">
+              <WorkspaceBrandMark size={32} variant="onLight" className="rounded-lg shadow-xs" />
+              <div>
+                <div className="text-xs font-bold leading-none tracking-tight text-foreground">
+                  {brandConfig.companyName}
+                </div>
+                <div className="mt-1 inline-block rounded bg-primary/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-primary">
+                  {displayName}
+                </div>
               </div>
             </div>
-          </div>
-          <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5">
+              <Link
+                href="/customer/notifications"
+                className="inline-flex size-10 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-95"
+                title="Notifications"
+              >
+                <Bell className="size-5" />
+              </Link>
+              <button
+                onClick={logout}
+                disabled={isLoggingOut}
+                className="inline-flex size-10 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-95 disabled:opacity-50"
+                title="Log out"
+              >
+                <LogOut className="size-5" />
+              </button>
+            </div>
+          </header>
+        )}
+
+        {/* Unified Customer Account + Storefront Quick Navigation Strip */}
+        <div className="w-full border-b border-border bg-card/90 backdrop-blur-md">
+          <div className="mx-auto flex max-w-7xl items-center gap-2 px-4 py-2 sm:px-6 lg:px-8">
+            <button
+              type="button"
+              onClick={openMobileMenu}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-bold text-foreground transition hover:bg-muted active:scale-95 touch-manipulation"
+              aria-label="Open full customer menu"
+            >
+              <Menu className="size-3.5" />
+              <span>All Menu</span>
+            </button>
+            <div className="flex flex-1 items-center gap-1.5 overflow-x-auto pb-0.5 [-webkit-overflow-scrolling:touch] [scrollbar-width:none]">
+              {CUSTOMER_QUICK_TABS.map((tab) => {
+                const active = "exact" in tab && tab.exact
+                  ? pathname === tab.href
+                  : pathname === tab.href || pathname.startsWith(`${tab.href}/`);
+                return (
+                  <Link
+                    key={tab.href}
+                    href={tab.href}
+                    className={cn(
+                      "inline-flex min-h-[36px] shrink-0 items-center rounded-full px-3 py-1.5 text-xs font-semibold transition touch-manipulation active:scale-95",
+                      active
+                        ? "bg-primary text-primary-foreground shadow-xs"
+                        : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                    )}
+                  >
+                    {tab.label}
+                  </Link>
+                );
+              })}
+            </div>
             <Link
               href="/customer/notifications"
-              className="inline-flex size-10 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-95"
+              className="hidden sm:inline-flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-lg border border-border bg-background p-1.5 text-muted-foreground transition hover:bg-muted hover:text-foreground"
               title="Notifications"
             >
-              <Bell className="size-5" />
+              <Bell className="size-4" />
             </Link>
-            <button
-              onClick={logout}
-              disabled={isLoggingOut}
-              className="inline-flex size-10 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-95 disabled:opacity-50"
-              title="Log out"
-            >
-              <LogOut className="size-5" />
-            </button>
           </div>
-        </header>
+        </div>
 
-        <main className="flex-1 pb-24">
+        <main className={cn("mx-auto w-full max-w-7xl flex-1 sm:px-2 lg:px-4", publicFooter ? "pb-6 lg:pb-12" : "pb-24 lg:pb-12")}>
           {children}
         </main>
 
-        <CustomerMobileBottomNav pathname={pathname} onOpenMenu={openMobileMenu} />
+        {/* Shared Public Footer with Business Details, Legal & Policy Links */}
+        {publicFooter ? <div className="w-full pb-20 lg:pb-0">{publicFooter}</div> : null}
 
-        <RoleSidebar mobile mobileOpen={mobileMenuOpen} onOverlayClick={closeMobileMenu}>
+        <div className="lg:hidden">
+          <CustomerMobileBottomNav pathname={pathname} onOpenMenu={openMobileMenu} />
+        </div>
+
+        <RoleSidebar mobile alwaysDrawer mobileOpen={mobileMenuOpen} onOverlayClick={closeMobileMenu}>
           <div className="flex h-full flex-col overflow-y-auto bg-card text-card-foreground">
             {/* Drawer header */}
             <div className="flex items-center justify-between px-4 pt-5 pb-4 border-b border-border">
@@ -111,8 +193,16 @@ export default function CustomerShellRouter({ children }: { children: ReactNode 
             </div>
 
             <nav className="flex flex-col gap-1 p-3">
-              <p className="px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Catalog & Shop</p>
-              <SidebarLink href="/customer/catalog" icon={Package} label="Product Catalog" onClick={closeMobileMenu} />
+              <p className="px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Storefront &amp; Business</p>
+              <SidebarLink href="/" icon={Home} label="Public Store Home" onClick={closeMobileMenu} />
+              <SidebarLink href="/products" icon={Store} label="All Products (Public)" onClick={closeMobileMenu} />
+              <SidebarLink href="/direct-sale" icon={Package} label="Direct Sale Store" onClick={closeMobileMenu} />
+              <SidebarLink href="/rent" icon={ScrollText} label="Furniture Rent" onClick={closeMobileMenu} />
+              <SidebarLink href="/lease" icon={ScrollText} label="Furniture Lease" onClick={closeMobileMenu} />
+              <SidebarLink href="/customer/catalog" icon={Package} label="Approved Catalog" onClick={closeMobileMenu} />
+              <SidebarLink href="/about" icon={HelpCircle} label="About Business" onClick={closeMobileMenu} />
+              <SidebarLink href="/contact" icon={HelpCircle} label="Contact & Showroom" onClick={closeMobileMenu} />
+              <SidebarLink href="/policies" icon={FileText} label="Business Policies & Terms" onClick={closeMobileMenu} />
 
               <p className="px-3 py-2 pt-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Contracts & Plans</p>
               <SidebarLink href="/customer/contracts" icon={ScrollText} label="My Contracts" onClick={closeMobileMenu} />
@@ -150,7 +240,8 @@ export default function CustomerShellRouter({ children }: { children: ReactNode 
               <SidebarLink href="/customer/referrals" icon={Gift} label="Referrals" onClick={closeMobileMenu} />
 
               <p className="px-3 py-2 pt-4 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Account</p>
-              <SidebarLink href="/customer/profile" icon={User} label="My Profile" onClick={closeMobileMenu} />
+              <SidebarLink href="/customer/profile" icon={User} label="My Profile & Addresses" onClick={closeMobileMenu} />
+              <SidebarLink href="/customer/profile#saved-addresses" icon={MapPin} label="Tag GPS Address" onClick={closeMobileMenu} />
               <SidebarLink href="/customer/kyc" icon={ShieldCheck} label="KYC Documents" onClick={closeMobileMenu} />
               <SidebarLink href="/customer/documents" icon={FileText} label="Documents" onClick={closeMobileMenu} />
               <SidebarLink href="/customer/notifications" icon={Bell} label="Notifications" onClick={closeMobileMenu} />

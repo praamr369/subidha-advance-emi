@@ -1,5 +1,12 @@
 from django.urls import path
 
+from api.v1.routes.public import CustomerProductRecommendationsView
+from api.v1.views.address import (
+    CustomerAddressDetailView,
+    CustomerAddressListView,
+    PincodeDetailView,
+    SetPrimaryAddressView,
+)
 from api.v1.views.catalog import (
     CustomerCatalogDetailView,
     CustomerCatalogFacetsView,
@@ -93,6 +100,10 @@ urlpatterns = [
     path("profile/username/", CustomerSelfUsernameChangeView.as_view()),
     path("profile/photo/", CustomerPhotoUploadView.as_view()),
     path("profile/signature/", CustomerSignatureUploadView.as_view()),
+    path("addresses/", CustomerAddressListView.as_view(), name="customer-addresses"),
+    path("addresses/<int:pk>/", CustomerAddressDetailView.as_view(), name="customer-address-detail"),
+    path("addresses/<int:pk>/set-primary/", SetPrimaryAddressView.as_view(), name="customer-address-set-primary"),
+    path("pincodes/<str:postal_code>/", PincodeDetailView.as_view(), name="customer-pincode-detail"),
     path("kyc/documents/", CustomerKycDocumentListView.as_view()),
     path("kyc/documents/<int:doc_id>/download/", CustomerKycDocumentDownloadView.as_view()),
     path("kyc/request-update/", CustomerKycUpdateRequestView.as_view()),
@@ -149,6 +160,7 @@ urlpatterns = [
     path("catalog/", CustomerCatalogListView.as_view()),
     path("catalog/<int:pk>/", CustomerCatalogDetailView.as_view()),
     path("catalog/facets/", CustomerCatalogFacetsView.as_view()),
+    path("recommendations/", CustomerProductRecommendationsView.as_view(), name="customer-recommendations"),
 
     # Workbench
     path("crm/workbench/", CustomerWorkbenchListView.as_view(), name="customer-workbench-list"),

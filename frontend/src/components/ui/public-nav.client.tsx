@@ -2,8 +2,25 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, X, MessageCircle } from "lucide-react";
-import { useMemo, useState } from "react";
+import {
+  Bell,
+  ChevronDown,
+  ClipboardList,
+  CreditCard,
+  FileText,
+  LogOut,
+  MapPin,
+  Menu,
+  MessageCircle,
+  Package,
+  ScrollText,
+  ShieldCheck,
+  Store,
+  Truck,
+  User,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import BrandLockup from "@/components/public/BrandLockup";
 import GlobalSearch from "@/components/public/GlobalSearch";
@@ -15,6 +32,8 @@ import {
   NavigationMenuLink,
   NavigationMenuList,
 } from "@/components/ui/navigation-menu";
+import { useAuth } from "@/hooks/useAuth";
+import { useLogout } from "@/hooks/useLogout";
 import { ROUTES } from "@/lib/routes";
 import { getText, publicContent, type PublicLanguage } from "@/lib/public-i18n";
 import { cn } from "@/lib/utils";
@@ -44,6 +63,30 @@ type PublicNavClientProps = {
 
 const MOBILE_MENU_ID = "public-mobile-navigation";
 
+const CUSTOMER_MENU_LINKS = [
+  { href: "/customer", label: "My Dashboard", icon: Store },
+  { href: "/customer/direct-sales", label: "Orders & Direct Sales", icon: Package },
+  { href: "/customer/contracts", label: "Contracts & Terms", icon: ScrollText },
+  { href: "/customer/emis", label: "EMI Schedule", icon: CreditCard },
+  { href: "/customer/payments", label: "Payments & Receipts", icon: FileText },
+  { href: "/customer/invoices", label: "Invoices", icon: FileText },
+  { href: "/customer/deliveries", label: "Deliveries & Tracking", icon: Truck },
+  { href: "/customer/warranty/check", label: "Warranty & Claims", icon: ShieldCheck },
+  { href: "/customer/warranty/service-history", label: "Service History", icon: ClipboardList },
+  { href: "/customer/profile", label: "Profile & GPS Addresses", icon: MapPin },
+  { href: "/customer/notifications", label: "Notifications", icon: Bell },
+] as const;
+
+function getRoleDashboardHref(role?: string | null): string {
+  const normalized = String(role || "").toUpperCase();
+  if (normalized === "ADMIN") return "/admin";
+  if (normalized === "CASHIER") return "/cashier";
+  if (normalized === "PARTNER") return "/partner";
+  if (normalized === "VENDOR") return "/vendor";
+  if (normalized === "STAFF") return "/staff";
+  return "/customer";
+}
+
 export default function PublicNavClient({
   logoSrc,
   companyName,
@@ -54,6 +97,32 @@ export default function PublicNavClient({
 }: PublicNavClientProps) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const accountRef = useRef<HTMLDivElement>(null);
+  const { user, isAuthenticated, role } = useAuth();
+  const { logout, isLoggingOut } = useLogout();
+
+  const normalizedRole = String(role || user?.role || "").toUpperCase();
+  const isCustomer = isAuthenticated && normalizedRole === "CUSTOMER";
+  const isOtherRole = isAuthenticated && Boolean(normalizedRole) && normalizedRole !== "CUSTOMER";
+  const firstName = (user?.name || "Customer").trim().split(/\s+/)[0] || "Customer";
+
+  useEffect(() => {
+    setAccountOpen(false);
+    setMobileOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      if (accountRef.current && !accountRef.current.contains(event.target as Node)) {
+        setAccountOpen(false);
+      }
+    }
+    if (accountOpen) {
+      document.addEventListener("mousedown", handleOutsideClick);
+    }
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [accountOpen]);
 
   const links = [
     { href: ROUTES.public.home, label: dictionary.links[0] },
@@ -77,8 +146,8 @@ export default function PublicNavClient({
   return (
     <nav className="public-nav" aria-label="Primary navigation">
       <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-3 sm:px-6 lg:px-8 lg:py-4">
-        <div className="flex items-center justify-between gap-4">
-          <Link href={ROUTES.public.home} className="min-w-0 shrink-0" onClick={() => setMobileOpen(false)}>
+        <div className="flex items-center justify-between gap-2 sm:gap-4">
+          <Link href={ROUTES.public.home} className="min-w-0 flex-1 lg:flex-none" onClick={() => setMobileOpen(false)}>
             <BrandLockup compact logoSrc={logoSrc} companyName={companyName} subtitle={brandSubtitle} />
           </Link>
           
@@ -100,23 +169,89 @@ export default function PublicNavClient({
               </Link>
             ) : null}
 
-            {actions.map((action) => (
+            {isCustomer ? (
+              <div className="relative" ref={accountRef}>
+                <button
+                  type="button"
+                  onClick={() => setAccountOpen((prev) => !prev)}
+                  aria-expanded={accountOpen}
+                  aria-haspopup="menu"
+                  className="inline-flex h-9 items-center gap-2 rounded-lg border border-primary/25 bg-primary/10 px-3.5 text-sm font-semibold text-primary shadow-[0_16px_32px_-26px_rgba(15,23,42,0.72)] transition hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/45 focus-visible:ring-offset-2"
+                >
+                  <User className="h-4 w-4" />
+                  <span className="max-w-[120px] truncate">Hello, {firstName}</span>
+                  <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", accountOpen && "rotate-180")} />
+                </button>
+                {accountOpen ? (
+                  <div
+                    role="menu"
+                    className="absolute right-0 top-[calc(100%+8px)] z-50 w-72 overflow-hidden rounded-2xl border border-border bg-card shadow-2xl"
+                  >
+                    <div className="border-b border-border bg-muted/40 px-4 py-3">
+                      <p className="text-xs font-medium text-muted-foreground">Signed in as Customer</p>
+                      <p className="truncate text-sm font-bold text-foreground">{user?.name || "Customer"}</p>
+                    </div>
+                    <div className="max-h-[60vh] overflow-y-auto p-1.5">
+                      {CUSTOMER_MENU_LINKS.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <Link
+                            key={item.href}
+                            href={item.href}
+                            role="menuitem"
+                            onClick={() => setAccountOpen(false)}
+                            className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-foreground transition hover:bg-muted"
+                          >
+                            <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                            <span>{item.label}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                    <div className="border-t border-border p-1.5">
+                      <button
+                        type="button"
+                        disabled={isLoggingOut}
+                        onClick={() => {
+                          setAccountOpen(false);
+                          logout();
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-semibold text-destructive transition hover:bg-destructive/10 disabled:opacity-50"
+                      >
+                        <LogOut className="h-4 w-4 shrink-0" />
+                        <span>Sign Out</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : isOtherRole ? (
               <Link
-                key={action.href}
-                href={action.href}
-                className={cn(
-                  "inline-flex h-9 items-center rounded-lg border px-4 text-sm font-medium shadow-[0_16px_32px_-26px_rgba(15,23,42,0.72)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/45 focus-visible:ring-offset-2 dark:shadow-[0_16px_32px_-26px_rgba(0,0,0,0.5)]",
-                  action.variant === "primary"
-                    ? "border-primary/25 bg-primary text-primary-foreground hover:-translate-y-0.5"
-                    : "border-[var(--border)] bg-[color-mix(in_oklab,var(--surface-card-elevated)_88%,transparent)] text-foreground hover:-translate-y-0.5 hover:bg-muted/50"
-                )}
+                href={getRoleDashboardHref(normalizedRole)}
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-primary/25 bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-[0_16px_32px_-26px_rgba(15,23,42,0.72)] transition hover:-translate-y-0.5"
               >
-                {action.label}
+                <User className="h-4 w-4" />
+                Open Dashboard
               </Link>
-            ))}
+            ) : (
+              actions.map((action) => (
+                <Link
+                  key={action.href}
+                  href={action.href}
+                  className={cn(
+                    "inline-flex h-9 items-center rounded-lg border px-4 text-sm font-medium shadow-[0_16px_32px_-26px_rgba(15,23,42,0.72)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/45 focus-visible:ring-offset-2 dark:shadow-[0_16px_32px_-26px_rgba(0,0,0,0.5)]",
+                    action.variant === "primary"
+                      ? "border-primary/25 bg-primary text-primary-foreground hover:-translate-y-0.5"
+                      : "border-[var(--border)] bg-[color-mix(in_oklab,var(--surface-card-elevated)_88%,transparent)] text-foreground hover:-translate-y-0.5 hover:bg-muted/50"
+                  )}
+                >
+                  {action.label}
+                </Link>
+              ))
+            )}
           </div>
 
-          <div className="flex items-center gap-2 lg:hidden">
+          <div className="flex shrink-0 items-center gap-2 lg:hidden">
             <ThemeToggle variant="public" />
             <button
               type="button"
@@ -168,7 +303,7 @@ export default function PublicNavClient({
         {mobileOpen ? (
             <div
               id={MOBILE_MENU_ID}
-              className="grid max-h-[calc(100dvh-5.5rem)] gap-3 overflow-y-auto overscroll-contain rounded-[1.4rem] border border-[var(--border)] bg-[var(--surface-card-elevated)] p-2 shadow-[0_24px_70px_-48px_rgba(15,23,42,0.68)] lg:hidden"
+              className="grid max-h-[calc(100dvh-5.5rem)] gap-3 overflow-y-auto overscroll-contain rounded-[1.4rem] border border-[var(--border)] bg-[var(--surface-card-elevated)] p-2 pb-20 shadow-[0_24px_70px_-48px_rgba(15,23,42,0.68)] lg:hidden"
             >
               <div className="rounded-xl border border-[var(--border)] bg-[color-mix(in_oklab,var(--surface-card-elevated)_88%,transparent)] p-3">
                 <LanguageSwitcher value={language} />
@@ -206,6 +341,42 @@ export default function PublicNavClient({
                 </div>
               </div>
     
+              {isCustomer ? (
+                <div className="rounded-xl border border-primary/20 bg-primary/5 p-3">
+                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">
+                    My Account ({firstName})
+                  </div>
+                  <div className="grid gap-1">
+                    {CUSTOMER_MENU_LINKS.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          onClick={() => setMobileOpen(false)}
+                          className="flex min-h-10 items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-foreground hover:bg-background/80"
+                        >
+                          <Icon className="h-4 w-4 shrink-0 text-primary" />
+                          {item.label}
+                        </Link>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      disabled={isLoggingOut}
+                      onClick={() => {
+                        setMobileOpen(false);
+                        logout();
+                      }}
+                      className="mt-1 flex min-h-10 w-full items-center justify-center gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      Sign Out
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
               <div className="grid gap-2 rounded-xl border border-[var(--border)] bg-[color-mix(in_oklab,var(--surface-card-elevated)_88%,transparent)] p-3">
                 <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
                   {dictionary.quickActions}
@@ -220,21 +391,31 @@ export default function PublicNavClient({
                     {dictionary.whatsapp}
                   </Link>
                 ) : null}
-                {actions.map((action) => (
+                {isOtherRole ? (
                   <Link
-                    key={action.href}
-                    href={action.href}
+                    href={getRoleDashboardHref(normalizedRole)}
                     onClick={() => setMobileOpen(false)}
-                    className={cn(
-                      "inline-flex min-h-11 items-center justify-center rounded-xl border px-4 text-sm font-semibold shadow-[0_16px_32px_-26px_rgba(15,23,42,0.72)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/45 focus-visible:ring-offset-2 dark:shadow-[0_16px_32px_-26px_rgba(0,0,0,0.5)]",
-                      action.variant === "primary"
-                        ? "border-primary/25 bg-primary text-primary-foreground"
-                        : "border-[var(--border)] bg-[var(--surface-card-elevated)] text-foreground"
-                    )}
+                    className="inline-flex min-h-11 items-center justify-center rounded-xl border border-primary/25 bg-primary px-4 text-sm font-semibold text-primary-foreground"
                   >
-                    {action.label}
+                    Open Dashboard
                   </Link>
-                ))}
+                ) : !isCustomer ? (
+                  actions.map((action) => (
+                    <Link
+                      key={action.href}
+                      href={action.href}
+                      onClick={() => setMobileOpen(false)}
+                      className={cn(
+                        "inline-flex min-h-11 items-center justify-center rounded-xl border px-4 text-sm font-semibold shadow-[0_16px_32px_-26px_rgba(15,23,42,0.72)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]/45 focus-visible:ring-offset-2 dark:shadow-[0_16px_32px_-26px_rgba(0,0,0,0.5)]",
+                        action.variant === "primary"
+                          ? "border-primary/25 bg-primary text-primary-foreground"
+                          : "border-[var(--border)] bg-[var(--surface-card-elevated)] text-foreground"
+                      )}
+                    >
+                      {action.label}
+                    </Link>
+                  ))
+                ) : null}
               </div>
             </div>
         ) : null}
