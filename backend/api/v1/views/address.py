@@ -122,7 +122,7 @@ class CustomerAddressDetailView(APIView):
 
 class PincodeDetailView(APIView):
     """Get pincode details (city, state, district)"""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsCustomer]
     
     def get(self, request, postal_code):
         try:
