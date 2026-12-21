@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import type { EnterpriseColumnDef } from "@/components/enterprise/columns";
@@ -67,7 +67,6 @@ export default function BillingDocumentDetailPage() {
   const [debitNotes, setDebitNotes] = useState<BillingDebitNote[]>([]);
 
   const [error, setError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
   const [collectDrawerOpen, setCollectDrawerOpen] = useState(false);
   const [postDeliveryOpen, setPostDeliveryOpen] = useState(false);
   const [signingSaleId, setSigningSaleId] = useState<number | null>(null);
@@ -120,12 +119,6 @@ export default function BillingDocumentDetailPage() {
     },
     enabled: !!documentId,
   });
-
-  const loadPage = useCallback(async () => {
-    if (documentId) {
-      await refetch();
-    }
-  }, [refetch, documentId]);
 
   useEffect(() => {
     if (queryData) {
@@ -312,7 +305,13 @@ export default function BillingDocumentDetailPage() {
       />
 
       {loading ? <ERPLoadingState label="Loading billing document detail..." /> : null}
-      {!loading && error ? <ERPErrorState title="Billing detail load failed" description={error} /> : null}
+      {!loading && error ? (
+        <ERPErrorState
+          title="Billing detail load failed"
+          description={error}
+          onRetry={() => void refetch()}
+        />
+      ) : null}
 
       {!loading && !error && invoice ? (
         <>
@@ -554,7 +553,9 @@ export default function BillingDocumentDetailPage() {
             open={collectDrawerOpen}
             saleId={invoice.direct_sale ?? null}
             onClose={() => setCollectDrawerOpen(false)}
-            onCollected={() => setReloadKey((current) => current + 1)}
+            onCollected={() => {
+              void refetch();
+            }}
           />
           <AddPostDeliveryItemModal
             open={postDeliveryOpen}

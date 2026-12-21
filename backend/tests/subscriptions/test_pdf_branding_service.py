@@ -1,4 +1,5 @@
 import importlib.util
+from datetime import date
 from decimal import Decimal
 
 from django.test import TestCase
@@ -397,24 +398,34 @@ class AllPdfsComprehensiveBusinessIdentityTests(TestCase):
         fake_quotation = SimpleNamespace(
             quotation_no="QT-2026-001",
             created_at=timezone.now(),
-            validity_date="2026-12-31",
+            validity_date=date(2026, 12, 31),
+            expected_delivery_date=None,
+            quotation_type="MIXED",
             get_quotation_type_display=lambda: "Rent & Direct Sale",
             customer_name=customer.name,
             phone=customer.phone,
+            email="",
             location="Asansol",
+            address_text="",
             status="DRAFT",
             lines=SimpleNamespace(
+                count=lambda: 1,
                 all=lambda: [
                     SimpleNamespace(
+                        product_snapshot={},
+                        product_code="KB-001",
                         product_name="King Bed",
+                        description="",
                         plan_type="DIRECT_SALE",
                         get_plan_type_display=lambda: "Direct Sale",
                         quantity=1,
                         unit_price=Decimal("25000.00"),
                         monthly_amount=Decimal("0.00"),
+                        tenure_months=None,
                         security_deposit=Decimal("0.00"),
                         discount_amount=Decimal("0.00"),
                         line_total=Decimal("25000.00"),
+                        availability_label="",
                     )
                 ]
             ),

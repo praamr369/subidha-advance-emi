@@ -16,8 +16,6 @@ import {
 } from "@/services/disputes";
 import {
   getDisputeSLAStatus,
-  getBreachedSLADisputes,
-  getPendingEscalationDisputes,
   moveDisputeToReview,
   escalateDispute,
   formatSLAStatus,

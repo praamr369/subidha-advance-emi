@@ -551,6 +551,7 @@ export default function DirectSaleInvoicePrintPage() {
                 <div className="flex items-start gap-3.5">
                   {docTheme.showLogo ? (
                     <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-[#d9c39c] bg-white p-1 shadow-2xs overflow-hidden">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- print layout renders dynamic logo URL directly */}
                       <img
                         src={docTheme.logoPath || "/brand/logo.png"}
                         alt={docTheme.businessName}
@@ -760,6 +761,7 @@ export default function DirectSaleInvoicePrintPage() {
                       >
                         {sale.customer_signature ? (
                           <div className="flex flex-col items-center justify-center h-11 pb-1">
+                            {/* eslint-disable-next-line @next/next/no-img-element -- print layout renders data-URL/remote signature directly */}
                             <img
                               src={sale.customer_signature}
                               alt="Customer Signature"
@@ -791,6 +793,7 @@ export default function DirectSaleInvoicePrintPage() {
                       >
                         {sale.authorized_signature || docTheme.authorizedSignatureUrl ? (
                           <div className="flex flex-col items-center justify-center h-11 pb-1">
+                            {/* eslint-disable-next-line @next/next/no-img-element -- print layout renders data-URL/remote signature directly */}
                             <img
                               src={sale.authorized_signature || docTheme.authorizedSignatureUrl || ""}
                               alt="Authorized Signatory"

@@ -117,7 +117,13 @@ export default function BillingOverviewPage() {
     >
       <div aria-live="polite">
         {loading ? <ERPLoadingState label="Loading billing operations..." /> : null}
-        {!loading && error ? <ERPErrorState title="Billing load failed" description={error} /> : null}
+        {!loading && error ? (
+          <ERPErrorState
+            title="Billing load failed"
+            description={error}
+            onRetry={() => void refetch()}
+          />
+        ) : null}
       </div>
 
       {!loading && !error ? (

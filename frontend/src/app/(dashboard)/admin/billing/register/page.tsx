@@ -270,7 +270,13 @@ export default function BillingDocumentRegisterPage() {
       />
 
       {loading ? <ERPLoadingState label="Loading billing document register..." /> : null}
-      {!loading && error ? <ERPErrorState title="Billing register load failed" description={error} /> : null}
+      {!loading && error ? (
+        <ERPErrorState
+          title="Billing register load failed"
+          description={error}
+          onRetry={() => void refetch()}
+        />
+      ) : null}
 
       {!loading && !error ? (
         <>

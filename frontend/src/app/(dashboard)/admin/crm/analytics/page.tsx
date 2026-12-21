@@ -138,7 +138,20 @@ export default function CRMAnalyticsPage() {
     } else if (activeTab === "pipeline" && pipelineLeads.length === 0) {
       setPipelineLoading(true);
       listCrmPipelineLeads()
-        .then((data: any) => setPipelineLeads(Array.isArray(data) ? data : (data.results || [])))
+        .then((data: unknown) => {
+          if (Array.isArray(data)) {
+            setPipelineLeads(data as KanbanLead[]);
+          } else if (
+            data &&
+            typeof data === "object" &&
+            "results" in data &&
+            Array.isArray((data as { results?: unknown }).results)
+          ) {
+            setPipelineLeads((data as { results: KanbanLead[] }).results);
+          } else {
+            setPipelineLeads([]);
+          }
+        })
         .catch(console.error)
         .finally(() => setPipelineLoading(false));
     }
