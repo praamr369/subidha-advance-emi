@@ -313,15 +313,22 @@ export default function CustomerDirectSaleDetailPage() {
                       <th className="px-3 py-2 text-right">Unit Price</th>
                       <th className="px-3 py-2 text-right">Discount</th>
                       <th className="px-3 py-2 text-right">Total</th>
+                      <th className="px-3 py-2 text-right">Warranty / Service</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {row.line_items.map((line, index) => (
+                    {row.line_items.map((line, index) => {
+                      const linePid = Number(line.product_id) || null;
+                      const lineName = String(line.product_name || line.description || "Item");
+                      const invoiceRef = row.invoice_number || row.document_number || "";
+                      const claimHref = `/customer/warranty/claim?direct_sale=${row.id}${linePid ? `&product_id=${linePid}` : ""}&product_name=${encodeURIComponent(lineName)}${invoiceRef ? `&invoice=${encodeURIComponent(invoiceRef)}` : ""}`;
+                      const checkHref = linePid ? `/customer/warranty/check?direct_sale=${row.id}&product_id=${linePid}` : null;
+                      return (
                       <tr key={index} className="border-t border-border">
                         <td className="px-3 py-2">
                           <CustomerProductLink
-                            productId={Number(line.product_id) || null}
-                            productName={String(line.product_name || line.description || "Item")}
+                            productId={linePid}
+                            productName={lineName}
                             productImage={typeof line.product_image === "string" ? line.product_image : null}
                             showThumbnail
                             thumbnailSize="sm"
@@ -332,8 +339,27 @@ export default function CustomerDirectSaleDetailPage() {
                         <td className="px-3 py-2 text-right">{formatRupee(String(line.unit_price ?? "0.00"))}</td>
                         <td className="px-3 py-2 text-right">{formatRupee(String(line.discount_amount ?? "0.00"))}</td>
                         <td className="px-3 py-2 text-right">{formatRupee(String(line.line_total ?? "0.00"))}</td>
+                        <td className="px-3 py-2 text-right">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <Link
+                              href={claimHref}
+                              className="inline-flex min-h-[34px] items-center rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1 text-[11px] font-bold text-primary hover:bg-primary/10 whitespace-nowrap"
+                            >
+                              Service / Warranty
+                            </Link>
+                            {checkHref ? (
+                              <Link
+                                href={checkHref}
+                                className="inline-flex min-h-[34px] items-center rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-semibold text-foreground hover:bg-muted whitespace-nowrap"
+                              >
+                                Check
+                              </Link>
+                            ) : null}
+                          </div>
+                        </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

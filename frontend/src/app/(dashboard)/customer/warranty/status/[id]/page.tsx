@@ -127,6 +127,11 @@ export default function CustomerWarrantyAndServiceStatusPage() {
                   {serviceReq.product_name ? (
                     <p className="text-xs text-muted-foreground">{serviceReq.product_name}</p>
                   ) : null}
+                  {serviceReq.subscription_number || serviceReq.direct_sale_no ? (
+                    <p className="mt-0.5 text-[11px] font-medium text-muted-foreground">
+                      Linked Order: {serviceReq.subscription_number || serviceReq.direct_sale_no}
+                    </p>
+                  ) : null}
                 </div>
                 <span className="rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
                   {serviceReq.status_label}

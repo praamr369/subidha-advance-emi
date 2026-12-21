@@ -118,9 +118,14 @@ export default function CustomerServiceHistoryPage() {
                         {r.is_free_warranty_service ? "In-Warranty (Free)" : "Chargeable Service"}
                       </span>
                     </div>
-                    <h3 className="mt-1 truncate text-sm font-bold text-foreground">{r.issue_title}</h3>
+                    <h3 className="mt-1 line-clamp-2 break-words text-sm font-bold text-foreground leading-snug">{r.issue_title}</h3>
                     {r.product_name ? (
                       <p className="text-xs text-muted-foreground">{r.product_name}</p>
+                    ) : null}
+                    {r.subscription_number || r.direct_sale_no ? (
+                      <p className="mt-0.5 text-[11px] font-medium text-muted-foreground">
+                        Ref: {r.subscription_number || r.direct_sale_no}
+                      </p>
                     ) : null}
                   </div>
                   <span

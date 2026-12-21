@@ -57,42 +57,83 @@ export default function RefundHistoryPage() {
         )}
 
         {!loading && rows.length > 0 && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b text-gray-500 text-left">
-                  <th className="pb-3 pr-4">ID</th>
-                  <th className="pb-3 pr-4">Subscription</th>
-                  <th className="pb-3 pr-4">Reason</th>
-                  <th className="pb-3 pr-4">Status</th>
-                  <th className="pb-3 pr-4">Refund</th>
-                  <th className="pb-3">Date</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                {rows.map((r) => (
-                  <tr key={r.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                    <td className="py-3 pr-4">
-                      <Link href={`/customer/refunds/status/${r.id}`} className="text-blue-600 underline">
-                        #{r.id}
-                      </Link>
-                    </td>
-                    <td className="py-3 pr-4">{r.subscription_number || "—"}</td>
-                    <td className="py-3 pr-4">{r.reason?.replace(/_/g, " ") || "—"}</td>
-                    <td className="py-3 pr-4">
-                      <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_COLOR[r.status] ?? "bg-gray-100 text-gray-700"}`}>
-                        {r.status?.replace(/_/g, " ")}
-                      </span>
-                    </td>
-                    <td className="py-3 pr-4">
-                      {r.refund_amount > 0 ? `₹${r.refund_amount.toLocaleString("en-IN")}` : "—"}
-                    </td>
-                    <td className="py-3 text-gray-500">{new Date(r.created_at).toLocaleDateString("en-IN")}</td>
+          <>
+            {/* Mobile Card View */}
+            <div className="space-y-2.5 md:hidden">
+              {rows.map((r) => (
+                <Link
+                  key={`m-${r.id}`}
+                  href={`/customer/refunds/status/${r.id}`}
+                  className="block rounded-2xl border border-border bg-card p-3.5 shadow-xs transition active:bg-muted/40"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold text-primary">Return #{r.id}</div>
+                      <div className="mt-0.5 text-xs text-muted-foreground break-words">
+                        {r.subscription_number || "—"}
+                      </div>
+                    </div>
+                    <span className={`shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${STATUS_COLOR[r.status] ?? "bg-muted text-muted-foreground"}`}>
+                      {r.status?.replace(/_/g, " ")}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-border/60 pt-2.5 text-xs">
+                    <div>
+                      <span className="text-muted-foreground">Reason</span>
+                      <div className="mt-0.5 font-medium text-foreground break-words">{r.reason?.replace(/_/g, " ") || "—"}</div>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Refund</span>
+                      <div className="mt-0.5 font-bold text-foreground tabular-nums">
+                        {r.refund_amount > 0 ? `₹${r.refund_amount.toLocaleString("en-IN")}` : "—"}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-2 text-[11px] text-muted-foreground">
+                    Requested: {new Date(r.created_at).toLocaleDateString("en-IN")}
+                  </div>
+                </Link>
+              ))}
+            </div>
+
+            {/* Desktop Table View */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-muted-foreground text-left">
+                    <th className="pb-3 pr-4">ID</th>
+                    <th className="pb-3 pr-4">Subscription</th>
+                    <th className="pb-3 pr-4">Reason</th>
+                    <th className="pb-3 pr-4">Status</th>
+                    <th className="pb-3 pr-4">Refund</th>
+                    <th className="pb-3">Date</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {rows.map((r) => (
+                    <tr key={r.id} className="hover:bg-muted/40">
+                      <td className="py-3 pr-4">
+                        <Link href={`/customer/refunds/status/${r.id}`} className="text-primary underline">
+                          #{r.id}
+                        </Link>
+                      </td>
+                      <td className="py-3 pr-4">{r.subscription_number || "—"}</td>
+                      <td className="py-3 pr-4">{r.reason?.replace(/_/g, " ") || "—"}</td>
+                      <td className="py-3 pr-4">
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_COLOR[r.status] ?? "bg-muted text-muted-foreground"}`}>
+                          {r.status?.replace(/_/g, " ")}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-4">
+                        {r.refund_amount > 0 ? `₹${r.refund_amount.toLocaleString("en-IN")}` : "—"}
+                      </td>
+                      <td className="py-3 text-muted-foreground">{new Date(r.created_at).toLocaleDateString("en-IN")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </WorkspaceSection>
     </ERPPageShell>

@@ -161,18 +161,18 @@ export default function CustomerInvoicesPage() {
                   </div>
                 ) : null}
 
-                <div className="mt-3 grid grid-cols-3 gap-2 border-t border-border/60 pt-3">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Total</p>
-                    <p className="mt-0.5 text-sm font-bold text-foreground">{formatRupee(row.grand_total)}</p>
+                <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-border/60 pt-3 sm:grid-cols-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Total</p>
+                    <p className="mt-0.5 text-sm font-bold text-foreground tabular-nums break-words">{formatRupee(row.grand_total)}</p>
                   </div>
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Received</p>
-                    <p className="mt-0.5 text-sm font-semibold text-emerald-700">{formatRupee(row.received_total)}</p>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Received</p>
+                    <p className="mt-0.5 text-sm font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums break-words">{formatRupee(row.received_total)}</p>
                   </div>
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Balance</p>
-                    <p className={`mt-0.5 text-sm font-semibold ${Number(row.balance_total ?? 0) > 0 ? "text-amber-700" : "text-foreground"}`}>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Balance</p>
+                    <p className={`mt-0.5 text-sm font-semibold tabular-nums break-words ${Number(row.balance_total ?? 0) > 0 ? "text-amber-700 dark:text-amber-400" : "text-foreground"}`}>
                       {formatRupee(row.balance_total)}
                     </p>
                   </div>

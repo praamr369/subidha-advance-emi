@@ -405,3 +405,218 @@ class WarrantyAuthTests(APITestCase):
         response = self.client.get(reverse("warranty-service-history"))
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class MultiProductWarrantyAndServiceTests(WarrantyTestCase):
+    """Multi-item RENT/LEASE ContractItem and DirectSaleLine warranty & service tests."""
+
+    def setUp(self):
+        super().setUp()
+        from billing.models import DirectSale, DirectSaleLine
+        from contracts.models import ContractItem, Subscription
+        from subscriptions.models import PlanType
+
+        self.product.is_rent_enabled = True
+        self.product.save()
+
+        self.second_product = create_product(
+            name="Teak Wardrobe", product_code="TP-WARD", base_price=Decimal("32000.00")
+        )
+        self.second_product.warranty_enabled = True
+        self.second_product.warranty_months_manufacturing = 18
+        self.second_product.warranty_months_structural = 36
+        self.second_product.warranty_months_extended_max = 24
+        self.second_product.extended_warranty_cost_percentage = Decimal("4.00")
+        self.second_product.is_rent_enabled = True
+        self.second_product.save()
+
+        self.unrelated_product = create_product(
+            name="Unrelated Table", product_code="TP-UNREL", base_price=Decimal("9000.00")
+        )
+
+        self.rent_sub = Subscription.objects.create(
+            customer=self.customer,
+            product=self.product,
+            plan_type=PlanType.RENT,
+            tenure_months=12,
+            monthly_amount=Decimal("2600.00"),
+            total_amount=Decimal("31200.00"),
+            start_date=timezone.localdate() - timedelta(days=40),
+            status="ACTIVE",
+        )
+        ContractItem.objects.create(
+            subscription=self.rent_sub,
+            product=self.product,
+            quantity=1,
+            unit_base_price=Decimal("20000.00"),
+            total_base_price=Decimal("20000.00"),
+            monthly_amount=Decimal("1000.00"),
+        )
+        ContractItem.objects.create(
+            subscription=self.rent_sub,
+            product=self.second_product,
+            quantity=2,
+            unit_base_price=Decimal("32000.00"),
+            total_base_price=Decimal("64000.00"),
+            monthly_amount=Decimal("1600.00"),
+        )
+        self._deliver(self.rent_sub, timezone.localdate() - timedelta(days=30))
+
+        from billing.models import DirectSale, DirectSaleLine
+        from accounting.services.document_sequence_service import DocumentType
+        from tests.helpers import create_admin_user, ensure_document_numbering_profile_for_date
+
+        sale_date = timezone.localdate() - timedelta(days=20)
+        ds_series = ensure_document_numbering_profile_for_date(
+            DocumentType.DIRECT_SALE,
+            sale_date,
+            performed_by=create_admin_user(username="warr_multi_admin", phone="9000007099"),
+        )
+        self.sale = DirectSale.objects.create(
+            sale_no="DS-MULTI-001",
+            customer=self.customer,
+            sale_date=sale_date,
+            financial_year=ds_series.financial_year,
+            doc_series=ds_series,
+            status="DELIVERED",
+            grand_total=Decimal("52000.00"),
+            received_total=Decimal("52000.00"),
+            balance_total=Decimal("0.00"),
+        )
+        DirectSaleLine.objects.create(
+            direct_sale=self.sale,
+            product=self.product,
+            description="Warranty Sofa",
+            quantity=1,
+            unit_price=Decimal("20000.00"),
+            taxable_value=Decimal("20000.00"),
+            line_total=Decimal("20000.00"),
+        )
+        DirectSaleLine.objects.create(
+            direct_sale=self.sale,
+            product=self.second_product,
+            description="Teak Wardrobe",
+            quantity=1,
+            unit_price=Decimal("32000.00"),
+            taxable_value=Decimal("32000.00"),
+            line_total=Decimal("32000.00"),
+        )
+
+    def test_check_warranty_for_second_contract_item(self):
+        url = f"{reverse('warranty-check', args=[self.second_product.id])}?subscription_id={self.rent_sub.id}"
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["product_id"], self.second_product.id)
+        self.assertEqual(res.data["manufacturing_months"], 18)
+        self.assertEqual(res.data["source_type"], "SUBSCRIPTION")
+        self.assertEqual(res.data["subscription_id"], self.rent_sub.id)
+        self.assertTrue(res.data["is_manufacturing_active"])
+
+    def test_check_warranty_for_direct_sale_line_item(self):
+        url = f"{reverse('warranty-check', args=[self.second_product.id])}?direct_sale_id={self.sale.id}"
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["product_id"], self.second_product.id)
+        self.assertEqual(res.data["coverage_basis"], "DIRECT_SALE")
+        self.assertEqual(res.data["source_type"], "DIRECT_SALE")
+        self.assertEqual(res.data["direct_sale_id"], self.sale.id)
+        self.assertEqual(res.data["purchase_date"], self.sale.sale_date.isoformat())
+
+    def test_claim_targets_selected_contract_item_and_rejects_unrelated_product(self):
+        ok_res = self.client.post(
+            reverse("warranty-claim-create"),
+            {
+                "subscription_id": self.rent_sub.id,
+                "product_id": self.second_product.id,
+                "defect_description": "Wardrobe hinge broken",
+            },
+            format="json",
+        )
+        self.assertEqual(ok_res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(ok_res.data["product_id"], self.second_product.id)
+        claim = WarrantyClaim.objects.get(pk=ok_res.data["id"])
+        self.assertEqual(claim.product_id, self.second_product.id)
+        self.assertEqual(claim.service_case.product_id, self.second_product.id)
+
+        bad_res = self.client.post(
+            reverse("warranty-claim-create"),
+            {
+                "subscription_id": self.rent_sub.id,
+                "product_id": self.unrelated_product.id,
+                "defect_description": "Not in contract",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_extended_warranty_independent_per_contract_item(self):
+        r1 = self.client.post(
+            reverse("warranty-enroll-extended"),
+            {
+                "subscription_id": self.rent_sub.id,
+                "product_id": self.product.id,
+                "plan_duration_months": 12,
+            },
+            format="json",
+        )
+        self.assertEqual(r1.status_code, status.HTTP_201_CREATED)
+        r2 = self.client.post(
+            reverse("warranty-enroll-extended"),
+            {
+                "subscription_id": self.rent_sub.id,
+                "product_id": self.second_product.id,
+                "plan_duration_months": 12,
+            },
+            format="json",
+        )
+        self.assertEqual(r2.status_code, status.HTTP_201_CREATED)
+
+    def test_service_request_accepts_direct_sale_and_validates_product(self):
+        res = self.client.post(
+            reverse("warranty-service-requests"),
+            {
+                "service_mode": "OUT_OF_WARRANTY_PAID",
+                "service_category": "POLISH",
+                "direct_sale_id": self.sale.id,
+                "product_id": self.second_product.id,
+                "issue_title": "Polish teak wardrobe doors",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(res.data["direct_sale_id"], self.sale.id)
+        self.assertEqual(res.data["direct_sale_no"], "DS-MULTI-001")
+        self.assertEqual(res.data["product_id"], self.second_product.id)
+        self.assertEqual(res.data["invoice_number_input"], "DS-MULTI-001")
+
+        bad = self.client.post(
+            reverse("warranty-service-requests"),
+            {
+                "service_mode": "OUT_OF_WARRANTY_PAID",
+                "service_category": "REPAIR",
+                "direct_sale_id": self.sale.id,
+                "product_id": self.unrelated_product.id,
+                "issue_title": "Mismatch product",
+            },
+            format="json",
+        )
+        self.assertEqual(bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_idor_blocked_for_other_customers_direct_sale(self):
+        self.client.force_authenticate(user=self.other_user)
+        res = self.client.get(
+            f"{reverse('warranty-check', args=[self.second_product.id])}?direct_sale_id={self.sale.id}"
+        )
+        self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
+        res2 = self.client.post(
+            reverse("warranty-service-requests"),
+            {
+                "service_mode": "OUT_OF_WARRANTY_PAID",
+                "service_category": "REPAIR",
+                "direct_sale_id": self.sale.id,
+                "product_id": self.second_product.id,
+                "issue_title": "Unauthorized",
+            },
+            format="json",
+        )
+        self.assertEqual(res2.status_code, status.HTTP_404_NOT_FOUND)

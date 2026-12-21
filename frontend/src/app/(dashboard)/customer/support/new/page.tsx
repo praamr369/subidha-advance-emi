@@ -1,11 +1,18 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { type FormEvent, useEffect, useState, useRef } from "react";
+import { type FormEvent, useEffect, useMemo, useState, useRef } from "react";
 import CustomerPageShell from "@/components/layout/CustomerPageShell";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import { ROUTES } from "@/lib/routes";
-import { listCustomerSubscriptions } from "@/services/customer";
+import {
+  getCustomerDirectSale,
+  listCustomerDirectSales,
+  listCustomerSubscriptions,
+  type CustomerDirectSaleDetail,
+  type CustomerDirectSaleListItem,
+  type CustomerSubscription,
+} from "@/services/customer";
 import {
   createCustomerSupportTicket,
   uploadCustomerSupportTicketAttachment,
@@ -76,9 +83,14 @@ export default function CustomerSupportNewPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const subParam = (searchParams.get("subscription") || "").trim();
+  const saleParam = (searchParams.get("direct_sale") || "").trim();
+  const productIdParam = (searchParams.get("product_id") || "").trim();
+  const productNameParam = (searchParams.get("product_name") || "").trim();
   const categoryParam = (searchParams.get("category") || "").trim() as SupportTicketCategory;
 
-  const [subs, setSubs] = useState<{ id: number; label: string }[]>([]);
+  const [subs, setSubs] = useState<CustomerSubscription[]>([]);
+  const [sales, setSales] = useState<CustomerDirectSaleListItem[]>([]);
+  const [saleDetail, setSaleDetail] = useState<CustomerDirectSaleDetail | null>(null);
   const [subsLoading, setSubsLoading] = useState(true);
   const [activePreset, setActivePreset] = useState<string | null>(null);
   const [category, setCategory] = useState<SupportTicketCategory>(categoryParam || "GENERAL_SUPPORT");
@@ -86,6 +98,10 @@ export default function CustomerSupportNewPage() {
   const [description, setDescription] = useState("");
   const [preferredContactTime, setPreferredContactTime] = useState("");
   const [linkSubId, setLinkSubId] = useState<string>(subParam);
+  const [linkSaleId, setLinkSaleId] = useState<string>(saleParam);
+  const [selectedProductKey, setSelectedProductKey] = useState<string>(
+    productIdParam ? `${productIdParam}::${productNameParam}` : ""
+  );
   const [photos, setPhotos] = useState<File[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,20 +111,82 @@ export default function CustomerSupportNewPage() {
     let cancelled = false;
     void (async () => {
       try {
-        const res = await listCustomerSubscriptions();
+        const [res, salesRes] = await Promise.all([
+          listCustomerSubscriptions().catch(() => ({ count: 0, results: [] })),
+          listCustomerDirectSales({ pageSize: 50 }).catch(() => ({ count: 0, results: [] })),
+        ]);
         if (cancelled) return;
-        setSubs(res.results.map((s) => ({
-          id: s.id,
-          label: `${s.subscription_number || `SUB-${s.id}`} · ${s.product_name || "Plan"}`,
-        })));
+        setSubs(res.results || []);
+        setSales(salesRes.results || []);
       } catch {
-        if (!cancelled) setSubs([]);
+        if (!cancelled) {
+          setSubs([]);
+          setSales([]);
+        }
       } finally {
         if (!cancelled) setSubsLoading(false);
       }
     })();
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    if (!linkSaleId) {
+      setSaleDetail(null);
+      return;
+    }
+    let cancelled = false;
+    void getCustomerDirectSale(linkSaleId)
+      .then((d) => {
+        if (!cancelled) setSaleDetail(d);
+      })
+      .catch(() => {
+        if (!cancelled) setSaleDetail(null);
+      });
+    return () => { cancelled = true; };
+  }, [linkSaleId]);
+
+  const linkedProductOptions = useMemo<{ value: string; label: string }[]>(() => {
+    if (linkSubId) {
+      const sub = subs.find((s) => String(s.id) === linkSubId);
+      if (!sub) return [];
+      const items = Array.isArray(sub.contract_items) ? sub.contract_items : [];
+      if (items.length > 0) {
+        return items.map((it, idx) => {
+          const pid = Number(it.product_id ?? it.product) || 0;
+          const name = (it.product_name || sub.product_name || `Item ${idx + 1}`).replace(/\s*\([^)]+:[^)]+\)\s*$/i, "").trim();
+          return {
+            value: `${pid}::${name}`,
+            label: `${name}${it.quantity && it.quantity > 1 ? ` (×${it.quantity})` : ""}`,
+          };
+        });
+      }
+      if (sub.product_name) {
+        const pid = Number(sub.product) || 0;
+        return [{ value: `${pid}::${sub.product_name}`, label: sub.product_name }];
+      }
+      return [];
+    }
+    if (linkSaleId && saleDetail) {
+      return (saleDetail.line_items || []).map((line, idx) => {
+        const pid = Number(line.product_id) || 0;
+        const name = String(line.product_name || line.description || `Item ${idx + 1}`);
+        return {
+          value: `${pid}::${name}`,
+          label: `${name}${Number(line.quantity) > 1 ? ` (×${line.quantity})` : ""}`,
+        };
+      });
+    }
+    return [];
+  }, [linkSubId, linkSaleId, subs, saleDetail]);
+
+  useEffect(() => {
+    if (!productIdParam || linkedProductOptions.length === 0) return;
+    const match = linkedProductOptions.find((o) => o.value.startsWith(`${productIdParam}::`));
+    if (match && selectedProductKey !== match.value) {
+      setSelectedProductKey(match.value);
+    }
+  }, [productIdParam, linkedProductOptions, selectedProductKey]);
 
   function handleSelectPreset(preset: typeof SERVICE_PRESETS[number]) {
     if (activePreset === preset.id) {
@@ -143,16 +221,25 @@ export default function CustomerSupportNewPage() {
     setSubmitting(true);
     setError(null);
     try {
-      const parsed = Number(linkSubId);
+      const parsedSub = Number(linkSubId);
+      const parsedSale = Number(linkSaleId);
+      const [selPid, ...selNameParts] = selectedProductKey.split("::");
+      const selName = selNameParts.join("::").trim();
+      const productPrefix = selName
+        ? `Selected Product: ${selName}${Number(selPid) > 0 ? ` (ID #${selPid})` : ""}\n\n`
+        : "";
       const payload: Parameters<typeof createCustomerSupportTicket>[0] = {
         category,
         subject: subject.trim(),
-        description: description.trim(),
+        description: `${productPrefix}${description.trim()}`,
         preferred_contact_time: preferredContactTime.trim(),
       };
-      if (Number.isFinite(parsed) && parsed > 0) {
+      if (Number.isFinite(parsedSub) && parsedSub > 0) {
         payload.link_type = "subscription";
-        payload.link_object_id = parsed;
+        payload.link_object_id = parsedSub;
+      } else if (Number.isFinite(parsedSale) && parsedSale > 0) {
+        payload.link_type = "direct_sale";
+        payload.link_object_id = parsedSale;
       }
       const ticket = await createCustomerSupportTicket(payload);
 
@@ -244,21 +331,77 @@ export default function CustomerSupportNewPage() {
             </select>
           </div>
 
-          {subs.length > 0 ? (
-            <div>
-              <label htmlFor="f-related-contract-optional" className="block text-xs font-semibold text-muted-foreground mb-1.5">
-                Related contract (optional)
-              </label>
-              <select id="f-related-contract-optional"
-                className={inputCls}
-                value={linkSubId}
-                onChange={(ev) => setLinkSubId(ev.target.value)}
-              >
-                <option value="">No specific contract</option>
-                {subs.map((s) => (
-                  <option key={s.id} value={String(s.id)}>{s.label}</option>
-                ))}
-              </select>
+          {(subs.length > 0 || sales.length > 0) ? (
+            <div className="space-y-3">
+              {subs.length > 0 ? (
+                <div>
+                  <label htmlFor="f-related-contract-optional" className="block text-xs font-semibold text-muted-foreground mb-1.5">
+                    Related contract (optional)
+                  </label>
+                  <select id="f-related-contract-optional"
+                    className={inputCls}
+                    value={linkSubId}
+                    onChange={(ev) => {
+                      setLinkSubId(ev.target.value);
+                      if (ev.target.value) setLinkSaleId("");
+                      setSelectedProductKey("");
+                    }}
+                  >
+                    <option value="">No specific contract</option>
+                    {subs.map((s) => {
+                      const count = Array.isArray(s.contract_items) ? s.contract_items.length : 0;
+                      const suffix = count > 1 ? `(${count} products bundle)` : (s.product_name || "Plan");
+                      return (
+                        <option key={s.id} value={String(s.id)}>
+                          {`${s.subscription_number || `SUB-${s.id}`} · ${suffix}`}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              ) : null}
+
+              {sales.length > 0 ? (
+                <div>
+                  <label htmlFor="f-related-direct-sale-optional" className="block text-xs font-semibold text-muted-foreground mb-1.5">
+                    Or related direct sale invoice (optional)
+                  </label>
+                  <select id="f-related-direct-sale-optional"
+                    className={inputCls}
+                    value={linkSaleId}
+                    onChange={(ev) => {
+                      setLinkSaleId(ev.target.value);
+                      if (ev.target.value) setLinkSubId("");
+                      setSelectedProductKey("");
+                    }}
+                  >
+                    <option value="">No specific direct sale</option>
+                    {sales.map((d) => (
+                      <option key={d.id} value={String(d.id)}>
+                        {`${d.invoice_number || d.document_number || `Sale #${d.id}`} · ${d.item_count || 1} item${(d.item_count || 1) > 1 ? "s" : ""}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
+              {linkedProductOptions.length > 0 ? (
+                <div>
+                  <label htmlFor="f-specific-product" className="block text-xs font-semibold text-muted-foreground mb-1.5">
+                    Particular product inside this order
+                  </label>
+                  <select id="f-specific-product"
+                    className={inputCls}
+                    value={selectedProductKey}
+                    onChange={(ev) => setSelectedProductKey(ev.target.value)}
+                  >
+                    <option value="">All items / Select specific product...</option>
+                    {linkedProductOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
             </div>
           ) : null}
 

@@ -156,6 +156,10 @@ def _serialize_customer_request(req: ServiceWarrantyRequest, *, include_lines: b
         "product_name": req.product_name_snapshot or (req.product.name if req.product_id else ""),
         "subscription_id": req.subscription_id,
         "subscription_number": req.subscription.subscription_number if req.subscription_id else None,
+        "direct_sale_id": req.direct_sale_id,
+        "direct_sale_no": req.direct_sale.sale_no if req.direct_sale_id else None,
+        "billing_invoice_id": req.billing_invoice_id,
+        "billing_invoice_no": req.billing_invoice.document_no if req.billing_invoice_id else None,
         "serial_number": req.serial_number,
         "invoice_number_input": req.invoice_number_input,
         "purchase_date": req.purchase_date.isoformat() if req.purchase_date else None,
@@ -420,7 +424,7 @@ def customer_service_requests_view(request):
     if request.method == "GET":
         qs = (
             ServiceWarrantyRequest.objects.filter(customer=customer)
-            .select_related("product", "subscription")
+            .select_related("product", "subscription", "direct_sale", "billing_invoice")
             .prefetch_related("service_lines", "events")
             .order_by("-created_at", "-id")
         )
@@ -445,10 +449,37 @@ def customer_service_requests_view(request):
     if sub_id not in (None, ""):
         subscription = get_object_or_404(Subscription, pk=sub_id, customer=customer)
 
+    direct_sale = None
+    sale_id = data.get("direct_sale_id")
+    if sale_id not in (None, ""):
+        direct_sale = get_object_or_404(DirectSale, pk=sale_id, customer=customer)
+
     product = None
     prod_id = data.get("product_id")
     if prod_id not in (None, ""):
-        product = Product.objects.filter(pk=prod_id).first()
+        try:
+            pid = int(prod_id)
+        except (TypeError, ValueError):
+            return Response({"detail": "Invalid product_id."}, status=status.HTTP_400_BAD_REQUEST)
+        if subscription is not None:
+            valid_sub_product = (
+                subscription.product_id == pid
+                or subscription.contract_items.exclude(status="CLOSED").filter(product_id=pid).exists()
+            )
+            if not valid_sub_product:
+                return Response(
+                    {"detail": "Selected product does not belong to this contract/subscription."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        elif direct_sale is not None:
+            if not direct_sale.lines.filter(product_id=pid).exists():
+                return Response(
+                    {"detail": "Selected product does not belong to this direct sale."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        product = Product.objects.filter(pk=pid).first()
+    elif subscription is not None and subscription.product_id:
+        product = subscription.product
 
     bill_file = request.FILES.get("warranty_bill_file")
 
@@ -457,9 +488,15 @@ def customer_service_requests_view(request):
     if catalog_id not in (None, ""):
         service_lines.append({"service_catalog_item_id": int(catalog_id), "quantity": "1.000"})
 
+    resolved_invoice = (data.get("invoice_number_input") or "").strip()
+    if not resolved_invoice and direct_sale is not None:
+        resolved_invoice = direct_sale.sale_no or ""
+
     try:
         preferred_date = _parse_optional_date(data.get("preferred_date"))
         purchase_date = _parse_optional_date(data.get("purchase_date"))
+        if purchase_date is None and direct_sale is not None and direct_sale.sale_date:
+            purchase_date = direct_sale.sale_date
         req = create_service_warranty_request(
             service_mode=service_mode,
             issue_title=issue_title,
@@ -470,10 +507,15 @@ def customer_service_requests_view(request):
             created_by_role="CUSTOMER",
             created_by=request.user,
             product=product,
-            product_name_snapshot=(data.get("product_name") or data.get("product_name_snapshot") or ""),
+            product_name_snapshot=(
+                data.get("product_name")
+                or data.get("product_name_snapshot")
+                or (product.name if product is not None else "")
+            ),
             subscription=subscription,
+            direct_sale=direct_sale,
             serial_number=(data.get("serial_number") or ""),
-            invoice_number_input=(data.get("invoice_number_input") or ""),
+            invoice_number_input=resolved_invoice,
             purchase_date=purchase_date,
             preferred_date=preferred_date,
             warranty_bill_file=bill_file,
@@ -492,7 +534,7 @@ def customer_service_request_detail_view(request, request_id: int):
     if customer is None:
         raise NotFound("No customer profile is associated with this account.")
     req = get_object_or_404(
-        ServiceWarrantyRequest.objects.select_related("product", "subscription").prefetch_related("service_lines", "events"),
+        ServiceWarrantyRequest.objects.select_related("product", "subscription", "direct_sale", "billing_invoice").prefetch_related("service_lines", "events"),
         pk=request_id,
         customer=customer,
     )

@@ -77,7 +77,7 @@ export function CustomerProductInspectModal({
               <Camera className="size-3.5" />
               <span>Product Inspection & Gallery</span>
             </div>
-            <h2 className="text-sm sm:text-base font-bold text-foreground truncate mt-0.5">
+            <h2 className="text-sm sm:text-base font-bold text-foreground leading-snug line-clamp-2 break-words mt-0.5">
               {displayName}
             </h2>
           </div>
@@ -284,7 +284,7 @@ export function CustomerProductLink({
 
   return (
     <>
-      <div className={cn("inline-flex items-center gap-2.5 max-w-full", className)}>
+      <div className={cn("flex w-full min-w-0 items-start gap-2.5 max-w-full", className)}>
         {/* Optional Thumbnail */}
         {showThumbnail ? (
           <button
@@ -318,7 +318,7 @@ export function CustomerProductLink({
             <button
               type="button"
               onClick={handleOpenInspect}
-              className="text-left font-bold text-foreground hover:text-primary transition underline-offset-2 hover:underline truncate text-xs sm:text-sm focus:outline-none"
+              className="text-left font-bold text-foreground hover:text-primary transition underline-offset-2 hover:underline line-clamp-2 break-words leading-snug text-xs sm:text-sm focus:outline-none"
               title="Click to inspect product photos & specs"
             >
               {displayName(productName, productId)}
@@ -331,14 +331,14 @@ export function CustomerProductLink({
           </div>
 
           {subtext || productCode ? (
-            <div className="text-[11px] font-mono text-muted-foreground truncate">
+            <div className="text-[11px] font-mono text-muted-foreground break-words leading-snug">
               {subtext || (productCode ? `Code: ${productCode}` : null)}
             </div>
           ) : null}
 
           {/* Quick Action Button */}
           {showInspectButton && numericId ? (
-            <div className="mt-1 flex items-center gap-2">
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
               <button
                 type="button"
                 onClick={handleOpenInspect}

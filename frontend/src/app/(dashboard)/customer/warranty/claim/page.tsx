@@ -1,13 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { FileCheck2, Hammer, ShieldCheck, Sparkles, UploadCloud, Wrench } from "lucide-react";
+import { CheckCircle2, FileCheck2, Hammer, Package, ShieldCheck, Sparkles, UploadCloud, Wrench } from "lucide-react";
 
 import CustomerPageShell from "@/components/layout/CustomerPageShell";
 import { apiFetch } from "@/lib/api";
 import { apiPaths } from "@/lib/api-paths";
+import {
+  getCustomerDirectSale,
+  listCustomerDirectSales,
+  type CustomerDirectSaleDetail,
+  type CustomerDirectSaleListItem,
+} from "@/services/customer";
 import {
   createCustomerServiceRequest,
   listCustomerServiceCatalog,
@@ -16,11 +22,30 @@ import {
   type ServiceWarrantyMode,
 } from "@/services/service-warranty";
 
+type ContractLineItem = {
+  id?: number;
+  product?: number;
+  product_id?: number;
+  product_name?: string;
+  product_code?: string;
+  quantity?: number;
+};
+
 type Subscription = {
   id: number;
   product_name: string;
   subscription_number: string;
   product_id: number;
+  plan_type?: string;
+  contract_items?: ContractLineItem[];
+};
+
+type SelectableItem = {
+  key: string;
+  product_id: number | null;
+  product_name: string;
+  product_code?: string;
+  quantity?: number;
 };
 
 const SERVICE_CATEGORIES: { value: ServiceWarrantyCategory; label: string }[] = [
@@ -40,16 +65,38 @@ const inputCls =
 
 export default function CustomerServiceAndWarrantyRequestPage() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const qSubId = (searchParams.get("subscription") || "").trim();
+  const qSaleId = (searchParams.get("direct_sale") || "").trim();
+  const qProductId = (searchParams.get("product_id") || "").trim();
+  const qProductName = (searchParams.get("product_name") || "").trim();
+  const qInvoice = (searchParams.get("invoice") || "").trim();
+  const qMode = (searchParams.get("mode") || "").trim().toUpperCase();
+
   const [subs, setSubs] = useState<Subscription[]>([]);
+  const [directSales, setDirectSales] = useState<CustomerDirectSaleListItem[]>([]);
+  const [selectedSaleDetail, setSelectedSaleDetail] = useState<CustomerDirectSaleDetail | null>(null);
+  const [loadingSaleDetail, setLoadingSaleDetail] = useState(false);
   const [catalog, setCatalog] = useState<ServiceCatalogEntry[]>([]);
   const [loadingInit, setLoadingInit] = useState(true);
 
-  const [serviceMode, setServiceMode] = useState<ServiceWarrantyMode>("WARRANTY_FREE");
-  const [serviceCategory, setServiceCategory] = useState<ServiceWarrantyCategory>("WARRANTY_DEFECT");
-  const [subscriptionId, setSubscriptionId] = useState("");
-  const [productName, setProductName] = useState("");
+  const [sourceType, setSourceType] = useState<"SUBSCRIPTION" | "DIRECT_SALE" | "OTHER">(
+    qSaleId ? "DIRECT_SALE" : qSubId ? "SUBSCRIPTION" : "SUBSCRIPTION"
+  );
+  const [serviceMode, setServiceMode] = useState<ServiceWarrantyMode>(
+    qMode === "ADDON_AFTER_WARRANTY" || qMode === "OUT_OF_WARRANTY_PAID"
+      ? (qMode as ServiceWarrantyMode)
+      : "WARRANTY_FREE"
+  );
+  const [serviceCategory, setServiceCategory] = useState<ServiceWarrantyCategory>(
+    qMode === "ADDON_AFTER_WARRANTY" || qMode === "OUT_OF_WARRANTY_PAID" ? "REPAIR" : "WARRANTY_DEFECT"
+  );
+  const [subscriptionId, setSubscriptionId] = useState(qSubId);
+  const [directSaleId, setDirectSaleId] = useState(qSaleId);
+  const [selectedProductId, setSelectedProductId] = useState(qProductId);
+  const [productName, setProductName] = useState(qProductName);
   const [catalogItemId, setCatalogItemId] = useState("");
-  const [invoiceNumber, setInvoiceNumber] = useState("");
+  const [invoiceNumber, setInvoiceNumber] = useState(qInvoice);
   const [serialNumber, setSerialNumber] = useState("");
   const [purchaseDate, setPurchaseDate] = useState("");
   const [issueTitle, setIssueTitle] = useState("");
@@ -65,8 +112,9 @@ export default function CustomerServiceAndWarrantyRequestPage() {
     let active = true;
     void (async () => {
       try {
-        const [subsRes, catRes] = await Promise.all([
+        const [subsRes, salesRes, catRes] = await Promise.all([
           apiFetch(`${apiPaths.customer.subscriptions}?page_size=50`).catch(() => ({ results: [] })),
+          listCustomerDirectSales({ pageSize: 50 }).catch(() => ({ count: 0, results: [] })),
           listCustomerServiceCatalog().catch(() => ({ count: 0, results: [] })),
         ]);
         if (!active) return;
@@ -74,6 +122,7 @@ export default function CustomerServiceAndWarrantyRequestPage() {
           ? (subsRes as Subscription[])
           : ((subsRes as { results?: Subscription[] })?.results ?? []);
         setSubs(subRows);
+        setDirectSales(salesRes.results || []);
         setCatalog(catRes.results || []);
       } finally {
         if (active) setLoadingInit(false);
@@ -83,6 +132,85 @@ export default function CustomerServiceAndWarrantyRequestPage() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (sourceType !== "DIRECT_SALE" || !directSaleId) {
+      setSelectedSaleDetail(null);
+      return;
+    }
+    let active = true;
+    setLoadingSaleDetail(true);
+    void getCustomerDirectSale(directSaleId)
+      .then((detail) => {
+        if (!active) return;
+        setSelectedSaleDetail(detail);
+        if (!invoiceNumber && (detail.invoice_number || detail.document_number)) {
+          setInvoiceNumber(detail.invoice_number || detail.document_number || "");
+        }
+        if (!purchaseDate && detail.sale_date) {
+          setPurchaseDate(String(detail.sale_date).slice(0, 10));
+        }
+        const items = detail.line_items || [];
+        if (items.length === 1) {
+          const only = items[0];
+          const pid = Number(only.product_id) || null;
+          if (pid && !selectedProductId) setSelectedProductId(String(pid));
+          if (!productName) setProductName(String(only.product_name || only.description || ""));
+        } else if (qProductId) {
+          const match = items.find((it) => String(it.product_id) === qProductId);
+          if (match) {
+            setSelectedProductId(qProductId);
+            setProductName(String(match.product_name || match.description || qProductName));
+          }
+        }
+      })
+      .catch(() => {
+        if (active) setSelectedSaleDetail(null);
+      })
+      .finally(() => {
+        if (active) setLoadingSaleDetail(false);
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceType, directSaleId]);
+
+  const selectableItems = useMemo<SelectableItem[]>(() => {
+    if (sourceType === "SUBSCRIPTION" && subscriptionId) {
+      const sub = subs.find((s) => String(s.id) === subscriptionId);
+      if (!sub) return [];
+      const items = Array.isArray(sub.contract_items) ? sub.contract_items : [];
+      if (items.length > 0) {
+        return items.map((it, idx) => ({
+          key: `sub-item-${it.id ?? idx}-${it.product_id ?? it.product ?? idx}`,
+          product_id: Number(it.product_id ?? it.product) || null,
+          product_name: (it.product_name || sub.product_name || `Item ${idx + 1}`).replace(/\s*\([^)]+:[^)]+\)\s*$/i, "").trim(),
+          product_code: it.product_code,
+          quantity: it.quantity ?? 1,
+        }));
+      }
+      return sub.product_id
+        ? [
+            {
+              key: `sub-primary-${sub.id}-${sub.product_id}`,
+              product_id: sub.product_id,
+              product_name: sub.product_name || `Product #${sub.product_id}`,
+              quantity: 1,
+            },
+          ]
+        : [];
+    }
+    if (sourceType === "DIRECT_SALE" && selectedSaleDetail) {
+      return (selectedSaleDetail.line_items || []).map((line, idx) => ({
+        key: `sale-line-${idx}-${line.product_id ?? idx}`,
+        product_id: Number(line.product_id) || null,
+        product_name: String(line.product_name || line.description || `Item ${idx + 1}`),
+        quantity: Number(line.quantity || 1),
+      }));
+    }
+    return [];
+  }, [sourceType, subscriptionId, subs, selectedSaleDetail]);
 
   function handleModeChange(mode: ServiceWarrantyMode) {
     setServiceMode(mode);
@@ -121,20 +249,31 @@ export default function CustomerServiceAndWarrantyRequestPage() {
       return;
     }
 
-    const chosenSub = subs.find((s) => String(s.id) === subscriptionId);
+    if (sourceType !== "OTHER" && selectableItems.length > 1 && !selectedProductId && !productName.trim()) {
+      setError("Please select the specific product from this bulk contract / sale.");
+      return;
+    }
+
+    const chosenSub = sourceType === "SUBSCRIPTION" ? subs.find((s) => String(s.id) === subscriptionId) : undefined;
     const fd = new FormData();
     fd.append("service_mode", serviceMode);
     fd.append("service_category", serviceCategory);
     fd.append("issue_title", issueTitle.trim());
     fd.append("issue_description", issueDescription.trim());
-    if (subscriptionId) {
+    if (sourceType === "SUBSCRIPTION" && subscriptionId) {
       fd.append("subscription_id", subscriptionId);
     }
-    if (chosenSub?.product_id) {
-      fd.append("product_id", String(chosenSub.product_id));
-      fd.append("product_name", chosenSub.product_name);
-    } else if (productName.trim()) {
+    if (sourceType === "DIRECT_SALE" && directSaleId) {
+      fd.append("direct_sale_id", directSaleId);
+    }
+    const resolvedProductId = selectedProductId || (chosenSub?.product_id ? String(chosenSub.product_id) : "");
+    if (resolvedProductId && sourceType !== "OTHER") {
+      fd.append("product_id", resolvedProductId);
+    }
+    if (productName.trim()) {
       fd.append("product_name", productName.trim());
+    } else if (chosenSub?.product_name) {
+      fd.append("product_name", chosenSub.product_name);
     }
     if (catalogItemId) fd.append("service_catalog_item_id", catalogItemId);
     if (invoiceNumber.trim()) fd.append("invoice_number_input", invoiceNumber.trim());
@@ -237,29 +376,184 @@ export default function CustomerServiceAndWarrantyRequestPage() {
             </div>
           ) : null}
 
-          {/* Subscription or Manual Product */}
-          {!loadingInit && subs.length > 0 ? (
-            <div>
-              <label htmlFor="sw-sub" className="mb-1.5 block text-xs font-semibold text-muted-foreground">
-                Select Purchased Plan / Subscription (optional)
-              </label>
-              <select
-                id="sw-sub"
-                className={inputCls}
-                value={subscriptionId}
-                onChange={(e) => {
-                  setSubscriptionId(e.target.value);
-                  const found = subs.find((s) => String(s.id) === e.target.value);
-                  if (found) setProductName(found.product_name);
-                }}
-              >
-                <option value="">Other product / Direct purchase / Not listed</option>
-                {subs.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.subscription_number} — {s.product_name}
-                  </option>
-                ))}
-              </select>
+          {/* Purchase Source Switcher + Multi-Item Product Picker */}
+          {!loadingInit && (subs.length > 0 || directSales.length > 0) ? (
+            <div className="space-y-3 rounded-2xl border border-border bg-muted/20 p-3.5">
+              <div className="text-xs font-bold text-foreground">Which purchase is this for?</div>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceType("SUBSCRIPTION");
+                    setDirectSaleId("");
+                    setSelectedSaleDetail(null);
+                  }}
+                  className={`min-h-[40px] rounded-xl border px-2 py-2 text-xs font-semibold transition ${
+                    sourceType === "SUBSCRIPTION"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-foreground hover:bg-muted"
+                  }`}
+                >
+                  Contract / Plan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceType("DIRECT_SALE");
+                    setSubscriptionId("");
+                  }}
+                  className={`min-h-[40px] rounded-xl border px-2 py-2 text-xs font-semibold transition ${
+                    sourceType === "DIRECT_SALE"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-foreground hover:bg-muted"
+                  }`}
+                >
+                  Direct Sale
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSourceType("OTHER");
+                    setSubscriptionId("");
+                    setDirectSaleId("");
+                    setSelectedProductId("");
+                    setSelectedSaleDetail(null);
+                  }}
+                  className={`min-h-[40px] rounded-xl border px-2 py-2 text-xs font-semibold transition ${
+                    sourceType === "OTHER"
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background text-foreground hover:bg-muted"
+                  }`}
+                >
+                  Other Product
+                </button>
+              </div>
+
+              {sourceType === "SUBSCRIPTION" ? (
+                <div>
+                  <label htmlFor="sw-sub" className="mb-1.5 block text-xs font-semibold text-muted-foreground">
+                    Select Contract / Subscription
+                  </label>
+                  <select
+                    id="sw-sub"
+                    className={inputCls}
+                    value={subscriptionId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSubscriptionId(nextId);
+                      setSelectedProductId("");
+                      const found = subs.find((s) => String(s.id) === nextId);
+                      if (found) {
+                        const items = Array.isArray(found.contract_items) ? found.contract_items : [];
+                        if (items.length === 1) {
+                          const onlyPid = items[0].product_id ?? items[0].product;
+                          if (onlyPid) setSelectedProductId(String(onlyPid));
+                          setProductName(items[0].product_name || found.product_name);
+                        } else if (items.length === 0) {
+                          if (found.product_id) setSelectedProductId(String(found.product_id));
+                          setProductName(found.product_name);
+                        } else {
+                          setProductName("");
+                        }
+                      }
+                    }}
+                  >
+                    <option value="">Choose a contract / subscription...</option>
+                    {subs.map((s) => {
+                      const count = Array.isArray(s.contract_items) ? s.contract_items.length : 0;
+                      const suffix = count > 1 ? `(${count} products bundle)` : `— ${s.product_name}`;
+                      return (
+                        <option key={s.id} value={s.id}>
+                          {s.subscription_number} {suffix}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              ) : null}
+
+              {sourceType === "DIRECT_SALE" ? (
+                <div>
+                  <label htmlFor="sw-sale" className="mb-1.5 block text-xs font-semibold text-muted-foreground">
+                    Select Direct Sale Invoice
+                  </label>
+                  <select
+                    id="sw-sale"
+                    className={inputCls}
+                    value={directSaleId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setDirectSaleId(nextId);
+                      setSelectedProductId("");
+                      setProductName("");
+                      const found = directSales.find((d) => String(d.id) === nextId);
+                      if (found) {
+                        setInvoiceNumber(found.invoice_number || found.document_number || "");
+                        if (found.sale_date) setPurchaseDate(String(found.sale_date).slice(0, 10));
+                      }
+                    }}
+                  >
+                    <option value="">Choose a direct sale invoice...</option>
+                    {directSales.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.invoice_number || d.document_number || `Sale #${d.id}`} ({d.item_count || 1} item{(d.item_count || 1) > 1 ? "s" : ""})
+                        {d.item_names && d.item_names.length > 0 ? ` — ${d.item_names.slice(0, 2).join(", ")}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  {loadingSaleDetail ? (
+                    <p className="mt-1.5 text-[11px] text-muted-foreground">Loading products from this invoice...</p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {sourceType !== "OTHER" && selectableItems.length > 0 ? (
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+                      <Package className="size-3.5 text-primary" />
+                      Select Particular Product ({selectableItems.length} item{selectableItems.length > 1 ? "s" : ""})
+                    </span>
+                    {selectableItems.length > 1 && !selectedProductId ? (
+                      <span className="text-[11px] font-medium text-amber-700">Tap 1 product</span>
+                    ) : null}
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {selectableItems.map((item) => {
+                      const itemPidStr = item.product_id ? String(item.product_id) : "";
+                      const isSelected =
+                        (itemPidStr && selectedProductId === itemPidStr) ||
+                        (!itemPidStr && productName === item.product_name);
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => {
+                            setSelectedProductId(itemPidStr);
+                            setProductName(item.product_name);
+                          }}
+                          className={`flex min-h-[48px] items-start justify-between gap-2 rounded-xl border p-3 text-left text-xs transition ${
+                            isSelected
+                              ? "border-primary bg-primary/10 ring-1 ring-primary/30"
+                              : "border-border bg-background hover:border-primary/40"
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-foreground leading-snug">{item.product_name}</div>
+                            <div className="mt-0.5 text-[11px] text-muted-foreground">
+                              Qty: {item.quantity ?? 1}
+                              {item.product_code ? ` · ${item.product_code}` : ""}
+                            </div>
+                          </div>
+                          {isSelected ? (
+                            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
 

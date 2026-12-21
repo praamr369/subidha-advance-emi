@@ -112,7 +112,7 @@ export default function CustomerDocumentsPage() {
                   <div className="mt-0.5 shrink-0">{categoryIcon(entry.category)}</div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 mb-1">
-                      <span className="text-sm font-bold text-foreground truncate">{entry.label}</span>
+                      <span className="text-sm font-bold text-foreground break-words leading-snug">{entry.label}</span>
                       <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${catBadgeCls(entry.category)}`}>
                         {entry.category_label}
                       </span>

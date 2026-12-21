@@ -630,6 +630,29 @@ export default function CustomerSubscriptionDetailPage() {
                         </span>
                       </div>
                     </div>
+
+                    {(item.product || item.product_id) ? (
+                      <div className="mt-3 flex flex-wrap gap-2 border-t border-border/60 pt-2.5">
+                        <Link
+                          href={`/customer/warranty/claim?subscription=${subscription.id}&product_id=${item.product || item.product_id}&product_name=${encodeURIComponent(cleanProductTitle(item.product_name))}`}
+                          className="inline-flex min-h-[38px] flex-1 items-center justify-center rounded-xl border border-primary/30 bg-primary/5 px-2.5 py-1.5 text-[11px] font-bold text-primary hover:bg-primary/10"
+                        >
+                          Service / Warranty
+                        </Link>
+                        <Link
+                          href={`/customer/warranty/check?subscription=${subscription.id}&product_id=${item.product || item.product_id}`}
+                          className="inline-flex min-h-[38px] flex-1 items-center justify-center rounded-xl border border-border bg-background px-2.5 py-1.5 text-[11px] font-semibold text-foreground hover:bg-muted"
+                        >
+                          Check Warranty
+                        </Link>
+                        <Link
+                          href={`/customer/support/new?subscription=${subscription.id}&product_id=${item.product || item.product_id}&product_name=${encodeURIComponent(cleanProductTitle(item.product_name))}&category=SERVICE_REQUEST`}
+                          className="inline-flex min-h-[38px] items-center justify-center rounded-xl border border-border bg-background px-2.5 py-1.5 text-[11px] font-semibold text-foreground hover:bg-muted"
+                        >
+                          Support
+                        </Link>
+                      </div>
+                    ) : null}
                   </CPageCard>
                 ))}
               </div>
@@ -757,18 +780,18 @@ export default function CustomerSubscriptionDetailPage() {
                         </div>
                         <ERPStatusBadge status={badge.status} label={badge.label} />
                       </div>
-                      <div className="mt-3 grid grid-cols-3 gap-2 border-t border-border/60 pt-3 text-xs">
-                        <div>
+                      <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-border/60 pt-3 text-xs sm:grid-cols-3">
+                        <div className="min-w-0">
                           <div className="text-muted-foreground">Due</div>
-                          <div className="font-semibold mt-0.5">{formatRupee(row.amount)}</div>
+                          <div className="font-semibold mt-0.5 tabular-nums break-words">{formatRupee(row.amount)}</div>
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <div className="text-muted-foreground">Paid</div>
-                          <div className="font-semibold text-emerald-600 mt-0.5">{formatRupee(row.paid_amount)}</div>
+                          <div className="font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums break-words">{formatRupee(row.paid_amount)}</div>
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <div className="text-muted-foreground">Balance</div>
-                          <div className={`font-semibold mt-0.5 ${row.outstanding_amount > 0 ? "text-amber-600" : "text-foreground"}`}>{formatRupee(row.outstanding_amount)}</div>
+                          <div className={`font-semibold mt-0.5 tabular-nums break-words ${row.outstanding_amount > 0 ? "text-amber-600 dark:text-amber-400" : "text-foreground"}`}>{formatRupee(row.outstanding_amount)}</div>
                         </div>
                       </div>
 

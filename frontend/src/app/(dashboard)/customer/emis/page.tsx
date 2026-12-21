@@ -103,21 +103,21 @@ function EmiMobileCard({ emi, onPay }: { emi: EmiRecord; onPay: (emi: EmiRecord)
         <ERPStatusBadge status={status} />
       </div>
 
-      <div className="mt-3 grid grid-cols-3 gap-2 border-t border-border/60 pt-3">
-        <div>
+      <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-border/60 pt-3 sm:grid-cols-3">
+        <div className="min-w-0">
           <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Amount</p>
-          <p className="mt-0.5 text-sm font-semibold text-foreground">{formatRupee(emi.amount)}</p>
+          <p className="mt-0.5 text-sm font-semibold text-foreground tabular-nums break-words">{formatRupee(emi.amount)}</p>
         </div>
-        <div>
+        <div className="min-w-0">
           <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Paid</p>
-          <p className="mt-0.5 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+          <p className="mt-0.5 text-sm font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums break-words">
             {formatRupee(emi.paid_amount || 0)}
           </p>
         </div>
-        <div>
+        <div className="min-w-0">
           <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Due</p>
           <p
-            className={`mt-0.5 text-sm font-semibold ${
+            className={`mt-0.5 text-sm font-semibold tabular-nums break-words ${
               Number(emi.outstanding_amount ?? 0) > 0
                 ? isOverdue
                   ? "text-red-700 dark:text-red-400"

@@ -171,18 +171,18 @@ function ScheduleCard({
           {row.is_overdue ? "Overdue" : (row.status || "Pending")}
         </span>
       </div>
-      <div className="mt-3 grid grid-cols-3 gap-2 border-t border-border/60 pt-3">
-        <div>
+      <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-border/60 pt-3 sm:grid-cols-3">
+        <div className="min-w-0">
           <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Month</p>
           <p className="mt-0.5 text-sm font-semibold">{row.month_no ?? "—"}</p>
         </div>
-        <div>
+        <div className="min-w-0">
           <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Due Date</p>
-          <p className="mt-0.5 text-sm font-semibold">{row.due_date ?? "—"}</p>
+          <p className="mt-0.5 text-sm font-semibold break-words">{row.due_date ?? "—"}</p>
         </div>
-        <div>
+        <div className="min-w-0">
           <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Amount</p>
-          <p className="mt-0.5 text-sm font-semibold">{formatRupee(row.amount)}</p>
+          <p className="mt-0.5 text-sm font-semibold tabular-nums break-words">{formatRupee(row.amount)}</p>
         </div>
       </div>
       {Number(row.outstanding_amount ?? 0) > 0 ? (

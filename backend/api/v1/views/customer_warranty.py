@@ -14,6 +14,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -22,6 +23,7 @@ from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from billing.models import DirectSale, DirectSaleLine
 from contracts.models import Subscription
 from service_desk.models import (
     ServiceDeskCase,
@@ -44,31 +46,146 @@ def _customer_or_404(request):
     return customer
 
 
-def _subscription_for_product(customer, product_id):
-    """The customer's most recent subscription for this product, if any."""
-    return (
-        Subscription.objects.filter(customer=customer, product_id=product_id)
-        .select_related("product", "delivery")
-        .order_by("-start_date", "-id")
+def _parse_optional_int(raw):
+    if raw in (None, ""):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _resolve_product_on_subscription(subscription, product_id):
+    """Return the exact Product attached to a subscription (primary or Rent/Lease ContractItem)."""
+    if product_id in (None, ""):
+        return subscription.product
+    try:
+        pid = int(product_id)
+    except (TypeError, ValueError):
+        return None
+    if subscription.product_id == pid:
+        return subscription.product
+    item = (
+        subscription.contract_items.select_related("product")
+        .exclude(status="CLOSED")
+        .filter(product_id=pid)
         .first()
     )
+    return item.product if item is not None else None
+
+
+def _subscription_for_product(customer, product_id, subscription_id=None):
+    """The customer's matching subscription (primary product or Rent/Lease ContractItem)."""
+    qs = (
+        Subscription.objects.filter(customer=customer)
+        .filter(
+            Q(product_id=product_id)
+            | Q(
+                contract_items__product_id=product_id,
+            ) & ~Q(contract_items__status="CLOSED")
+        )
+        .select_related("product", "delivery")
+        .distinct()
+        .order_by("-start_date", "-id")
+    )
+    if subscription_id is not None:
+        qs = qs.filter(pk=subscription_id)
+    return qs.first()
+
+
+def _direct_sale_line_for_product(customer, product_id, direct_sale_id=None):
+    """The customer's matching DirectSaleLine for this product (IDOR-safe)."""
+    qs = (
+        DirectSaleLine.objects.filter(
+            direct_sale__customer=customer,
+            product_id=product_id,
+        )
+        .select_related("direct_sale", "product")
+        .order_by("-direct_sale__sale_date", "-direct_sale__id", "-id")
+    )
+    if direct_sale_id is not None:
+        qs = qs.filter(direct_sale_id=direct_sale_id)
+    return qs.first()
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def warranty_check_view(request, product_id: int):
-    """Warranty coverage for one of the customer's own products."""
+    """Warranty coverage for one of the customer's own products (single, bundle, or direct sale)."""
     customer = _customer_or_404(request)
-    subscription = _subscription_for_product(customer, product_id)
+    sub_id = _parse_optional_int(request.query_params.get("subscription_id"))
+    sale_id = _parse_optional_int(request.query_params.get("direct_sale_id"))
 
-    if subscription is None:
-        # 404 rather than an empty coverage object: the customer has no
-        # relationship with this product, and saying "not covered" would imply
-        # they own it and the warranty lapsed.
-        raise NotFound("No subscription found for this product.")
+    if sale_id is not None:
+        line = _direct_sale_line_for_product(customer, product_id, direct_sale_id=sale_id)
+        if line is None:
+            raise NotFound("No direct sale item found for this product.")
+        sale_date = line.direct_sale.sale_date
+        base = build_coverage(product=line.product, subscription=None).as_dict()
+        mfg_months = int(line.product.warranty_months_manufacturing or 0)
+        str_months = int(line.product.warranty_months_structural or 0)
+        enabled = bool(line.product.warranty_enabled)
+        today = timezone.localdate()
+        mfg_exp = _add_months(sale_date, mfg_months) if (sale_date and mfg_months) else None
+        str_exp = _add_months(sale_date, str_months) if (sale_date and str_months) else None
+        base.update(
+            {
+                "purchase_date": sale_date.isoformat() if sale_date else None,
+                "manufacturing_expiry": mfg_exp.isoformat() if mfg_exp else None,
+                "structural_expiry": str_exp.isoformat() if str_exp else None,
+                "is_manufacturing_active": bool(enabled and mfg_exp and today <= mfg_exp),
+                "is_structural_active": bool(enabled and str_exp and today <= str_exp),
+                "coverage_basis": "DIRECT_SALE",
+                "source_type": "DIRECT_SALE",
+                "direct_sale_id": line.direct_sale_id,
+                "direct_sale_no": line.direct_sale.sale_no,
+            }
+        )
+        return Response(base)
 
-    coverage = build_coverage(product=subscription.product, subscription=subscription)
-    return Response(coverage.as_dict())
+    subscription = _subscription_for_product(customer, product_id, subscription_id=sub_id)
+    if subscription is not None:
+        target_product = _resolve_product_on_subscription(subscription, product_id) or subscription.product
+        coverage = build_coverage(product=target_product, subscription=subscription).as_dict()
+        coverage.update(
+            {
+                "source_type": "SUBSCRIPTION",
+                "subscription_id": subscription.id,
+                "subscription_number": subscription.subscription_number,
+            }
+        )
+        return Response(coverage)
+
+    if sub_id is None:
+        line = _direct_sale_line_for_product(customer, product_id)
+        if line is not None:
+            sale_date = line.direct_sale.sale_date
+            base = build_coverage(product=line.product, subscription=None).as_dict()
+            mfg_months = int(line.product.warranty_months_manufacturing or 0)
+            str_months = int(line.product.warranty_months_structural or 0)
+            enabled = bool(line.product.warranty_enabled)
+            today = timezone.localdate()
+            mfg_exp = _add_months(sale_date, mfg_months) if (sale_date and mfg_months) else None
+            str_exp = _add_months(sale_date, str_months) if (sale_date and str_months) else None
+            base.update(
+                {
+                    "purchase_date": sale_date.isoformat() if sale_date else None,
+                    "manufacturing_expiry": mfg_exp.isoformat() if mfg_exp else None,
+                    "structural_expiry": str_exp.isoformat() if str_exp else None,
+                    "is_manufacturing_active": bool(enabled and mfg_exp and today <= mfg_exp),
+                    "is_structural_active": bool(enabled and str_exp and today <= str_exp),
+                    "coverage_basis": "DIRECT_SALE",
+                    "source_type": "DIRECT_SALE",
+                    "direct_sale_id": line.direct_sale_id,
+                    "direct_sale_no": line.direct_sale.sale_no,
+                }
+            )
+            return Response(base)
+
+    # 404 rather than an empty coverage object: the customer has no
+    # relationship with this product, and saying "not covered" would imply
+    # they own it and the warranty lapsed.
+    raise NotFound("No subscription or direct sale found for this product.")
 
 
 @api_view(["GET"])
@@ -154,6 +271,7 @@ def warranty_claim_create_view(request):
     customer = _customer_or_404(request)
 
     subscription_id = request.data.get("subscription_id")
+    requested_product_id = request.data.get("product_id")
     defect_description = str(request.data.get("defect_description") or "").strip()
     discovered_raw = request.data.get("defect_date_discovered")
 
@@ -173,6 +291,12 @@ def warranty_claim_create_view(request):
         pk=subscription_id,
         customer=customer,
     )
+    target_product = _resolve_product_on_subscription(subscription, requested_product_id)
+    if target_product is None:
+        return Response(
+            {"detail": "Selected product does not belong to this contract/subscription."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     discovered = timezone.localdate()
     if discovered_raw:
@@ -186,7 +310,7 @@ def warranty_claim_create_view(request):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-    coverage = build_coverage(product=subscription.product, subscription=subscription)
+    coverage = build_coverage(product=target_product, subscription=subscription)
     if coverage.purchase_date is None:
         return Response(
             {
@@ -218,12 +342,12 @@ def warranty_claim_create_view(request):
         # the same queue staff already work from.
         case = ServiceDeskCase.objects.create(
             subscription=subscription,
-            product=subscription.product,
-            issue_summary=f"Warranty claim: {defect_description[:180]}",
+            product=target_product,
+            issue_summary=f"Warranty claim ({target_product.name}): {defect_description[:140]}",
         )
         claim = WarrantyClaim.objects.create(
             service_case=case,
-            product=subscription.product,
+            product=target_product,
             subscription=subscription,
             warranty_type=warranty_type,
             warranty_start_date=coverage.purchase_date,
@@ -240,6 +364,8 @@ def warranty_claim_create_view(request):
         {
             "id": claim.id,
             "service_case_id": case.id,
+            "product_id": target_product.id,
+            "product_name": target_product.name,
             "claim_status": claim.claim_status,
             "warranty_type": claim.warranty_type,
             "is_in_warranty": claim.is_in_warranty,
@@ -254,17 +380,18 @@ def warranty_claim_create_view(request):
 def warranty_extended_plans_view(request, product_id: int):
     """Extended-warranty options available for one of the customer's products."""
     customer = _customer_or_404(request)
-    subscription = _subscription_for_product(customer, product_id)
+    sub_id = _parse_optional_int(request.query_params.get("subscription_id"))
+    subscription = _subscription_for_product(customer, product_id, subscription_id=sub_id)
     if subscription is None:
         raise NotFound("No subscription found for this product.")
 
-    product = subscription.product
+    product = _resolve_product_on_subscription(subscription, product_id) or subscription.product
     max_months = int(product.warranty_months_extended_max or 0)
     if not product.warranty_enabled or max_months <= 0:
         return Response({"available": False, "plans": []})
 
     existing = WarrantyExtendedPlan.objects.filter(
-        subscription=subscription, is_active=True
+        subscription=subscription, product=product, is_active=True
     ).first()
 
     base_price = Decimal(str(product.base_price or 0))
@@ -303,6 +430,7 @@ def warranty_enroll_extended_view(request):
     """Enrol one of the customer's subscriptions in an extended-warranty plan."""
     customer = _customer_or_404(request)
     subscription_id = request.data.get("subscription_id")
+    requested_product_id = request.data.get("product_id")
     months_raw = request.data.get("plan_duration_months")
 
     if not subscription_id or not months_raw:
@@ -323,7 +451,12 @@ def warranty_enroll_extended_view(request):
         pk=subscription_id,
         customer=customer,
     )
-    product = subscription.product
+    product = _resolve_product_on_subscription(subscription, requested_product_id)
+    if product is None:
+        return Response(
+            {"detail": "Selected product does not belong to this contract/subscription."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
     max_months = int(product.warranty_months_extended_max or 0)
 
     if not product.warranty_enabled or max_months <= 0:
@@ -338,10 +471,10 @@ def warranty_enroll_extended_view(request):
         )
 
     if WarrantyExtendedPlan.objects.filter(
-        subscription=subscription, is_active=True
+        subscription=subscription, product=product, is_active=True
     ).exists():
         return Response(
-            {"detail": "This subscription already has an active extended warranty."},
+            {"detail": "This product already has an active extended warranty on this contract."},
             status=status.HTTP_400_BAD_REQUEST,
         )
 

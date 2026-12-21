@@ -77,7 +77,7 @@ export default function CustomerDirectSalesPage() {
                 <div key={row.id} className="rounded-2xl border border-border bg-card p-4 shadow-xs">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-foreground truncate">
+                      <div className="text-sm font-bold text-foreground break-words">
                         {row.invoice_number || row.document_number || `Direct Sale #${row.id}`}
                       </div>
                       <div className="text-xs text-muted-foreground mt-0.5">
@@ -87,18 +87,18 @@ export default function CustomerDirectSalesPage() {
                     <ERPStatusBadge status={row.status || "DRAFT"} />
                   </div>
 
-                  <div className="mt-3 grid grid-cols-3 gap-2 border-t border-border/60 pt-2.5 text-xs">
-                    <div>
+                  <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-border/60 pt-2.5 text-xs sm:grid-cols-3">
+                    <div className="min-w-0">
                       <span className="text-muted-foreground">Total</span>
-                      <div className="font-bold text-foreground mt-0.5">{formatRupee(row.grand_total)}</div>
+                      <div className="font-bold text-foreground mt-0.5 tabular-nums break-words">{formatRupee(row.grand_total)}</div>
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <span className="text-muted-foreground">Paid</span>
-                      <div className="font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">{formatRupee(row.paid_amount)}</div>
+                      <div className="font-bold text-emerald-700 dark:text-emerald-400 mt-0.5 tabular-nums break-words">{formatRupee(row.paid_amount)}</div>
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <span className="text-muted-foreground">Due</span>
-                      <div className={`font-bold mt-0.5 ${Number(row.outstanding_amount ?? 0) > 0 ? "text-amber-700 dark:text-amber-400" : "text-foreground"}`}>
+                      <div className={`font-bold mt-0.5 tabular-nums break-words ${Number(row.outstanding_amount ?? 0) > 0 ? "text-amber-700 dark:text-amber-400" : "text-foreground"}`}>
                         {formatRupee(row.outstanding_amount)}
                       </div>
                     </div>

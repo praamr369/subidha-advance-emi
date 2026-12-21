@@ -39,19 +39,19 @@ export default function CustomerPageShell({
             {backLabel ?? "Back"}
           </Link>
         ) : null}
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold tracking-tight text-foreground leading-tight truncate">{title}</h1>
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-foreground leading-snug break-words">{title}</h1>
             {subtitle ? (
-              <p className="mt-0.5 text-xs font-medium text-muted-foreground leading-relaxed">{subtitle}</p>
+              <p className="mt-0.5 text-xs font-medium text-muted-foreground leading-relaxed break-words">{subtitle}</p>
             ) : null}
           </div>
-          {actions ? <div className="shrink-0 flex items-center gap-2">{actions}</div> : null}
+          {actions ? <div className="flex flex-wrap items-center gap-2 sm:shrink-0">{actions}</div> : null}
         </div>
       </div>
 
       {/* Page content */}
-      <div className={cn(noPad ? "" : "px-4 py-4")}>{children}</div>
+      <div className={cn("min-w-0 overflow-x-clip", noPad ? "" : "px-3.5 py-4 sm:px-4")}>{children}</div>
     </div>
   );
 }
@@ -75,16 +75,16 @@ export function CPageStat({
   }[tone];
 
   return (
-    <div className="flex-1 min-w-0 rounded-2xl border border-border bg-card p-3.5 shadow-xs">
-      <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground truncate">{label}</p>
-      <p className={cn("mt-1 text-lg font-black truncate tracking-tight", valueColor)}>{value}</p>
+    <div className="min-w-0 flex-1 rounded-2xl border border-border bg-card p-3 sm:p-3.5 shadow-xs">
+      <p className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-muted-foreground leading-tight break-words">{label}</p>
+      <p className={cn("mt-1 text-base sm:text-lg font-black leading-tight tabular-nums break-words tracking-tight", valueColor)}>{value}</p>
     </div>
   );
 }
 
 /* Row of stat tiles */
 export function CPageStats({ children }: { children: ReactNode }) {
-  return <div className="flex gap-2 overflow-x-auto pb-1">{children}</div>;
+  return <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap pb-1">{children}</div>;
 }
 
 /* Section divider with label */
@@ -123,7 +123,7 @@ export function CPageTabs<T extends string>({
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+    <div className="flex gap-1.5 overflow-x-auto pb-1 [-webkit-overflow-scrolling:touch] [scrollbar-width:none]">
       {tabs.map((t) => (
         <button
           key={t.value}

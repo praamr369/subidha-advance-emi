@@ -1,12 +1,43 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import { WorkspaceSection } from "@/components/ui/workspace";
 import { apiFetch } from "@/lib/api";
 import { apiPaths } from "@/lib/api-paths";
+import {
+  getCustomerDirectSale,
+  listCustomerDirectSales,
+  type CustomerDirectSaleListItem,
+} from "@/services/customer";
 
-type Subscription = { id: number; product_name: string; subscription_number: string; product_id: number };
+type ContractLineItem = {
+  id?: number;
+  product?: number;
+  product_id?: number;
+  product_name?: string;
+  quantity?: number;
+};
+
+type Subscription = {
+  id: number;
+  product_name: string;
+  subscription_number: string;
+  product_id: number;
+  contract_items?: ContractLineItem[];
+};
+
+type WarrantyChoice = {
+  key: string;
+  sourceType: "SUBSCRIPTION" | "DIRECT_SALE";
+  sourceId: number;
+  productId: number;
+  label: string;
+  productName: string;
+  invoice?: string;
+};
+
 type WarrantyInfo = {
   product_id: number;
   product_name: string;
@@ -19,59 +50,173 @@ type WarrantyInfo = {
   structural_expiry: string | null;
   is_manufacturing_active: boolean;
   is_structural_active: boolean;
+  coverage_basis?: string;
+  source_type?: string;
+  subscription_id?: number;
+  direct_sale_id?: number;
+  direct_sale_no?: string;
 };
 
 export default function WarrantyCheckPage() {
+  const searchParams = useSearchParams();
+  const qSubId = (searchParams.get("subscription") || "").trim();
+  const qSaleId = (searchParams.get("direct_sale") || "").trim();
+  const qProductId = (searchParams.get("product_id") || "").trim();
+
   const [subs, setSubs] = useState<Subscription[]>([]);
-  const [selectedSub, setSelectedSub] = useState("");
+  const [sales, setSales] = useState<CustomerDirectSaleListItem[]>([]);
+  const [saleChoices, setSaleChoices] = useState<WarrantyChoice[]>([]);
+  const [selectedKey, setSelectedKey] = useState("");
   const [info, setInfo] = useState<WarrantyInfo | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    apiFetch(`${apiPaths.customer.subscriptions}?page_size=50`)
-      .then((d) => setSubs(Array.isArray(d) ? d as Subscription[] : ((d as { results?: Subscription[] })?.results ?? [])))
-      .catch(() => {});
+    void Promise.all([
+      apiFetch(`${apiPaths.customer.subscriptions}?page_size=50`)
+        .then((d) => setSubs(Array.isArray(d) ? (d as Subscription[]) : ((d as { results?: Subscription[] })?.results ?? [])))
+        .catch(() => {}),
+      listCustomerDirectSales({ pageSize: 50 })
+        .then((d) => setSales(d.results || []))
+        .catch(() => {}),
+    ]);
   }, []);
 
-  const handleCheck = async () => {
-    const sub = subs.find((s) => String(s.id) === selectedSub);
-    if (!sub) return;
+  useEffect(() => {
+    if (sales.length === 0) return;
+    let active = true;
+    void Promise.all(
+      sales.slice(0, 20).map((s) =>
+        getCustomerDirectSale(s.id)
+          .then((detail) =>
+            (detail.line_items || [])
+              .filter((line) => Number(line.product_id) > 0)
+              .map((line, idx) => ({
+                key: `sale-${s.id}-${line.product_id}-${idx}`,
+                sourceType: "DIRECT_SALE" as const,
+                sourceId: s.id,
+                productId: Number(line.product_id),
+                productName: String(line.product_name || line.description || `Product #${line.product_id}`),
+                invoice: detail.invoice_number || detail.document_number || "",
+                label: `[Direct Sale] ${detail.invoice_number || detail.document_number || `Sale #${s.id}`} — ${line.product_name || line.description || `Item ${idx + 1}`}`,
+              }))
+          )
+          .catch(() => [])
+      )
+    ).then((nested) => {
+      if (active) setSaleChoices(nested.flat());
+    });
+    return () => {
+      active = false;
+    };
+  }, [sales]);
+
+  const choices = useMemo<WarrantyChoice[]>(() => {
+    const subItems: WarrantyChoice[] = [];
+    for (const s of subs) {
+      const items = Array.isArray(s.contract_items) ? s.contract_items : [];
+      if (items.length > 0) {
+        items.forEach((it, idx) => {
+          const pid = Number(it.product_id ?? it.product);
+          if (!pid) return;
+          const cleanName = (it.product_name || s.product_name || `Item ${idx + 1}`)
+            .replace(/\s*\([^)]+:[^)]+\)\s*$/i, "")
+            .trim();
+          subItems.push({
+            key: `sub-${s.id}-${pid}-${idx}`,
+            sourceType: "SUBSCRIPTION",
+            sourceId: s.id,
+            productId: pid,
+            productName: cleanName,
+            label: `${s.subscription_number} — ${cleanName}${items.length > 1 ? ` (Item ${idx + 1}/${items.length})` : ""}`,
+          });
+        });
+      } else if (s.product_id) {
+        subItems.push({
+          key: `sub-${s.id}-${s.product_id}`,
+          sourceType: "SUBSCRIPTION",
+          sourceId: s.id,
+          productId: s.product_id,
+          productName: s.product_name,
+          label: `${s.subscription_number} — ${s.product_name}`,
+        });
+      }
+    }
+    return [...subItems, ...saleChoices];
+  }, [subs, saleChoices]);
+
+  const runCheck = useCallback(async (choice: WarrantyChoice) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch(apiPaths.warranty.check(sub.product_id));
+      const query =
+        choice.sourceType === "DIRECT_SALE"
+          ? `?direct_sale_id=${choice.sourceId}`
+          : `?subscription_id=${choice.sourceId}`;
+      const res = await apiFetch(`${apiPaths.warranty.check(choice.productId)}${query}`);
       setInfo(res as WarrantyInfo);
     } catch {
-      setError("Could not fetch warranty information.");
+      setError("Could not fetch warranty information for this product.");
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (selectedKey || choices.length === 0 || !qProductId) return;
+    const match = choices.find((c) => {
+      if (String(c.productId) !== qProductId) return false;
+      if (qSaleId && c.sourceType === "DIRECT_SALE" && String(c.sourceId) === qSaleId) return true;
+      if (qSubId && c.sourceType === "SUBSCRIPTION" && String(c.sourceId) === qSubId) return true;
+      return !qSaleId && !qSubId;
+    });
+    if (match) {
+      setSelectedKey(match.key);
+      void runCheck(match);
+    }
+  }, [choices, qProductId, qSaleId, qSubId, selectedKey, runCheck]);
+
+  const selectedChoice = choices.find((c) => c.key === selectedKey) || null;
+
+  const handleCheck = async () => {
+    if (!selectedChoice) return;
+    await runCheck(selectedChoice);
   };
+
+  const claimHref = selectedChoice
+    ? selectedChoice.sourceType === "DIRECT_SALE"
+      ? `/customer/warranty/claim?direct_sale=${selectedChoice.sourceId}&product_id=${selectedChoice.productId}&product_name=${encodeURIComponent(selectedChoice.productName)}${selectedChoice.invoice ? `&invoice=${encodeURIComponent(selectedChoice.invoice)}` : ""}`
+      : `/customer/warranty/claim?subscription=${selectedChoice.sourceId}&product_id=${selectedChoice.productId}&product_name=${encodeURIComponent(selectedChoice.productName)}`
+    : "/customer/warranty/claim";
+
+  const extendedHref =
+    selectedChoice && selectedChoice.sourceType === "SUBSCRIPTION"
+      ? `/customer/warranty/extended?subscription=${selectedChoice.sourceId}&product_id=${selectedChoice.productId}`
+      : "/customer/warranty/extended";
 
   return (
     <ERPPageShell
       title="Warranty Check"
-      subtitle="Check warranty coverage for your products"
+      subtitle="Check warranty coverage for any product in your contracts or direct sales"
       breadcrumbs={[{ label: "Home", href: "/customer" }, { label: "Warranty" }, { label: "Check Coverage" }]}
     >
       <div className="max-w-2xl mx-auto space-y-6">
         <WorkspaceSection title="Select Product">
-          <div className="flex gap-3">
+          <div className="flex flex-col gap-3 sm:flex-row">
             <select
-              className="flex-1 border rounded-lg px-3 py-2 bg-white dark:bg-gray-800 dark:border-gray-600"
-              value={selectedSub}
-              onChange={(e) => { setSelectedSub(e.target.value); setInfo(null); }}
+              className="flex-1 min-h-[44px] border rounded-lg px-3 py-2 bg-white dark:bg-gray-800 dark:border-gray-600 text-sm"
+              value={selectedKey}
+              onChange={(e) => { setSelectedKey(e.target.value); setInfo(null); }}
             >
-              <option value="">Choose a subscription...</option>
-              {subs.map((s) => (
-                <option key={s.id} value={s.id}>{s.subscription_number} — {s.product_name}</option>
+              <option value="">Choose a product from your contracts or sales...</option>
+              {choices.map((c) => (
+                <option key={c.key} value={c.key}>{c.label}</option>
               ))}
             </select>
             <button
               onClick={handleCheck}
-              disabled={!selectedSub || loading}
-              className="px-4 py-2 bg-blue-600 text-white rounded-lg font-medium disabled:opacity-50 hover:bg-blue-700"
+              disabled={!selectedKey || loading}
+              className="min-h-[44px] px-4 py-2 bg-blue-600 text-white rounded-lg font-medium disabled:opacity-50 hover:bg-blue-700"
             >
               {loading ? "Checking..." : "Check"}
             </button>
@@ -85,15 +230,15 @@ export default function WarrantyCheckPage() {
               <WorkspaceSection title="Warranty Status">
                 <div className="text-center py-6">
                   <div className="text-3xl mb-2">❌</div>
-                  <p className="font-medium">No warranty on this product</p>
+                  <p className="font-medium">No warranty on {info.product_name}</p>
                   <p className="text-sm text-gray-500 mt-1">This product does not have a manufacturer warranty.</p>
                 </div>
               </WorkspaceSection>
             ) : (
-              <WorkspaceSection title="Warranty Coverage">
+              <WorkspaceSection title={`Warranty Coverage — ${info.product_name}`}>
                 <div className="space-y-4">
                   <div className={`p-4 rounded-lg border-2 ${info.is_manufacturing_active ? "border-green-400 bg-green-50 dark:bg-green-900/20" : "border-gray-200 bg-gray-50 dark:bg-gray-800"}`}>
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <div>
                         <div className="font-semibold">Manufacturing Warranty</div>
                         <div className="text-sm text-gray-600 dark:text-gray-400">{info.manufacturing_months} months — defects in materials/workmanship</div>
@@ -110,7 +255,7 @@ export default function WarrantyCheckPage() {
                   </div>
 
                   <div className={`p-4 rounded-lg border-2 ${info.is_structural_active ? "border-blue-400 bg-blue-50 dark:bg-blue-900/20" : "border-gray-200 bg-gray-50 dark:bg-gray-800"}`}>
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <div>
                         <div className="font-semibold">Structural Warranty</div>
                         <div className="text-sm text-gray-600 dark:text-gray-400">{info.structural_months} months — frame & structural integrity</div>
@@ -126,12 +271,12 @@ export default function WarrantyCheckPage() {
                     )}
                   </div>
 
-                  {info.extended_months_max > 0 && (
+                  {info.extended_months_max > 0 && selectedChoice?.sourceType === "SUBSCRIPTION" && (
                     <div className="p-3 bg-purple-50 dark:bg-purple-900/20 rounded-lg border border-purple-200">
                       <div className="text-sm font-medium text-purple-800 dark:text-purple-200">
                         Extended warranty available up to {info.extended_months_max} months
                       </div>
-                      <a href="/customer/warranty/extended" className="text-xs text-purple-600 underline mt-1 inline-block">
+                      <a href={extendedHref} className="text-xs text-purple-600 underline mt-1 inline-block">
                         Enroll in Extended Warranty →
                       </a>
                     </div>
@@ -140,11 +285,11 @@ export default function WarrantyCheckPage() {
               </WorkspaceSection>
             )}
 
-            <div className="flex gap-3">
-              <a href="/customer/warranty/claim" className="flex-1 py-2 text-center bg-orange-600 text-white rounded-lg font-medium hover:bg-orange-700 text-sm">
-                File a Warranty Claim
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <a href={claimHref} className="flex-1 py-2.5 text-center bg-orange-600 text-white rounded-lg font-medium hover:bg-orange-700 text-sm">
+                Request Service / Warranty
               </a>
-              <a href="/customer/warranty/service-history" className="flex-1 py-2 text-center border border-gray-300 rounded-lg text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-800">
+              <a href="/customer/warranty/service-history" className="flex-1 py-2.5 text-center border border-gray-300 rounded-lg text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-800">
                 View Service History
               </a>
             </div>

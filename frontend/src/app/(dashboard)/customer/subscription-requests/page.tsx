@@ -46,7 +46,7 @@ function RequestCard({ row }: { row: SubscriptionRequestRecord }) {
     <CPageCard href={`/customer/subscription-requests/${row.id}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-bold text-foreground truncate">
+          <div className="text-sm font-bold text-foreground break-words leading-snug">
             {row.product_name || `Request #${row.id}`}
           </div>
           <div className="mt-0.5 text-xs font-mono text-muted-foreground">REQ-{row.id}</div>

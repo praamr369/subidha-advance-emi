@@ -44,32 +44,32 @@ export default function DrawResultsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-6 md:p-12">
+    <div className="min-h-screen bg-background px-3.5 py-5 sm:px-6 md:p-10">
       <div className="max-w-6xl mx-auto">
         {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-4xl font-bold text-gray-900 mb-2">Promotional Benefit Results</h1>
-          <p className="text-gray-600">Past and upcoming promotional benefit results</p>
+        <div className="mb-6">
+          <h1 className="text-2xl sm:text-3xl font-bold text-foreground mb-1.5 break-words">Promotional Benefit Results</h1>
+          <p className="text-sm text-muted-foreground">Past and upcoming promotional benefit results</p>
         </div>
 
         {error && (
-          <div className="bg-red-50 border-l-4 border-red-500 p-4 mb-8 rounded">
-            <p className="text-red-700">{error}</p>
+          <div className="bg-red-50 dark:bg-red-950/30 border-l-4 border-red-500 p-4 mb-6 rounded-xl">
+            <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
           </div>
         )}
 
         {/* Results List */}
         <div className="space-y-4">
           {results.map((result) => (
-            <div key={result.id} className="bg-white rounded-lg shadow-md p-6 hover:shadow-lg transition">
-              <div className="grid md:grid-cols-3 gap-4 mb-4">
+            <div key={result.id} className="bg-card border border-border rounded-2xl shadow-sm p-4 sm:p-6 hover:shadow-md transition">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4 mb-4">
                 <div>
-                  <p className="text-sm text-gray-500 mb-1">Batch</p>
-                  <p className="text-lg font-semibold text-gray-900">{result.batch_name}</p>
+                  <p className="text-xs text-muted-foreground mb-0.5">Batch</p>
+                  <p className="text-base sm:text-lg font-semibold text-foreground break-words">{result.batch_name}</p>
                 </div>
                 <div>
-                  <p className="text-sm text-gray-500 mb-1">Benefit Date</p>
-                  <p className="text-lg font-semibold text-gray-900">
+                  <p className="text-xs text-muted-foreground mb-0.5">Benefit Date</p>
+                  <p className="text-base sm:text-lg font-semibold text-foreground">
                     {new Date(result.draw_date).toLocaleDateString('en-IN', {
                       year: 'numeric',
                       month: 'long',
@@ -78,8 +78,8 @@ export default function DrawResultsPage() {
                   </p>
                 </div>
                 <div>
-                  <p className="text-sm text-gray-500 mb-1">Participants</p>
-                  <p className="text-lg font-semibold text-gray-900">{result.total_participants.toLocaleString()}</p>
+                  <p className="text-xs text-muted-foreground mb-0.5">Participants</p>
+                  <p className="text-base sm:text-lg font-semibold text-foreground tabular-nums">{result.total_participants.toLocaleString()}</p>
                 </div>
               </div>
 

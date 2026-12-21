@@ -60,31 +60,31 @@ export default function ReceiptPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-100 p-6 md:p-12">
-      <div className="max-w-2xl mx-auto bg-white rounded-lg shadow-xl p-8 md:p-12">
+    <div className="min-h-screen bg-muted/30 p-3 sm:p-6 md:p-10">
+      <div className="max-w-2xl mx-auto bg-white text-gray-900 rounded-2xl border border-gray-200 shadow-sm p-4 sm:p-8 md:p-10">
         {/* Receipt Header */}
-        <div className="border-b-2 border-gray-200 pb-6 mb-6">
-          <div className="flex items-center justify-between mb-6">
+        <div className="border-b-2 border-gray-200 pb-5 mb-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <h1 className="text-3xl font-bold text-gray-900">RECEIPT</h1>
-              <p className="text-gray-500 text-sm"># {receipt.id.slice(0, 8).toUpperCase()}</p>
+              <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">RECEIPT</h1>
+              <p className="text-gray-500 text-xs sm:text-sm font-mono"># {receipt.id.slice(0, 8).toUpperCase()}</p>
             </div>
-            <div className="text-right">
-              <p className="font-semibold text-gray-800">{docTheme.businessName}</p>
+            <div className="sm:text-right">
+              <p className="font-semibold text-gray-800 break-words">{docTheme.businessName}</p>
               {docTheme.phone ? <p className="text-xs text-gray-500">{docTheme.phone}</p> : null}
-              {docTheme.email ? <p className="text-xs text-gray-500">{docTheme.email}</p> : null}
-              <p className="text-sm text-gray-500">Subscription Payments</p>
+              {docTheme.email ? <p className="text-xs text-gray-500 break-all">{docTheme.email}</p> : null}
+              <p className="text-xs sm:text-sm text-gray-500">Subscription Payments</p>
             </div>
           </div>
         </div>
 
         {/* Receipt Details */}
-        <div className="grid md:grid-cols-2 gap-8 mb-8">
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 mb-6">
           {/* Transaction Details */}
           <div>
-            <h3 className="text-sm font-bold text-gray-900 uppercase mb-4">Transaction Details</h3>
-            <div className="space-y-3 text-sm">
-              <div className="flex justify-between">
+            <h3 className="text-xs sm:text-sm font-bold text-gray-900 uppercase mb-3">Transaction Details</h3>
+            <div className="space-y-2.5 text-xs sm:text-sm">
+              <div className="flex flex-wrap justify-between gap-2">
                 <span className="text-gray-600">Date:</span>
                 <span className="font-semibold text-gray-900">
                   {new Date(receipt.date).toLocaleDateString('en-IN', {
@@ -94,13 +94,13 @@ export default function ReceiptPage() {
                   })}
                 </span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex flex-wrap justify-between gap-2">
                 <span className="text-gray-600">Payment Method:</span>
                 <span className="font-semibold text-gray-900 uppercase">{receipt.method}</span>
               </div>
-              <div className="flex justify-between">
+              <div className="flex flex-wrap justify-between gap-2">
                 <span className="text-gray-600">Reference ID:</span>
-                <span className="font-semibold text-gray-900 font-mono">{receipt.reference_id}</span>
+                <span className="font-semibold text-gray-900 font-mono break-all">{receipt.reference_id}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-gray-600">Status:</span>

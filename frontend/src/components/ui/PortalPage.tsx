@@ -67,11 +67,11 @@ function StatTile({ stat, index }: { stat: PortalStat; index: number }) {
   return (
     <div
       key={`${stat.label}-${index}`}
-      className="portal-stat-tile rounded-xl border border-border bg-card p-4"
+      className="portal-stat-tile min-w-0 rounded-xl border border-border bg-card p-3 sm:p-4"
     >
-      <div className="enterprise-eyebrow">{stat.label}</div>
-      <div className="mt-2 flex items-baseline justify-between gap-2">
-        <div className={cn("enterprise-metric", statToneClass(stat.tone))}>
+      <div className="enterprise-eyebrow break-words leading-tight">{stat.label}</div>
+      <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
+        <div className={cn("enterprise-metric tabular-nums break-words", statToneClass(stat.tone))}>
           {normalizeStatValue(stat.value)}
         </div>
         {delta ? (
@@ -414,7 +414,7 @@ export default function PortalPage({
                 />
 
                 {stats.length > 0 ? (
-                  <div className="portal-page-stats workspace-kpi-band grid grid-cols-1 gap-3 p-3 sm:grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))]">
+                  <div className="portal-page-stats workspace-kpi-band grid grid-cols-2 gap-2.5 p-2.5 sm:gap-3 sm:p-3 sm:grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))]">
                     {stats.map((stat, index) => (
                       <StatTile key={`${stat.label}-${index}`} stat={stat} index={index} />
                     ))}
@@ -512,7 +512,7 @@ export default function PortalPage({
                 </div>
 
                 {stats.length > 0 ? (
-                  <div className="portal-page-stats workspace-kpi-band grid grid-cols-1 gap-3 p-3 sm:grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))]">
+                  <div className="portal-page-stats workspace-kpi-band grid grid-cols-2 gap-2.5 p-2.5 sm:gap-3 sm:p-3 sm:grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))]">
                     {stats.map((stat, index) => (
                       <StatTile key={`${stat.label}-${index}`} stat={stat} index={index} />
                     ))}

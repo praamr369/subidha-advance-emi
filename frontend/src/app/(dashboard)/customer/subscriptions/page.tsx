@@ -138,7 +138,7 @@ function SubscriptionCard({ sub }: { sub: CustomerSubscription }) {
               <div className="divide-y divide-border/50">
                 {sub.contract_items.map((item, idx) => (
                   <div key={item.id || idx} className="py-1 flex items-center justify-between gap-1 text-[11px]">
-                    <span className="font-medium text-foreground truncate">
+                    <span className="font-medium text-foreground break-words leading-snug">
                       {idx + 1}. {(item.product_name || "").replace(/\s*\([^)]+:[^)]+\)\s*$/i, "").trim()} × {item.quantity}
                     </span>
                     <span className="font-semibold text-primary shrink-0">{formatRupee(item.monthly_amount)}/mo</span>

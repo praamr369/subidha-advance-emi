@@ -55,14 +55,14 @@ function DeliveryCard({ row }: { row: DeliveryRecord }) {
     <CPageCard href={`/customer/deliveries/${row.id}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-bold text-foreground truncate">
+          <div className="text-sm font-bold text-foreground break-words">
             {row.delivery_reference || `DEL-${row.id}`}
           </div>
-          <div className="text-xs text-muted-foreground mt-0.5">
+          <div className="text-xs text-muted-foreground mt-0.5 break-words">
             {row.subscription_number || "—"}
           </div>
           {row.product_name ? (
-            <div className="text-xs text-muted-foreground mt-0.5 truncate">{row.product_name}</div>
+            <div className="text-xs text-muted-foreground mt-0.5 break-words leading-snug">{row.product_name}</div>
           ) : null}
         </div>
         <ERPStatusBadge status={row.status} />
@@ -73,9 +73,9 @@ function DeliveryCard({ row }: { row: DeliveryRecord }) {
           <div className="font-semibold mt-0.5">{formatDate(event.value)}</div>
         </div>
         {row.delivery_reference ? (
-          <div>
+          <div className="min-w-0">
             <span className="text-muted-foreground">Reference</span>
-            <div className="font-mono font-semibold mt-0.5 truncate">{row.delivery_reference}</div>
+            <div className="font-mono font-semibold mt-0.5 break-all">{row.delivery_reference}</div>
           </div>
         ) : null}
       </div>
