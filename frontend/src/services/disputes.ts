@@ -20,6 +20,9 @@ export interface CustomerDispute {
   resolved_at: string | null;
   created_at: string;
   updated_at: string;
+  is_sla_breached?: boolean;
+  is_sla_compliant?: boolean;
+  days_since_creation?: number;
 }
 
 export interface DisputeListResponse {

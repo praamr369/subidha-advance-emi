@@ -18,7 +18,6 @@ import {
   getDisputeSLAStatus,
   moveDisputeToReview,
   escalateDispute,
-  formatSLAStatus,
   DisputeSLAStatus,
 } from "@/services/dispute-sla";
 
@@ -74,7 +73,6 @@ export default function DisputesPage() {
   const [notifyBusy, setNotifyBusy] = useState(false);
   const [notifyResult, setNotifyResult] = useState<string | null>(null);
 
-  const [slaAction, setSLAAction] = useState<"move-review" | "escalate" | null>(null);
   const [slaActionBusy, setSLAActionBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -160,7 +158,6 @@ export default function DisputesPage() {
     setPatchMsg(null);
     setNotifyResult(null);
     setNotifyMsg("");
-    setSLAAction(null);
     setSLAActionBusy(false);
 
     // Load SLA status
@@ -260,8 +257,8 @@ export default function DisputesPage() {
             </thead>
             <tbody>
               {rows.map(r => {
-                const slaStatus = (r as any).is_sla_breached ? "breached" : (r as any).is_sla_compliant ? "compliant" : "at-risk";
-                const daysOld = (r as any).days_since_creation || Math.floor((Date.now() - new Date(r.created_at).getTime()) / (1000 * 60 * 60 * 24));
+                const slaStatus = r.is_sla_breached ? "breached" : r.is_sla_compliant ? "compliant" : "at-risk";
+                const daysOld = r.days_since_creation || Math.floor((Date.now() - new Date(r.created_at).getTime()) / (1000 * 60 * 60 * 24));
                 const slaColors = {
                   breached: "bg-red-100 text-red-700",
                   "at-risk": "bg-yellow-100 text-yellow-700",

@@ -182,8 +182,8 @@ export default function AdminCrmKycReviewQueuePage() {
     // so the focused row is present in the queue.
     const initialOwner: KycOwnerType | "" = focusCustomerId ? "customer" : "";
     if (initialOwner) setOwnerType(initialOwner);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     void load({ ownerType: initialOwner, statusFilter: "", search: "", expiresWithinDays: undefined });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Once rows for the focused customer are loaded, scroll to and highlight the row (once).

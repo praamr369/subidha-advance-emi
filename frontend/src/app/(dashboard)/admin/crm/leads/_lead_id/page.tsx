@@ -53,7 +53,7 @@ export default function LeadDetailPage() {
       // Try to fetch from our workbench API first
       const result = await getLeadConversionJourney(leadId);
       if (result.data) {
-        setLead(result.data as any);
+        setLead(result.data as unknown as LeadDetail);
       } else {
         setError("Lead not found");
       }
@@ -220,7 +220,7 @@ export default function LeadDetailPage() {
             <div className="text-center py-8">
               <div className="text-4xl mb-4">🚀</div>
               <p className="text-sm text-muted-foreground mb-4">
-                This lead hasn't been converted to a customer yet. When this lead submits an online enquiry or direct sale,
+                This lead hasn&apos;t been converted to a customer yet. When this lead submits an online enquiry or direct sale,
                 a customer account will be automatically created and linked.
               </p>
               <button className="px-4 py-2 bg-primary text-white text-sm rounded-lg hover:bg-primary/90 transition">
