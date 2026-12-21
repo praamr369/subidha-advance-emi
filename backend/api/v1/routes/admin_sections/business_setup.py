@@ -1,7 +1,12 @@
 from django.urls import include, path
-from api.v1.views.admin_business_setup import AdminBusinessLogoUploadView
-from api.v1.views.admin_business_setup import AdminBusinessProfileView
+from api.v1.views.admin_business_setup import (
+    AdminBusinessIdentitySyncView,
+    AdminBusinessLogoUploadView,
+    AdminBusinessProfileView,
+)
 from api.v1.views.admin_payment_gateway import (
+    AdminMessagingGatewaySettingsView,
+    AdminMessagingGatewayTestView,
     AdminPaymentGatewaySettingsView,
     AdminPaymentGatewayTestView,
 )
@@ -60,12 +65,15 @@ from api.v1.views.admin_server_backups import (
 urlpatterns = [
 
     path("business-profile/", AdminBusinessProfileView.as_view()),
+    path("business-profile/sync-identity/", AdminBusinessIdentitySyncView.as_view()),
     path("business-profile/logo/upload/", AdminBusinessLogoUploadView.as_view()),
     path("business-setup/checklist/", BusinessSetupChecklistView.as_view()),
     path("settings/email-smtp/", AdminEmailSmtpSettingsView.as_view()),
     path("settings/email-smtp/test/", AdminEmailSmtpTestView.as_view()),
     path("business-setup/payment-gateway/", AdminPaymentGatewaySettingsView.as_view()),
     path("business-setup/payment-gateway/test/", AdminPaymentGatewayTestView.as_view()),
+    path("business-setup/messaging-gateway/", AdminMessagingGatewaySettingsView.as_view()),
+    path("business-setup/messaging-gateway/test/", AdminMessagingGatewayTestView.as_view()),
     path("public-site/profile/", AdminPublicBusinessProfileView.as_view()),
     path("public-site/announcements/", AdminPublicAnnouncementListCreateView.as_view()),
     path("public-site/announcements/upload/", AdminPublicBannerImageUploadView.as_view()),
@@ -89,7 +97,6 @@ urlpatterns = [
         "public-site/business-compliance/summary/",
         AdminBusinessComplianceSummaryView.as_view(),
     ),
-    path("business-setup/checklist/", BusinessSetupChecklistView.as_view()),
     path("business-setup/document-numbering/", BusinessSetupDocumentNumberingView.as_view()),
     path("business-setup/reset-preview/", BusinessSetupResetPreviewView.as_view()),
     path("business-setup/reset/", BusinessSetupResetExecuteView.as_view()),

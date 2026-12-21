@@ -73,7 +73,7 @@ def query_n8n_ai(
         "live_metrics_text": live_metrics_text,
         "live_erp_summary": erp_summary,
         "system_context": {
-            "system_name": "SUBIDHA CORE - Furniture Retail & Lucky Plan EMI",
+            "system_name": "SUBIDHA CORE - Furniture Retail & SFEMI Advance EMI",
             "admin_mode": "Solopreneur Universal Control Center",
             "currency": "INR (₹)",
             "live_metrics_summary": live_metrics_text,

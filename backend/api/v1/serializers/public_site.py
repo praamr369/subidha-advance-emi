@@ -40,6 +40,10 @@ class PublicBusinessProfileSerializer(BusinessSetupModelSerializer):
             "address_text",
             "map_url",
             "business_hours",
+            "showroom_open_time",
+            "showroom_close_time",
+            "weekly_off_days",
+            "delivery_slots",
             "public_logo_url",
             "google_analytics_id",
             "meta_pixel_id",
@@ -94,6 +98,28 @@ class PublicBusinessProfileSerializer(BusinessSetupModelSerializer):
     def validate_public_logo_url(self, value: str) -> str:
         return _validate_https_url(value, "public_logo_url")
 
+    def validate_weekly_off_days(self, value):
+        allowed = {"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"}
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise serializers.ValidationError("weekly_off_days must be a list of weekday names.")
+        cleaned = []
+        for item in value:
+            day = str(item or "").strip().upper()
+            if day and day not in allowed:
+                raise serializers.ValidationError(f"Invalid weekday: {item}")
+            if day and day not in cleaned:
+                cleaned.append(day)
+        return cleaned
+
+    def validate_delivery_slots(self, value):
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise serializers.ValidationError("delivery_slots must be a list of slot labels.")
+        return [str(item).strip()[:80] for item in value if str(item or "").strip()][:12]
+
 
 class PublicBusinessProfilePublicSerializer(serializers.ModelSerializer):
     primary_phone = serializers.SerializerMethodField()
@@ -124,6 +150,10 @@ class PublicBusinessProfilePublicSerializer(serializers.ModelSerializer):
             "address_text",
             "map_url",
             "business_hours",
+            "showroom_open_time",
+            "showroom_close_time",
+            "weekly_off_days",
+            "delivery_slots",
             "public_logo_url",
             "google_analytics_id",
             "meta_pixel_id",

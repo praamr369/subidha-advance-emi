@@ -78,6 +78,23 @@ export type BusinessProfile = {
   country?: string;
   gstin?: string;
   pan_number?: string;
+  is_gst_registered?: boolean;
+  default_tax_mode?: "NON_GST" | "GST" | string;
+  gst_state_code?: string;
+  gst_composition_scheme?: boolean;
+  financial_year_start_month?: number;
+  latitude?: string | number | null;
+  longitude?: string | number | null;
+  serviceable_radius_km?: number | null;
+  sync_tax_profile?: boolean;
+  accounting_tax_status?: {
+    accounting_mode: string;
+    accounting_gstin: string;
+    desired_mode: string;
+    in_sync: boolean;
+    synced: boolean;
+  };
+  identity_sync_status?: IdentitySyncStatus;
   cin_number?: string;
   tan_number?: string;
   udyam_number?: string;
@@ -207,6 +224,98 @@ export async function testPaymentGatewayConnection(): Promise<{ success: boolean
   return apiFetch<{ success: boolean; message: string }>("/admin/business-setup/payment-gateway/test/", {
     method: "POST",
   });
+}
+
+export type IdentitySyncMismatch = {
+  target: "public" | "print" | string;
+  field: string;
+  label: string;
+  source_value: string;
+  current_value: string;
+  is_missing: boolean;
+};
+
+export type IdentitySyncStatus = {
+  in_sync: boolean;
+  mismatch_count: number;
+  mismatches: IdentitySyncMismatch[];
+};
+
+export type IdentitySyncResult = {
+  updated_public: string[];
+  updated_print: string[];
+  identity_sync_status: IdentitySyncStatus;
+  message: string;
+};
+
+export async function syncBusinessIdentity(payload: {
+  target?: "public" | "print" | "all";
+  overwrite?: boolean;
+} = {}): Promise<IdentitySyncResult> {
+  return apiFetch<IdentitySyncResult>("/admin/business-profile/sync-identity/", {
+    method: "POST",
+    body: {
+      target: payload.target ?? "all",
+      overwrite: Boolean(payload.overwrite),
+    },
+  });
+}
+
+export type MessagingGatewaySettings = {
+  id?: number;
+  otp_delivery_backend: "auto" | "sms" | "email" | "sms_email" | "console";
+  otp_allow_email_fallback: boolean;
+  sms_gateway_provider: "disabled" | "console" | "http_json";
+  sms_gateway_url: string;
+  has_sms_token: boolean;
+  sms_sender_id: string;
+  whatsapp_gateway_url: string;
+  has_whatsapp_token: boolean;
+  timeout_seconds: number;
+  is_enabled: boolean;
+  is_active: boolean;
+  last_test_at?: string | null;
+  last_test_success?: boolean | null;
+  last_test_message?: string;
+  updated_at?: string;
+};
+
+export type MessagingGatewayUpdatePayload = Partial<{
+  otp_delivery_backend: MessagingGatewaySettings["otp_delivery_backend"];
+  otp_allow_email_fallback: boolean;
+  sms_gateway_provider: MessagingGatewaySettings["sms_gateway_provider"];
+  sms_gateway_url: string;
+  sms_gateway_token: string;
+  clear_sms_token: boolean;
+  sms_sender_id: string;
+  whatsapp_gateway_url: string;
+  whatsapp_gateway_token: string;
+  clear_whatsapp_token: boolean;
+  timeout_seconds: number;
+  is_enabled: boolean;
+}>;
+
+export async function getMessagingGatewaySettings(): Promise<MessagingGatewaySettings> {
+  const res = await apiFetch<{ settings: MessagingGatewaySettings }>("/admin/business-setup/messaging-gateway/");
+  return res.settings;
+}
+
+export async function saveMessagingGatewaySettings(
+  payload: MessagingGatewayUpdatePayload
+): Promise<MessagingGatewaySettings> {
+  const res = await apiFetch<{ settings: MessagingGatewaySettings; message: string }>(
+    "/admin/business-setup/messaging-gateway/",
+    { method: "POST", body: payload }
+  );
+  return res.settings;
+}
+
+export async function testMessagingGatewaySettings(): Promise<{
+  success: boolean;
+  message: string;
+  settings: MessagingGatewaySettings;
+}> {
+  return apiFetch("/admin/business-setup/messaging-gateway/test/", { method: "POST" });
 }
 
 export type PolicyGovernanceSeedResult = { status: string; seed_result?: Record<string, unknown>; public_published?: number; internal_accepted?: number; skipped?: number; errors?: string[]; safety_contract?: string };

@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.capabilities import require_capability
+from django.core.exceptions import ValidationError as DjangoValidationError
 from core.upload_security import UploadValidationError, validate_upload
 from api.v1.permissions import IsAdmin
 from api.v1.serializers.business_setup import (
@@ -73,6 +74,199 @@ from subscriptions.services.setup_checklist_service import compute_setup_checkli
 from django.conf import settings
 
 
+def _desired_accounting_tax_mode(profile) -> str:
+    if not getattr(profile, "is_gst_registered", False):
+        return "GST_UNREGISTERED"
+    if getattr(profile, "gst_composition_scheme", False):
+        return "GST_COMPOSITION"
+    return "GST_REGULAR"
+
+
+def _build_accounting_tax_status(profile, *, synced: bool = False) -> dict:
+    from accounting.services.tax_profile_service import get_active_business_tax_profile
+
+    tax_profile = get_active_business_tax_profile()
+    desired_mode = _desired_accounting_tax_mode(profile)
+    actual_mode = (tax_profile.mode or "GST_UNREGISTERED").strip().upper()
+    in_sync = (
+        actual_mode == desired_mode
+        and (tax_profile.gstin or "").strip().upper() == (profile.gstin or "").strip().upper()
+    )
+    return {
+        "accounting_mode": actual_mode,
+        "accounting_gstin": tax_profile.gstin or "",
+        "desired_mode": desired_mode,
+        "in_sync": in_sync,
+        "synced": synced,
+    }
+
+
+def _sync_business_profile_to_accounting_tax(profile) -> None:
+    from django.db import transaction
+    from accounting.services.tax_profile_service import get_or_create_default_business_tax_profile
+
+    with transaction.atomic():
+        tax_profile = get_or_create_default_business_tax_profile()
+        tax_profile.mode = _desired_accounting_tax_mode(profile)
+        tax_profile.gstin = (profile.gstin or "").strip().upper()
+        if profile.legal_name:
+            tax_profile.legal_name = profile.legal_name
+        update_fields = ["mode", "gstin", "legal_name"]
+        if hasattr(tax_profile, "state_code") and profile.gst_state_code:
+            tax_profile.state_code = profile.gst_state_code
+            update_fields.append("state_code")
+        tax_profile.save(update_fields=update_fields)
+
+
+def _canonical_business_address(profile) -> str:
+    return ", ".join(
+        part for part in (
+            profile.address_line_1,
+            profile.address_line_2,
+            profile.landmark,
+            profile.city,
+            profile.district,
+            profile.state,
+            profile.postal_code,
+            profile.country,
+        ) if (part or "").strip()
+    )
+
+
+def _build_identity_sync_status(profile) -> dict:
+    from business_setup.models.core import PublicBusinessProfile
+
+    source_name = (profile.trade_name or profile.legal_name or "").strip()
+    source_phone = (profile.primary_phone or "").strip()
+    source_email = (profile.primary_email or "").strip()
+    source_address = _canonical_business_address(profile)
+    source_website = (profile.website_url or "").strip()
+    source_logo = (profile.logo_url or "").strip()
+
+    pub = PublicBusinessProfile.objects.filter(is_active=True).first()
+    ps = get_or_create_document_print_settings()
+
+    mismatches = []
+    checks = [
+        ("public", "display_name", "Public Display Name", source_name, (pub.display_name if pub else "") or ""),
+        ("public", "support_phone", "Public Support Phone", source_phone, (pub.support_phone if pub else "") or ""),
+        ("public", "support_email", "Public Support Email", source_email, (pub.support_email if pub else "") or ""),
+        ("public", "address_text", "Public Address", source_address, (pub.address_text if pub else "") or ""),
+        ("public", "public_logo_url", "Public Logo URL", source_logo, (pub.public_logo_url if pub else "") or ""),
+        ("print", "business_name", "Print Business Name", source_name, ps.business_name or ""),
+        ("print", "print_phone", "Print Phone", source_phone, ps.print_phone or ""),
+        ("print", "print_email", "Print Email", source_email, ps.print_email or ""),
+        ("print", "print_address", "Print Address", source_address, ps.print_address or ""),
+        ("print", "print_website", "Print Website", source_website, ps.print_website or ""),
+    ]
+    for target, field, label, expected, actual in checks:
+        if expected and actual.strip() != expected:
+            mismatches.append(
+                {
+                    "target": target,
+                    "field": field,
+                    "label": label,
+                    "source_value": expected,
+                    "current_value": actual.strip(),
+                    "is_missing": not bool(actual.strip()),
+                }
+            )
+    return {
+        "in_sync": len(mismatches) == 0,
+        "mismatch_count": len(mismatches),
+        "mismatches": mismatches,
+    }
+
+
+class AdminBusinessIdentitySyncView(APIView):
+    """POST /api/v1/admin/business-profile/sync-identity/ — sync from BusinessProfile (SSOT)."""
+
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def post(self, request):
+        from django.db import transaction
+        from business_setup.models.core import PublicBusinessProfile
+
+        profile = get_active_business_profile()
+        if not profile:
+            return Response(
+                {"detail": "Business profile must be created before syncing."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        target = str((request.data or {}).get("target") or "all").strip().lower()
+        overwrite = bool((request.data or {}).get("overwrite", False))
+        if target not in {"public", "print", "all"}:
+            return Response({"target": ["Must be 'public', 'print', or 'all'."]}, status=status.HTTP_400_BAD_REQUEST)
+
+        source_name = (profile.trade_name or profile.legal_name or "").strip()
+        source_phone = (profile.primary_phone or "").strip()
+        source_email = (profile.primary_email or "").strip()
+        source_address = _canonical_business_address(profile)
+        source_website = (profile.website_url or "").strip()
+        source_logo = (profile.logo_url or "").strip()
+
+        updated_public: list[str] = []
+        updated_print: list[str] = []
+
+        with transaction.atomic():
+            if target in {"public", "all"}:
+                pub = PublicBusinessProfile.objects.filter(is_active=True).first()
+                if pub is None:
+                    pub = PublicBusinessProfile(is_active=True)
+                mapping = {
+                    "display_name": source_name,
+                    "support_phone": source_phone,
+                    "support_email": source_email,
+                    "address_text": source_address,
+                    "public_logo_url": source_logo,
+                }
+                for field, value in mapping.items():
+                    if not value:
+                        continue
+                    current = (getattr(pub, field, "") or "").strip()
+                    if overwrite or not current:
+                        if current != value:
+                            setattr(pub, field, value)
+                            updated_public.append(field)
+                if updated_public or pub.pk is None:
+                    pub.save()
+
+            if target in {"print", "all"}:
+                ps = get_or_create_document_print_settings()
+                mapping = {
+                    "business_name": source_name,
+                    "print_phone": source_phone,
+                    "print_email": source_email,
+                    "print_address": source_address,
+                    "print_website": source_website,
+                }
+                for field, value in mapping.items():
+                    if not value:
+                        continue
+                    current = (getattr(ps, field, "") or "").strip()
+                    if overwrite or not current:
+                        if current != value:
+                            setattr(ps, field, value)
+                            updated_print.append(field)
+                if updated_print:
+                    ps.save()
+
+        return Response(
+            {
+                "updated_public": updated_public,
+                "updated_print": updated_print,
+                "identity_sync_status": _build_identity_sync_status(profile),
+                "message": (
+                    f"Synced {len(updated_public) + len(updated_print)} field(s) from Business Profile."
+                    if (updated_public or updated_print)
+                    else "Everything is already aligned with Business Profile."
+                ),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class AdminBusinessProfileView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
     parser_classes = [JSONParser, MultiPartParser, FormParser]
@@ -90,6 +284,8 @@ class AdminBusinessProfileView(APIView):
         payload = BusinessProfileSerializer(profile).data
         settings_obj = get_or_create_document_print_settings()
         payload["document_print_settings"] = DocumentPrintSettingsSerializer(settings_obj, context={"request": request}).data
+        payload["accounting_tax_status"] = _build_accounting_tax_status(profile)
+        payload["identity_sync_status"] = _build_identity_sync_status(profile)
         return Response(payload)
 
     def put(self, request):
@@ -116,10 +312,20 @@ class AdminBusinessProfileView(APIView):
         instance = get_active_business_profile()
         serializer = BusinessProfileSerializer(instance=instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
-        profile = upsert_business_profile(data=serializer.validated_data, instance=instance)
+        validated = dict(serializer.validated_data)
+        sync_tax_profile = bool(validated.pop("sync_tax_profile", False))
+        try:
+            profile = upsert_business_profile(data=validated, instance=instance)
+        except DjangoValidationError as exc:
+            detail = exc.message_dict if hasattr(exc, "message_dict") else {"non_field_errors": exc.messages}
+            return Response(detail, status=status.HTTP_400_BAD_REQUEST)
+        if sync_tax_profile:
+            _sync_business_profile_to_accounting_tax(profile)
         payload = BusinessProfileSerializer(profile).data
         settings_obj = get_or_create_document_print_settings()
         payload["document_print_settings"] = DocumentPrintSettingsSerializer(settings_obj, context={"request": request}).data
+        payload["accounting_tax_status"] = _build_accounting_tax_status(profile, synced=sync_tax_profile)
+        payload["identity_sync_status"] = _build_identity_sync_status(profile)
         return Response(payload, status=status.HTTP_200_OK)
 
 

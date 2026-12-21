@@ -35,6 +35,14 @@ def business_compliance_document_upload_to(instance, filename: str) -> str:
     return f"business/compliance/{doc_type}/{doc_type}-{token}{extension}"
 
 
+def udyam_certificate_upload_to(instance, filename: str) -> str:
+    extension = Path(filename or "").suffix.lower()
+    if extension not in {".pdf", ".jpg", ".jpeg", ".png", ".webp"}:
+        extension = ".bin"
+    token = uuid4().hex[:12]
+    return f"business/compliance/udyam_certificate/udyam-{token}{extension}"
+
+
 def _get_cached_singleton(cls, cache_key: str, fetcher):
     """Fetch singleton from cache, only populating cache outside open DB transactions."""
     from django.core.cache import cache
@@ -76,6 +84,54 @@ class BusinessProfile(BusinessSetupTimeStampedModel):
     gstin = models.CharField(max_length=32, blank=True, default="")
     pan_number = models.CharField(max_length=32, blank=True, default="")
 
+    # Explicit Indian GST / tax posture & fiscal year config (additive, synced to
+    # accounting.BusinessTaxProfile only when Admin explicitly opts in).
+    is_gst_registered = models.BooleanField(
+        default=False,
+        help_text="Explicit toggle indicating whether the business is GST registered.",
+    )
+    default_tax_mode = models.CharField(
+        max_length=16,
+        choices=[("NON_GST", "Non-GST"), ("GST", "GST")],
+        default="NON_GST",
+        help_text="Default operational tax posture (NON_GST or GST).",
+    )
+    gst_state_code = models.CharField(
+        max_length=2,
+        blank=True,
+        default="",
+        help_text="2-digit Indian GST state code (e.g. 19 for West Bengal) used for CGST/SGST vs IGST.",
+    )
+    gst_composition_scheme = models.BooleanField(
+        default=False,
+        help_text="True if registered under GST Composition Scheme (Bill of Supply).",
+    )
+    financial_year_start_month = models.PositiveSmallIntegerField(
+        default=4,
+        help_text="Financial year start month (1-12). India standard is 4 (April).",
+    )
+
+    # Admin-only showroom GPS pin & delivery radius (never exposed publicly).
+    latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        help_text="Admin-only showroom latitude for distance and delivery-zone checks.",
+    )
+    longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        null=True,
+        blank=True,
+        help_text="Admin-only showroom longitude for distance and delivery-zone checks.",
+    )
+    serviceable_radius_km = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="Admin-only maximum serviceable delivery radius in kilometers.",
+    )
+
     # Additional Indian statutory identifiers
     cin_number = models.CharField(max_length=21, blank=True, default="", help_text="Company Identification Number (Pvt Ltd / LLP only). Printed on letterheads under Companies Act 2013.")
     tan_number = models.CharField(max_length=10, blank=True, default="", help_text="Tax Deduction Account Number. Required if the business deducts TDS.")
@@ -105,6 +161,36 @@ class BusinessProfile(BusinessSetupTimeStampedModel):
         blank=True,
         default="",
         help_text="National Industrial Classification code declared on the Udyam registration.",
+    )
+    udyam_registered_at = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Date of Udyam / MSME registration.",
+    )
+    udyam_valid_until = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Optional certificate validity / review date.",
+    )
+    msme_turnover_cr = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Declared annual turnover in INR crores.",
+    )
+    msme_investment_lakh = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Declared investment in plant/machinery or equipment in INR lakhs.",
+    )
+    udyam_certificate_file = models.FileField(
+        upload_to=udyam_certificate_upload_to,
+        null=True,
+        blank=True,
+        help_text="Uploaded Udyam / MSME registration certificate (PDF or image).",
     )
     trade_license_number = models.CharField(max_length=64, blank=True, default="", help_text="Trade License issued by the local municipal authority.")
     shop_act_number = models.CharField(max_length=64, blank=True, default="", help_text="Shop & Establishment Act registration number (Shops Act license).")
@@ -157,6 +243,18 @@ class BusinessProfile(BusinessSetupTimeStampedModel):
             errors["legal_name"] = "Legal name is required."
         if self.pk != 1 and BusinessProfile.objects.exists():
             errors["id"] = "Only one BusinessProfile can exist (id must be 1)."
+        if self.gst_state_code and (len(self.gst_state_code) != 2 or not self.gst_state_code.isdigit()):
+            errors["gst_state_code"] = "GST state code must be exactly 2 digits (e.g. 19)."
+        if self.financial_year_start_month is not None and not (1 <= self.financial_year_start_month <= 12):
+            errors["financial_year_start_month"] = "Financial year start month must be between 1 and 12."
+        if (self.latitude is None) ^ (self.longitude is None):
+            errors["latitude"] = "Both showroom latitude and longitude must be provided together."
+        if self.latitude is not None and not (Decimal("-90") <= self.latitude <= Decimal("90")):
+            errors["latitude"] = "Latitude must be between -90 and 90."
+        if self.longitude is not None and not (Decimal("-180") <= self.longitude <= Decimal("180")):
+            errors["longitude"] = "Longitude must be between -180 and 180."
+        if self.gst_composition_scheme and not self.is_gst_registered:
+            errors["gst_composition_scheme"] = "Enable GST Registered before turning on Composition Scheme."
         if errors:
             raise ValidationError(errors)
 
@@ -193,6 +291,9 @@ class BusinessProfile(BusinessSetupTimeStampedModel):
         self.country = (self.country or "").strip() or "India"
         self.gstin = (self.gstin or "").strip().upper()
         self.pan_number = (self.pan_number or "").strip().upper()
+        self.gst_state_code = (self.gst_state_code or "").strip()
+        if not self.gst_state_code and len(self.gstin) >= 2 and self.gstin[:2].isdigit():
+            self.gst_state_code = self.gstin[:2]
         self.cin_number = (self.cin_number or "").strip().upper()
         self.tan_number = (self.tan_number or "").strip().upper()
         self.udyam_number = (self.udyam_number or "").strip().upper()
@@ -504,6 +605,26 @@ class PublicBusinessProfile(BusinessSetupTimeStampedModel):
     address_text = models.TextField(blank=True, default="")
     map_url = models.URLField(blank=True, default="")
     business_hours = models.TextField(blank=True, default="")
+    showroom_open_time = models.TimeField(
+        null=True,
+        blank=True,
+        help_text="Structured daily showroom opening time (e.g. 10:00).",
+    )
+    showroom_close_time = models.TimeField(
+        null=True,
+        blank=True,
+        help_text="Structured daily showroom closing time (e.g. 20:30).",
+    )
+    weekly_off_days = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Structured weekly off weekday names (e.g. ['SUNDAY']).",
+    )
+    delivery_slots = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Structured showroom delivery slot windows (e.g. ['10:00 AM - 1:00 PM']).",
+    )
 
     public_logo_url = models.URLField(blank=True, default="")
     is_active = models.BooleanField(default=True, db_index=True)
@@ -690,7 +811,7 @@ class PolicyCategory(models.TextChoices):
     WARRANTY = "WARRANTY", "Warranty"
     DELIVERY = "DELIVERY", "Delivery"
     RENT_LEASE = "RENT_LEASE", "Rental / Lease"
-    LUCKY_PLAN = "LUCKY_PLAN", "Lucky Plan EMI"
+    LUCKY_PLAN = "LUCKY_PLAN", "SFEMI Advance EMI"
     DIRECT_SALE = "DIRECT_SALE", "Direct Sale"
     PAYMENT = "PAYMENT", "Payment"
     SERVICE = "SERVICE", "Service / Repair"

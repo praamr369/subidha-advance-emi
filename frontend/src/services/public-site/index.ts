@@ -15,6 +15,10 @@ export type PublicBusinessProfile = {
   address_text?: string;
   map_url?: string;
   business_hours?: string;
+  showroom_open_time?: string | null;
+  showroom_close_time?: string | null;
+  weekly_off_days?: string[];
+  delivery_slots?: string[];
   public_logo_url?: string;
   is_active?: boolean;
   google_analytics_id?: string;

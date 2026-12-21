@@ -10,6 +10,7 @@ import { clearLiveDocumentThemeCache } from "@/lib/documents/document-theme";
 import {
   getDocumentPrintSettings,
   saveDocumentPrintSettings,
+  syncBusinessIdentity,
   type DocumentPrintSettings,
 } from "@/services/business-setup";
 
@@ -304,7 +305,28 @@ export default function PrintBrandingSettingsPage() {
         title="Print & PDF Branding"
         description="Control document logo, authorized signature, print identity, wording, terms, and footer notes for all print/PDF documents."
       />
-      <BusinessSetupLinks />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <BusinessSetupLinks />
+        <button
+          type="button"
+          disabled={loading || saving}
+          onClick={async () => {
+            setError(null);
+            setNotice(null);
+            try {
+              const res = await syncBusinessIdentity({ target: "print", overwrite: false });
+              const refreshed = await getDocumentPrintSettings();
+              setSettings({ ...emptySettings(), ...refreshed });
+              setNotice(res.message);
+            } catch (err) {
+              setError(toErrorMessage(err));
+            }
+          }}
+          className="shrink-0 rounded-lg border border-primary/30 bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/15 disabled:opacity-50"
+        >
+          Sync Missing Fields from Business Profile
+        </button>
+      </div>
 
       {loading ? <div className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">Loading print branding settings...</div> : null}
       {error ? <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div> : null}

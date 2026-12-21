@@ -1,3 +1,4 @@
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -41,10 +42,67 @@ class BusinessSetupModelSerializer(serializers.ModelSerializer):
 
 
 class BusinessProfileSerializer(BusinessSetupModelSerializer):
+    sync_tax_profile = serializers.BooleanField(write_only=True, required=False, default=False)
+
     class Meta:
         model = BusinessProfile
         fields = "__all__"
         read_only_fields = ("id", "created_at", "updated_at", "legacy_migration_started_at", "legacy_migration_completed_at", "legacy_migration_completed_by")
+
+    def to_internal_value(self, data):
+        mutable = data.copy() if hasattr(data, "copy") else dict(data)
+        errors = {}
+        for field_name, min_val, max_val, label in (
+            ("latitude", -90.0, 90.0, "Latitude"),
+            ("longitude", -180.0, 180.0, "Longitude"),
+        ):
+            if field_name not in mutable:
+                continue
+            raw_val = mutable.get(field_name)
+            if raw_val is None or (isinstance(raw_val, str) and raw_val.strip() == ""):
+                mutable[field_name] = None
+                continue
+            if isinstance(raw_val, bool):
+                errors[field_name] = [f"{label} must be a valid number."]
+                continue
+            try:
+                dec = Decimal(str(raw_val).strip())
+            except (InvalidOperation, ValueError, TypeError):
+                errors[field_name] = [f"{label} must be a valid number."]
+                continue
+            if not dec.is_finite() or dec < Decimal(str(min_val)) or dec > Decimal(str(max_val)):
+                errors[field_name] = [f"{label} must be between {min_val} and {max_val}."]
+                continue
+            mutable[field_name] = str(dec.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP))
+        if "serviceable_radius_km" in mutable and isinstance(mutable.get("serviceable_radius_km"), str) and mutable["serviceable_radius_km"].strip() == "":
+            mutable["serviceable_radius_km"] = None
+        if errors:
+            raise serializers.ValidationError(errors)
+        return super().to_internal_value(mutable)
+
+    def validate(self, attrs):
+        has_lat = "latitude" in attrs
+        has_lon = "longitude" in attrs
+        lat = attrs["latitude"] if has_lat else (self.instance.latitude if self.instance else None)
+        lon = attrs["longitude"] if has_lon else (self.instance.longitude if self.instance else None)
+        errors = {}
+        if (lat is None) ^ (lon is None):
+            errors["latitude"] = ["Both showroom latitude and longitude must be provided together."]
+        if "gst_state_code" in attrs:
+            sc = (attrs.get("gst_state_code") or "").strip()
+            if sc and (len(sc) != 2 or not sc.isdigit()):
+                errors["gst_state_code"] = ["GST state code must be exactly 2 digits (e.g. 19)."]
+        if "financial_year_start_month" in attrs:
+            fm = attrs.get("financial_year_start_month")
+            if fm is not None and not (1 <= int(fm) <= 12):
+                errors["financial_year_start_month"] = ["Financial year start month must be between 1 and 12."]
+        is_gst = attrs["is_gst_registered"] if "is_gst_registered" in attrs else (self.instance.is_gst_registered if self.instance else False)
+        is_comp = attrs["gst_composition_scheme"] if "gst_composition_scheme" in attrs else (self.instance.gst_composition_scheme if self.instance else False)
+        if is_comp and not is_gst:
+            errors["gst_composition_scheme"] = ["Enable GST Registered before turning on Composition Scheme."]
+        if errors:
+            raise serializers.ValidationError(errors)
+        return attrs
 
 
 class DocumentPrintSettingsSerializer(BusinessSetupModelSerializer):

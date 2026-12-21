@@ -4,13 +4,23 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Building2, CheckCircle2, FileText, RefreshCw, Scale, ShieldCheck } from "lucide-react";
 
-import ERPPageShell from "@/components/erp/ERPPageShell";
+import {
+  BizActionTile,
+  BizAlertBanner,
+  BizFieldGrid,
+  BizFieldTile,
+  BizSectionCard,
+  BizStatTile,
+  BizStatusPill,
+  BizWorkspaceTemplate,
+} from "@/components/admin/business-setup/design-system";
 import ErrorState from "@/components/feedback/ErrorState";
 import LoadingBlock from "@/components/feedback/LoadingBlock";
 import { ROUTES } from "@/lib/routes";
 import {
   getBusinessProfile,
   getDocumentPrintSettings,
+  syncBusinessIdentity,
   type BusinessProfile,
   type DocumentPrintSettings,
 } from "@/services/business-setup";
@@ -21,22 +31,31 @@ import type { BusinessRulePolicyReadiness } from "@/types/compliance";
 const operationalItems = [
   {
     title: "Business & Brand Setup",
-    description: "Edit legal identity, GSTIN/PAN/TAN/CIN, MSME/Udyam details, authorized signatory, banking, UPI, and public contact/SEO.",
+    description: "Edit legal identity, GST/FY posture, MSME, signatory, banking, UPI, showroom GPS, messaging gateway, and SEO.",
     href: ROUTES.admin.settingsBusinessSetupProfile,
+    badge: "Core",
+    badgeTone: "info" as const,
+  },
+  {
+    title: "MSME / Udyam Certificate",
+    description: "Manage Udyam number, enterprise category, dates, turnover, investment, and upload PDF/image certificate.",
+    href: "/admin/settings/business-setup/msme",
+    badge: "Updated",
+    badgeTone: "success" as const,
   },
   {
     title: "Legal, Rent/Lease & Business Rules",
-    description: "Configure active business lines, Rent/Lease deposit %, monthly yield %, arrears cutoff, closure notice, refund SLA, and GST controls.",
+    description: "Configure active business lines, deposit %, monthly yield %, arrears cutoff, closure notice, and refund SLA.",
     href: ROUTES.admin.settingsLegalControls,
   },
   {
     title: "Rent / Lease Operations Cockpit",
-    description: "Manage active rent and lease contracts, deposits, monthly demands, rental asset inventory, returns, and accounting bridges.",
+    description: "Manage active rent and lease contracts, deposits, monthly demands, rental asset inventory, returns, and bridges.",
     href: ROUTES.admin.rentLease,
   },
   {
     title: "Print Branding & PDF Terms",
-    description: "Upload business logo and authorized signature, toggle watermarks/UPI QR, and customize Rent/Lease & SFEMI PDF clauses.",
+    description: "Upload business logo and authorized signature, toggle watermarks/UPI QR, and sync identity fields in 1 click.",
     href: ROUTES.admin.settingsBusinessSetupPrintBranding,
   },
   {
@@ -50,35 +69,11 @@ const operationalItems = [
     href: ROUTES.admin.reminders,
   },
   {
-    title: "Support requests",
-    description: "Operational escalations and customer issues affecting onboarding, rent/lease returns, or servicing.",
-    href: ROUTES.admin.supportRequests,
-  },
-  {
     title: "Audit logs",
     description: "Review immutable evidence for payment, delivery, billing, policy rules, and admin actions.",
     href: ROUTES.admin.auditLogs,
   },
 ];
-
-function FieldItem({ label, value, mono = false }: { label: string; value?: string | number | boolean | null; mono?: boolean }) {
-  const display =
-    value === undefined || value === null || value === ""
-      ? "—"
-      : typeof value === "boolean"
-        ? value
-          ? "Yes"
-          : "No"
-        : String(value);
-  return (
-    <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2">
-      <div className="text-[11px] font-medium text-muted-foreground">{label}</div>
-      <div className={`mt-0.5 text-sm font-semibold text-foreground break-words ${mono ? "font-mono" : ""}`}>
-        {display}
-      </div>
-    </div>
-  );
-}
 
 export default function AdminSettingsBusinessPage() {
   const [bp, setBp] = useState<BusinessProfile | null>(null);
@@ -86,6 +81,8 @@ export default function AdminSettingsBusinessPage() {
   const [rules, setRules] = useState<BusinessRulePolicyReadiness | null>(null);
   const [printSettings, setPrintSettings] = useState<DocumentPrintSettings | null>(null);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function loadAll() {
@@ -109,6 +106,21 @@ export default function AdminSettingsBusinessPage() {
     }
   }
 
+  async function handleQuickSync() {
+    setSyncing(true);
+    setSyncNotice(null);
+    setError(null);
+    try {
+      const res = await syncBusinessIdentity({ target: "all", overwrite: false });
+      setSyncNotice(res.message);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to sync identity fields.");
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   useEffect(() => {
     void loadAll();
   }, []);
@@ -120,11 +132,18 @@ export default function AdminSettingsBusinessPage() {
         .join(", ")
     : "";
 
+  const activeLineCount = [
+    policy?.sfemi_enabled !== false,
+    policy?.direct_sale_enabled !== false,
+    policy?.rent_enabled !== false,
+    policy?.lease_enabled !== false,
+  ].filter(Boolean).length;
+
   return (
-    <ERPPageShell
+    <BizWorkspaceTemplate
       eyebrow="Settings & Business Hub"
       title="Business Profile, Rent/Lease Details & Rules"
-      subtitle="Unified view of all registered business data fields, active live business lines, Rent/Lease rules, Direct Sale & SFEMI rules, and operational workspaces."
+      subtitle="Unified Atomic Design control center for registered business identity, tax posture, showroom GPS (admin-only), Rent/Lease rules, and operational workspaces."
       breadcrumbs={[
         { label: "Admin", href: ROUTES.admin.dashboard },
         { label: "Settings", href: ROUTES.admin.settings },
@@ -135,25 +154,51 @@ export default function AdminSettingsBusinessPage() {
         { href: ROUTES.admin.settingsLegalControls, label: "Edit Business & Rent/Lease Rules", variant: "secondary" },
         { href: ROUTES.admin.settings, label: "Settings Home", variant: "secondary" },
       ]}
-      statusBadge={{ label: "Admin Only", tone: "info" as const }}
+      statusBadge={{ label: "Admin Only", tone: "info" }}
+      identitySyncStatus={bp?.identity_sync_status}
+      syncingIdentity={syncing}
+      onSyncIdentity={() => void handleQuickSync()}
     >
-      {loading && <LoadingBlock label="Loading business details & rules..." />}
-      {!loading && error && <ErrorState message={error} onRetry={() => void loadAll()} />}
+      {loading ? <LoadingBlock label="Loading business details & rules..." /> : null}
+      {!loading && error ? <ErrorState message={error} onRetry={() => void loadAll()} /> : null}
+      {!loading && syncNotice ? <BizAlertBanner tone="success" message={syncNotice} /> : null}
 
-      {!loading && (
+      {!loading ? (
         <div className="space-y-6">
+          {/* Top KPI Strip (Molecules) */}
+          <BizFieldGrid columns={4}>
+            <BizStatTile
+              label="Active Business Lines"
+              value={`${activeLineCount} / 4`}
+              sublabel="SFEMI, Direct Sale, Rent, Lease"
+              tone="success"
+            />
+            <BizStatTile
+              label="Accounting Tax Mode"
+              value={rules?.tax_profile?.mode ?? "GST_UNREGISTERED"}
+              sublabel={bp?.accounting_tax_status ? (bp.accounting_tax_status.in_sync ? "In sync with profile" : "Out of sync with profile") : "Read from accounting"}
+              tone={bp?.accounting_tax_status?.in_sync === false ? "warning" : "info"}
+            />
+            <BizStatTile
+              label="Showroom GPS (Private)"
+              value={bp?.latitude != null && bp?.longitude != null ? "Tagged" : "Not Set"}
+              sublabel={bp?.serviceable_radius_km != null ? `Radius: ${bp.serviceable_radius_km} km` : "Set in Business Profile"}
+              tone={bp?.latitude != null ? "success" : "neutral"}
+            />
+            <BizStatTile
+              label="Rule Gate Status"
+              value={rules?.status ?? "—"}
+              sublabel={`FY starts month ${bp?.financial_year_start_month ?? 4}`}
+              tone="neutral"
+            />
+          </BizFieldGrid>
+
           {/* Active Live Business Lines */}
-          <section className="rounded-xl border border-border bg-card p-5 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="flex items-center gap-2 text-base font-semibold text-card-foreground">
-                  <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                  Live Business Operations &amp; Tax Posture
-                </h2>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  All active business lines governed under this Business Profile and Business Rule Policy.
-                </p>
-              </div>
+          <BizSectionCard
+            title="Live Business Operations & Tax Posture"
+            description="All active business lines governed under this Business Profile and Business Rule Policy."
+            icon={<ShieldCheck className="h-4 w-4 text-emerald-600" />}
+            actions={
               <button
                 type="button"
                 onClick={() => void loadAll()}
@@ -161,157 +206,143 @@ export default function AdminSettingsBusinessPage() {
               >
                 <RefreshCw className="h-3.5 w-3.5" /> Refresh
               </button>
-            </div>
-
-            <div className="mt-4 flex flex-wrap gap-2">
+            }
+          >
+            <div className="flex flex-wrap gap-2">
               {[
                 { label: "SFEMI Advance EMI", enabled: policy?.sfemi_enabled !== false },
                 { label: "Direct Showroom / B2B Sale", enabled: policy?.direct_sale_enabled !== false },
                 { label: "Furniture Rent (Live)", enabled: policy?.rent_enabled !== false },
                 { label: "Furniture Lease (Live)", enabled: policy?.lease_enabled !== false },
               ].map((line) => (
-                <span
+                <BizStatusPill
                   key={line.label}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
-                    line.enabled
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : "border-border bg-muted text-muted-foreground"
-                  }`}
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  {line.label}: {line.enabled ? "Active" : "Paused"}
-                </span>
+                  label={`${line.label}: ${line.enabled ? "Active" : "Paused"}`}
+                  tone={line.enabled ? "success" : "neutral"}
+                  icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                />
               ))}
-              <span className="inline-flex items-center rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-900">
-                Tax Mode: {rules?.tax_profile?.mode ?? "GST_UNREGISTERED"}
-              </span>
-              <span className="inline-flex items-center rounded-full border border-border bg-muted px-3 py-1 text-xs font-semibold text-foreground">
-                Rule Gate: {rules?.status ?? "—"}
-              </span>
+              <BizStatusPill label={`Tax Mode: ${rules?.tax_profile?.mode ?? "GST_UNREGISTERED"}`} tone="info" />
+              <BizStatusPill label={`Rule Gate: ${rules?.status ?? "—"}`} tone="neutral" />
             </div>
-          </section>
+          </BizSectionCard>
 
           {/* Complete Business Profile Data Fields */}
-          <section className="rounded-xl border border-border bg-card p-5 shadow-sm space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Building2 className="h-4 w-4 text-primary" />
-                <h2 className="text-base font-semibold text-card-foreground">Every Business Identity, Tax, MSME &amp; Banking Field</h2>
-              </div>
+          <BizSectionCard
+            title="Every Business Identity, Tax, MSME & Banking Field"
+            icon={<Building2 className="h-4 w-4 text-primary" />}
+            actions={
               <Link href={ROUTES.admin.settingsBusinessSetupProfile} className="text-xs font-semibold text-primary hover:underline">
                 Edit all profile fields →
               </Link>
-            </div>
+            }
+          >
+            <BizFieldGrid columns={4}>
+              <BizFieldTile label="Legal Name" value={bp?.legal_name} />
+              <BizFieldTile label="Trade / Brand Name" value={bp?.trade_name || pub?.display_name} />
+              <BizFieldTile label="Business Code" value={bp?.business_code} mono />
+              <BizFieldTile label="Business Type" value={bp?.business_type?.replace(/_/g, " ")} />
+              <BizFieldTile label="Year of Establishment" value={bp?.year_of_establishment} />
+              <BizFieldTile label="GSTIN" value={bp?.gstin} mono />
+              <BizFieldTile
+                label="GST Registered / Mode"
+                value={`${bp?.is_gst_registered ? "Yes" : "No"} · ${bp?.default_tax_mode ?? "NON_GST"}${bp?.gst_composition_scheme ? " (Composition)" : ""}`}
+              />
+              <BizFieldTile
+                label="GST State Code / FY Start"
+                value={`${bp?.gst_state_code || "—"} · Month ${bp?.financial_year_start_month ?? 4}`}
+                mono
+              />
+              <BizFieldTile
+                label="Showroom GPS (Admin Only)"
+                value={bp?.latitude != null && bp?.longitude != null ? `${bp.latitude}, ${bp.longitude}` : "Not tagged"}
+                mono
+              />
+              <BizFieldTile
+                label="Serviceable Delivery Radius"
+                value={bp?.serviceable_radius_km != null ? `${bp.serviceable_radius_km} km` : "Not set"}
+              />
+              <BizFieldTile label="PAN Number" value={bp?.pan_number} mono />
+              <BizFieldTile label="TAN Number" value={bp?.tan_number} mono />
+              <BizFieldTile label="CIN Number" value={bp?.cin_number} mono />
+              <BizFieldTile label="Udyam / MSME Number" value={bp?.udyam_number} mono />
+              <BizFieldTile label="MSME Enterprise Category" value={bp?.enterprise_type} />
+              <BizFieldTile label="MSME Registered Name" value={bp?.enterprise_name} />
+              <BizFieldTile label="NIC Activity Code" value={bp?.nic_code} mono />
+              <BizFieldTile label="Trade License No." value={bp?.trade_license_number} mono />
+              <BizFieldTile label="Shop & Establishment No." value={bp?.shop_act_number} mono />
+              <BizFieldTile label="Authorized Signatory" value={bp?.authorized_signatory_name} />
+              <BizFieldTile label="Signatory Designation" value={bp?.authorized_signatory_designation} />
+              <BizFieldTile label="Bank Name" value={bp?.bank_name} />
+              <BizFieldTile label="Bank Account No." value={bp?.bank_account_number} mono />
+              <BizFieldTile label="Bank IFSC Code" value={bp?.bank_ifsc_code} mono />
+              <BizFieldTile label="Bank Branch" value={bp?.bank_branch} />
+              <BizFieldTile label="UPI ID" value={bp?.upi_id} mono />
+              <BizFieldTile label="Primary Phone / Alternate" value={[bp?.primary_phone, bp?.alternate_phone].filter(Boolean).join(" / ")} />
+              <BizFieldTile label="Primary Email" value={bp?.primary_email} />
+              <BizFieldTile label="Website URL" value={bp?.website_url} />
+              <BizFieldTile label="Business Hours" value={pub?.business_hours} />
+              <BizFieldTile
+                label="Showroom Open / Close"
+                value={pub?.showroom_open_time || pub?.showroom_close_time ? `${String(pub?.showroom_open_time || "—").slice(0, 5)} – ${String(pub?.showroom_close_time || "—").slice(0, 5)}` : "Not set"}
+              />
+              <BizFieldTile
+                label="Weekly Off Days"
+                value={Array.isArray(pub?.weekly_off_days) && pub.weekly_off_days.length ? pub.weekly_off_days.join(", ") : "None set"}
+              />
+              <BizFieldTile label="Fallback Invoice / Receipt Prefix" value={[bp?.invoice_prefix || "—", bp?.receipt_prefix || "—"].join(" / ")} mono />
+              <BizFieldTile label="Currency / Timezone" value={`${bp?.default_currency_code ?? "INR"} · ${bp?.timezone_name ?? "Asia/Kolkata"}`} />
+              <BizFieldTile label="Legacy Data Migration Mode" value={bp?.is_legacy_migration} />
+              <BizFieldTile label="Active Business Profile" value={bp?.is_active} />
+            </BizFieldGrid>
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <FieldItem label="Legal Name" value={bp?.legal_name} />
-              <FieldItem label="Trade / Brand Name" value={bp?.trade_name || pub?.display_name} />
-              <FieldItem label="Business Code" value={bp?.business_code} mono />
-              <FieldItem label="Business Type" value={bp?.business_type?.replace(/_/g, " ")} />
-              <FieldItem label="Year of Establishment" value={bp?.year_of_establishment} />
-              <FieldItem label="GSTIN" value={bp?.gstin} mono />
-              <FieldItem label="PAN Number" value={bp?.pan_number} mono />
-              <FieldItem label="TAN Number" value={bp?.tan_number} mono />
-              <FieldItem label="CIN Number" value={bp?.cin_number} mono />
-              <FieldItem label="Udyam / MSME Number" value={bp?.udyam_number} mono />
-              <FieldItem label="MSME Enterprise Category" value={bp?.enterprise_type} />
-              <FieldItem label="MSME Registered Name" value={bp?.enterprise_name} />
-              <FieldItem label="NIC Activity Code" value={bp?.nic_code} mono />
-              <FieldItem label="Trade License No." value={bp?.trade_license_number} mono />
-              <FieldItem label="Shop & Establishment No." value={bp?.shop_act_number} mono />
-              <FieldItem label="Authorized Signatory" value={bp?.authorized_signatory_name} />
-              <FieldItem label="Signatory Designation" value={bp?.authorized_signatory_designation} />
-              <FieldItem label="Bank Name" value={bp?.bank_name} />
-              <FieldItem label="Bank Account No." value={bp?.bank_account_number} mono />
-              <FieldItem label="Bank IFSC Code" value={bp?.bank_ifsc_code} mono />
-              <FieldItem label="Bank Branch" value={bp?.bank_branch} />
-              <FieldItem label="UPI ID" value={bp?.upi_id} mono />
-              <FieldItem label="Primary Phone / Alternate" value={[bp?.primary_phone, bp?.alternate_phone].filter(Boolean).join(" / ")} />
-              <FieldItem label="Primary Email" value={bp?.primary_email} />
-              <FieldItem label="Website URL" value={bp?.website_url} />
-              <FieldItem label="Business Hours" value={pub?.business_hours} />
-              <FieldItem label="Fallback Invoice / Receipt Prefix" value={[bp?.invoice_prefix || "—", bp?.receipt_prefix || "—"].join(" / ")} mono />
-              <FieldItem label="Currency / Timezone" value={`${bp?.default_currency_code ?? "INR"} · ${bp?.timezone_name ?? "Asia/Kolkata"}`} />
-              <FieldItem label="Legacy Data Migration Mode" value={bp?.is_legacy_migration} />
-              <FieldItem label="Active Business Profile" value={bp?.is_active} />
-            </div>
-
-            <div className="grid gap-3 lg:grid-cols-2">
-              <FieldItem label="Registered Billing Address" value={fullAddress} />
-              <FieldItem label="Public Display Address & Local SEO Areas" value={[pub?.address_text, pub?.seo_local_area].filter(Boolean).join(" — ")} />
-            </div>
-          </section>
+            <BizFieldGrid columns={2}>
+              <BizFieldTile label="Registered Billing Address" value={fullAddress} />
+              <BizFieldTile label="Public Display Address & Local SEO Areas" value={[pub?.address_text, pub?.seo_local_area].filter(Boolean).join(" · ")} />
+            </BizFieldGrid>
+          </BizSectionCard>
 
           {/* Complete Rent & Lease Business Details & Operating Rules */}
-          <section className="rounded-xl border border-border bg-card p-5 shadow-sm space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <FileText className="h-4 w-4 text-primary" />
-                <h2 className="text-base font-semibold text-card-foreground">Rent &amp; Lease Business Details &amp; Operating Rules</h2>
-              </div>
-              <div className="flex flex-wrap gap-3 text-xs font-semibold">
-                <Link href={ROUTES.admin.rentLease} className="text-primary hover:underline">
+          <BizSectionCard
+            title="Rent & Lease Business Details & Operating Rules"
+            icon={<FileText className="h-4 w-4 text-primary" />}
+            actions={
+              <>
+                <Link href={ROUTES.admin.rentLease} className="text-xs font-semibold text-primary hover:underline">
                   Rent/Lease Cockpit →
                 </Link>
-                <Link href={ROUTES.admin.settingsLegalControls} className="text-primary hover:underline">
+                <Link href={ROUTES.admin.settingsLegalControls} className="text-xs font-semibold text-primary hover:underline">
                   Edit Rent/Lease Rules →
                 </Link>
-                <Link href={ROUTES.admin.settingsBusinessSetupPrintBranding} className="text-primary hover:underline">
+                <Link href={ROUTES.admin.settingsBusinessSetupPrintBranding} className="text-xs font-semibold text-primary hover:underline">
                   Edit Contract Terms →
                 </Link>
-              </div>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <FieldItem
+              </>
+            }
+          >
+            <BizFieldGrid columns={4}>
+              <BizFieldTile
                 label="Security Deposit Range (%)"
-                value={`${policy?.rent_min_security_deposit_percent ?? "20.00"}% – ${policy?.rent_max_security_deposit_percent ?? "30.00"}% (Default ${policy?.rent_default_security_deposit_percent ?? "20.00"}%)`}
+                value={`${policy?.rent_min_security_deposit_percent ?? "20.00"}% to ${policy?.rent_max_security_deposit_percent ?? "30.00"}% (Default ${policy?.rent_default_security_deposit_percent ?? "20.00"}%)`}
               />
-              <FieldItem
+              <BizFieldTile
                 label="Default Monthly Rental Yield (%)"
                 value={`${policy?.rent_default_monthly_yield_percent ?? "5.00"}% of asset value / month`}
               />
-              <FieldItem
+              <BizFieldTile
                 label="Rent / Lease Tenure Windows"
-                value={`Rent ≥ ${policy?.rent_min_tenure_months ?? 1} month · Lease ${policy?.lease_min_tenure_months ?? 6}–${policy?.lease_max_tenure_months ?? 24} months`}
+                value={`Rent >= ${policy?.rent_min_tenure_months ?? 1} month · Lease ${policy?.lease_min_tenure_months ?? 6} to ${policy?.lease_max_tenure_months ?? 24} months`}
               />
-              <FieldItem
-                label="Monthly Grace Period"
-                value={`${policy?.rent_lease_grace_period_days ?? 5} days`}
-              />
-              <FieldItem
-                label="Arrears Repossession Cutoff"
-                value={`${policy?.rent_lease_arrears_cutoff_days ?? 45} days overdue triggers default & pickup`}
-              />
-              <FieldItem
-                label="Closure Written Notice"
-                value={`${policy?.rent_lease_closure_notice_days ?? 30} days prior notice`}
-              />
-              <FieldItem
-                label="Deposit Refund SLA"
-                value={`${policy?.deposit_refund_min_working_days ?? 7}–${policy?.deposit_refund_max_working_days ?? 15} working days post-inspection`}
-              />
-              <FieldItem
-                label="Return Inspection & Grades"
-                value={policy?.deposit_refund_requires_inspection !== false ? "Required (Grade A–D inspection & deductions)" : "Optional"}
-              />
-              <FieldItem
-                label="KYC, Premises & Stock Gate"
-                value={policy?.rent_lease_kyc_and_premises_required !== false ? "Mandatory KYC + Premises Proof + Physical Stock Lock" : "Permissive"}
-              />
-              <FieldItem
-                label="Sub-Leasing & Relocation"
-                value={policy?.rent_lease_subletting_prohibited !== false ? "Strictly Prohibited without written consent" : "Allowed by contract"}
-              />
-              <FieldItem
-                label="Lease Buyout / Ownership Transfer"
-                value={policy?.lease_buyout_allowed !== false ? "Allowed on qualifying leases" : "Return only"}
-              />
-              <FieldItem
-                label="SFEMI Participation on Rent/Lease"
-                value="Excluded (Separate financial & ledger rails)"
-              />
-            </div>
+              <BizFieldTile label="Monthly Grace Period" value={`${policy?.rent_lease_grace_period_days ?? 5} days`} />
+              <BizFieldTile label="Arrears Repossession Cutoff" value={`${policy?.rent_lease_arrears_cutoff_days ?? 45} days overdue`} />
+              <BizFieldTile label="Closure Written Notice" value={`${policy?.rent_lease_closure_notice_days ?? 30} days prior notice`} />
+              <BizFieldTile label="Deposit Refund SLA" value={`${policy?.deposit_refund_min_working_days ?? 7} to ${policy?.deposit_refund_max_working_days ?? 15} working days`} />
+              <BizFieldTile label="Return Inspection & Grades" value={policy?.deposit_refund_requires_inspection !== false ? "Required (Grade A-D)" : "Optional"} />
+              <BizFieldTile label="KYC, Premises & Stock Gate" value={policy?.rent_lease_kyc_and_premises_required !== false ? "Mandatory + Stock Lock" : "Permissive"} />
+              <BizFieldTile label="Sub-Leasing & Relocation" value={policy?.rent_lease_subletting_prohibited !== false ? "Strictly Prohibited" : "Allowed by contract"} />
+              <BizFieldTile label="Lease Buyout / Ownership Transfer" value={policy?.lease_buyout_allowed !== false ? "Allowed on qualifying leases" : "Return only"} />
+              <BizFieldTile label="SFEMI Participation on Rent/Lease" value="Excluded (Separate rails)" />
+            </BizFieldGrid>
 
             {printSettings?.rent_lease_contract_terms ? (
               <div className="rounded-xl border border-border bg-muted/20 p-4">
@@ -323,47 +354,45 @@ export default function AdminSettingsBusinessPage() {
                 </p>
               </div>
             ) : null}
-          </section>
+          </BizSectionCard>
 
           {/* Direct Sale, SFEMI & Legal Compliance Rules */}
-          <section className="rounded-xl border border-border bg-card p-5 shadow-sm space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Scale className="h-4 w-4 text-primary" />
-                <h2 className="text-base font-semibold text-card-foreground">SFEMI, Direct Sale &amp; Legal Compliance Rules</h2>
-              </div>
+          <BizSectionCard
+            title="SFEMI, Direct Sale & Legal Compliance Rules"
+            icon={<Scale className="h-4 w-4 text-primary" />}
+            actions={
               <Link href={ROUTES.admin.settingsCompliancePolicies} className="text-xs font-semibold text-primary hover:underline">
                 Open Compliance &amp; Policy Governance →
               </Link>
-            </div>
+            }
+          >
+            <BizFieldGrid columns={4}>
+              <BizFieldTile label="SFEMI Classification" value={policy?.plan_type?.replace(/_/g, " ")} />
+              <BizFieldTile label="Promotional Benefit & Source" value={`${policy?.benefit_type?.replace(/_/g, " ") ?? "—"} · ${policy?.funding_source?.replace(/_/g, " ") ?? "—"}`} />
+              <BizFieldTile label="Selection & Launch Status" value={`${policy?.selection_method?.replace(/_/g, " ") ?? "—"} · ${policy?.risk_status?.replace(/_/g, " ") ?? "—"}`} />
+              <BizFieldTile label="SFEMI Advance Delivery Gate" value={`${policy?.sfemi_advance_delivery_min_percent ?? "60.00"}% to ${policy?.sfemi_advance_delivery_max_percent ?? "80.00"}% · ${policy?.sfemi_default_repossession_days ?? 30}d cutoff`} />
+              <BizFieldTile label="Direct Sale Quote / Return Window" value={`Quote valid ${policy?.direct_sale_quotation_validity_days ?? 7}d · Return ${policy?.direct_sale_return_window_days ?? 3}d`} />
+              <BizFieldTile label="Refund SLA / Late Charge" value={`${policy?.refund_sla_working_days ?? 7}w days · ${policy?.late_payment_charge_enabled ? policy?.late_payment_charge_label : "Late Charge Disabled"}`} />
+              <BizFieldTile label="KYC Masking Enforced" value={policy?.kyc_masking_required} />
+              <BizFieldTile label="Partner Receipt Admin Approval" value={policy?.partner_receipt_admin_approval_required} />
+            </BizFieldGrid>
+          </BizSectionCard>
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <FieldItem label="SFEMI Classification" value={policy?.plan_type?.replace(/_/g, " ")} />
-              <FieldItem label="Promotional Benefit & Source" value={`${policy?.benefit_type?.replace(/_/g, " ") ?? "—"} · ${policy?.funding_source?.replace(/_/g, " ") ?? "—"}`} />
-              <FieldItem label="Selection & Launch Status" value={`${policy?.selection_method?.replace(/_/g, " ") ?? "—"} · ${policy?.risk_status?.replace(/_/g, " ") ?? "—"}`} />
-              <FieldItem label="SFEMI Advance Delivery Gate" value={`${policy?.sfemi_advance_delivery_min_percent ?? "60.00"}%–${policy?.sfemi_advance_delivery_max_percent ?? "80.00"}% · ${policy?.sfemi_default_repossession_days ?? 30}d default cutoff`} />
-              <FieldItem label="Direct Sale Quote / Return Window" value={`Quote valid ${policy?.direct_sale_quotation_validity_days ?? 7}d · Defect return ${policy?.direct_sale_return_window_days ?? 3}d`} />
-              <FieldItem label="Refund SLA / Late Charge" value={`${policy?.refund_sla_working_days ?? 7}w days · ${policy?.late_payment_charge_enabled ? policy?.late_payment_charge_label : "Late Charge Disabled"}`} />
-              <FieldItem label="KYC Masking Enforced" value={policy?.kyc_masking_required} />
-              <FieldItem label="Partner Receipt Admin Approval" value={policy?.partner_receipt_admin_approval_required} />
-            </div>
-          </section>
-
-          {/* Operational & Governance Surfaces */}
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          {/* Operational & Governance Workspaces (Action Tile Grid) */}
+          <BizFieldGrid columns={4}>
             {operationalItems.map((item) => (
-              <Link
+              <BizActionTile
                 key={item.title}
+                title={item.title}
+                description={item.description}
                 href={item.href}
-                className="rounded-xl border border-border bg-card p-5 shadow-sm transition hover:border-ring hover:bg-accent/40"
-              >
-                <div className="text-base font-semibold text-card-foreground">{item.title}</div>
-                <p className="mt-2 text-sm leading-6 text-muted-foreground">{item.description}</p>
-              </Link>
+                badge={item.badge}
+                badgeTone={item.badgeTone}
+              />
             ))}
-          </div>
+          </BizFieldGrid>
         </div>
-      )}
-    </ERPPageShell>
+      ) : null}
+    </BizWorkspaceTemplate>
   );
 }

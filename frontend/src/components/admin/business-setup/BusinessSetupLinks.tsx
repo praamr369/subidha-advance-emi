@@ -1,10 +1,17 @@
+"use client";
+
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 import { ROUTES } from "@/lib/routes";
+import { cn } from "@/lib/utils";
 
 const links = [
-  { href: ROUTES.admin.settingsBusinessSetup, label: "Business Setup" },
-  { href: ROUTES.admin.settingsBusinessSetupProfile, label: "Unified Business & Brand" },
+  { href: ROUTES.admin.settingsBusiness, label: "Business Hub" },
+  { href: ROUTES.admin.settingsBusinessSetup, label: "Setup Cockpit" },
+  { href: ROUTES.admin.settingsBusinessSetupProfile, label: "Business & Brand" },
+  { href: "/admin/settings/business-setup/msme", label: "MSME / Udyam" },
+  { href: ROUTES.admin.settingsLegalControls, label: "Legal & Rent/Lease Rules" },
   { href: ROUTES.admin.settingsBusinessSetupPrintBranding, label: "Print & PDF Branding" },
   { href: ROUTES.admin.settingsBusinessSetupEmailSmtp, label: "Email (SMTP / OTP)" },
   { href: ROUTES.admin.settingsCompliancePolicies, label: "Compliance & Policies" },
@@ -20,17 +27,27 @@ const links = [
 ];
 
 export default function BusinessSetupLinks() {
+  const pathname = usePathname() || "";
   return (
     <div className="flex flex-wrap gap-2">
-      {links.map((link) => (
-        <Link
-          key={`${link.label}-${link.href}`}
-          href={link.href}
-          className="rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground transition hover:border-ring hover:text-foreground"
-        >
-          {link.label}
-        </Link>
-      ))}
+      {links.map((link) => {
+        const active = pathname === link.href;
+        return (
+          <Link
+            key={`${link.label}-${link.href}`}
+            href={link.href}
+            aria-current={active ? "page" : undefined}
+            className={cn(
+              "rounded-full border px-3 py-1.5 text-xs font-medium transition",
+              active
+                ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                : "border-border bg-card text-muted-foreground hover:border-ring hover:text-foreground"
+            )}
+          >
+            {link.label}
+          </Link>
+        );
+      })}
     </div>
   );
 }

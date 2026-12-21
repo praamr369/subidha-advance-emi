@@ -5,6 +5,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import QRCode from "react-qr-code";
 
 import BusinessSetupLinks from "@/components/admin/business-setup/BusinessSetupLinks";
+import { BizIdentitySyncBanner } from "@/components/admin/business-setup/design-system";
+import MessagingGatewayCard from "@/components/admin/business-setup/MessagingGatewayCard";
 import PaymentGatewayCard from "@/components/admin/business-setup/PaymentGatewayCard";
 import ErrorState from "@/components/feedback/ErrorState";
 import LoadingBlock from "@/components/feedback/LoadingBlock";
@@ -21,8 +23,10 @@ import {
   getBusinessProfile,
   saveBusinessProfile,
   getDocumentNumberingState,
+  syncBusinessIdentity,
   type BusinessProfile,
   type DocumentNumberingSequence,
+  type IdentitySyncStatus,
 } from "@/services/business-setup";
 import { getBusinessRulePolicy } from "@/services/compliance";
 import type { BusinessRulePolicyReadiness } from "@/types/compliance";
@@ -48,6 +52,15 @@ type UnifiedProfile = {
   year_of_establishment: string;
   gstin: string;
   pan_number: string;
+  is_gst_registered: boolean;
+  default_tax_mode: "NON_GST" | "GST";
+  gst_state_code: string;
+  gst_composition_scheme: boolean;
+  financial_year_start_month: string;
+  latitude: string;
+  longitude: string;
+  serviceable_radius_km: string;
+  sync_tax_profile: boolean;
   cin_number: string;
   tan_number: string;
   udyam_number: string;
@@ -108,6 +121,10 @@ type UnifiedProfile = {
   address_text: string;
   map_url: string;
   business_hours: string;
+  showroom_open_time: string;
+  showroom_close_time: string;
+  weekly_off_days: string[];
+  delivery_slots_text: string;
 
   // Web Analytics & Local SEO (Public / Brand - No .env Required)
   google_analytics_id: string;
@@ -131,7 +148,10 @@ type UnifiedProfile = {
 
 const initialForm: UnifiedProfile = {
   legal_name: "", trade_name: "", business_code: "", business_type: "", year_of_establishment: "",
-  gstin: "", pan_number: "", cin_number: "", tan_number: "", udyam_number: "",
+  gstin: "", pan_number: "",
+  is_gst_registered: false, default_tax_mode: "NON_GST", gst_state_code: "", gst_composition_scheme: false, financial_year_start_month: "4",
+  latitude: "", longitude: "", serviceable_radius_km: "", sync_tax_profile: false,
+  cin_number: "", tan_number: "", udyam_number: "",
   enterprise_type: "", enterprise_name: "", nic_code: "",
   trade_license_number: "", shop_act_number: "", logo_url: "",
   authorized_signatory_name: "", authorized_signatory_designation: "",
@@ -142,6 +162,7 @@ const initialForm: UnifiedProfile = {
   website_url: "", whatsapp_link: "", facebook_url: "", instagram_url: "", youtube_url: "", justdial_url: "",
   address_line_1: "", address_line_2: "", landmark: "", city: "", district: "", state: "", postal_code: "", country: "India",
   address_text: "", map_url: "", business_hours: "",
+  showroom_open_time: "", showroom_close_time: "", weekly_off_days: [], delivery_slots_text: "",
   google_analytics_id: "", meta_pixel_id: "", google_search_console_id: "", seo_local_area: "", meta_title: "", meta_description: "", meta_keywords: "",
   default_currency_code: "INR", timezone_name: "Asia/Kolkata",
   invoice_prefix: "", receipt_prefix: "",
@@ -344,6 +365,11 @@ export default function UnifiedBusinessProfilePage() {
   const [message, setMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
   const [docSeqs, setDocSeqs] = useState<DocumentNumberingSequence[]>([]);
   const [ruleReadiness, setRuleReadiness] = useState<BusinessRulePolicyReadiness | null>(null);
+  const [accountingTaxStatus, setAccountingTaxStatus] = useState<BusinessProfile["accounting_tax_status"] | null>(null);
+  const [identitySyncStatus, setIdentitySyncStatus] = useState<IdentitySyncStatus | null>(null);
+  const [syncingIdentity, setSyncingIdentity] = useState(false);
+  const [gpsBusy, setGpsBusy] = useState(false);
+  const [gpsMsg, setGpsMsg] = useState<string | null>(null);
 
   usePincodeAutofill(form.postal_code, (option) => {
     setForm((current) => ({
@@ -370,6 +396,12 @@ export default function UnifiedBusinessProfilePage() {
       if (docState?.sequences) {
         setDocSeqs(docState.sequences);
       }
+      if (bp?.accounting_tax_status) {
+        setAccountingTaxStatus(bp.accounting_tax_status);
+      }
+      if (bp?.identity_sync_status) {
+        setIdentitySyncStatus(bp.identity_sync_status);
+      }
       if (rules) {
         setRuleReadiness(rules);
       }
@@ -384,6 +416,15 @@ export default function UnifiedBusinessProfilePage() {
         year_of_establishment: bp?.year_of_establishment ? String(bp.year_of_establishment) : "",
         gstin: bp?.gstin || "",
         pan_number: bp?.pan_number || "",
+        is_gst_registered: Boolean(bp?.is_gst_registered),
+        default_tax_mode: bp?.default_tax_mode === "GST" ? "GST" : "NON_GST",
+        gst_state_code: bp?.gst_state_code || "",
+        gst_composition_scheme: Boolean(bp?.gst_composition_scheme),
+        financial_year_start_month: String(bp?.financial_year_start_month ?? 4),
+        latitude: bp?.latitude != null ? String(bp.latitude) : "",
+        longitude: bp?.longitude != null ? String(bp.longitude) : "",
+        serviceable_radius_km: bp?.serviceable_radius_km != null ? String(bp.serviceable_radius_km) : "",
+        sync_tax_profile: false,
         cin_number: bp?.cin_number || "",
         tan_number: bp?.tan_number || "",
         udyam_number: bp?.udyam_number || "",
@@ -436,6 +477,10 @@ export default function UnifiedBusinessProfilePage() {
         address_text: pub?.address_text || brand?.address_text || "",
         map_url: pub?.map_url || brand?.map_url || "",
         business_hours: pub?.business_hours || brand?.business_hours || "",
+        showroom_open_time: pub?.showroom_open_time ? String(pub.showroom_open_time).slice(0, 5) : "",
+        showroom_close_time: pub?.showroom_close_time ? String(pub.showroom_close_time).slice(0, 5) : "",
+        weekly_off_days: Array.isArray(pub?.weekly_off_days) ? pub.weekly_off_days : [],
+        delivery_slots_text: Array.isArray(pub?.delivery_slots) ? pub.delivery_slots.join("\n") : "",
 
         // Web Analytics & Local SEO
         google_analytics_id: pub?.google_analytics_id || "",
@@ -514,6 +559,15 @@ export default function UnifiedBusinessProfilePage() {
         logo_url: form.logo_url,
         is_active: form.is_active,
         is_legacy_migration: form.is_legacy_migration,
+        is_gst_registered: Boolean(form.is_gst_registered),
+        default_tax_mode: form.default_tax_mode,
+        gst_state_code: form.gst_state_code.trim(),
+        gst_composition_scheme: Boolean(form.gst_composition_scheme && form.is_gst_registered),
+        financial_year_start_month: Math.min(12, Math.max(1, Number(form.financial_year_start_month) || 4)),
+        latitude: form.latitude.trim() ? Number(form.latitude) : null,
+        longitude: form.longitude.trim() ? Number(form.longitude) : null,
+        serviceable_radius_km: form.serviceable_radius_km.trim() ? Number(form.serviceable_radius_km) : null,
+        sync_tax_profile: Boolean(form.sync_tax_profile),
       };
 
       // 2. Public Profile Payload
@@ -532,6 +586,13 @@ export default function UnifiedBusinessProfilePage() {
         address_text: form.address_text,
         map_url: form.map_url,
         business_hours: form.business_hours,
+        showroom_open_time: form.showroom_open_time.trim() ? `${form.showroom_open_time.trim()}:00` : null,
+        showroom_close_time: form.showroom_close_time.trim() ? `${form.showroom_close_time.trim()}:00` : null,
+        weekly_off_days: form.weekly_off_days,
+        delivery_slots: form.delivery_slots_text
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean),
         public_logo_url: form.public_logo_url,
         google_analytics_id: form.google_analytics_id,
         meta_pixel_id: form.meta_pixel_id,
@@ -563,14 +624,26 @@ export default function UnifiedBusinessProfilePage() {
         whatsapp_url: form.whatsapp_link, // Mapped field
       };
 
-      await Promise.all([
+      const [savedBp] = await Promise.all([
         saveBusinessProfile(bpPayload),
         saveAdminPublicBusinessProfile(pubPayload).catch((e) => { console.warn("Public Profile API missing/error", e); return null; }),
         saveBrandDirectProfile(brandPayload).catch((e) => { console.warn("Brand Data API missing/error", e); return null; }),
       ]);
+      if (savedBp?.accounting_tax_status) {
+        setAccountingTaxStatus(savedBp.accounting_tax_status);
+      }
+      if (savedBp?.identity_sync_status) {
+        setIdentitySyncStatus(savedBp.identity_sync_status);
+      }
+      setForm((prev) => ({ ...prev, sync_tax_profile: false }));
 
       clearLiveDocumentThemeCache();
-      setMessage({ text: "Unified business and brand profile saved successfully.", type: "success" });
+      setMessage({
+        text: savedBp?.accounting_tax_status?.synced
+          ? "Unified business profile saved and tax posture synced to live Accounting."
+          : "Unified business and brand profile saved successfully.",
+        type: "success",
+      });
       await invalidateAfterBusinessSetupMutation(queryClient);
     } catch (error) {
       setMessage({ text: toErrorMessage(error), type: "error" });
@@ -586,6 +659,25 @@ export default function UnifiedBusinessProfilePage() {
         description="Unified workbench for your formal business identity, public site copy, and brand social data."
       />
       <BusinessSetupLinks />
+
+      <BizIdentitySyncBanner
+        status={identitySyncStatus}
+        syncing={syncingIdentity || loading || saving}
+        onSync={async () => {
+          setSyncingIdentity(true);
+          setMessage(null);
+          try {
+            const res = await syncBusinessIdentity({ target: "all", overwrite: false });
+            setIdentitySyncStatus(res.identity_sync_status);
+            setMessage({ text: res.message, type: "success" });
+            await loadProfiles();
+          } catch (err) {
+            setMessage({ text: toErrorMessage(err), type: "error" });
+          } finally {
+            setSyncingIdentity(false);
+          }
+        }}
+      />
 
       {loading ? <LoadingBlock label="Loading unified profile..." /> : null}
 
@@ -832,7 +924,81 @@ export default function UnifiedBusinessProfilePage() {
           </section>
 
           <section className="grid gap-5">
+            <FormSection
+              title="Structured Showroom Hours, Weekly Off & Delivery Slots"
+              description="Structured timings used for delivery scheduling and public showroom availability."
+            >
+              <div className="grid gap-4 md:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">Daily Open Time</label>
+                  <input
+                    type="time"
+                    value={form.showroom_open_time}
+                    onChange={(e) => setForm((prev) => ({ ...prev, showroom_open_time: e.target.value }))}
+                    disabled={loading || saving}
+                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">Daily Close Time</label>
+                  <input
+                    type="time"
+                    value={form.showroom_close_time}
+                    onChange={(e) => setForm((prev) => ({ ...prev, showroom_close_time: e.target.value }))}
+                    disabled={loading || saving}
+                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="mt-4">
+                <div className="mb-2 text-xs font-semibold text-muted-foreground">Weekly Off Day(s)</div>
+                <div className="flex flex-wrap gap-2">
+                  {["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"].map((day) => {
+                    const checked = form.weekly_off_days.includes(day);
+                    return (
+                      <label
+                        key={day}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                          checked
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border bg-background text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="sr-only"
+                          checked={checked}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              weekly_off_days: e.target.checked
+                                ? [...prev.weekly_off_days, day]
+                                : prev.weekly_off_days.filter((d) => d !== day),
+                            }))
+                          }
+                        />
+                        {day.slice(0, 3)}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="mt-4">
+                <label className="mb-1 block text-xs font-semibold text-muted-foreground">
+                  Delivery Slot Windows (one slot per line)
+                </label>
+                <textarea
+                  rows={3}
+                  value={form.delivery_slots_text}
+                  onChange={(e) => setForm((prev) => ({ ...prev, delivery_slots_text: e.target.value }))}
+                  disabled={loading || saving}
+                  placeholder={"10:00 AM - 1:00 PM\n2:00 PM - 5:00 PM\n5:00 PM - 8:00 PM"}
+                  className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+                />
+              </div>
+            </FormSection>
             <PaymentGatewayCard />
+            <MessagingGatewayCard />
           </section>
 
           <section className="grid gap-5 lg:grid-cols-2">
@@ -903,6 +1069,194 @@ export default function UnifiedBusinessProfilePage() {
                     <span className="text-xs text-blue-800">Checking this requires you to explicitly import Legacy Outstandings and Opening Stock before the system is marked as ready for production.</span>
                   </div>
                 </label>
+              </div>
+            </FormSection>
+
+            <FormSection
+              title="Indian GST Tax Posture & Financial Year (Hybrid Sync)"
+              description="Configure GST registration, state code, composition scheme, and FY start month. Live accounting tax posture only updates when you explicitly tick Sync."
+            >
+              {accountingTaxStatus ? (
+                <div
+                  className={`mb-4 rounded-xl border px-3 py-2.5 text-xs ${
+                    accountingTaxStatus.in_sync
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200"
+                      : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                  }`}
+                >
+                  <span className="font-semibold">
+                    {accountingTaxStatus.in_sync ? "In Sync with Accounting:" : "Out of Sync with Accounting:"}
+                  </span>{" "}
+                  Live billing uses <span className="font-mono font-bold">{accountingTaxStatus.accounting_mode}</span>
+                  {accountingTaxStatus.accounting_gstin ? ` (GSTIN: ${accountingTaxStatus.accounting_gstin})` : ""}. Profile setting maps to{" "}
+                  <span className="font-mono font-bold">{accountingTaxStatus.desired_mode}</span>.
+                </div>
+              ) : null}
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <label className="flex items-center gap-3 rounded-xl border border-input bg-background px-3 py-2.5 text-sm">
+                  <input
+                    type="checkbox"
+                    name="is_gst_registered"
+                    checked={Boolean(form.is_gst_registered)}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        is_gst_registered: e.target.checked,
+                        gst_composition_scheme: e.target.checked ? prev.gst_composition_scheme : false,
+                      }))
+                    }
+                    disabled={loading || saving}
+                  />
+                  <span className="font-medium">GST Registered Business</span>
+                </label>
+
+                <label className="flex items-center gap-3 rounded-xl border border-input bg-background px-3 py-2.5 text-sm">
+                  <input
+                    type="checkbox"
+                    name="gst_composition_scheme"
+                    checked={Boolean(form.gst_composition_scheme)}
+                    onChange={handleChange}
+                    disabled={loading || saving || !form.is_gst_registered}
+                  />
+                  <span className="font-medium">GST Composition Scheme</span>
+                </label>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">Default Tax Mode</label>
+                  <select
+                    name="default_tax_mode"
+                    value={form.default_tax_mode}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, default_tax_mode: e.target.value === "GST" ? "GST" : "NON_GST" }))
+                    }
+                    disabled={loading || saving}
+                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+                  >
+                    <option value="NON_GST">Non-GST (Retail / Commercial Bills)</option>
+                    <option value="GST">GST (Tax Invoices)</option>
+                  </select>
+                </div>
+
+                <InputField
+                  label="GST State Code (2-digit)"
+                  name="gst_state_code"
+                  value={form.gst_state_code}
+                  onChange={handleChange}
+                  disabled={loading || saving}
+                  placeholder="e.g. 19 (West Bengal)"
+                  hint="Auto-derived from GSTIN first 2 digits if left blank."
+                />
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-muted-foreground">Financial Year Start Month</label>
+                  <select
+                    name="financial_year_start_month"
+                    value={form.financial_year_start_month}
+                    onChange={(e) => setForm((prev) => ({ ...prev, financial_year_start_month: e.target.value }))}
+                    disabled={loading || saving}
+                    className="w-full rounded-xl border border-input bg-background px-3 py-2 text-sm"
+                  >
+                    {[
+                      ["1", "January"], ["2", "February"], ["3", "March"], ["4", "April (India Standard)"],
+                      ["5", "May"], ["6", "June"], ["7", "July"], ["8", "August"],
+                      ["9", "September"], ["10", "October"], ["11", "November"], ["12", "December"],
+                    ].map(([val, label]) => (
+                      <option key={val} value={val}>{label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <label className="mt-4 flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50/70 px-3 py-2.5 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                <input
+                  type="checkbox"
+                  name="sync_tax_profile"
+                  checked={Boolean(form.sync_tax_profile)}
+                  onChange={handleChange}
+                  disabled={loading || saving}
+                  className="mt-0.5"
+                />
+                <span>
+                  <span className="font-semibold">Sync this tax posture to live Accounting (BusinessTaxProfile) on Save</span>
+                  <span className="block text-xs opacity-80">
+                    Leave unchecked for zero impact on live invoices. Check only when you intentionally want live billing to switch GST mode.
+                  </span>
+                </span>
+              </label>
+            </FormSection>
+
+            <FormSection
+              title="Showroom GPS Pin & Delivery Radius (Admin Only)"
+              description="Private admin-only coordinates used for distance checks and delivery radius rules. Never shown on the public website."
+            >
+              <div className="mb-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={loading || saving || gpsBusy}
+                  onClick={() => {
+                    setGpsMsg(null);
+                    if (typeof navigator === "undefined" || !navigator.geolocation) {
+                      setGpsMsg("GPS geolocation is not supported on this device/browser.");
+                      return;
+                    }
+                    setGpsBusy(true);
+                    navigator.geolocation.getCurrentPosition(
+                      (pos) => {
+                        const lat = pos.coords.latitude.toFixed(6);
+                        const lng = pos.coords.longitude.toFixed(6);
+                        setForm((prev) => ({ ...prev, latitude: lat, longitude: lng }));
+                        setGpsMsg(`Captured showroom pin: ${lat}, ${lng} (±${Math.round(pos.coords.accuracy || 0)}m). Click Save to persist.`);
+                        setGpsBusy(false);
+                      },
+                      () => {
+                        setGpsMsg("Unable to capture GPS location. Check browser location permission.");
+                        setGpsBusy(false);
+                      },
+                      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+                    );
+                  }}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-primary/30 bg-primary/10 px-4 py-2 text-xs font-bold text-primary hover:bg-primary/15 disabled:opacity-50"
+                >
+                  {gpsBusy ? "Detecting GPS..." : "Tag Current Showroom Location (GPS)"}
+                </button>
+                {form.latitude.trim() && form.longitude.trim() ? (
+                  <a
+                    href={`https://www.google.com/maps?q=${encodeURIComponent(form.latitude.trim())},${encodeURIComponent(form.longitude.trim())}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs font-semibold text-primary underline"
+                  >
+                    Preview Pin on Map →
+                  </a>
+                ) : null}
+              </div>
+              {gpsMsg ? <p className="mb-3 text-xs font-medium text-muted-foreground">{gpsMsg}</p> : null}
+              <div className="grid gap-4 md:grid-cols-3">
+                <InputField
+                  label="Showroom Latitude"
+                  name="latitude"
+                  value={form.latitude}
+                  onChange={handleChange}
+                  disabled={loading || saving}
+                  placeholder="e.g. 23.688912"
+                />
+                <InputField
+                  label="Showroom Longitude"
+                  name="longitude"
+                  value={form.longitude}
+                  onChange={handleChange}
+                  disabled={loading || saving}
+                  placeholder="e.g. 86.966123"
+                />
+                <InputField
+                  label="Serviceable Radius (km)"
+                  name="serviceable_radius_km"
+                  value={form.serviceable_radius_km}
+                  onChange={handleChange}
+                  disabled={loading || saving}
+                  placeholder="e.g. 50"
+                />
               </div>
             </FormSection>
 
