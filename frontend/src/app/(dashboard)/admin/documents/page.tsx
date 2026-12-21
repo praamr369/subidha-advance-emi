@@ -546,6 +546,7 @@ export default function DocumentCenterPage() {
                     title="PDF Preview"
                   />
                 ) : (
+                  // eslint-disable-next-line @next/next/no-img-element -- dynamic authenticated document preview URL
                   <img
                     src={resolveDocumentFileUrl(previewDoc.file_url) || documentDownloadUrl(previewDoc.id)}
                     alt={previewDoc.title || "Preview"}

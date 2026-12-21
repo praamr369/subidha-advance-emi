@@ -15,7 +15,6 @@ import {
   getPayoutBatchPreview,
   type PayoutBatchPreviewQuery,
 } from "@/services/payout-batches";
-import type { PayoutBatchPreviewResponse } from "@/types/payout-batch";
 
 function money(value: string | number | null | undefined): string {
   return new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value ?? 0));

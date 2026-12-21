@@ -186,6 +186,7 @@ export default function PODCapturePage() {
             <div className="flex gap-2 mt-1">
               <label className="flex-1 h-20 rounded-xl border-2 border-dashed border-border flex items-center justify-center cursor-pointer hover:bg-muted/20 bg-muted/10">
                 {preview1 ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- local FileReader/object URL upload preview
                   <img src={preview1} alt="preview" className="w-full h-full object-cover rounded" />
                 ) : (
                   <span className="text-xs text-muted-foreground">📷 Click to upload</span>
@@ -205,6 +206,7 @@ export default function PODCapturePage() {
             <div className="flex gap-2 mt-1">
               <label className="flex-1 h-20 rounded-xl border-2 border-dashed border-border flex items-center justify-center cursor-pointer hover:bg-muted/20 bg-muted/10">
                 {preview2 ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- local FileReader/object URL upload preview
                   <img src={preview2} alt="preview" className="w-full h-full object-cover rounded" />
                 ) : (
                   <span className="text-xs text-muted-foreground">📷 Click to upload</span>

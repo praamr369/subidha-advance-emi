@@ -50,7 +50,6 @@ export function useRefreshableList<T>(
     const isFirstMount = !mounted.current;
     mounted.current = true;
     reload(isFirstMount);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload]);
 
   return { items, setItems, initialLoading, refreshing, error, reload };

@@ -302,7 +302,7 @@ export function PolicyDetailClient({
       el.focus();
       el.setSelectionRange(start + token.length, start + token.length);
     });
-  }, [editContent]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [editContent]);
 
   async function handleSave(event: React.FormEvent) {
     event.preventDefault();

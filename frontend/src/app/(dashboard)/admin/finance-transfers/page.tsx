@@ -12,16 +12,11 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  FileText,
   Filter,
-  Layers,
   Loader2,
   Plus,
-  RefreshCw,
   Scale,
-  Search,
   ShieldCheck,
-  Wallet,
   X,
 } from "lucide-react";
 

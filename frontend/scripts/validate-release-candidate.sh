@@ -13,6 +13,6 @@ fi
 
 npm run check:routes
 npm run test:unit
-npm run lint
+npm run lint -- --quiet
 npm run typecheck
 npm run build
