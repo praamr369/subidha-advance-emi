@@ -200,11 +200,11 @@ export default function WarrantyCheckPage() {
       subtitle="Check warranty coverage for any product in your contracts or direct sales"
       breadcrumbs={[{ label: "Home", href: "/customer" }, { label: "Warranty" }, { label: "Check Coverage" }]}
     >
-      <div className="max-w-2xl mx-auto space-y-6">
-        <WorkspaceSection title="Select Product">
-          <div className="flex flex-col gap-3 sm:flex-row">
+      <div className="mx-auto w-full min-w-0 max-w-2xl space-y-6">
+        <WorkspaceSection title="Select Product" className="min-w-0 overflow-hidden">
+          <div className="flex w-full min-w-0 flex-col gap-3 sm:flex-row">
             <select
-              className="flex-1 min-h-[44px] border rounded-lg px-3 py-2 bg-white dark:bg-gray-800 dark:border-gray-600 text-sm"
+              className="w-full min-w-0 flex-1 min-h-[44px] border rounded-lg px-3 py-2 bg-white dark:bg-gray-800 dark:border-gray-600 text-sm"
               value={selectedKey}
               onChange={(e) => { setSelectedKey(e.target.value); setInfo(null); }}
             >
@@ -216,7 +216,7 @@ export default function WarrantyCheckPage() {
             <button
               onClick={handleCheck}
               disabled={!selectedKey || loading}
-              className="min-h-[44px] px-4 py-2 bg-blue-600 text-white rounded-lg font-medium disabled:opacity-50 hover:bg-blue-700"
+              className="w-full sm:w-auto shrink-0 min-h-[44px] px-4 py-2 bg-blue-600 text-white rounded-lg font-medium disabled:opacity-50 hover:bg-blue-700"
             >
               {loading ? "Checking..." : "Check"}
             </button>
@@ -227,23 +227,23 @@ export default function WarrantyCheckPage() {
         {info && (
           <>
             {!info.warranty_enabled ? (
-              <WorkspaceSection title="Warranty Status">
+              <WorkspaceSection title="Warranty Status" className="min-w-0 overflow-hidden">
                 <div className="text-center py-6">
                   <div className="text-3xl mb-2">❌</div>
-                  <p className="font-medium">No warranty on {info.product_name}</p>
+                  <p className="font-medium break-words">No warranty on {info.product_name}</p>
                   <p className="text-sm text-gray-500 mt-1">This product does not have a manufacturer warranty.</p>
                 </div>
               </WorkspaceSection>
             ) : (
-              <WorkspaceSection title={`Warranty Coverage — ${info.product_name}`}>
+              <WorkspaceSection title={`Warranty Coverage — ${info.product_name}`} className="min-w-0 overflow-hidden">
                 <div className="space-y-4">
-                  <div className={`p-4 rounded-lg border-2 ${info.is_manufacturing_active ? "border-green-400 bg-green-50 dark:bg-green-900/20" : "border-gray-200 bg-gray-50 dark:bg-gray-800"}`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
+                  <div className={`p-3.5 sm:p-4 rounded-lg border-2 ${info.is_manufacturing_active ? "border-green-400 bg-green-50 dark:bg-green-900/20" : "border-gray-200 bg-gray-50 dark:bg-gray-800"}`}>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
                         <div className="font-semibold">Manufacturing Warranty</div>
-                        <div className="text-sm text-gray-600 dark:text-gray-400">{info.manufacturing_months} months — defects in materials/workmanship</div>
+                        <div className="text-sm text-gray-600 dark:text-gray-400 break-words">{info.manufacturing_months} months — defects in materials/workmanship</div>
                       </div>
-                      <span className={`px-3 py-1 rounded-full text-xs font-bold ${info.is_manufacturing_active ? "bg-green-500 text-white" : "bg-gray-300 text-gray-600"}`}>
+                      <span className={`shrink-0 px-3 py-1 rounded-full text-xs font-bold ${info.is_manufacturing_active ? "bg-green-500 text-white" : "bg-gray-300 text-gray-600"}`}>
                         {info.is_manufacturing_active ? "ACTIVE" : "EXPIRED"}
                       </span>
                     </div>
@@ -254,13 +254,13 @@ export default function WarrantyCheckPage() {
                     )}
                   </div>
 
-                  <div className={`p-4 rounded-lg border-2 ${info.is_structural_active ? "border-blue-400 bg-blue-50 dark:bg-blue-900/20" : "border-gray-200 bg-gray-50 dark:bg-gray-800"}`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
+                  <div className={`p-3.5 sm:p-4 rounded-lg border-2 ${info.is_structural_active ? "border-blue-400 bg-blue-50 dark:bg-blue-900/20" : "border-gray-200 bg-gray-50 dark:bg-gray-800"}`}>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
                         <div className="font-semibold">Structural Warranty</div>
-                        <div className="text-sm text-gray-600 dark:text-gray-400">{info.structural_months} months — frame & structural integrity</div>
+                        <div className="text-sm text-gray-600 dark:text-gray-400 break-words">{info.structural_months} months — frame & structural integrity</div>
                       </div>
-                      <span className={`px-3 py-1 rounded-full text-xs font-bold ${info.is_structural_active ? "bg-blue-500 text-white" : "bg-gray-300 text-gray-600"}`}>
+                      <span className={`shrink-0 px-3 py-1 rounded-full text-xs font-bold ${info.is_structural_active ? "bg-blue-500 text-white" : "bg-gray-300 text-gray-600"}`}>
                         {info.is_structural_active ? "ACTIVE" : "EXPIRED"}
                       </span>
                     </div>

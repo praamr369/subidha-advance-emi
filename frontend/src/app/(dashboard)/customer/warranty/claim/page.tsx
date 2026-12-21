@@ -303,7 +303,7 @@ export default function CustomerServiceAndWarrantyRequestPage() {
       backHref="/customer/warranty/service-history"
       backLabel="Service History"
     >
-      <div className="mx-auto max-w-2xl space-y-5 px-4 pb-8">
+      <div className="mx-auto w-full min-w-0 max-w-2xl space-y-5 px-3.5 pb-8 sm:px-4">
         {/* Quick link to history */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card p-3.5 text-xs">
           <span className="text-muted-foreground">
@@ -647,15 +647,15 @@ export default function CustomerServiceAndWarrantyRequestPage() {
 
           {/* Warranty Bill Upload Section */}
           <div
-            className={`rounded-2xl border p-4 ${
+            className={`min-w-0 overflow-hidden rounded-2xl border p-3.5 sm:p-4 ${
               serviceMode === "WARRANTY_FREE"
                 ? "border-emerald-300 bg-emerald-50/50 dark:border-emerald-800 dark:bg-emerald-950/20"
                 : "border-border bg-muted/30"
             }`}
           >
-            <div className="flex items-start gap-2.5">
+            <div className="flex min-w-0 items-start gap-2.5">
               <UploadCloud className="mt-0.5 size-5 shrink-0 text-emerald-600" />
-              <div className="flex-1 space-y-2">
+              <div className="min-w-0 flex-1 space-y-2">
                 <div className="text-xs font-bold text-foreground">
                   {serviceMode === "WARRANTY_FREE"
                     ? "Upload Valid Warranty Bill / Invoice * (Mandatory for Free Warranty)"
@@ -690,8 +690,8 @@ export default function CustomerServiceAndWarrantyRequestPage() {
                   />
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <label className="flex flex-1 cursor-pointer items-center justify-between gap-3 rounded-xl border border-dashed border-primary/50 bg-background px-3.5 py-2.5 text-xs hover:bg-muted/40">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-primary/50 bg-background px-3 py-2.5 text-xs hover:bg-muted/40">
                     <span className="truncate font-medium text-foreground">
                       {billFile ? (
                         <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">

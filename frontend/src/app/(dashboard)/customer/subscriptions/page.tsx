@@ -97,7 +97,7 @@ function SubscriptionCard({ sub }: { sub: CustomerSubscription }) {
   }, [directDeposit, itemsDepositTotal, snapDeposit, sub, isRentOrLease]);
 
   return (
-    <CPageCard href={`/customer/subscriptions/${sub.id}`}>
+    <CPageCard>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5 mb-1">
