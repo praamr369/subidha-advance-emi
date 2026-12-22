@@ -905,3 +905,80 @@ class MaintenanceWorkflowApiTest(APITestCase):
             self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
             self.assertEqual(pdf_res["Content-Type"], "application/pdf")
             self.assertTrue(pdf_res.content.startswith(b"%PDF"))
+
+    def test_maintenance_options_include_onboarding_workshop_staff_and_assign_employee(self):
+        """Onboarding/DRAFT HR workshop staff (KYC pending) must appear in Maintenance options
+        and be assignable via assigned_employee_id, while INACTIVE and HR-office staff stay excluded.
+        """
+        from accounting.models import EmployeeProfile, EmployeeStatus, EmploymentType
+        from service_desk.services.service_warranty_service import is_worker_employee
+
+        self.client.force_authenticate(user=self.admin)
+
+        today = timezone.localdate()
+        onboarding_polisher = EmployeeProfile.objects.create(
+            name="Ramesh Polisher",
+            phone="9332871507",
+            designation="POLISH MASTER",
+            department="MANUFACTURING",
+            joining_date=today,
+            employment_type=EmploymentType.PIECE_RATE,
+            employment_status=EmployeeStatus.DRAFT,
+            is_active=False,
+        )
+        inactive_worker = EmployeeProfile.objects.create(
+            name="Old Carpenter",
+            phone="9332871508",
+            designation="Wood Mistri",
+            department="MANUFACTURING",
+            joining_date=today,
+            employment_type=EmploymentType.PIECE_RATE,
+            employment_status=EmployeeStatus.INACTIVE,
+            is_active=False,
+        )
+        hr_clerk = EmployeeProfile.objects.create(
+            name="HR Desk",
+            phone="9332871509",
+            designation="HR Manager",
+            department="HR",
+            joining_date=today,
+            employment_type=EmploymentType.PERMANENT_MONTHLY,
+            employment_status=EmployeeStatus.DRAFT,
+            is_active=False,
+        )
+
+        # Default strict worker filter still excludes DRAFT staff (no regression for service desk/sync).
+        self.assertFalse(is_worker_employee(onboarding_polisher))
+        self.assertTrue(is_worker_employee(onboarding_polisher, include_draft=True))
+        self.assertFalse(is_worker_employee(inactive_worker, include_draft=True))
+        self.assertFalse(is_worker_employee(hr_clerk, include_draft=True))
+
+        opt_res = self.client.get("/api/v1/admin/maintenance/options/")
+        self.assertEqual(opt_res.status_code, status.HTTP_200_OK, opt_res.data)
+        emp_ids = [row["id"] for row in opt_res.data["employees"]]
+        self.assertIn(onboarding_polisher.id, emp_ids)
+        self.assertNotIn(inactive_worker.id, emp_ids)
+        self.assertNotIn(hr_clerk.id, emp_ids)
+
+        polisher_row = next(row for row in opt_res.data["employees"] if row["id"] == onboarding_polisher.id)
+        self.assertEqual(polisher_row["employment_status"], EmployeeStatus.DRAFT)
+        self.assertFalse(polisher_row["is_active"])
+
+        # Order creation accepts assigned_employee_id for onboarding workshop staff.
+        create_res = self.client.post(
+            "/api/v1/admin/maintenance/orders/",
+            {
+                "source_type": "FINISHED_GOOD",
+                "location_mode": "OWN_WAREHOUSE",
+                "inventory_item_id": self.fg_item.id,
+                "source_location_id": self.showroom.id,
+                "quantity": "1.000",
+                "issue_title": "Bed Polish Work",
+                "assigned_employee_id": onboarding_polisher.id,
+                "dispatch_immediately": False,
+            },
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED, create_res.data)
+        self.assertEqual(create_res.data["assigned_employee_id"], onboarding_polisher.id)
+        self.assertEqual(create_res.data["assigned_employee_name"], "Ramesh Polisher")

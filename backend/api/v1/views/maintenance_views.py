@@ -274,7 +274,7 @@ def _base_order_queryset():
 @permission_classes([IsAuthenticated, IsAdmin])
 def admin_maintenance_options_view(request):
     """Lookup options for Maintenance Workbench: Finished Goods, Rental Assets, Materials, Locations, Vendors & Workers."""
-    from accounting.models import EmployeeProfile
+    from accounting.models import EmployeeProfile, EmployeeStatus
 
     fg_items = (
         InventoryItem.objects.select_related("product", "default_stock_location", "preferred_stock_location")
@@ -298,7 +298,10 @@ def admin_maintenance_options_view(request):
     vendors = Vendor.objects.filter(is_active=True).order_by("name")[:300]
     technicians = ServiceTechnician.objects.filter(is_active=True).order_by("name")[:300]
     employees = filter_worker_employees(
-        EmployeeProfile.objects.select_related("branch").filter(is_active=True).order_by("name", "id")[:300]
+        EmployeeProfile.objects.select_related("branch")
+        .exclude(employment_status=EmployeeStatus.INACTIVE)
+        .order_by("name", "id")[:300],
+        include_draft=True,
     )
     finance_accounts = FinanceAccount.objects.filter(is_active=True).order_by("name")
     service_catalog = ServiceCatalogItem.objects.filter(status=ServiceCatalogItemStatus.ACTIVE).order_by("name")[:200]
@@ -400,6 +403,9 @@ def admin_maintenance_options_view(request):
                     "name": e.name,
                     "phone": e.phone,
                     "designation": e.designation,
+                    "department": e.department,
+                    "employment_status": e.employment_status,
+                    "is_active": e.is_active,
                 }
                 for e in employees
             ],

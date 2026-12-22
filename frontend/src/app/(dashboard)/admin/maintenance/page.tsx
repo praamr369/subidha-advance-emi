@@ -125,6 +125,7 @@ export default function AdminMaintenancePage() {
     vendor_name: string;
     vendor_phone: string;
     assigned_technician_id: string;
+    assigned_employee_id: string;
     transport_vehicle_details: string;
     expected_return_date: string;
     issue_title: string;
@@ -158,6 +159,7 @@ export default function AdminMaintenancePage() {
     vendor_name: "",
     vendor_phone: "",
     assigned_technician_id: "",
+    assigned_employee_id: "",
     transport_vehicle_details: "",
     expected_return_date: "",
     issue_title: "",
@@ -187,6 +189,7 @@ export default function AdminMaintenancePage() {
     vendor_name: "",
     vendor_phone: "",
     assigned_technician_id: "",
+    assigned_employee_id: "",
     transport_vehicle_details: "",
     expected_return_date: "",
     work_notes: "",
@@ -236,6 +239,7 @@ export default function AdminMaintenancePage() {
       vendor_name: order.vendor_name || "",
       vendor_phone: order.vendor_phone || "",
       assigned_technician_id: order.assigned_technician_id ? String(order.assigned_technician_id) : "",
+      assigned_employee_id: order.assigned_employee_id ? String(order.assigned_employee_id) : "",
       transport_vehicle_details: order.transport_vehicle_details || "",
       expected_return_date: order.expected_return_date || "",
       work_notes: order.work_notes || "",
@@ -389,6 +393,7 @@ export default function AdminMaintenancePage() {
         vendor_name: createForm.vendor_name,
         vendor_phone: createForm.vendor_phone,
         assigned_technician_id: createForm.assigned_technician_id ? Number(createForm.assigned_technician_id) : null,
+        assigned_employee_id: createForm.assigned_employee_id ? Number(createForm.assigned_employee_id) : null,
         transport_vehicle_details: createForm.transport_vehicle_details,
         expected_return_date: createForm.expected_return_date || null,
         issue_title: createForm.issue_title,
@@ -437,6 +442,7 @@ export default function AdminMaintenancePage() {
         ...costForm,
         vendor_id: costForm.vendor_id ? Number(costForm.vendor_id) : null,
         assigned_technician_id: costForm.assigned_technician_id ? Number(costForm.assigned_technician_id) : null,
+        assigned_employee_id: costForm.assigned_employee_id ? Number(costForm.assigned_employee_id) : null,
         expected_return_date: costForm.expected_return_date || null,
         material_lines: materialLines,
         labor_lines: laborLines,
@@ -1126,6 +1132,7 @@ export default function AdminMaintenancePage() {
                                     {(options?.employees || []).map((emp) => (
                                       <option key={`e-${emp.id}`} value={`emp:${emp.id}`}>
                                         {emp.name} ({emp.designation || emp.employee_code})
+                                        {emp.employment_status === "DRAFT" || emp.is_active === false ? " · Onboarding" : ""}
                                       </option>
                                     ))}
                                     {(options?.technicians || []).map((t) => (
@@ -2026,15 +2033,56 @@ export default function AdminMaintenancePage() {
                   <label className="mb-1 block text-xs font-semibold">Assigned Workshop Technician / Worker</label>
                   <select
                     className={SEL}
-                    value={createForm.assigned_technician_id}
-                    onChange={(e) => setCreateForm((p) => ({ ...p, assigned_technician_id: e.target.value }))}
+                    value={
+                      createForm.assigned_employee_id
+                        ? `emp:${createForm.assigned_employee_id}`
+                        : createForm.assigned_technician_id
+                        ? `tech:${createForm.assigned_technician_id}`
+                        : ""
+                    }
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val.startsWith("emp:")) {
+                        setCreateForm((p) => ({
+                          ...p,
+                          assigned_employee_id: val.slice(4),
+                          assigned_technician_id: "",
+                        }));
+                      } else if (val.startsWith("tech:")) {
+                        setCreateForm((p) => ({
+                          ...p,
+                          assigned_technician_id: val.slice(5),
+                          assigned_employee_id: "",
+                        }));
+                      } else {
+                        setCreateForm((p) => ({
+                          ...p,
+                          assigned_employee_id: "",
+                          assigned_technician_id: "",
+                        }));
+                      }
+                    }}
                   >
                     <option value="">-- Select Workshop Worker --</option>
-                    {(options?.technicians || []).map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.role_label}) · ₹{t.default_labour_rate}
-                      </option>
-                    ))}
+                    {(options?.employees || []).length > 0 ? (
+                      <optgroup label="Workshop / HR Staff">
+                        {(options?.employees || []).map((emp) => (
+                          <option key={`emp-${emp.id}`} value={`emp:${emp.id}`}>
+                            {emp.name} ({emp.designation || emp.employee_code})
+                            {emp.employment_status === "DRAFT" || emp.is_active === false ? " · Onboarding" : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
+                    {(options?.technicians || []).length > 0 ? (
+                      <optgroup label="Service Technicians">
+                        {(options?.technicians || []).map((t) => (
+                          <option key={`tech-${t.id}`} value={`tech:${t.id}`}>
+                            {t.name} ({t.role_label}) · ₹{t.default_labour_rate}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ) : null}
                   </select>
                 </div>
               )}
@@ -2360,17 +2408,39 @@ export default function AdminMaintenancePage() {
                   <div className="sm:col-span-3">
                     <select
                       className={SEL}
-                      value={lr.employee_id ? String(lr.employee_id) : ""}
-                      onChange={(e) =>
-                        setCreateLaborLines((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, employee_id: e.target.value ? Number(e.target.value) : null } : r))
-                        )
+                      value={
+                        lr.employee_id
+                          ? `emp:${lr.employee_id}`
+                          : lr.technician_id
+                          ? `tech:${lr.technician_id}`
+                          : ""
                       }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCreateLaborLines((prev) =>
+                          prev.map((r, i) => {
+                            if (i !== idx) return r;
+                            if (val.startsWith("emp:")) {
+                              return { ...r, employee_id: Number(val.slice(4)), technician_id: null };
+                            }
+                            if (val.startsWith("tech:")) {
+                              return { ...r, technician_id: Number(val.slice(5)), employee_id: null };
+                            }
+                            return { ...r, employee_id: null, technician_id: null };
+                          })
+                        );
+                      }}
                     >
                       <option value="">-- Select Staff --</option>
                       {(options?.employees || []).map((emp) => (
-                        <option key={emp.id} value={emp.id}>
+                        <option key={`e-${emp.id}`} value={`emp:${emp.id}`}>
                           {emp.name} ({emp.designation || emp.employee_code})
+                          {emp.employment_status === "DRAFT" || emp.is_active === false ? " · Onboarding" : ""}
+                        </option>
+                      ))}
+                      {(options?.technicians || []).map((t) => (
+                        <option key={`t-${t.id}`} value={`tech:${t.id}`}>
+                          [Tech] {t.name} ({t.role_label})
                         </option>
                       ))}
                     </select>

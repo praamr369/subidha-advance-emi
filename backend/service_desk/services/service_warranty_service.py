@@ -1638,16 +1638,25 @@ UNAVAILABLE_EMPLOYMENT_STATUSES = {
 }
 
 
-def is_worker_employee(employee: EmployeeProfile) -> bool:
-    """Return True only for active worker/labour staff (excludes HR/office/accounting roles)."""
+def is_worker_employee(employee: EmployeeProfile, *, include_draft: bool = False) -> bool:
+    """Return True only for worker/labour staff (excludes HR/office/accounting roles).
+
+    By default only active employees qualify. Pass include_draft=True for workshop
+    dropdowns so ONBOARDING/DRAFT staff awaiting KYC verification can be assigned.
+    """
     emp_type = (employee.employment_type or "").strip().upper()
     dept = (employee.department or "").strip().upper()
     desig = (employee.designation or "").strip().upper()
     emp_status = (employee.employment_status or "").strip().upper()
 
+    if emp_status == EmployeeStatus.INACTIVE:
+        return False
     if employee.service_technician_profiles.filter(is_active=True).exists():
         return True
-    if not employee.is_active or emp_status in UNAVAILABLE_EMPLOYMENT_STATUSES:
+    if include_draft:
+        if emp_status != EmployeeStatus.DRAFT and not employee.is_active:
+            return False
+    elif not employee.is_active or emp_status in UNAVAILABLE_EMPLOYMENT_STATUSES:
         return False
     if emp_type in WORKER_EXPLICIT_EMPLOYMENT_TYPES:
         return True
@@ -1663,10 +1672,10 @@ def is_worker_employee(employee: EmployeeProfile) -> bool:
     return emp_type in {EmploymentType.PERMANENT_MONTHLY, EmploymentType.TEMPORARY}
 
 
-def filter_worker_employees(qs):
-    """Return list of active worker EmployeeProfile objects excluding HR/office staff."""
+def filter_worker_employees(qs, *, include_draft: bool = False):
+    """Return list of worker EmployeeProfile objects excluding HR/office staff."""
     items = list(qs.prefetch_related("service_technician_profiles"))
-    return [emp for emp in items if is_worker_employee(emp)]
+    return [emp for emp in items if is_worker_employee(emp, include_draft=include_draft)]
 
 
 WORKER_UNSET = object()

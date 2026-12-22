@@ -283,6 +283,9 @@ export type MaintenanceOptions = {
     name: string;
     phone: string;
     designation: string;
+    department?: string;
+    employment_status?: string;
+    is_active?: boolean;
   }>;
   finance_accounts: Array<{ id: number; name: string; kind: string }>;
   service_catalog: Array<{
