@@ -863,6 +863,8 @@ def create_maintenance_order(
     customer_van_fare: Decimal | str | None = None,
     customer_tax_rate_percent: Decimal | str | None = None,
     material_lines: list[dict[str, Any]] | None = None,
+    labor_lines: list[dict[str, Any]] | None = None,
+    deduct_material_stock: bool = False,
     branch_id: int | None = None,
     dispatch_immediately: bool = False,
     created_by=None,
@@ -1099,7 +1101,13 @@ def create_maintenance_order(
             )
         _sync_material_lines(order=order, lines=cat_mats)
 
+    if labor_lines is not None:
+        _sync_labor_lines(order=order, lines=labor_lines)
+
     order.recalculate_financials(save=True)
+    if deduct_material_stock:
+        deduct_material_stock_for_maintenance_order(order_id=order.id, actor=created_by)
+        order.refresh_from_db()
     _record_event(
         order=order,
         event_type="CREATED",

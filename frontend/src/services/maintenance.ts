@@ -224,6 +224,8 @@ export type MaintenanceOptions = {
     id: number;
     product_id: number;
     sku: string | null;
+    stock_item_type?: string;
+    unit_of_measure?: string;
     name: string;
     physical_qty: string;
     available_qty: string;

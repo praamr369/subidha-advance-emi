@@ -63,6 +63,15 @@ export default function AdminManufacturingJobsPage() {
     planned_output_qty: "1.000",
     notes: "",
   });
+  const [initialMaterials, setInitialMaterials] = useState<
+    Array<{
+      inventory_item: string;
+      option: EntityLookupOption | null;
+      entry_kind: "ISSUE" | "RETURN";
+      quantity: string;
+      unit_cost_snapshot: string;
+    }>
+  >([]);
 
   const query = useQuery({
     queryKey: ["admin", "manufacturing", "jobs"],
@@ -78,12 +87,12 @@ export default function AdminManufacturingJobsPage() {
   }, [query]);
 
   async function searchInventoryOptions(query: string): Promise<EntityLookupOption[]> {
-    const payload = await searchAdminInventoryItems({ q: query });
+    const payload = await searchAdminInventoryItems({ q: query, include_draft: true });
     return payload.results.map((row: AdminInventoryItemSearchRow) => ({
       id: row.id,
       label: row.product_name,
-      code: row.product_code || undefined,
-      subtitle: row.sku ? `SKU: ${row.sku}` : undefined,
+      code: row.sku || row.product_code || undefined,
+      subtitle: [row.stock_item_type, row.sku ? `SKU: ${row.sku}` : null].filter(Boolean).join(" · ") || undefined,
       thumbnailUrl: row.thumbnail_url || row.image_url || null,
       attributes: row.attributes,
       metadata: row as unknown as Record<string, unknown>,
@@ -169,8 +178,20 @@ export default function AdminManufacturingJobsPage() {
         stock_location: form.stock_location ? Number(form.stock_location) : null,
         planned_output_qty: form.planned_output_qty,
         notes: form.notes,
+        material_issue_lines:
+          initialMaterials.filter((m) => m.inventory_item && Number(m.quantity || 0) > 0).length > 0
+            ? initialMaterials
+                .filter((m) => m.inventory_item && Number(m.quantity || 0) > 0)
+                .map((m) => ({
+                  inventory_item: Number(m.inventory_item),
+                  entry_kind: m.entry_kind,
+                  quantity: m.quantity,
+                  unit_cost_snapshot: m.unit_cost_snapshot || undefined,
+                }))
+            : undefined,
       });
       setNotice("Production job created.");
+      setInitialMaterials([]);
       setForm({
         job_date: new Date().toISOString().slice(0, 10),
         job_type: "MANUFACTURING",
@@ -343,7 +364,7 @@ export default function AdminManufacturingJobsPage() {
               </>
             }
           >
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+            <div className="grid gap-4 md:grid-cols-2">
               <label className="grid gap-2 text-sm">
                 <span>Job Date</span>
                 <input
@@ -472,7 +493,7 @@ export default function AdminManufacturingJobsPage() {
                 />
               </label>
               {form.execution_mode === "VENDOR_OUTSOURCE" && (
-                <div className="md:col-span-2 xl:col-span-5 grid gap-4 rounded-xl border border-amber-300/70 bg-amber-50/40 p-4 dark:border-amber-900 dark:bg-amber-950/20 md:grid-cols-2 xl:grid-cols-5">
+                <div className="md:col-span-2 grid gap-4 rounded-xl border border-amber-300/70 bg-amber-50/40 p-4 dark:border-amber-900 dark:bg-amber-950/20 md:grid-cols-2">
                   <EntityLookupCombobox
                     label="Outsource Vendor *"
                     value={form.vendor || null}
@@ -531,7 +552,7 @@ export default function AdminManufacturingJobsPage() {
                   </label>
                 </div>
               )}
-              <label className="grid gap-2 text-sm md:col-span-2 xl:col-span-5">
+              <label className="grid gap-2 text-sm md:col-span-2">
                 <span>Notes</span>
                 <textarea
                   rows={3}
@@ -540,6 +561,107 @@ export default function AdminManufacturingJobsPage() {
                   className="rounded-xl border border-border bg-background px-3 py-2"
                 />
               </label>
+              <div className="md:col-span-2 space-y-2 rounded-xl border border-border bg-muted/20 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold uppercase text-foreground">
+                      Raw Materials &amp; Accessories (Optional at Create)
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Polish, thinner, nails, fevicol, side patti, dasa, ply yahin add kar sakte ho (draft line ke saath job start hoga, aur baad me top-up bhi hoga).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInitialMaterials((prev) => [
+                        ...prev,
+                        { inventory_item: "", option: null, entry_kind: "ISSUE", quantity: "1.000", unit_cost_snapshot: "" },
+                      ])
+                    }
+                    className="rounded-lg border border-primary/40 bg-background px-3 py-1 text-xs font-bold text-primary hover:bg-primary/5"
+                  >
+                    + Add Raw Material / Accessory
+                  </button>
+                </div>
+                {initialMaterials.map((row, idx) => (
+                  <div key={`im-${idx}`} className="grid gap-3 sm:grid-cols-2 rounded-lg border border-border bg-background p-3">
+                    <div className="sm:col-span-2">
+                      <EntityLookupCombobox
+                        label="Material / Accessory"
+                        value={row.inventory_item || null}
+                        onChange={(value, option) => {
+                          const meta = option?.metadata as { standard_unit_cost?: string; purchase_unit_cost?: string } | undefined;
+                          const autoCost = meta?.standard_unit_cost || meta?.purchase_unit_cost || "";
+                          setInitialMaterials((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? { ...r, inventory_item: value || "", option: option ?? null, unit_cost_snapshot: autoCost ? String(autoCost) : r.unit_cost_snapshot }
+                                : r
+                            )
+                          );
+                        }}
+                        search={searchInventoryOptions}
+                        placeholder="Search polish, nails, ply, side patti..."
+                      />
+                    </div>
+                    <label className="grid gap-1 text-xs">
+                      <span>Kind</span>
+                      <select
+                        value={row.entry_kind}
+                        onChange={(e) =>
+                          setInitialMaterials((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, entry_kind: e.target.value as "ISSUE" | "RETURN" } : r))
+                          )
+                        }
+                        className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs"
+                      >
+                        <option value="ISSUE">Issue (Deduct)</option>
+                        <option value="RETURN">Return (Leftover)</option>
+                      </select>
+                    </label>
+                    <label className="grid gap-1 text-xs">
+                      <span>Qty (0.001 precision)</span>
+                      <input
+                        type="number"
+                        step="0.001"
+                        min="0.001"
+                        value={row.quantity}
+                        onChange={(e) =>
+                          setInitialMaterials((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, quantity: e.target.value } : r))
+                          )
+                        }
+                        className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs"
+                      />
+                    </label>
+                    <label className="grid gap-1 text-xs">
+                      <span>Unit Cost (₹)</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={row.unit_cost_snapshot}
+                        onChange={(e) =>
+                          setInitialMaterials((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, unit_cost_snapshot: e.target.value } : r))
+                          )
+                        }
+                        className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs"
+                      />
+                    </label>
+                    <div className="flex items-end justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setInitialMaterials((prev) => prev.filter((_, i) => i !== idx))}
+                        className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
             <div className="flex gap-3">
               <button

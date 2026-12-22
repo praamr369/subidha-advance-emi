@@ -174,6 +174,9 @@ export default function AdminMaintenancePage() {
     customer_tax_rate_percent: "0.00",
     dispatch_immediately: true,
   });
+  const [createMaterialLines, setCreateMaterialLines] = useState<MaintenanceMaterialLine[]>([]);
+  const [createLaborLines, setCreateLaborLines] = useState<MaintenanceLaborLine[]>([]);
+  const [createDeductMaterials, setCreateDeductMaterials] = useState(true);
 
   // Inspector cost/material editing state
   const [costForm, setCostForm] = useState({
@@ -346,6 +349,25 @@ export default function AdminMaintenancePage() {
     setError(null);
     setNotice(null);
     try {
+      const computedMatTotal = createMaterialLines.reduce((acc, l) => {
+        const amt = Number(l.quantity || 0) * Number(l.unit_cost || 0);
+        return acc + (l.entry_kind === "RETURN" ? -amt : amt);
+      }, 0);
+      const computedLabTotal = createLaborLines.reduce((acc, l) => {
+        const w =
+          l.wage_type === "FIXED"
+            ? Number(l.wage_amount || 0)
+            : Number(l.piece_count || 0) * Number(l.rate_per_unit || 0);
+        return acc + w;
+      }, 0);
+      const estMatFinal =
+        createMaterialLines.length > 0 && Number(createForm.estimated_material_cost || 0) === 0
+          ? Math.max(0, computedMatTotal).toFixed(2)
+          : createForm.estimated_material_cost;
+      const estRepFinal =
+        createLaborLines.length > 0 && Number(createForm.estimated_repair_cost || 0) === 0
+          ? Math.max(0, computedLabTotal).toFixed(2)
+          : createForm.estimated_repair_cost;
       const created = await createMaintenanceOrder({
         source_type: createForm.source_type,
         location_mode: createForm.location_mode,
@@ -368,8 +390,8 @@ export default function AdminMaintenancePage() {
         expected_return_date: createForm.expected_return_date || null,
         issue_title: createForm.issue_title,
         issue_details: createForm.issue_details,
-        estimated_repair_cost: createForm.estimated_repair_cost,
-        estimated_material_cost: createForm.estimated_material_cost,
+        estimated_repair_cost: estRepFinal,
+        estimated_material_cost: estMatFinal,
         estimated_transport_cost: createForm.estimated_transport_cost,
         estimated_van_fare_charge: createForm.estimated_van_fare_charge,
         estimated_customer_charge: createForm.estimated_customer_charge,
@@ -378,6 +400,9 @@ export default function AdminMaintenancePage() {
         customer_repair_charge: createForm.customer_repair_charge,
         customer_van_fare: createForm.customer_van_fare,
         customer_tax_rate_percent: createForm.customer_tax_rate_percent,
+        material_lines: createMaterialLines.length > 0 ? createMaterialLines : undefined,
+        labor_lines: createLaborLines.length > 0 ? createLaborLines : undefined,
+        deduct_material_stock: createMaterialLines.length > 0 && createDeductMaterials,
         dispatch_immediately: createForm.dispatch_immediately,
       });
       setNotice(`Maintenance Order ${created.order_no} created (${created.status_label}).`);
@@ -389,6 +414,8 @@ export default function AdminMaintenancePage() {
         customer_phone: "",
         customer_address: "",
       }));
+      setCreateMaterialLines([]);
+      setCreateLaborLines([]);
       setActiveTab("orders");
       await loadAll(created.id);
     } catch (err) {
@@ -1049,9 +1076,9 @@ export default function AdminMaintenancePage() {
                             return (
                               <div
                                 key={idx}
-                                className="rounded-lg border border-border bg-background p-2.5 grid gap-2 sm:grid-cols-12 items-end"
+                                className="rounded-lg border border-border bg-background p-2.5 grid gap-2 sm:grid-cols-4 items-end"
                               >
-                                <div className="sm:col-span-2">
+                                <div>
                                   <label className="mb-0.5 block text-[10px] font-semibold text-muted-foreground">Stage</label>
                                   <select
                                     disabled={Boolean(lr.is_paid) || selectedOrder.ledger_posted}
@@ -1070,7 +1097,7 @@ export default function AdminMaintenancePage() {
                                     ))}
                                   </select>
                                 </div>
-                                <div className="sm:col-span-2">
+                                <div>
                                   <label className="mb-0.5 block text-[10px] font-semibold text-muted-foreground">Staff / Worker</label>
                                   <select
                                     disabled={Boolean(lr.is_paid) || selectedOrder.ledger_posted}
@@ -1119,7 +1146,7 @@ export default function AdminMaintenancePage() {
                                     }
                                   />
                                 </div>
-                                <div className="sm:col-span-1">
+                                <div>
                                   <label className="mb-0.5 block text-[10px] font-semibold text-muted-foreground">Type</label>
                                   <select
                                     disabled={Boolean(lr.is_paid) || selectedOrder.ledger_posted}
@@ -1138,7 +1165,7 @@ export default function AdminMaintenancePage() {
                                     <option value="FIXED">Fix</option>
                                   </select>
                                 </div>
-                                <div className="sm:col-span-1">
+                                <div>
                                   <label className="mb-0.5 block text-[10px] font-semibold text-muted-foreground">Pcs</label>
                                   <input
                                     type="number"
@@ -1163,7 +1190,7 @@ export default function AdminMaintenancePage() {
                                     }}
                                   />
                                 </div>
-                                <div className="sm:col-span-2">
+                                <div>
                                   <label className="mb-0.5 block text-[10px] font-semibold text-muted-foreground">
                                     {lr.wage_type === "FIXED" ? "Fixed (₹)" : "Rate / Pc (₹)"}
                                   </label>
@@ -1192,13 +1219,13 @@ export default function AdminMaintenancePage() {
                                     }}
                                   />
                                 </div>
-                                <div className="sm:col-span-1 text-right">
-                                  <div className="text-[10px] text-muted-foreground">Payable</div>
-                                  <div className="text-xs font-bold tabular-nums text-foreground">
-                                    {fmtMoney(computedWage)}
+                                <div className="flex items-center justify-between gap-2 pt-1">
+                                  <div>
+                                    <div className="text-[10px] text-muted-foreground">Payable</div>
+                                    <div className="text-xs font-bold tabular-nums text-foreground">
+                                      {fmtMoney(computedWage)}
+                                    </div>
                                   </div>
-                                </div>
-                                <div className="sm:col-span-1 text-right">
                                   {!lr.is_paid && !selectedOrder.ledger_posted ? (
                                     <div className="flex items-center justify-end gap-1">
                                       {lr.id ? (
@@ -1323,8 +1350,8 @@ export default function AdminMaintenancePage() {
                       </div>
 
                       {materialLines.map((line, idx) => (
-                        <div key={idx} className="grid gap-2 sm:grid-cols-12 items-center rounded-lg border border-border/60 bg-background/60 p-2">
-                          <div className="sm:col-span-2">
+                        <div key={idx} className="grid gap-2 sm:grid-cols-4 items-end rounded-lg border border-border/60 bg-background/60 p-2.5">
+                          <div>
                             <select
                               disabled={Boolean(line.stock_deducted) || selectedOrder.ledger_posted}
                               className={SEL}
@@ -1341,7 +1368,7 @@ export default function AdminMaintenancePage() {
                               <option value="RETURN">RETURN (+)</option>
                             </select>
                           </div>
-                          <div className="sm:col-span-2">
+                          <div>
                             <select
                               disabled={Boolean(line.stock_deducted) || selectedOrder.ledger_posted}
                               className={SEL}
@@ -1359,7 +1386,7 @@ export default function AdminMaintenancePage() {
                               ))}
                             </select>
                           </div>
-                          <div className="sm:col-span-3">
+                          <div className="sm:col-span-2">
                             <select
                               disabled={Boolean(line.stock_deducted) || selectedOrder.ledger_posted}
                               className={SEL}
@@ -1426,7 +1453,7 @@ export default function AdminMaintenancePage() {
                               )}
                             </div>
                           </div>
-                          <div className="sm:col-span-1">
+                          <div>
                             <input
                               type="number"
                               step="0.001"
@@ -1441,7 +1468,7 @@ export default function AdminMaintenancePage() {
                               }
                             />
                           </div>
-                          <div className="sm:col-span-1">
+                          <div>
                             <input
                               type="number"
                               step="0.01"
@@ -1456,7 +1483,7 @@ export default function AdminMaintenancePage() {
                               }
                             />
                           </div>
-                          <div className="sm:col-span-1 text-right">
+                          <div className="text-right">
                             {!line.stock_deducted && !selectedOrder.ledger_posted ? (
                               <button
                                 type="button"
@@ -1653,7 +1680,7 @@ export default function AdminMaintenancePage() {
                 <div className="flex flex-wrap gap-1.5">
                   {(
                     [
-                      ["FINISHED_GOOD", "Finished Goods Stock"],
+                      ["FINISHED_GOOD", "Finished Goods / Accessories"],
                       ["RENTAL_ASSET", "Rental / Lease Asset"],
                       ["SOLD_GOOD", "Sold / Customer Good"],
                     ] as const
@@ -1714,7 +1741,7 @@ export default function AdminMaintenancePage() {
             {createForm.source_type === "FINISHED_GOOD" ? (
               <div className="grid gap-3 sm:grid-cols-3 rounded-xl border border-border bg-muted/20 p-3.5">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold">Finished Good *</label>
+                  <label className="mb-1 block text-xs font-semibold">Finished Good / Accessory *</label>
                   <select
                     required
                     className={SEL}
@@ -1733,10 +1760,11 @@ export default function AdminMaintenancePage() {
                       }));
                     }}
                   >
-                    <option value="">-- Select Finished Good --</option>
+                    <option value="">-- Select Finished Good / Accessory --</option>
                     {(options?.finished_goods || []).map((fg) => (
                       <option key={fg.id} value={fg.id}>
-                        {fg.name} ({fg.sku || "No SKU"}) · Avail {fg.available_qty}
+                        {fg.stock_item_type === "ACCESSORY" ? "[Accessory] " : ""}
+                        {fg.name} ({fg.sku || "No SKU"}) · Avail {fg.available_qty} {fg.unit_of_measure || ""}
                       </option>
                     ))}
                   </select>
@@ -2021,6 +2049,297 @@ export default function AdminMaintenancePage() {
                 </div>
               </div>
             ) : null}
+
+            {/* Optional Raw Materials & Per-Piece Staff Labour at Create Time */}
+            <div className="space-y-3 rounded-xl border border-indigo-200/70 bg-indigo-50/30 p-3.5 dark:border-indigo-900 dark:bg-indigo-950/15">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold uppercase text-foreground flex items-center gap-1.5">
+                    <Package className="size-3.5 text-primary" /> Raw Materials &amp; Accessories (Optional at Create)
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Abhi hi polish, thinner, nails, fevicol, side patti/ply add kar sakte ho (aur baad me running job me bhi top-up kar paoge).
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCreateMaterialLines((prev) => [
+                        ...prev,
+                        {
+                          entry_kind: "ISSUE",
+                          stage: "POLISH",
+                          inventory_item_id: null,
+                          material_name: "",
+                          unit_of_measure: "LTR",
+                          quantity: "1.000",
+                          unit_cost: "0.00",
+                        },
+                      ])
+                    }
+                    className="rounded-lg border border-primary/40 bg-background px-2.5 py-1 text-[11px] font-bold text-primary hover:bg-primary/5"
+                  >
+                    + Issue Material
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCreateLaborLines((prev) => [
+                        ...prev,
+                        {
+                          stage: "FITTING_WOODWORK",
+                          activity_name: "Bed Fitting",
+                          wage_type: "PIECE_RATE",
+                          piece_count: "1.00",
+                          rate_per_unit: "0.00",
+                          wage_amount: "0.00",
+                        },
+                      ])
+                    }
+                    className="rounded-lg border border-indigo-300 bg-background px-2.5 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50"
+                  >
+                    + Fitting Staff
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCreateLaborLines((prev) => [
+                        ...prev,
+                        {
+                          stage: "POLISH",
+                          activity_name: "Bed Polish",
+                          wage_type: "PIECE_RATE",
+                          piece_count: "1.00",
+                          rate_per_unit: "0.00",
+                          wage_amount: "0.00",
+                        },
+                      ])
+                    }
+                    className="rounded-lg border border-indigo-300 bg-background px-2.5 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-50"
+                  >
+                    + Polish Staff
+                  </button>
+                </div>
+              </div>
+
+              {createMaterialLines.map((line, idx) => (
+                <div key={`cm-${idx}`} className="grid gap-2 sm:grid-cols-12 items-center rounded-lg border border-border bg-background p-2">
+                  <div className="sm:col-span-2">
+                    <select
+                      className={SEL}
+                      value={line.stage || "POLISH"}
+                      onChange={(e) =>
+                        setCreateMaterialLines((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, stage: e.target.value as MaintenanceMaterialLine["stage"] } : r))
+                        )
+                      }
+                    >
+                      <option value="FITTING_WOODWORK">Fitting</option>
+                      <option value="POLISH">Polish</option>
+                      <option value="UPHOLSTERY">Upholstery</option>
+                      <option value="PACKING">Packing</option>
+                      <option value="OTHER">Other</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-4">
+                    <select
+                      className={SEL}
+                      value={line.inventory_item_id ? String(line.inventory_item_id) : ""}
+                      onChange={(e) => {
+                        const inv = options?.raw_materials.find((m) => String(m.id) === e.target.value);
+                        setCreateMaterialLines((prev) =>
+                          prev.map((r, i) =>
+                            i === idx
+                              ? {
+                                  ...r,
+                                  inventory_item_id: inv ? inv.id : null,
+                                  material_name: inv ? inv.name : r.material_name,
+                                  unit_of_measure: inv ? inv.unit_of_measure : r.unit_of_measure,
+                                  unit_cost: inv ? inv.unit_cost : r.unit_cost,
+                                }
+                              : r
+                          )
+                        );
+                      }}
+                    >
+                      <option value="">-- Select Raw Material / Accessory --</option>
+                      {(options?.raw_materials || []).map((m) => (
+                        <option key={m.id} value={m.id}>
+                          [{m.stock_item_type}] {m.name} (Stock: {m.current_stock} {m.unit_of_measure})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <select
+                      className={SEL}
+                      value={line.unit_of_measure || "PCS"}
+                      onChange={(e) =>
+                        setCreateMaterialLines((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, unit_of_measure: e.target.value } : r))
+                        )
+                      }
+                    >
+                      {["PCS", "PAIR", "SET", "LTR", "ML", "KG", "GM", "FT", "MTR", "SQFT", "BOX", "PKT"].map((u) => (
+                        <option key={u} value={u}>{u}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-1">
+                    <input
+                      type="number"
+                      step="0.001"
+                      min="0.001"
+                      className={INP}
+                      placeholder="Qty"
+                      value={line.quantity}
+                      onChange={(e) =>
+                        setCreateMaterialLines((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, quantity: e.target.value } : r))
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className={INP}
+                      placeholder="Rate ₹"
+                      value={line.unit_cost}
+                      onChange={(e) =>
+                        setCreateMaterialLines((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, unit_cost: e.target.value } : r))
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="sm:col-span-1 text-right">
+                    <button
+                      type="button"
+                      onClick={() => setCreateMaterialLines((prev) => prev.filter((_, i) => i !== idx))}
+                      className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {createLaborLines.map((lr, idx) => (
+                <div key={`cl-${idx}`} className="grid gap-2 sm:grid-cols-12 items-center rounded-lg border border-indigo-200 bg-background p-2">
+                  <div className="sm:col-span-2">
+                    <select
+                      className={SEL}
+                      value={lr.stage}
+                      onChange={(e) =>
+                        setCreateLaborLines((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, stage: e.target.value as MaintenanceLaborLine["stage"] } : r))
+                        )
+                      }
+                    >
+                      <option value="FITTING_WOODWORK">Fitting</option>
+                      <option value="POLISH">Polish</option>
+                      <option value="UPHOLSTERY">Upholstery</option>
+                      <option value="PACKING">Packing</option>
+                      <option value="OTHER">Other</option>
+                    </select>
+                  </div>
+                  <div className="sm:col-span-3">
+                    <select
+                      className={SEL}
+                      value={lr.employee_id ? String(lr.employee_id) : ""}
+                      onChange={(e) =>
+                        setCreateLaborLines((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, employee_id: e.target.value ? Number(e.target.value) : null } : r))
+                        )
+                      }
+                    >
+                      <option value="">-- Select Staff --</option>
+                      {(options?.employees || []).map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.name} ({emp.designation || emp.employee_code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-3">
+                    <input
+                      className={INP}
+                      placeholder="Work (e.g. Teak Bed Polish)"
+                      value={lr.activity_name}
+                      onChange={(e) =>
+                        setCreateLaborLines((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, activity_name: e.target.value } : r))
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="sm:col-span-1">
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.01"
+                      className={INP}
+                      placeholder="Pcs"
+                      value={lr.piece_count}
+                      onChange={(e) => {
+                        const pcs = e.target.value;
+                        setCreateLaborLines((prev) =>
+                          prev.map((r, i) =>
+                            i === idx
+                              ? { ...r, piece_count: pcs, wage_amount: (Number(pcs || 0) * Number(r.rate_per_unit || 0)).toFixed(2) }
+                              : r
+                          )
+                        );
+                      }}
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className={INP}
+                      placeholder="Rate/Pc ₹"
+                      value={lr.rate_per_unit}
+                      onChange={(e) => {
+                        const rt = e.target.value;
+                        setCreateLaborLines((prev) =>
+                          prev.map((r, i) =>
+                            i === idx
+                              ? { ...r, rate_per_unit: rt, wage_amount: (Number(r.piece_count || 0) * Number(rt || 0)).toFixed(2) }
+                              : r
+                          )
+                        );
+                      }}
+                    />
+                  </div>
+                  <div className="sm:col-span-1 text-right">
+                    <button
+                      type="button"
+                      onClick={() => setCreateLaborLines((prev) => prev.filter((_, i) => i !== idx))}
+                      className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {createMaterialLines.length > 0 && (
+                <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createDeductMaterials}
+                    onChange={(e) => setCreateDeductMaterials(e.target.checked)}
+                  />
+                  Deduct raw material stock immediately on order create
+                </label>
+              )}
+            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer">

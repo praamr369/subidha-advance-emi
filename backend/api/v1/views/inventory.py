@@ -1079,11 +1079,16 @@ class AdminInventoryItemSearchView(APIView):
         try:
             from products_core.models import Product
             from inventory.services.inventory_profile_service import prepare_inventory_profile_for_product
-            missing_products = Product.objects.filter(
+            missing_qs = Product.objects.filter(
                 is_active=True,
-                inventory_profile__isnull=True
-            ).exclude(item_type="SERVICE")[:100]
-            for p in missing_products:
+                inventory_profile__isnull=True,
+            ).exclude(item_type="SERVICE")
+            if term:
+                for token in [t for t in term.split() if t]:
+                    missing_qs = missing_qs.filter(
+                        Q(name__icontains=token) | Q(product_code__icontains=token) | Q(brand__icontains=token)
+                    )
+            for p in missing_qs[:100]:
                 prepare_inventory_profile_for_product(product_id=p.id, stock_tracking_enabled=True)
         except Exception:
             pass

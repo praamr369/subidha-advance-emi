@@ -320,12 +320,12 @@ export default function AdminManufacturingJobDetailPage() {
   }
 
   async function searchMaterialOptions(query: string): Promise<EntityLookupOption[]> {
-    const payload = await searchAdminInventoryItems({ q: query });
+    const payload = await searchAdminInventoryItems({ q: query, include_draft: true });
     return (payload.results || []).map((row: AdminInventoryItemSearchRow) => ({
       id: row.id,
       label: row.product_name,
       code: row.sku || row.product_code || undefined,
-      subtitle: row.sku ? `SKU: ${row.sku}` : undefined,
+      subtitle: [row.stock_item_type, row.sku ? `SKU: ${row.sku}` : null].filter(Boolean).join(" · ") || undefined,
       metadata: row as unknown as Record<string, unknown>,
     }));
   }

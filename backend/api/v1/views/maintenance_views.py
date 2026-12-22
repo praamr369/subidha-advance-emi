@@ -278,8 +278,11 @@ def admin_maintenance_options_view(request):
 
     fg_items = (
         InventoryItem.objects.select_related("product", "default_stock_location", "preferred_stock_location")
-        .filter(is_active=True, stock_item_type=InventoryItemType.FINISHED_GOOD)
-        .order_by("product__name", "id")[:400]
+        .filter(
+            is_active=True,
+            stock_item_type__in=[InventoryItemType.FINISHED_GOOD, InventoryItemType.ACCESSORY],
+        )
+        .order_by("stock_item_type", "product__name", "id")[:500]
     )
     raw_materials = (
         InventoryItem.objects.select_related("product", "default_stock_location")
@@ -315,6 +318,8 @@ def admin_maintenance_options_view(request):
                 "id": item.id,
                 "product_id": item.product_id,
                 "sku": item.sku,
+                "stock_item_type": item.stock_item_type,
+                "unit_of_measure": item.unit_of_measure,
                 "name": item.product.name if item.product_id else (item.sku or f"Item #{item.id}"),
                 "physical_qty": str(item.current_stock_quantity()),
                 "available_qty": str(item.available_qty()),
@@ -530,6 +535,8 @@ def admin_maintenance_orders_view(request):
             customer_van_fare=data.get("customer_van_fare"),
             customer_tax_rate_percent=data.get("customer_tax_rate_percent"),
             material_lines=data.get("material_lines") if isinstance(data.get("material_lines"), list) else None,
+            labor_lines=data.get("labor_lines") if isinstance(data.get("labor_lines"), list) else None,
+            deduct_material_stock=_parse_bool(data.get("deduct_material_stock"), False),
             branch_id=int(data["branch_id"]) if data.get("branch_id") else resolve_request_branch_id(request),
             dispatch_immediately=_parse_bool(data.get("dispatch_immediately"), False),
             created_by=request.user,

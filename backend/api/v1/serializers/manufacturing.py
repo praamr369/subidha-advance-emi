@@ -185,6 +185,7 @@ class ProductionMaterialIssueLineSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "production_job",
             "is_posted",
             "posted_at",
             "posted_by",
@@ -287,6 +288,7 @@ class ProductionLaborLineSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "production_job",
             "is_posted",
             "posted_at",
             "posted_by",
@@ -425,9 +427,12 @@ class ProductionJobSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         material_issue_lines = validated_data.pop("material_issue_lines", None)
+        labor_lines = validated_data.pop("labor_lines", None)
         payload = dict(validated_data)
         if material_issue_lines is not None:
             payload["material_issue_lines"] = material_issue_lines
+        if labor_lines is not None:
+            payload["labor_lines"] = labor_lines
         return upsert_production_job_draft(
             payload=payload,
             performed_by=getattr(self.context.get("request"), "user", None),
@@ -435,9 +440,12 @@ class ProductionJobSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         material_issue_lines = validated_data.pop("material_issue_lines", None)
+        labor_lines = validated_data.pop("labor_lines", None)
         payload = dict(validated_data)
         if material_issue_lines is not None:
             payload["material_issue_lines"] = material_issue_lines
+        if labor_lines is not None:
+            payload["labor_lines"] = labor_lines
         return upsert_production_job_draft(
             payload=payload,
             job_id=instance.id,
