@@ -8,6 +8,7 @@ import {
   PackagePlus,
   RefreshCw,
   ShoppingCart,
+  XCircle,
 } from "lucide-react";
 
 import EmptyState from "@/components/feedback/EmptyState";
@@ -20,6 +21,7 @@ import type { Vendor } from "@/services/vendors";
 import {
   bulkCreatePurchaseRequestFromStockNeeds,
   createPurchaseRequestFromStockNeed,
+  patchStockNeed,
   quickRefillStockNeed,
   recheckStockNeed,
   type RecheckStockNeedResponse,
@@ -167,6 +169,38 @@ export function StockNeedsOperationalWorkspace({
       setActionError(accountingErrorMessage(err, "Recheck failed."));
     } finally {
       setRechecking(false);
+    }
+  }
+
+  async function handleCloseSelected() {
+    if (!selected) return;
+    const id = Number(selected.id);
+    if (!Number.isFinite(id)) return;
+    const ref = String(selected.need_no ?? `#${id}`);
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(`Close stock need ${ref} as already resolved/delivered? Stock ledger will not be altered.`)
+    ) {
+      return;
+    }
+    setSubmitting(true);
+    setActionError(null);
+    setActionSummary(null);
+    try {
+      const prevNote = String(selected.note || "").trim();
+      const closeNote = `${prevNote ? `${prevNote}\n` : ""}Manually closed from Stock Needs Workbench (already resolved/delivered).`;
+      await patchStockNeed(id, {
+        status: "CLOSED",
+        shortage_quantity: "0.000",
+        notes: closeNote,
+      });
+      setActionSummary(`Closed ${ref}.`);
+      setActiveMode("NONE");
+      await onRefresh?.();
+    } catch (err) {
+      setActionError(accountingErrorMessage(err, "Could not close stock need."));
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -451,6 +485,17 @@ export function StockNeedsOperationalWorkspace({
           <RefreshCw className={cn("h-3.5 w-3.5", rechecking && "animate-spin")} />
           {rechecking ? "Checking…" : "Recheck & Clear"}
         </button>
+        {selectedActionable && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => void handleCloseSelected()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-background px-3 text-xs font-semibold text-foreground transition hover:bg-muted disabled:opacity-60"
+          >
+            <XCircle className="h-3.5 w-3.5 text-muted-foreground" />
+            Close / Resolved
+          </button>
+        )}
         {(selected.purchase_request_no || selected.purchase_order_no) && (
           <div className="flex flex-wrap gap-2">
             {selected.purchase_request_no && (

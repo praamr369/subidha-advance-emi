@@ -358,9 +358,19 @@ class AdminInventoryStockNeedRecheckView(_AdminBase):
         cache.delete("admin_dashboard_v1")
         refreshed = PurchaseNeed.objects.get(pk=pk)
         new_status = refreshed.status
+        outcome = str(result.get("outcome") or "").strip().upper()
         resolved = (
-            str(result.get("outcome") or "").strip().upper() == "RESOLVED_BY_AVAILABLE_STOCK"
+            outcome in {"RESOLVED_BY_AVAILABLE_STOCK", "RESOLVED_BY_DELIVERY", "RESOLVED_BY_CONTRACT_CANCELLED"}
             or (refreshed.shortage_quantity or 0) <= 0
+        )
+        default_msg = (
+            str(result.get("message") or "Stock requirement cleared because the linked contract is already delivered/closed.")
+            if outcome in {"RESOLVED_BY_DELIVERY", "RESOLVED_BY_CONTRACT_CANCELLED"}
+            else (
+                "Stock requirement cleared and resolved by current available stock."
+                if resolved
+                else "Stock is still short or at low threshold for this requirement."
+            )
         )
         return Response(
             {
@@ -372,11 +382,7 @@ class AdminInventoryStockNeedRecheckView(_AdminBase):
                 "available_quantity": f"{refreshed.available_quantity:.3f}",
                 "required_quantity": f"{refreshed.required_quantity:.3f}",
                 "shortage_quantity": f"{refreshed.shortage_quantity:.3f}",
-                "message": (
-                    "Stock requirement cleared and resolved by current available stock."
-                    if resolved
-                    else "Stock is still short or at low threshold for this requirement."
-                ),
+                "message": default_msg,
                 # Backward-compatible payload used by existing UI/tests
                 "recheck": result,
                 "stock_requirement": AdminPurchaseNeedSerializer(refreshed).data,

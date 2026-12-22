@@ -529,6 +529,18 @@ def sync_subscription_fulfillment_status(subscription: Subscription) -> Subscrip
         subscription.fulfillment_status = next_status
         subscription.save(update_fields=["fulfillment_status"])
 
+    if next_status in {
+        FulfillmentStatus.DELIVERED,
+        FulfillmentStatus.PARTIALLY_DELIVERED,
+        FulfillmentStatus.RETURN_REQUESTED,
+        FulfillmentStatus.RETURNED,
+    }:
+        from inventory.services.purchase_need_reconciliation_service import (
+            reconcile_contract_needs_after_delivery,
+        )
+
+        reconcile_contract_needs_after_delivery(subscription_id=subscription.id)
+
     return subscription
 
 

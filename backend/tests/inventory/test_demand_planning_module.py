@@ -149,3 +149,91 @@ class DemandPlanningModuleTests(TestCase):
     def test_delivery_stock_indicator(self):
         payload = stock_status_for_delivery(product_id=self.product.id)
         self.assertIn(payload["status"], {"available", "not available", "reserved", "purchase needed"})
+
+    def test_contract_stock_need_auto_clears_when_delivered_even_with_zero_stock(self):
+        from deliveries.models import SubscriptionDelivery
+        from deliveries.services.delivery_service import sync_subscription_fulfillment_status
+        from inventory.models import PurchaseNeed, PurchaseNeedStatus
+        from inventory.services.purchase_need_reconciliation_service import (
+            recheck_purchase_need_availability,
+        )
+        from subscriptions.enums import DeliveryStatus, FulfillmentStatus
+
+        batch = create_batch(
+            batch_code="INVPLANDEL",
+            duration_months=10,
+            total_slots=100,
+            draw_day=5,
+            start_date=date(2026, 1, 1),
+        )
+        sub = create_subscription(
+            customer=self.customer,
+            product=self.product,
+            batch=batch,
+            lucky_id=create_lucky_id(batch=batch, lucky_number=23),
+            total_amount=Decimal("10000.00"),
+            monthly_amount=Decimal("1000.00"),
+            tenure_months=10,
+        )
+        need = PurchaseNeed.objects.create(
+            product=self.product,
+            warehouse=self.warehouse,
+            status=PurchaseNeedStatus.OPEN,
+            source_module=PurchaseNeed.SourceModule.SUBSCRIPTION_DEMAND,
+            source_object_id=str(sub.id),
+            required_quantity=Decimal("1.000"),
+            available_quantity=Decimal("0.000"),
+            shortage_quantity=Decimal("1.000"),
+            customer=self.customer,
+            created_by=self.admin,
+            product_name_snapshot=self.product.name,
+            demand_snapshot={
+                "inventory_item_id": self.item.id,
+                "subscription_id": sub.id,
+                "origin_channel": "CONTRACT",
+                "blocks_delivery": True,
+            },
+        )
+        # While contract is still undelivered with zero stock, recheck keeps it OPEN.
+        still_open = recheck_purchase_need_availability(need_id=need.id, actor=self.admin)
+        self.assertEqual(still_open["outcome"], "STILL_SHORT")
+        need.refresh_from_db()
+        self.assertEqual(need.status, PurchaseNeedStatus.OPEN)
+
+        # Once delivery completes (even with 0 live stock remaining), sync auto-closes the need.
+        from django.utils import timezone
+
+        SubscriptionDelivery.objects.create(
+            subscription=sub,
+            status=DeliveryStatus.DELIVERED,
+            delivery_reference="DEL-TEST-0001",
+            delivered_at=timezone.now(),
+        )
+        sync_subscription_fulfillment_status(sub)
+        sub.refresh_from_db()
+        self.assertEqual(sub.fulfillment_status, FulfillmentStatus.DELIVERED)
+        need.refresh_from_db()
+        self.assertEqual(need.status, PurchaseNeedStatus.FULFILLED)
+        self.assertEqual(need.shortage_quantity, Decimal("0.000"))
+        self.assertFalse(need.demand_snapshot.get("blocks_delivery"))
+
+        # Re-checking a second time stays idempotent.
+        need2 = PurchaseNeed.objects.create(
+            product=self.product,
+            warehouse=self.warehouse,
+            status=PurchaseNeedStatus.OPEN,
+            source_module=PurchaseNeed.SourceModule.SUBSCRIPTION_DEMAND,
+            source_object_id=str(sub.id),
+            required_quantity=Decimal("1.000"),
+            available_quantity=Decimal("0.000"),
+            shortage_quantity=Decimal("1.000"),
+            customer=self.customer,
+            created_by=self.admin,
+            product_name_snapshot=self.product.name,
+            demand_snapshot={"inventory_item_id": self.item.id, "subscription_id": sub.id},
+        )
+        cleared = recheck_purchase_need_availability(need_id=need2.id, actor=self.admin)
+        self.assertEqual(cleared["outcome"], "RESOLVED_BY_DELIVERY")
+        need2.refresh_from_db()
+        self.assertEqual(need2.status, PurchaseNeedStatus.FULFILLED)
+        self.assertEqual(need2.shortage_quantity, Decimal("0.000"))

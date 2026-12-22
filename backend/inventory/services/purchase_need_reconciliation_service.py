@@ -33,6 +33,81 @@ def parse_direct_sale_id_from_need_source(source_object_id: str | None) -> int |
     return None
 
 
+def resolve_subscription_id_from_need(need: PurchaseNeed) -> int | None:
+    """Resolve linked Subscription ID for contract/winner stock needs."""
+    if need.source_module not in {
+        PurchaseNeed.SourceModule.SUBSCRIPTION_DEMAND,
+        PurchaseNeed.SourceModule.WINNER_DELIVERY,
+    }:
+        return None
+    snapshot = (need.demand_snapshot or {}) if isinstance(need.demand_snapshot, dict) else {}
+    raw_id = snapshot.get("subscription_id") or snapshot.get("subscriptionId")
+    if raw_id not in (None, "", 0, "0"):
+        try:
+            return int(raw_id)
+        except (TypeError, ValueError):
+            pass
+    token = (need.source_object_id or "").strip()
+    if token.isdigit():
+        return int(token)
+    return None
+
+
+def _is_contract_need_already_fulfilled(*, need: PurchaseNeed) -> tuple[bool, str, str]:
+    """Return (resolved, target_status, reason) if a contract/winner need is already delivered or closed."""
+    sub_id = resolve_subscription_id_from_need(need)
+    if sub_id is None:
+        return False, "", ""
+    from django.db.models import Sum
+
+    from deliveries.models import SubscriptionDeliveryItem
+    from subscriptions.enums import DeliveryStatus, FulfillmentStatus, SubscriptionStatus
+    from subscriptions.models import Subscription
+
+    sub = Subscription.objects.filter(pk=sub_id).only(
+        "id",
+        "subscription_number",
+        "status",
+        "fulfillment_status",
+        "product_id",
+    ).first()
+    if sub is None:
+        return False, "", ""
+
+    ref = sub.subscription_number or f"SUB-{sub.id}"
+    if sub.status == SubscriptionStatus.CANCELLED:
+        return True, PurchaseNeedStatus.CANCELLED, f"Contract {ref} is cancelled."
+    if sub.status in {
+        SubscriptionStatus.CLOSED,
+        SubscriptionStatus.COMPLETED,
+        SubscriptionStatus.RETURNED,
+        SubscriptionStatus.HANDED_OVER,
+    }:
+        return True, PurchaseNeedStatus.FULFILLED, f"Contract {ref} is already {sub.status}."
+    if sub.fulfillment_status in {
+        FulfillmentStatus.DELIVERED,
+        FulfillmentStatus.RETURN_REQUESTED,
+        FulfillmentStatus.RETURNED,
+    }:
+        return True, PurchaseNeedStatus.FULFILLED, f"Contract {ref} is already {sub.fulfillment_status}."
+    if sub.fulfillment_status == FulfillmentStatus.PARTIALLY_DELIVERED and need.product_id:
+        delivered_qty = (
+            SubscriptionDeliveryItem.objects.filter(
+                delivery__subscription_id=sub.id,
+                delivery__status=DeliveryStatus.DELIVERED,
+                product_id=need.product_id,
+            ).aggregate(total=Sum("quantity"))["total"]
+            or 0
+        )
+        if _qty(delivered_qty) >= _qty(need.required_quantity) and _qty(need.required_quantity) > QUANTITY_ZERO:
+            return (
+                True,
+                PurchaseNeedStatus.FULFILLED,
+                f"Product already delivered on contract {ref} ({delivered_qty} unit(s)).",
+            )
+    return False, "", ""
+
+
 def _qty(value) -> Decimal:
     return Decimal(str(value or QUANTITY_ZERO)).quantize(Decimal("0.001"))
 
@@ -150,6 +225,50 @@ def recheck_purchase_need_availability(
             "purchase_need_id": need.id,
             "need_no": need.need_no,
             "message": "Recheck only updates operational purchase-need rows.",
+        }
+
+    contract_done, contract_target_status, contract_reason = _is_contract_need_already_fulfilled(need=need)
+    if contract_done:
+        now_ts = timezone.now()
+        need.status = contract_target_status
+        need.shortage_quantity = QUANTITY_ZERO
+        need.fulfilled_at = need.fulfilled_at or now_ts
+        need.demand_snapshot = {
+            **(need.demand_snapshot or {}),
+            "recheck_at": now_ts.isoformat(),
+            "shortage_quantity": "0.000",
+            "blocks_delivery": False,
+            "resolved_reason": contract_reason,
+        }
+        need.save(update_fields=["status", "shortage_quantity", "fulfilled_at", "demand_snapshot", "updated_at"])
+        outcome = (
+            "RESOLVED_BY_CONTRACT_CANCELLED"
+            if contract_target_status == PurchaseNeedStatus.CANCELLED
+            else "RESOLVED_BY_DELIVERY"
+        )
+        log_audit(
+            action_type=AuditLog.ActionType.PAYMENT_FLAGGED,
+            instance=need,
+            performed_by=actor,
+            metadata={
+                "event": "CONTRACT_NEED_CLOSED_BY_DELIVERY",
+                "purchase_need_id": need.id,
+                "need_no": need.need_no,
+                "product_id": need.product_id,
+                "reason": contract_reason,
+                "new_status": need.status,
+            },
+        )
+        return {
+            "updated": True,
+            "outcome": outcome,
+            "purchase_need_id": need.id,
+            "need_no": need.need_no,
+            "status": need.status,
+            "required_quantity": str(_qty(need.required_quantity)),
+            "available_quantity": str(_qty(need.available_quantity)),
+            "shortage_quantity": "0.000",
+            "message": contract_reason,
         }
 
     resolved_item, resolution = _resolve_inventory_item_for_need(need=need)
@@ -352,3 +471,30 @@ def reconcile_open_needs_after_inventory_in(*, product_ids: Iterable[int], actor
 
 def reconcile_direct_sale_needs_after_inventory_in(*, product_ids: Iterable[int], actor=None) -> None:
     reconcile_open_needs_after_inventory_in(product_ids=product_ids, actor=actor)
+
+
+@transaction.atomic
+def reconcile_contract_needs_after_delivery(*, subscription_id: int, actor=None) -> dict:
+    """Close open contract/winner PurchaseNeed rows once the subscription or item is delivered."""
+    active_needs = list(
+        PurchaseNeed.objects.filter(
+            source_module__in=[
+                PurchaseNeed.SourceModule.SUBSCRIPTION_DEMAND,
+                PurchaseNeed.SourceModule.WINNER_DELIVERY,
+            ],
+            status__in=[
+                PurchaseNeedStatus.OPEN,
+                PurchaseNeedStatus.IN_REVIEW,
+                PurchaseNeedStatus.ORDERED,
+                PurchaseNeedStatus.PARTIALLY_FULFILLED,
+            ],
+        ).filter(
+            Q(source_object_id=str(int(subscription_id)))
+            | Q(demand_snapshot__subscription_id=int(subscription_id))
+        )
+    )
+    results = [
+        recheck_purchase_need_availability(need_id=n.id, actor=actor, allow_ordered_fulfill=True)
+        for n in active_needs
+    ]
+    return {"subscription_id": subscription_id, "count": len(results), "results": results}
