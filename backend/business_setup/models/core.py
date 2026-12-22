@@ -922,6 +922,19 @@ class BusinessComplianceDocumentType(models.TextChoices):
     COURT_ORDER = "COURT_ORDER", "Court Order / Judgment"
     LEGAL_AGREEMENT = "LEGAL_AGREEMENT", "Signed Legal Agreement / Contract"
     SCHEME_APPROVAL_LETTER = "SCHEME_APPROVAL_LETTER", "Scheme Approval Letter"
+    # Extended enterprise business & compliance vault types
+    TRADE_LICENSE = "TRADE_LICENSE", "Trade / Municipal License"
+    MSME_ANNUAL_FILING = "MSME_ANNUAL_FILING", "MSME / Udyam Annual Update"
+    FIRE_SAFETY_NOC = "FIRE_SAFETY_NOC", "Fire Safety NOC"
+    POLLUTION_NOC = "POLLUTION_NOC", "Pollution / Workshop NOC"
+    LABOUR_LICENSE = "LABOUR_LICENSE", "Labour / Contract Worker License"
+    INSURANCE_POLICY = "INSURANCE_POLICY", "Shop / Stock / Transit Insurance Policy"
+    TRADEMARK_CERT = "TRADEMARK_CERT", "Trademark / Brand Certificate"
+    PARTNERSHIP_DEED = "PARTNERSHIP_DEED", "Partnership Deed / MOA / COI"
+    CA_AUDIT_REPORT = "CA_AUDIT_REPORT", "CA Audit / ITR / Balance Sheet"
+    GST_RETURN_FILING = "GST_RETURN_FILING", "GST Return / GSTR Filing"
+    VENDOR_MASTER_AGREEMENT = "VENDOR_MASTER_AGREEMENT", "Vendor / Supplier Agreement"
+    CUSTOMER_POLICY_COPY = "CUSTOMER_POLICY_COPY", "Customer Terms & Policy Copy"
     OTHER = "OTHER", "Other"
 
 

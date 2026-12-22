@@ -133,42 +133,66 @@ def _canonical_business_address(profile) -> str:
     )
 
 
+def _normalize_phone_cmp(raw: str) -> str:
+    digits = "".join(ch for ch in (raw or "") if ch.isdigit())
+    if len(digits) > 10 and digits.startswith("91"):
+        digits = digits[2:]
+    return digits
+
+
+def _normalize_text_cmp(raw: str) -> str:
+    return " ".join((raw or "").split()).strip().lower()
+
+
 def _build_identity_sync_status(profile) -> dict:
     from business_setup.models.core import PublicBusinessProfile
 
     source_name = (profile.trade_name or profile.legal_name or "").strip()
     source_phone = (profile.primary_phone or "").strip()
+    source_alt_phone = (profile.alternate_phone or "").strip()
     source_email = (profile.primary_email or "").strip()
     source_address = _canonical_business_address(profile)
     source_website = (profile.website_url or "").strip()
     source_logo = (profile.logo_url or "").strip()
+
+    allowed_phones = {
+        _normalize_phone_cmp(p) for p in (source_phone, source_alt_phone) if _normalize_phone_cmp(p)
+    }
 
     pub = PublicBusinessProfile.objects.filter(is_active=True).first()
     ps = get_or_create_document_print_settings()
 
     mismatches = []
     checks = [
-        ("public", "display_name", "Public Display Name", source_name, (pub.display_name if pub else "") or ""),
-        ("public", "support_phone", "Public Support Phone", source_phone, (pub.support_phone if pub else "") or ""),
-        ("public", "support_email", "Public Support Email", source_email, (pub.support_email if pub else "") or ""),
-        ("public", "address_text", "Public Address", source_address, (pub.address_text if pub else "") or ""),
-        ("public", "public_logo_url", "Public Logo URL", source_logo, (pub.public_logo_url if pub else "") or ""),
-        ("print", "business_name", "Print Business Name", source_name, ps.business_name or ""),
-        ("print", "print_phone", "Print Phone", source_phone, ps.print_phone or ""),
-        ("print", "print_email", "Print Email", source_email, ps.print_email or ""),
-        ("print", "print_address", "Print Address", source_address, ps.print_address or ""),
-        ("print", "print_website", "Print Website", source_website, ps.print_website or ""),
+        ("public", "display_name", "Public Display Name", source_name, (pub.display_name if pub else "") or "", "text"),
+        ("public", "support_phone", "Public Support Phone", source_phone, (pub.support_phone if pub else "") or "", "phone"),
+        ("public", "support_email", "Public Support Email", source_email, (pub.support_email if pub else "") or "", "text"),
+        ("public", "address_text", "Public Address", source_address, (pub.address_text if pub else "") or "", "text"),
+        ("public", "public_logo_url", "Public Logo URL", source_logo, (pub.public_logo_url if pub else "") or "", "text"),
+        ("print", "business_name", "Print Business Name", source_name, ps.business_name or "", "text"),
+        ("print", "print_phone", "Print Phone", source_phone, ps.print_phone or "", "phone"),
+        ("print", "print_email", "Print Email", source_email, ps.print_email or "", "text"),
+        ("print", "print_address", "Print Address", source_address, ps.print_address or "", "text"),
+        ("print", "print_website", "Print Website", source_website, ps.print_website or "", "text"),
     ]
-    for target, field, label, expected, actual in checks:
-        if expected and actual.strip() != expected:
+    for target, field, label, expected, actual, kind in checks:
+        clean_actual = actual.strip()
+        if not expected:
+            continue
+        if kind == "phone":
+            norm_actual = _normalize_phone_cmp(clean_actual)
+            in_match = bool(norm_actual and norm_actual in allowed_phones)
+        else:
+            in_match = _normalize_text_cmp(clean_actual) == _normalize_text_cmp(expected)
+        if not in_match:
             mismatches.append(
                 {
                     "target": target,
                     "field": field,
                     "label": label,
                     "source_value": expected,
-                    "current_value": actual.strip(),
-                    "is_missing": not bool(actual.strip()),
+                    "current_value": clean_actual,
+                    "is_missing": not bool(clean_actual),
                 }
             )
     return {

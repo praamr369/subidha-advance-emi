@@ -521,10 +521,31 @@ export default function PrintBrandingSettingsPage() {
                   {settings.print_address ? (
                     <div className="mt-1 whitespace-pre-line text-xs text-[#6f5c46]">{settings.print_address}</div>
                   ) : null}
-                  <div className="mt-2 flex flex-wrap gap-x-2 text-xs text-[#6f5c46]">
-                    {settings.print_phone ? <span>{settings.print_phone}</span> : null}
-                    {settings.print_email ? <span>· {settings.print_email}</span> : null}
-                    {settings.print_website ? <span>· {settings.print_website}</span> : null}
+                  <div className="mt-2 space-y-1 text-xs text-[#6f5c46]">
+                    {(settings.all_phones || settings.print_phone) ? (
+                      <div className="font-semibold text-[#2f2418]">
+                        {settings.all_phones || `Ph: ${settings.print_phone}`}
+                      </div>
+                    ) : null}
+                    <div className="flex flex-wrap gap-x-2 gap-y-0.5">
+                      {(settings.all_emails || settings.print_email) ? (
+                        <span>{settings.all_emails || `Email: ${settings.print_email}`}</span>
+                      ) : null}
+                      {settings.print_website ? (
+                        <span>· Web: {settings.print_website}</span>
+                      ) : null}
+                    </div>
+                    {(settings.statutory_summary || settings.tax_label) ? (
+                      <div className="text-[11px] font-semibold text-[#5e3818]">
+                        {settings.statutory_summary || settings.tax_label}
+                      </div>
+                    ) : null}
+                    {settings.business_hours ? (
+                      <div className="text-[11px] text-[#6f5c46]">Hours: {settings.business_hours}</div>
+                    ) : null}
+                    {settings.social_summary ? (
+                      <div className="text-[11px] text-[#6f5c46]">{settings.social_summary}</div>
+                    ) : null}
                   </div>
                 </div>
               </div>

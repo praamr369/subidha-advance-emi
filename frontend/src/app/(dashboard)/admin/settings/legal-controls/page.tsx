@@ -19,6 +19,7 @@ import {
   Zap,
 } from "lucide-react";
 
+import BusinessSetupLinks from "@/components/admin/business-setup/BusinessSetupLinks";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import { ROUTES } from "@/lib/routes";
 import { fetchComplianceDocumentEvidence } from "@/services/business-compliance-evidence";
@@ -46,23 +47,62 @@ import type {
 // ─── Static data ─────────────────────────────────────────────────────────────
 
 const ALL_DOC_TYPES = [
-  { value: "CA_OPINION",           label: "CA Written Opinion" },
-  { value: "ADVOCATE_OPINION",     label: "Advocate Legal Opinion" },
-  { value: "SCHEME_APPROVAL_LETTER", label: "Scheme Approval Letter" },
-  { value: "LEGAL_AGREEMENT",      label: "Signed Legal Agreement" },
-  { value: "LEGAL_NOTICE",         label: "Legal Notice" },
-  { value: "COURT_ORDER",          label: "Court Order / Judgment" },
-  { value: "RENTAL_AGREEMENT",     label: "Rental Agreement" },
-  { value: "OWNERSHIP_PROOF",      label: "Ownership Proof" },
-  { value: "UDYAM_CERTIFICATE",    label: "Udyam Certificate" },
-  { value: "GST_CERTIFICATE",      label: "GST Certificate" },
-  { value: "SHOP_LICENSE",         label: "Shop License" },
-  { value: "BANK_PROOF",           label: "Bank Proof" },
-  { value: "PAN_OR_TAX_PROOF",     label: "PAN / Tax Proof" },
-  { value: "OTHER",                label: "Other" },
+  // Legal & Advisor Opinions
+  { value: "CA_OPINION",              label: "CA Written Opinion",                    category: "LEGAL_ADVISOR" },
+  { value: "ADVOCATE_OPINION",        label: "Advocate Legal Opinion",                category: "LEGAL_ADVISOR" },
+  { value: "SCHEME_APPROVAL_LETTER",  label: "Scheme Approval Letter",                category: "LEGAL_ADVISOR" },
+  { value: "LEGAL_AGREEMENT",         label: "Signed Legal Agreement",                category: "LEGAL_ADVISOR" },
+  { value: "LEGAL_NOTICE",            label: "Legal Notice",                          category: "LEGAL_ADVISOR" },
+  { value: "COURT_ORDER",             label: "Court Order / Judgment",                category: "LEGAL_ADVISOR" },
+  // Tax & Finance Identity
+  { value: "GST_CERTIFICATE",         label: "GST Certificate",                       category: "TAX_FINANCE" },
+  { value: "GST_RETURN_FILING",       label: "GST Return / GSTR Filing",              category: "TAX_FINANCE" },
+  { value: "UDYAM_CERTIFICATE",       label: "Udyam / MSME Certificate",              category: "TAX_FINANCE" },
+  { value: "MSME_ANNUAL_FILING",      label: "MSME / Udyam Annual Update",            category: "TAX_FINANCE" },
+  { value: "PAN_OR_TAX_PROOF",        label: "PAN / Tax Proof",                       category: "TAX_FINANCE" },
+  { value: "BANK_PROOF",              label: "Bank Proof / Cancelled Cheque",         category: "TAX_FINANCE" },
+  { value: "CA_AUDIT_REPORT",         label: "CA Audit / ITR / Balance Sheet",        category: "TAX_FINANCE" },
+  // Licenses, NOC & Registration
+  { value: "SHOP_LICENSE",            label: "Shop & Establishment License",          category: "LICENSES_NOC" },
+  { value: "TRADE_LICENSE",           label: "Trade / Municipal License",             category: "LICENSES_NOC" },
+  { value: "FIRE_SAFETY_NOC",         label: "Fire Safety NOC",                       category: "LICENSES_NOC" },
+  { value: "POLLUTION_NOC",           label: "Pollution / Workshop NOC",              category: "LICENSES_NOC" },
+  { value: "LABOUR_LICENSE",          label: "Labour / Contract Worker License",      category: "LICENSES_NOC" },
+  { value: "TRADEMARK_CERT",          label: "Trademark / Brand Certificate",         category: "LICENSES_NOC" },
+  { value: "PARTNERSHIP_DEED",        label: "Partnership Deed / MOA / COI",          category: "LICENSES_NOC" },
+  // Property, Insurance & Operational Agreements
+  { value: "RENTAL_AGREEMENT",        label: "Showroom / Godown Rental Agreement",    category: "CONTRACTS_OPS" },
+  { value: "OWNERSHIP_PROOF",         label: "Property Ownership Proof",              category: "CONTRACTS_OPS" },
+  { value: "INSURANCE_POLICY",        label: "Shop / Stock / Transit Insurance",      category: "CONTRACTS_OPS" },
+  { value: "VENDOR_MASTER_AGREEMENT", label: "Vendor / Supplier Agreement",           category: "CONTRACTS_OPS" },
+  { value: "CUSTOMER_POLICY_COPY",    label: "Customer Terms & Policy Copy",          category: "CONTRACTS_OPS" },
+  { value: "OTHER",                   label: "Other Business Document",               category: "CONTRACTS_OPS" },
 ] as const;
 
+type DocCategoryId = "ALL" | "LEGAL_ADVISOR" | "TAX_FINANCE" | "LICENSES_NOC" | "CONTRACTS_OPS";
+const DOC_CATEGORIES: { id: DocCategoryId; label: string }[] = [
+  { id: "ALL",           label: "All Documents" },
+  { id: "TAX_FINANCE",   label: "Tax & Finance" },
+  { id: "LICENSES_NOC",  label: "Licenses & NOC" },
+  { id: "LEGAL_ADVISOR", label: "Legal & CA" },
+  { id: "CONTRACTS_OPS", label: "Contracts & Insurance" },
+];
+const CORE_VAULT_CHECKLIST: DocTypeValue[] = [
+  "GST_CERTIFICATE",
+  "UDYAM_CERTIFICATE",
+  "SHOP_LICENSE",
+  "TRADE_LICENSE",
+  "PAN_OR_TAX_PROOF",
+  "BANK_PROOF",
+  "INSURANCE_POLICY",
+  "CA_OPINION",
+  "ADVOCATE_OPINION",
+];
+
 type DocTypeValue = typeof ALL_DOC_TYPES[number]["value"];
+const DOC_TYPE_CATEGORY: Record<string, string> = Object.fromEntries(
+  ALL_DOC_TYPES.map((t) => [t.value, t.category])
+);
 const DOC_TYPE_LABEL: Record<string, string> = Object.fromEntries(
   ALL_DOC_TYPES.map((t) => [t.value, t.label])
 );
@@ -446,7 +486,12 @@ export default function AdminLegalControlsPage() {
   const [docType,  setDocType]  = useState<DocTypeValue>("ADVOCATE_OPINION");
   const [docTitle, setDocTitle] = useState("");
   const [docNotes, setDocNotes] = useState("");
+  const [docVisibility, setDocVisibility] = useState<"PRIVATE" | "PUBLIC_SUMMARY_ONLY">("PRIVATE");
+  const [docPublicSummary, setDocPublicSummary] = useState("");
   const [docFile,  setDocFile]  = useState<File | null>(null);
+  const [docCategoryFilter, setDocCategoryFilter] = useState<DocCategoryId>("ALL");
+  const [docStatusFilter, setDocStatusFilter] = useState<string>("ALL");
+  const [docSearch, setDocSearch] = useState("");
   const [uploading,  setUploading]  = useState(false);
   const [uploadOk,   setUploadOk]   = useState<string | null>(null);
   const [uploadErr,  setUploadErr]  = useState<string | null>(null);
@@ -586,18 +631,26 @@ export default function AdminLegalControlsPage() {
   async function uploadDoc(e: React.FormEvent) {
     e.preventDefault();
     if (!docFile) { setUploadErr("Select a file."); return; }
+    if (docVisibility === "PUBLIC_SUMMARY_ONLY" && !docPublicSummary.trim()) {
+      setUploadErr("Public summary text is required when visibility is Public Summary Only.");
+      return;
+    }
     setUploading(true); setUploadErr(null); setUploadOk(null);
     try {
       const form = new FormData();
       form.append("document_type", docType);
       form.append("title", docTitle.trim() || (DOC_TYPE_LABEL[docType] ?? docType));
       form.append("notes", docNotes.trim());
+      form.append("public_visibility", docVisibility);
+      if (docVisibility === "PUBLIC_SUMMARY_ONLY") {
+        form.append("public_summary", docPublicSummary.trim());
+      }
       form.append("file",  docFile);
       const created = await createComplianceDocument(form);
       setDocs((p) => [created, ...p]);
-      setDocTitle(""); setDocNotes(""); setDocFile(null);
+      setDocTitle(""); setDocNotes(""); setDocPublicSummary(""); setDocVisibility("PRIVATE"); setDocFile(null);
       if (fileRef.current) fileRef.current.value = "";
-      setUploadOk("Document uploaded. Use 'Submit for Review' in the document list to send for approval.");
+      setUploadOk("Document uploaded to Business Vault. Use 'Submit for Review' below to send for approval.");
     } catch (err) {
       setUploadErr(err instanceof Error ? err.message : "Upload failed.");
     } finally {
@@ -722,11 +775,45 @@ export default function AdminLegalControlsPage() {
 
   // ─────────────────────────────────────────────────────────────────────────
 
+  const docStats = useMemo(() => {
+    let verified = 0;
+    let pending = 0;
+    let rejected = 0;
+    for (const d of docs) {
+      const st = d.review_status ?? d.verification_status ?? "PENDING";
+      if (st === "VERIFIED" || st === "APPROVED") verified += 1;
+      else if (st === "REJECTED") rejected += 1;
+      else pending += 1;
+    }
+    return { total: docs.length, verified, pending, rejected };
+  }, [docs]);
+
+  const filteredDocs = useMemo(() => {
+    const q = docSearch.trim().toLowerCase();
+    return docs.filter((d) => {
+      const st = d.review_status ?? d.verification_status ?? "PENDING";
+      if (docCategoryFilter !== "ALL") {
+        const cat = DOC_TYPE_CATEGORY[d.document_type] ?? "CONTRACTS_OPS";
+        if (cat !== docCategoryFilter) return false;
+      }
+      if (docStatusFilter !== "ALL") {
+        if (docStatusFilter === "VERIFIED" && st !== "VERIFIED" && st !== "APPROVED") return false;
+        if (docStatusFilter === "REVIEW" && st !== "PENDING" && st !== "UNDER_REVIEW") return false;
+        if (docStatusFilter === "REJECTED" && st !== "REJECTED") return false;
+      }
+      if (q) {
+        const hay = `${d.title || ""} ${DOC_TYPE_LABEL[d.document_type] || d.document_type} ${d.notes || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [docs, docCategoryFilter, docStatusFilter, docSearch]);
+
   return (
     <ERPPageShell
       eyebrow="Settings · Governance"
       title="Legal & GST Controls"
-      subtitle="Launch gates, waiver classification, GST mode, KYC, refund SLA, and legal advisor documents."
+      subtitle="Launch gates, waiver classification, GST mode, KYC, refund SLA, and enterprise business document vault."
       breadcrumbs={[
         { label: "Admin",    href: ROUTES.admin.dashboard },
         { label: "Settings", href: ROUTES.admin.settings },
@@ -734,6 +821,8 @@ export default function AdminLegalControlsPage() {
       ]}
       statusBadge={{ label: "Admin Only", tone: "info" as const }}
     >
+      <BusinessSetupLinks />
+
       {/* ── Tab bar ─────────────────────────────────────────────────────── */}
       <div className="flex items-center gap-0 border-b border-border overflow-x-auto">
         {TABS.map((t) => (
@@ -1539,24 +1628,82 @@ export default function AdminLegalControlsPage() {
           {tab === "documents" && (
             <div className="space-y-6">
 
+              {/* Vault KPI Summary */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <KpiCard label="Total Vault Docs" value={String(docStats.total)} tone="neutral" />
+                <KpiCard label="Verified / Approved" value={String(docStats.verified)} tone="ok" />
+                <KpiCard label="Pending / Review" value={String(docStats.pending)} tone={docStats.pending > 0 ? "warn" : "neutral"} />
+                <KpiCard label="Rejected" value={String(docStats.rejected)} tone={docStats.rejected > 0 ? "bad" : "neutral"} />
+              </div>
+
+              {/* Core Business Document Checklist (1-click jump to upload) */}
+              <section className="rounded-xl border border-border bg-card p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-foreground">Core Business Document Vault Checklist</h3>
+                    <p className="text-xs text-muted-foreground">Click any missing document chip to pre-select it in the upload form below.</p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {CORE_VAULT_CHECKLIST.map((code) => {
+                    const matched = docs.filter((d) => d.document_type === code);
+                    const isVerified = matched.some((d) => {
+                      const st = d.review_status ?? d.verification_status ?? "PENDING";
+                      return st === "VERIFIED" || st === "APPROVED";
+                    });
+                    const hasAny = matched.length > 0;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => {
+                          setDocType(code);
+                          setDocTitle((prev) => prev || DOC_TYPE_LABEL[code] || code);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                          isVerified
+                            ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                            : hasAny
+                              ? "border-amber-300 bg-amber-50 text-amber-800"
+                              : "border-border bg-background text-muted-foreground hover:border-primary hover:text-primary"
+                        }`}
+                      >
+                        {isVerified ? (
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                        ) : hasAny ? (
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5" />
+                        )}
+                        {DOC_TYPE_LABEL[code]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 flex items-start gap-2">
                 <Lock className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>
-                  All documents uploaded here are <strong>private and admin-only</strong>. They are not visible on any
-                  public policy page. These are your internal legal records.
+                  Documents marked <strong>Private (Admin Only)</strong> stay strictly internal. Choose{" "}
+                  <strong>Public Summary Only</strong> only if you want an approved text summary shown publicly (never the raw file).
                 </span>
               </div>
 
               {/* Upload form */}
               <section className="rounded-xl border border-border bg-card p-5">
-                <h3 className="mb-4 text-sm font-semibold text-foreground">Upload new document</h3>
+                <h3 className="mb-4 text-sm font-semibold text-foreground">Upload new business / legal document</h3>
                 <form onSubmit={(e) => void uploadDoc(e)} className="grid gap-4 md:grid-cols-2">
                   <label className="grid gap-1.5 text-sm">
                     <span className="font-semibold">Document type</span>
                     <select value={docType} onChange={(e) => setDocType(e.target.value as DocTypeValue)}
                       className="h-10 rounded-xl border border-input bg-background px-3 text-sm">
-                      {ALL_DOC_TYPES.map((t) => (
-                        <option key={t.value} value={t.value}>{t.label}</option>
+                      {DOC_CATEGORIES.filter((c) => c.id !== "ALL").map((cat) => (
+                        <optgroup key={cat.id} label={cat.label}>
+                          {ALL_DOC_TYPES.filter((t) => t.category === cat.id).map((t) => (
+                            <option key={t.value} value={t.value}>{t.label}</option>
+                          ))}
+                        </optgroup>
                       ))}
                     </select>
                   </label>
@@ -1565,15 +1712,37 @@ export default function AdminLegalControlsPage() {
                       Title / reference <span className="font-normal text-muted-foreground">(optional)</span>
                     </span>
                     <input value={docTitle} onChange={(e) => setDocTitle(e.target.value)}
-                      placeholder="e.g. Advocate Legal Opinion on SFEMI — Aug 2026"
+                      placeholder="e.g. Trade License FY 2026-27 / CA Opinion"
                       className="h-10 rounded-xl border border-input bg-background px-3 text-sm" />
                   </label>
+                  <label className="grid gap-1.5 text-sm">
+                    <span className="font-semibold">Visibility</span>
+                    <select
+                      value={docVisibility}
+                      onChange={(e) => setDocVisibility(e.target.value as "PRIVATE" | "PUBLIC_SUMMARY_ONLY")}
+                      className="h-10 rounded-xl border border-input bg-background px-3 text-sm"
+                    >
+                      <option value="PRIVATE">Private (Admin Only)</option>
+                      <option value="PUBLIC_SUMMARY_ONLY">Public Summary Only (Requires Approval)</option>
+                    </select>
+                  </label>
+                  {docVisibility === "PUBLIC_SUMMARY_ONLY" ? (
+                    <label className="grid gap-1.5 text-sm">
+                      <span className="font-semibold">Public Summary <span className="text-red-600">*</span></span>
+                      <input
+                        value={docPublicSummary}
+                        onChange={(e) => setDocPublicSummary(e.target.value)}
+                        placeholder="e.g. Valid Trade License registered in Asansol"
+                        className="h-10 rounded-xl border border-input bg-background px-3 text-sm"
+                      />
+                    </label>
+                  ) : null}
                   <label className="grid gap-1.5 text-sm md:col-span-2">
                     <span className="font-semibold">
                       Internal notes <span className="font-normal text-muted-foreground">(optional)</span>
                     </span>
                     <textarea value={docNotes} onChange={(e) => setDocNotes(e.target.value)} rows={2}
-                      placeholder="Reviewer name, date of advice, scope of opinion…"
+                      placeholder="License/Certificate no., expiry date, issuing authority, CA/Advocate name…"
                       className="rounded-xl border border-input bg-background px-3 py-2 text-sm" />
                   </label>
                   <label className="grid gap-1.5 text-sm md:col-span-2">
@@ -1597,27 +1766,62 @@ export default function AdminLegalControlsPage() {
                     <button type="submit" disabled={uploading || !docFile}
                       className="flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground hover:opacity-90 disabled:opacity-60 transition">
                       <Upload className="h-4 w-4" />
-                      {uploading ? "Uploading…" : "Upload document"}
+                      {uploading ? "Uploading…" : "Upload to Vault"}
                     </button>
                   </div>
                 </form>
               </section>
 
-              {/* Document list */}
-              <section className="rounded-xl border border-border bg-card p-5">
-                <div className="flex items-center justify-between mb-4">
+              {/* Document list with category, status & search filters */}
+              <section className="rounded-xl border border-border bg-card p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-foreground">
-                    Uploaded documents ({docs.length})
+                    Vault Documents ({filteredDocs.length} of {docs.length})
                   </h3>
                   <p className="text-xs text-muted-foreground">
                     Workflow: Upload → Submit for Review → Approve
                   </p>
                 </div>
-                {docs.length === 0 ? (
-                  <p className="text-sm text-muted-foreground italic">No documents uploaded yet.</p>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {DOC_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setDocCategoryFilter(cat.id)}
+                      className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                        docCategoryFilter === cat.id
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-background text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {cat.label}
+                    </button>
+                  ))}
+                  <select
+                    value={docStatusFilter}
+                    onChange={(e) => setDocStatusFilter(e.target.value)}
+                    className="ml-auto h-8 rounded-lg border border-input bg-background px-2.5 text-xs"
+                  >
+                    <option value="ALL">All Statuses</option>
+                    <option value="VERIFIED">Verified / Approved</option>
+                    <option value="REVIEW">Pending / Under Review</option>
+                    <option value="REJECTED">Rejected</option>
+                  </select>
+                  <input
+                    type="search"
+                    value={docSearch}
+                    onChange={(e) => setDocSearch(e.target.value)}
+                    placeholder="Search title, type or notes…"
+                    className="h-8 w-52 rounded-lg border border-input bg-background px-2.5 text-xs"
+                  />
+                </div>
+
+                {filteredDocs.length === 0 ? (
+                  <p className="text-sm text-muted-foreground italic">No matching documents found in vault.</p>
                 ) : (
                   <div className="space-y-3">
-                    {docs.map((doc) => {
+                    {filteredDocs.map((doc) => {
                       const status = doc.review_status ?? doc.verification_status ?? "PENDING";
                       return (
                         <div key={doc.id}

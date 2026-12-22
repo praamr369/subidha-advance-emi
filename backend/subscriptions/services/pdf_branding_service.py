@@ -396,43 +396,52 @@ def draw_brand_header_footer(
 
     canvas.setFillColor(colors.HexColor(PALETTE_MUTED))
     if branding.address and ty >= min_ty:
-        addr_lines = _wrap_text_lines(canvas, branding.address, info_max_w, "Helvetica", 6.9)[:2]
-        canvas.setFont("Helvetica", 6.9)
+        addr_lines = _wrap_text_lines(canvas, branding.address, info_max_w, "Helvetica", 6.5)[:2]
+        canvas.setFont("Helvetica", 6.5)
         for line_txt in addr_lines:
             if ty < min_ty:
                 break
             canvas.drawString(text_left, ty, line_txt)
-            ty -= 2.55 * mm
+            ty -= 2.35 * mm
 
-    contact_parts = []
-    if branding.phone:
-        contact_parts.append(branding.phone if ":" in branding.phone else f"Ph: {branding.phone}")
-    if branding.email:
-        contact_parts.append(branding.email if ":" in branding.email else f"Email: {branding.email}")
-    if branding.website:
-        contact_parts.append(f"Web: {branding.website}")
-    if branding.business_hours:
-        contact_parts.append(f"Hours: {branding.business_hours}")
-    if contact_parts and ty >= min_ty:
-        contact_line = "  |  ".join(contact_parts)
-        contact_lines = _wrap_text_lines(canvas, contact_line, info_max_w, "Helvetica", 6.7)
-        canvas.setFont("Helvetica", 6.7)
-        max_contact_lines = 3 if not branding.tax_line else 2
-        for line_txt in contact_lines[:max_contact_lines]:
+    # Dedicated non-truncated row for ALL phone numbers (Primary, Landline, Support, WhatsApp)
+    if branding.phone and ty >= min_ty:
+        phone_text = branding.phone if ":" in branding.phone else f"Ph: {branding.phone}"
+        phone_lines = _wrap_text_lines(canvas, phone_text, info_max_w, "Helvetica-Bold", 6.35)
+        canvas.setFillColor(colors.HexColor(PALETTE_INK))
+        canvas.setFont("Helvetica-Bold", 6.35)
+        for line_txt in phone_lines[:2]:
             if ty < min_ty:
                 break
             canvas.drawString(text_left, ty, line_txt)
-            ty -= 2.5 * mm
+            ty -= 2.3 * mm
+
+    # Dedicated non-truncated row for Email + Website URL
+    ew_parts = []
+    if branding.email:
+        ew_parts.append(branding.email if ":" in branding.email else f"Email: {branding.email}")
+    if branding.website:
+        ew_parts.append(f"Web: {branding.website}")
+    if ew_parts and ty >= min_ty:
+        ew_line = "  |  ".join(ew_parts)
+        ew_lines = _wrap_text_lines(canvas, ew_line, info_max_w, "Helvetica", 6.35)
+        canvas.setFillColor(colors.HexColor(PALETTE_MUTED))
+        canvas.setFont("Helvetica", 6.35)
+        for line_txt in ew_lines[:2]:
+            if ty < min_ty:
+                break
+            canvas.drawString(text_left, ty, line_txt)
+            ty -= 2.25 * mm
 
     if branding.tax_line and ty >= min_ty:
-        tax_lines = _wrap_text_lines(canvas, branding.tax_line, info_max_w, "Helvetica-Bold", 6.7)
+        tax_lines = _wrap_text_lines(canvas, branding.tax_line, info_max_w, "Helvetica-Bold", 6.2)
         canvas.setFillColor(colors.HexColor(PALETTE_BROWN))
-        canvas.setFont("Helvetica-Bold", 6.7)
+        canvas.setFont("Helvetica-Bold", 6.2)
         for line_txt in tax_lines[:2]:
             if ty < min_ty:
                 break
             canvas.drawString(text_left, ty, line_txt)
-            ty -= 2.45 * mm
+            ty -= 2.2 * mm
 
     # Document ref card on right
     ref_x = width - margin_x - badge_w - (2.5 * mm)

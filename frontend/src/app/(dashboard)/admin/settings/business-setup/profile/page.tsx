@@ -624,11 +624,15 @@ export default function UnifiedBusinessProfilePage() {
         whatsapp_url: form.whatsapp_link, // Mapped field
       };
 
-      const [savedBp] = await Promise.all([
+      const [bpResult, pubResult, brandResult] = await Promise.allSettled([
         saveBusinessProfile(bpPayload),
-        saveAdminPublicBusinessProfile(pubPayload).catch((e) => { console.warn("Public Profile API missing/error", e); return null; }),
-        saveBrandDirectProfile(brandPayload).catch((e) => { console.warn("Brand Data API missing/error", e); return null; }),
+        saveAdminPublicBusinessProfile(pubPayload),
+        saveBrandDirectProfile(brandPayload),
       ]);
+      if (bpResult.status === "rejected") {
+        throw bpResult.reason;
+      }
+      const savedBp = bpResult.value;
       if (savedBp?.accounting_tax_status) {
         setAccountingTaxStatus(savedBp.accounting_tax_status);
       }
@@ -637,13 +641,28 @@ export default function UnifiedBusinessProfilePage() {
       }
       setForm((prev) => ({ ...prev, sync_tax_profile: false }));
 
+      const partialErrors: string[] = [];
+      if (pubResult.status === "rejected") {
+        partialErrors.push(`Public Profile: ${toErrorMessage(pubResult.reason)}`);
+      }
+      if (brandResult.status === "rejected") {
+        partialErrors.push(`Brand Data: ${toErrorMessage(brandResult.reason)}`);
+      }
+
       clearLiveDocumentThemeCache();
-      setMessage({
-        text: savedBp?.accounting_tax_status?.synced
-          ? "Unified business profile saved and tax posture synced to live Accounting."
-          : "Unified business and brand profile saved successfully.",
-        type: "success",
-      });
+      if (partialErrors.length > 0) {
+        setMessage({
+          text: `Business Profile saved, but some sections failed: ${partialErrors.join(" | ")}`,
+          type: "error",
+        });
+      } else {
+        setMessage({
+          text: savedBp?.accounting_tax_status?.synced
+            ? "Unified business profile saved and tax posture synced to live Accounting."
+            : "Unified business and brand profile saved successfully.",
+          type: "success",
+        });
+      }
       await invalidateAfterBusinessSetupMutation(queryClient);
     } catch (error) {
       setMessage({ text: toErrorMessage(error), type: "error" });
