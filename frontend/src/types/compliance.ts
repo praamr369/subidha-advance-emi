@@ -49,6 +49,25 @@ export type BusinessRulePolicy = {
   sfemi_advance_delivery_min_percent?: string | number;
   sfemi_advance_delivery_max_percent?: string | number;
   sfemi_default_repossession_days?: number;
+  grace_days?: number;
+  late_fee_type?: "NONE" | "FLAT" | "PERCENT";
+  late_fee_value?: string | number;
+  max_penalty_cap?: string | number | null;
+  einvoice_enabled?: boolean;
+  eway_bill_enabled?: boolean;
+  eway_bill_threshold_amount?: string | number;
+  gsp_provider_name?: string;
+  auto_delivery_charge_enabled?: boolean;
+  free_delivery_radius_km?: number;
+  delivery_fee_per_km?: string | number;
+  damage_deduction_matrix_notes?: string;
+  gst_bank_account_label?: string;
+  non_gst_bank_account_label?: string;
+  show_secondary_bank_on_pdf?: boolean;
+  holiday_calendar?: Array<{ date: string; label: string }>;
+  shift_reminders_on_holidays?: boolean;
+  effective_from?: string | null;
+  updated_by_username?: string;
   notes: string;
   created_at?: string;
   updated_at?: string;
@@ -96,12 +115,38 @@ export type BusinessRulePolicyPayload = Partial<
     | "sfemi_advance_delivery_min_percent"
     | "sfemi_advance_delivery_max_percent"
     | "sfemi_default_repossession_days"
+    | "grace_days"
+    | "late_fee_type"
+    | "late_fee_value"
+    | "max_penalty_cap"
+    | "einvoice_enabled"
+    | "eway_bill_enabled"
+    | "eway_bill_threshold_amount"
+    | "gsp_provider_name"
+    | "auto_delivery_charge_enabled"
+    | "free_delivery_radius_km"
+    | "delivery_fee_per_km"
+    | "damage_deduction_matrix_notes"
+    | "gst_bank_account_label"
+    | "non_gst_bank_account_label"
+    | "show_secondary_bank_on_pdf"
+    | "holiday_calendar"
+    | "shift_reminders_on_holidays"
     | "notes"
   >
 >;
 
 export type BusinessRulePolicyReadiness = {
   policy: BusinessRulePolicy;
+  policy_history?: Array<{
+    id: number;
+    risk_status: LegalRiskStatus;
+    effective_from?: string | null;
+    effective_to?: string | null;
+    is_active: boolean;
+    updated_by_username?: string;
+    notes?: string;
+  }>;
   tax_profile: TaxProfileSnapshot;
   derived: {
     gst_status: BusinessTaxMode;

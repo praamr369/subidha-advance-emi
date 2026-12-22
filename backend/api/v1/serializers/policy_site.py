@@ -337,6 +337,8 @@ class BusinessComplianceDocumentAdminSerializer(serializers.ModelSerializer):
     is_publicly_downloadable = serializers.SerializerMethodField()
     has_file = serializers.SerializerMethodField()
     public_summary_ready = serializers.SerializerMethodField()
+    expiry_status = serializers.SerializerMethodField()
+    days_to_expiry = serializers.SerializerMethodField()
 
     class Meta:
         model = BusinessComplianceDocument
@@ -345,6 +347,12 @@ class BusinessComplianceDocumentAdminSerializer(serializers.ModelSerializer):
             "document_type",
             "title",
             "file",
+            "reference_number",
+            "issuing_authority",
+            "issue_date",
+            "expiry_date",
+            "expiry_status",
+            "days_to_expiry",
             "public_visibility",
             "visibility",
             "verification_status",
@@ -390,6 +398,8 @@ class BusinessComplianceDocumentAdminSerializer(serializers.ModelSerializer):
             "is_publicly_downloadable",
             "has_file",
             "public_summary_ready",
+            "expiry_status",
+            "days_to_expiry",
             "created_at",
             "updated_at",
         )
@@ -442,6 +452,23 @@ class BusinessComplianceDocumentAdminSerializer(serializers.ModelSerializer):
 
     def get_public_summary_ready(self, obj: BusinessComplianceDocument) -> bool:
         return public_summary_approved(obj)
+
+    def get_days_to_expiry(self, obj: BusinessComplianceDocument) -> int | None:
+        if not obj.expiry_date:
+            return None
+        from django.utils import timezone
+
+        return (obj.expiry_date - timezone.localdate()).days
+
+    def get_expiry_status(self, obj: BusinessComplianceDocument) -> str:
+        days = self.get_days_to_expiry(obj)
+        if days is None:
+            return "NO_EXPIRY"
+        if days < 0:
+            return "EXPIRED"
+        if days <= 30:
+            return "EXPIRING_SOON"
+        return "VALID"
 
 
 class BusinessComplianceDocumentPublicSerializer(serializers.ModelSerializer):

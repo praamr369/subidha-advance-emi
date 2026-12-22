@@ -448,6 +448,33 @@ class BusinessRulePolicy(BusinessSetupTimeStampedModel):
     sfemi_advance_delivery_max_percent = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal("80.00"))
     sfemi_default_repossession_days = models.PositiveSmallIntegerField(default=30)
 
+    # Opt-in admin-controlled extensions (ZERO auto-application by default)
+    grace_days = models.PositiveSmallIntegerField(default=0)
+    late_fee_type = models.CharField(
+        max_length=16,
+        choices=[("NONE", "None"), ("FLAT", "Flat Amount"), ("PERCENT", "Percent")],
+        default="NONE",
+    )
+    late_fee_value = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    max_penalty_cap = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+
+    einvoice_enabled = models.BooleanField(default=False)
+    eway_bill_enabled = models.BooleanField(default=False)
+    eway_bill_threshold_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("50000.00"))
+    gsp_provider_name = models.CharField(max_length=100, blank=True, default="")
+
+    auto_delivery_charge_enabled = models.BooleanField(default=False)
+    free_delivery_radius_km = models.PositiveSmallIntegerField(default=0)
+    delivery_fee_per_km = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal("0.00"))
+    damage_deduction_matrix_notes = models.TextField(blank=True, default="")
+
+    gst_bank_account_label = models.CharField(max_length=160, blank=True, default="")
+    non_gst_bank_account_label = models.CharField(max_length=160, blank=True, default="")
+    show_secondary_bank_on_pdf = models.BooleanField(default=False)
+
+    holiday_calendar = models.JSONField(default=list, blank=True)
+    shift_reminders_on_holidays = models.BooleanField(default=False)
+
     notes = models.TextField(blank=True, default="")
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -968,6 +995,10 @@ class BusinessComplianceDocument(BusinessSetupTimeStampedModel):
     )
     public_summary = models.TextField(blank=True, default="")
     notes = models.TextField(blank=True, default="")
+    reference_number = models.CharField(max_length=120, blank=True, default="")
+    issuing_authority = models.CharField(max_length=160, blank=True, default="")
+    issue_date = models.DateField(null=True, blank=True)
+    expiry_date = models.DateField(null=True, blank=True, db_index=True)
     uploaded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,

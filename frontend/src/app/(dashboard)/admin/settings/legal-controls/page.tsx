@@ -478,6 +478,23 @@ export default function AdminLegalControlsPage() {
   const [sfemiAdvMaxPct,   setSfemiAdvMaxPct]   = useState("80.00");
   const [sfemiRepoDays,    setSfemiRepoDays]    = useState("30");
   const [notes,            setNotes]            = useState("");
+  const [graceDays,        setGraceDays]        = useState("0");
+  const [lateFeeType,      setLateFeeType]      = useState<"NONE" | "FLAT" | "PERCENT">("NONE");
+  const [lateFeeValue,     setLateFeeValue]     = useState("0.00");
+  const [maxPenaltyCap,    setMaxPenaltyCap]    = useState("");
+  const [einvoiceEnabled,  setEinvoiceEnabled]  = useState(false);
+  const [ewayBillEnabled,  setEwayBillEnabled]  = useState(false);
+  const [ewayThreshold,    setEwayThreshold]    = useState("50000.00");
+  const [gspProvider,      setGspProvider]      = useState("");
+  const [autoDeliveryChg,  setAutoDeliveryChg]  = useState(false);
+  const [freeRadiusKm,     setFreeRadiusKm]     = useState("0");
+  const [feePerKm,         setFeePerKm]         = useState("0.00");
+  const [damageNotes,      setDamageNotes]      = useState("");
+  const [gstBankLabel,     setGstBankLabel]     = useState("");
+  const [nonGstBankLabel,  setNonGstBankLabel]  = useState("");
+  const [showSecBankPdf,   setShowSecBankPdf]   = useState(false);
+  const [holidayLines,     setHolidayLines]     = useState("");
+  const [shiftHolidays,    setShiftHolidays]    = useState(false);
   const [saving,  setSaving]  = useState(false);
   const [saveOk,  setSaveOk]  = useState(false);
   const [saveErr, setSaveErr] = useState<string | null>(null);
@@ -488,6 +505,10 @@ export default function AdminLegalControlsPage() {
   const [docNotes, setDocNotes] = useState("");
   const [docVisibility, setDocVisibility] = useState<"PRIVATE" | "PUBLIC_SUMMARY_ONLY">("PRIVATE");
   const [docPublicSummary, setDocPublicSummary] = useState("");
+  const [docRefNo, setDocRefNo] = useState("");
+  const [docAuthority, setDocAuthority] = useState("");
+  const [docIssueDate, setDocIssueDate] = useState("");
+  const [docExpiryDate, setDocExpiryDate] = useState("");
   const [docFile,  setDocFile]  = useState<File | null>(null);
   const [docCategoryFilter, setDocCategoryFilter] = useState<DocCategoryId>("ALL");
   const [docStatusFilter, setDocStatusFilter] = useState<string>("ALL");
@@ -546,6 +567,27 @@ export default function AdminLegalControlsPage() {
     setSfemiAdvMinPct(String(p.sfemi_advance_delivery_min_percent ?? "60.00"));
     setSfemiAdvMaxPct(String(p.sfemi_advance_delivery_max_percent ?? "80.00"));
     setSfemiRepoDays(String(p.sfemi_default_repossession_days ?? 30));
+    setGraceDays(String(p.grace_days ?? 0));
+    setLateFeeType(p.late_fee_type ?? "NONE");
+    setLateFeeValue(String(p.late_fee_value ?? "0.00"));
+    setMaxPenaltyCap(p.max_penalty_cap != null ? String(p.max_penalty_cap) : "");
+    setEinvoiceEnabled(Boolean(p.einvoice_enabled));
+    setEwayBillEnabled(Boolean(p.eway_bill_enabled));
+    setEwayThreshold(String(p.eway_bill_threshold_amount ?? "50000.00"));
+    setGspProvider(p.gsp_provider_name || "");
+    setAutoDeliveryChg(Boolean(p.auto_delivery_charge_enabled));
+    setFreeRadiusKm(String(p.free_delivery_radius_km ?? 0));
+    setFeePerKm(String(p.delivery_fee_per_km ?? "0.00"));
+    setDamageNotes(p.damage_deduction_matrix_notes || "");
+    setGstBankLabel(p.gst_bank_account_label || "");
+    setNonGstBankLabel(p.non_gst_bank_account_label || "");
+    setShowSecBankPdf(Boolean(p.show_secondary_bank_on_pdf));
+    setHolidayLines(
+      Array.isArray(p.holiday_calendar)
+        ? p.holiday_calendar.map((h) => `${h.date} | ${h.label || "Holiday"}`).join("\n")
+        : ""
+    );
+    setShiftHolidays(Boolean(p.shift_reminders_on_holidays));
     setNotes(p.notes || "");
   }
 
@@ -611,6 +653,31 @@ export default function AdminLegalControlsPage() {
       sfemi_advance_delivery_min_percent: sfemiAdvMinPct,
       sfemi_advance_delivery_max_percent: sfemiAdvMaxPct,
       sfemi_default_repossession_days:    Number(sfemiRepoDays) || 30,
+      grace_days:                         Math.max(0, Number(graceDays) || 0),
+      late_fee_type:                      lateFeeType,
+      late_fee_value:                     lateFeeValue || "0.00",
+      max_penalty_cap:                    maxPenaltyCap.trim() ? maxPenaltyCap.trim() : null,
+      einvoice_enabled:                   einvoiceEnabled,
+      eway_bill_enabled:                  ewayBillEnabled,
+      eway_bill_threshold_amount:         ewayThreshold || "50000.00",
+      gsp_provider_name:                  gspProvider.trim(),
+      auto_delivery_charge_enabled:       autoDeliveryChg,
+      free_delivery_radius_km:            Math.max(0, Number(freeRadiusKm) || 0),
+      delivery_fee_per_km:                feePerKm || "0.00",
+      damage_deduction_matrix_notes:      damageNotes.trim(),
+      gst_bank_account_label:             gstBankLabel.trim(),
+      non_gst_bank_account_label:         nonGstBankLabel.trim(),
+      show_secondary_bank_on_pdf:         showSecBankPdf,
+      holiday_calendar: holidayLines
+        .split(/\r?\n/)
+        .map((ln) => ln.trim())
+        .filter(Boolean)
+        .map((ln) => {
+          const [d, ...rest] = ln.split("|");
+          return { date: (d || "").trim(), label: rest.join("|").trim() || "Showroom Holiday" };
+        })
+        .filter((h) => /^\d{4}-\d{2}-\d{2}$/.test(h.date)),
+      shift_reminders_on_holidays:        shiftHolidays,
       notes,
     };
     try {
@@ -645,10 +712,15 @@ export default function AdminLegalControlsPage() {
       if (docVisibility === "PUBLIC_SUMMARY_ONLY") {
         form.append("public_summary", docPublicSummary.trim());
       }
+      if (docRefNo.trim()) form.append("reference_number", docRefNo.trim());
+      if (docAuthority.trim()) form.append("issuing_authority", docAuthority.trim());
+      if (docIssueDate) form.append("issue_date", docIssueDate);
+      if (docExpiryDate) form.append("expiry_date", docExpiryDate);
       form.append("file",  docFile);
       const created = await createComplianceDocument(form);
       setDocs((p) => [created, ...p]);
-      setDocTitle(""); setDocNotes(""); setDocPublicSummary(""); setDocVisibility("PRIVATE"); setDocFile(null);
+      setDocTitle(""); setDocNotes(""); setDocPublicSummary(""); setDocVisibility("PRIVATE");
+      setDocRefNo(""); setDocAuthority(""); setDocIssueDate(""); setDocExpiryDate(""); setDocFile(null);
       if (fileRef.current) fileRef.current.value = "";
       setUploadOk("Document uploaded to Business Vault. Use 'Submit for Review' below to send for approval.");
     } catch (err) {
@@ -779,13 +851,15 @@ export default function AdminLegalControlsPage() {
     let verified = 0;
     let pending = 0;
     let rejected = 0;
+    let expiring = 0;
     for (const d of docs) {
       const st = d.review_status ?? d.verification_status ?? "PENDING";
       if (st === "VERIFIED" || st === "APPROVED") verified += 1;
       else if (st === "REJECTED") rejected += 1;
       else pending += 1;
+      if (d.expiry_status === "EXPIRED" || d.expiry_status === "EXPIRING_SOON") expiring += 1;
     }
-    return { total: docs.length, verified, pending, rejected };
+    return { total: docs.length, verified, pending, rejected, expiring };
   }, [docs]);
 
   const filteredDocs = useMemo(() => {
@@ -800,6 +874,7 @@ export default function AdminLegalControlsPage() {
         if (docStatusFilter === "VERIFIED" && st !== "VERIFIED" && st !== "APPROVED") return false;
         if (docStatusFilter === "REVIEW" && st !== "PENDING" && st !== "UNDER_REVIEW") return false;
         if (docStatusFilter === "REJECTED" && st !== "REJECTED") return false;
+        if (docStatusFilter === "EXPIRING" && d.expiry_status !== "EXPIRED" && d.expiry_status !== "EXPIRING_SOON") return false;
       }
       if (q) {
         const hay = `${d.title || ""} ${DOC_TYPE_LABEL[d.document_type] || d.document_type} ${d.notes || ""}`.toLowerCase();
@@ -1373,6 +1448,125 @@ export default function AdminLegalControlsPage() {
                   </div>
                 </section>
 
+                {/* Opt-in Owner-Controlled Advanced Business Rules */}
+                <section className="rounded-xl border border-emerald-200 bg-emerald-50/20 p-5 space-y-5 dark:border-emerald-900 dark:bg-emerald-950/15">
+                  <div>
+                    <h3 className="text-sm font-semibold text-foreground">Owner-Controlled Advanced Rules (Opt-In Only)</h3>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Nothing auto-applies to live bills, EMIs, contracts, or deliveries. Every rule stays OFF until you explicitly turn it ON and save.
+                    </p>
+                  </div>
+
+                  {/* Late Payment Rule Parameters */}
+                  <div className="grid gap-4 sm:grid-cols-4 rounded-xl border border-border bg-card p-4">
+                    <FieldRow label="Grace days" hint="0 = none">
+                      <input type="number" min={0} max={60} value={graceDays} onChange={(e) => setGraceDays(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Charge type" hint="Manual / opt-in">
+                      <select value={lateFeeType} onChange={(e) => setLateFeeType(e.target.value as "NONE" | "FLAT" | "PERCENT")}
+                        className="h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm">
+                        <option value="NONE">None (Off)</option>
+                        <option value="FLAT">Flat Amount (₹)</option>
+                        <option value="PERCENT">Percent (%)</option>
+                      </select>
+                    </FieldRow>
+                    <FieldRow label="Charge value" hint="₹ or %">
+                      <input type="number" step="0.01" min={0} value={lateFeeValue} onChange={(e) => setLateFeeValue(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="Max charge cap (₹)" hint="Optional limit">
+                      <input type="number" step="0.01" min={0} placeholder="No cap" value={maxPenaltyCap} onChange={(e) => setMaxPenaltyCap(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                  </div>
+
+                  {/* E-Invoice & E-Way Bill */}
+                  <div className="grid gap-4 sm:grid-cols-2 rounded-xl border border-border bg-card p-4">
+                    <label className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-foreground">E-Invoice Ready (Opt-in)</p>
+                        <p className="text-xs text-muted-foreground">Off by default. Enable only when GST turnover requires e-invoicing.</p>
+                      </div>
+                      <Toggle checked={einvoiceEnabled} onChange={setEinvoiceEnabled} />
+                    </label>
+                    <label className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-foreground">E-Way Bill Ready (Opt-in)</p>
+                        <p className="text-xs text-muted-foreground">Off by default. Turn on for high-value transport compliance.</p>
+                      </div>
+                      <Toggle checked={ewayBillEnabled} onChange={setEwayBillEnabled} />
+                    </label>
+                    <FieldRow label="E-Way Bill threshold (₹)" hint="Default ₹50,000">
+                      <input type="number" step="0.01" min={0} value={ewayThreshold} onChange={(e) => setEwayThreshold(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm font-mono" />
+                    </FieldRow>
+                    <FieldRow label="GSP / IRP provider" hint="Optional future provider">
+                      <input type="text" placeholder="e.g. ClearTax / Masters India" value={gspProvider} onChange={(e) => setGspProvider(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" />
+                    </FieldRow>
+                  </div>
+
+                  {/* Delivery & Damage Deduction Defaults */}
+                  <div className="space-y-3 rounded-xl border border-border bg-card p-4">
+                    <label className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-foreground">Auto Delivery Distance Charge (Opt-in)</p>
+                        <p className="text-xs text-muted-foreground">Off by default. When off, staff always enter delivery fee manually.</p>
+                      </div>
+                      <Toggle checked={autoDeliveryChg} onChange={setAutoDeliveryChg} />
+                    </label>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <FieldRow label="Free delivery radius (km)" hint="0 = none">
+                        <input type="number" min={0} max={500} value={freeRadiusKm} onChange={(e) => setFreeRadiusKm(e.target.value)}
+                          className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm font-mono" />
+                      </FieldRow>
+                      <FieldRow label="Extra delivery fee per km (₹)" hint="0 = manual">
+                        <input type="number" step="0.01" min={0} value={feePerKm} onChange={(e) => setFeePerKm(e.target.value)}
+                          className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm font-mono" />
+                      </FieldRow>
+                    </div>
+                    <FieldRow label="Return Damage Deduction Guidelines" hint="Internal reference shown to staff during Rent/Lease inspection (never auto-deducted).">
+                      <textarea rows={2} value={damageNotes} onChange={(e) => setDamageNotes(e.target.value)}
+                        placeholder="e.g. Minor polish scratch: ₹300-500 · Broken joint: repair bill actuals"
+                        className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm" />
+                    </FieldRow>
+                  </div>
+
+                  {/* Multi-Account PDF Display & Holiday Calendar */}
+                  <div className="grid gap-4 sm:grid-cols-2 rounded-xl border border-border bg-card p-4">
+                    <FieldRow label="GST Bank Account Label (PDF)" hint="Optional label for GST bills">
+                      <input type="text" placeholder="e.g. Current A/C - SBI Asansol" value={gstBankLabel} onChange={(e) => setGstBankLabel(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" />
+                    </FieldRow>
+                    <FieldRow label="Non-GST Bank Account Label (PDF)" hint="Optional label for cash/UPI bills">
+                      <input type="text" placeholder="e.g. Main UPI / Savings A/C" value={nonGstBankLabel} onChange={(e) => setNonGstBankLabel(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" />
+                    </FieldRow>
+                    <label className="flex items-start justify-between gap-3 sm:col-span-2">
+                      <div>
+                        <p className="text-sm font-medium text-foreground">Show Secondary Bank Details on PDFs</p>
+                        <p className="text-xs text-muted-foreground">Off by default. Enable only if you want both bank labels shown on documents.</p>
+                      </div>
+                      <Toggle checked={showSecBankPdf} onChange={setShowSecBankPdf} />
+                    </label>
+                    <div className="sm:col-span-2 space-y-2 border-t border-border pt-3">
+                      <label className="flex items-start justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-medium text-foreground">Shift Reminders on Showroom Holidays (Opt-in)</p>
+                          <p className="text-xs text-muted-foreground">Off by default. Reminders stay on exact dates unless enabled.</p>
+                        </div>
+                        <Toggle checked={shiftHolidays} onChange={setShiftHolidays} />
+                      </label>
+                      <FieldRow label="Festival / Holiday Dates" hint="One per line: YYYY-MM-DD | Festival Name">
+                        <textarea rows={3} value={holidayLines} onChange={(e) => setHolidayLines(e.target.value)}
+                          placeholder={"2027-01-26 | Republic Day\n2027-10-10 | Durga Puja"}
+                          className="w-full rounded-lg border border-input bg-background px-3 py-2 text-xs font-mono" />
+                      </FieldRow>
+                    </div>
+                  </div>
+                </section>
+
                 {/* Governance notes */}
                 <section className="rounded-xl border border-border bg-card p-5 space-y-3">
                   <h3 className="text-sm font-semibold text-foreground">Governance notes</h3>
@@ -1388,8 +1582,41 @@ export default function AdminLegalControlsPage() {
                   </button>
                   <span className="text-xs text-muted-foreground">
                     Last updated: {fmt(data.policy.updated_at)}
+                    {data.policy.updated_by_username ? ` by ${data.policy.updated_by_username}` : ""}
                   </span>
                 </div>
+
+                {(data.policy_history || []).length > 0 && (
+                  <section className="rounded-xl border border-border bg-card p-5 space-y-3">
+                    <h3 className="text-sm font-semibold text-foreground">Policy Approval &amp; Version History (Append-Only Audit)</h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[520px] text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-border text-left text-muted-foreground">
+                            <th className="pb-2 pr-3 font-semibold">Version</th>
+                            <th className="pb-2 pr-3 font-semibold">Risk Status</th>
+                            <th className="pb-2 pr-3 font-semibold">Effective From</th>
+                            <th className="pb-2 pr-3 font-semibold">Updated By</th>
+                            <th className="pb-2 font-semibold">Notes</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {(data.policy_history || []).map((h) => (
+                            <tr key={h.id}>
+                              <td className="py-2 pr-3 font-mono">
+                                #{h.id} {h.is_active ? <span className="ml-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">ACTIVE</span> : null}
+                              </td>
+                              <td className="py-2 pr-3 font-semibold">{h.risk_status.replace(/_/g, " ")}</td>
+                              <td className="py-2 pr-3">{fmt(h.effective_from)}</td>
+                              <td className="py-2 pr-3">{h.updated_by_username || "—"}</td>
+                              <td className="py-2 text-muted-foreground">{h.notes || "—"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
               </form>
             </div>
           )}
@@ -1629,10 +1856,11 @@ export default function AdminLegalControlsPage() {
             <div className="space-y-6">
 
               {/* Vault KPI Summary */}
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                 <KpiCard label="Total Vault Docs" value={String(docStats.total)} tone="neutral" />
                 <KpiCard label="Verified / Approved" value={String(docStats.verified)} tone="ok" />
                 <KpiCard label="Pending / Review" value={String(docStats.pending)} tone={docStats.pending > 0 ? "warn" : "neutral"} />
+                <KpiCard label="Expiring / Expired" value={String(docStats.expiring)} tone={docStats.expiring > 0 ? "bad" : "neutral"} />
                 <KpiCard label="Rejected" value={String(docStats.rejected)} tone={docStats.rejected > 0 ? "bad" : "neutral"} />
               </div>
 
@@ -1737,6 +1965,28 @@ export default function AdminLegalControlsPage() {
                       />
                     </label>
                   ) : null}
+                  <label className="grid gap-1.5 text-sm">
+                    <span className="font-semibold">Certificate / License No. <span className="font-normal text-muted-foreground">(optional)</span></span>
+                    <input value={docRefNo} onChange={(e) => setDocRefNo(e.target.value)}
+                      placeholder="e.g. TL/ASN/2026/00123"
+                      className="h-10 rounded-xl border border-input bg-background px-3 text-sm font-mono" />
+                  </label>
+                  <label className="grid gap-1.5 text-sm">
+                    <span className="font-semibold">Issuing Authority <span className="font-normal text-muted-foreground">(optional)</span></span>
+                    <input value={docAuthority} onChange={(e) => setDocAuthority(e.target.value)}
+                      placeholder="e.g. Asansol Municipal Corp / WB GST"
+                      className="h-10 rounded-xl border border-input bg-background px-3 text-sm" />
+                  </label>
+                  <label className="grid gap-1.5 text-sm">
+                    <span className="font-semibold">Issue Date <span className="font-normal text-muted-foreground">(optional)</span></span>
+                    <input type="date" value={docIssueDate} onChange={(e) => setDocIssueDate(e.target.value)}
+                      className="h-10 rounded-xl border border-input bg-background px-3 text-sm" />
+                  </label>
+                  <label className="grid gap-1.5 text-sm">
+                    <span className="font-semibold">Expiry Date <span className="font-normal text-muted-foreground">(30-day alert, optional)</span></span>
+                    <input type="date" value={docExpiryDate} onChange={(e) => setDocExpiryDate(e.target.value)}
+                      className="h-10 rounded-xl border border-input bg-background px-3 text-sm" />
+                  </label>
                   <label className="grid gap-1.5 text-sm md:col-span-2">
                     <span className="font-semibold">
                       Internal notes <span className="font-normal text-muted-foreground">(optional)</span>
@@ -1806,6 +2056,7 @@ export default function AdminLegalControlsPage() {
                     <option value="ALL">All Statuses</option>
                     <option value="VERIFIED">Verified / Approved</option>
                     <option value="REVIEW">Pending / Under Review</option>
+                    <option value="EXPIRING">Expiring / Expired</option>
                     <option value="REJECTED">Rejected</option>
                   </select>
                   <input
@@ -1840,10 +2091,32 @@ export default function AdminLegalControlsPage() {
                                     No file
                                   </span>
                                 )}
+                                {doc.expiry_status === "EXPIRED" && (
+                                  <span className="rounded-full bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-800">
+                                    Expired {doc.expiry_date ? `(${fmt(doc.expiry_date)})` : ""}
+                                  </span>
+                                )}
+                                {doc.expiry_status === "EXPIRING_SOON" && (
+                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                                    Expires in {doc.days_to_expiry}d
+                                  </span>
+                                )}
+                                {doc.expiry_status === "VALID" && doc.expiry_date && (
+                                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                    Valid till {fmt(doc.expiry_date)}
+                                  </span>
+                                )}
                               </div>
                               <p className="mt-1 font-medium text-sm text-foreground truncate" title={doc.title || undefined}>
                                 {doc.title || <span className="italic text-muted-foreground">Untitled</span>}
                               </p>
+                              {(doc.reference_number || doc.issuing_authority) && (
+                                <p className="mt-0.5 text-xs text-muted-foreground font-mono">
+                                  {doc.reference_number ? `Ref: ${doc.reference_number}` : ""}
+                                  {doc.reference_number && doc.issuing_authority ? " · " : ""}
+                                  {doc.issuing_authority || ""}
+                                </p>
+                              )}
                               {doc.notes && (
                                 <p className="mt-0.5 text-xs text-muted-foreground line-clamp-2">{doc.notes}</p>
                               )}

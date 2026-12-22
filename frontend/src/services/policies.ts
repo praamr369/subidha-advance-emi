@@ -189,6 +189,12 @@ export type ComplianceDocument = {
   reviewed_at?: string | null;
   rejected_reason?: string;
   expires_at?: string | null;
+  reference_number?: string;
+  issuing_authority?: string;
+  issue_date?: string | null;
+  expiry_date?: string | null;
+  expiry_status?: "NO_EXPIRY" | "EXPIRED" | "EXPIRING_SOON" | "VALID";
+  days_to_expiry?: number | null;
   source_template_key?: string;
   evidence_uploaded_at?: string | null;
   approved_public_summary?: boolean;
