@@ -47,25 +47,25 @@
   /* Warm retail workspace — brown/gold brand, soft neutrals (not cold blue-gray) */
   /* Background is visibly grey-cream so white cards stand out clearly (desktop ERP style) */
   --background: oklch(0.942 0.010 82);
-  --foreground: oklch(0.18 0.026 68);
+  --foreground: oklch(0.12 0.020 65);
 
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.18 0.026 68);
+  --card-foreground: oklch(0.12 0.020 65);
 
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.18 0.026 68);
+  --popover-foreground: oklch(0.12 0.020 65);
 
   --primary: oklch(0.44 0.078 62);
   --primary-foreground: oklch(0.985 0.01 95);
 
   --secondary: oklch(0.930 0.010 82);
-  --secondary-foreground: oklch(0.22 0.024 68);
+  --secondary-foreground: oklch(0.16 0.022 65);
 
   --muted: oklch(0.922 0.010 82);
-  --muted-foreground: oklch(0.42 0.020 76);
+  --muted-foreground: oklch(0.29 0.022 68);
 
   --accent: oklch(0.91 0.030 78);
-  --accent-foreground: oklch(0.26 0.03 70);
+  --accent-foreground: oklch(0.17 0.026 65);
   --success: oklch(0.48 0.09 145);
   --success-foreground: oklch(0.985 0.01 95);
   --warning: oklch(0.62 0.12 76);
@@ -218,49 +218,49 @@
 }
 
 .dark {
-  /* Soft warm charcoal — premium ERP dark, not pure black */
-  --background: oklch(0.225 0.014 72);
-  --foreground: oklch(0.94 0.012 88);
-  --card: oklch(0.265 0.016 74);
-  --card-foreground: oklch(0.94 0.012 88);
-  --popover: oklch(0.28 0.016 74);
-  --popover-foreground: oklch(0.94 0.012 88);
-  --primary: oklch(0.74 0.07 78);
-  --primary-foreground: oklch(0.2 0.022 72);
-  --secondary: oklch(0.32 0.016 74);
-  --secondary-foreground: oklch(0.94 0.012 88);
-  --muted: oklch(0.32 0.015 74);
-  --muted-foreground: oklch(0.78 0.014 86);
-  --accent: oklch(0.34 0.03 78);
-  --accent-foreground: oklch(0.94 0.012 88);
-  /* Muted success — deep forest, not mint */
-  --success: oklch(0.52 0.08 145);
-  --success-foreground: oklch(0.94 0.03 150);
-  --warning: oklch(0.68 0.1 76);
-  --warning-foreground: oklch(0.2 0.03 72);
-  --danger: oklch(0.58 0.16 25);
+  /* Soft warm charcoal — premium ERP dark, high-contrast readable text */
+  --background: oklch(0.205 0.012 72);
+  --foreground: oklch(0.97 0.008 88);
+  --card: oklch(0.245 0.014 74);
+  --card-foreground: oklch(0.96 0.008 88);
+  --popover: oklch(0.265 0.015 74);
+  --popover-foreground: oklch(0.96 0.008 88);
+  --primary: oklch(0.76 0.075 78);
+  --primary-foreground: oklch(0.16 0.020 70);
+  --secondary: oklch(0.305 0.015 74);
+  --secondary-foreground: oklch(0.96 0.008 88);
+  --muted: oklch(0.30 0.014 74);
+  --muted-foreground: oklch(0.84 0.012 86);
+  --accent: oklch(0.33 0.028 78);
+  --accent-foreground: oklch(0.97 0.008 88);
+  /* Crisp semantic tokens for readable KPIs and status badges */
+  --success: oklch(0.62 0.12 148);
+  --success-foreground: oklch(0.98 0.01 150);
+  --warning: oklch(0.74 0.12 76);
+  --warning-foreground: oklch(0.18 0.03 72);
+  --danger: oklch(0.64 0.18 25);
   --danger-foreground: oklch(0.98 0.01 95);
-  --info: oklch(0.58 0.08 240);
-  --info-foreground: oklch(0.94 0.02 250);
-  --destructive: oklch(0.58 0.16 25);
+  --info: oklch(0.66 0.11 245);
+  --info-foreground: oklch(0.98 0.01 250);
+  --destructive: oklch(0.62 0.18 25);
   --destructive-foreground: oklch(0.98 0.01 95);
-  --border: oklch(0.38 0.018 76);
-  --input: oklch(0.34 0.016 74);
-  --ring: oklch(0.7 0.07 76);
+  --border: oklch(0.38 0.016 76);
+  --input: oklch(0.35 0.015 74);
+  --ring: oklch(0.74 0.075 76);
 
-  /* Large surfaces: stay near card luminance — tint is border-forward, not mint panels */
-  --semantic-success-bg: color-mix(in oklab, oklch(0.27 0.022 138) 72%, var(--card) 28%);
-  --semantic-success-border: color-mix(in oklab, oklch(0.45 0.05 140) 38%, var(--border) 62%);
-  --semantic-success-fg: oklch(0.86 0.04 145);
-  --semantic-warning-bg: color-mix(in oklab, oklch(0.34 0.045 72) 90%, var(--card) 10%);
-  --semantic-warning-border: color-mix(in oklab, oklch(0.55 0.08 72) 40%, var(--border) 60%);
-  --semantic-warning-fg: oklch(0.9 0.04 78);
-  --semantic-info-bg: color-mix(in oklab, oklch(0.3 0.04 250) 90%, var(--card) 10%);
-  --semantic-info-border: color-mix(in oklab, oklch(0.48 0.07 250) 40%, var(--border) 60%);
-  --semantic-info-fg: oklch(0.88 0.04 250);
-  --semantic-danger-bg: color-mix(in oklab, oklch(0.32 0.06 25) 90%, var(--card) 10%);
-  --semantic-danger-border: color-mix(in oklab, oklch(0.52 0.14 25) 42%, var(--border) 58%);
-  --semantic-danger-fg: oklch(0.9 0.04 25);
+  /* High-contrast semantic surface/foreground pairs */
+  --semantic-success-bg: color-mix(in oklab, oklch(0.30 0.045 148) 72%, var(--card) 28%);
+  --semantic-success-border: color-mix(in oklab, oklch(0.56 0.09 148) 48%, var(--border) 52%);
+  --semantic-success-fg: oklch(0.90 0.07 148);
+  --semantic-warning-bg: color-mix(in oklab, oklch(0.34 0.055 72) 85%, var(--card) 15%);
+  --semantic-warning-border: color-mix(in oklab, oklch(0.64 0.11 74) 48%, var(--border) 52%);
+  --semantic-warning-fg: oklch(0.92 0.07 82);
+  --semantic-info-bg: color-mix(in oklab, oklch(0.31 0.055 250) 85%, var(--card) 15%);
+  --semantic-info-border: color-mix(in oklab, oklch(0.58 0.10 250) 48%, var(--border) 52%);
+  --semantic-info-fg: oklch(0.91 0.06 248);
+  --semantic-danger-bg: color-mix(in oklab, oklch(0.32 0.075 25) 85%, var(--card) 15%);
+  --semantic-danger-border: color-mix(in oklab, oklch(0.60 0.16 25) 50%, var(--border) 50%);
+  --semantic-danger-fg: oklch(0.92 0.06 25);
   --badge-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --hairline-shine: rgba(255, 255, 255, 0.08);
 
@@ -328,19 +328,19 @@
 @supports not (color: oklch(0 0 0)) {
   :root {
     --background: #f4f0eb;
-    --foreground: #2d2621;
+    --foreground: #18120e;
     --card: #ffffff;
-    --card-foreground: #2d2621;
+    --card-foreground: #18120e;
     --popover: #ffffff;
-    --popover-foreground: #2d2621;
+    --popover-foreground: #18120e;
     --primary: #755233;
     --primary-foreground: #faf6f0;
     --secondary: #eeeae4;
-    --secondary-foreground: #38302a;
+    --secondary-foreground: #211a14;
     --muted: #eae6e0;
-    --muted-foreground: #6c635b;
+    --muted-foreground: #40372f;
     --accent: #e7e0d6;
-    --accent-foreground: #433931;
+    --accent-foreground: #261d17;
     --success: #2e7d32;
     --success-foreground: #faf6f0;
     --warning: #b45309;
@@ -363,20 +363,20 @@
   }
 
   .dark {
-    --background: #1e1b18;
-    --foreground: #f2eee8;
-    --card: #26221e;
-    --card-foreground: #f2eee8;
-    --popover: #26221e;
-    --popover-foreground: #f2eee8;
-    --primary: #c99f70;
-    --primary-foreground: #1e1b18;
+    --background: #1a1714;
+    --foreground: #faf7f2;
+    --card: #24201c;
+    --card-foreground: #faf7f2;
+    --popover: #24201c;
+    --popover-foreground: #faf7f2;
+    --primary: #d8b07e;
+    --primary-foreground: #1a1714;
     --secondary: #2f2a24;
-    --secondary-foreground: #eae5de;
+    --secondary-foreground: #f4efe8;
     --muted: #2f2a24;
-    --muted-foreground: #9e958c;
-    --accent: #37302a;
-    --accent-foreground: #f2eee8;
+    --muted-foreground: #cfc6bc;
+    --accent: #3a322b;
+    --accent-foreground: #faf7f2;
     --success: #388e3c;
     --success-foreground: #ffffff;
     --warning: #d97706;
@@ -2648,5 +2648,219 @@ button {
 .group\/slides:hover .photo-sheen-beam {
   animation: photo-sheen-sweep 1.2s cubic-bezier(0.2, 0.8, 0.4, 1);
 }
+
+/* Light-mode readability boost for dashboard body, labels, hints, and inputs */
+:root:not(.dark) .dashboard-app :is(input, textarea, select)::placeholder {
+  color: color-mix(in oklab, var(--muted-foreground) 78%, transparent);
+}
+
+:root:not(.dark) .dashboard-app :is(.text-slate-400, .text-gray-400, .text-stone-400, .text-zinc-400) {
+  color: color-mix(in oklab, var(--muted-foreground) 92%, var(--foreground) 8%);
+}
+
+:root:not(.dark) .dashboard-app :is(.text-slate-500, .text-gray-500, .text-stone-500, .text-zinc-500) {
+  color: var(--muted-foreground);
+}
+
+:root:not(.dark) .dashboard-app :is(.text-slate-600, .text-gray-600, .text-stone-600, .text-zinc-600) {
+  color: color-mix(in oklab, var(--muted-foreground) 70%, var(--foreground) 30%);
+}
+
+/* Dark-mode global contrast & pastel-gradient safety net across all dashboard pages & KPIs */
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .text-slate-800,
+    .text-gray-800,
+    .text-gray-900,
+    .text-gray-950,
+    .text-stone-800,
+    .text-stone-900,
+    .text-stone-950,
+    .text-zinc-800,
+    .text-zinc-900,
+    .text-zinc-950,
+    .text-neutral-800,
+    .text-neutral-900,
+    .text-neutral-950
+  ) {
+  color: var(--foreground) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .text-gray-400,
+    .text-gray-500,
+    .text-gray-600,
+    .text-gray-700,
+    .text-stone-400,
+    .text-stone-500,
+    .text-stone-600,
+    .text-stone-700,
+    .text-zinc-400,
+    .text-zinc-500,
+    .text-zinc-600,
+    .text-zinc-700,
+    .text-neutral-400,
+    .text-neutral-500,
+    .text-neutral-600,
+    .text-neutral-700,
+    .text-slate-400
+  ) {
+  color: var(--muted-foreground) !important;
+}
+
+/* Missing Tailwind semantic families in dark mode (indigo, purple, violet, rose, pink, orange, yellow, teal, cyan, green) */
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-indigo-50, .bg-indigo-100, .bg-indigo-50\/30, .bg-indigo-50\/40, .bg-indigo-50\/50, .bg-indigo-50\/60, .bg-indigo-50\/80,
+    .bg-purple-50, .bg-purple-100, .bg-purple-50\/50,
+    .bg-violet-50, .bg-violet-100, .bg-violet-50\/50,
+    .bg-fuchsia-50, .bg-fuchsia-100
+  ) {
+  background-color: color-mix(in oklab, oklch(0.30 0.06 285) 82%, var(--card) 18%) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-indigo-200, .border-indigo-300,
+    .border-purple-200, .border-purple-300,
+    .border-violet-200, .border-violet-300,
+    .border-fuchsia-200, .border-fuchsia-300
+  ) {
+  border-color: color-mix(in oklab, oklch(0.56 0.11 285) 48%, var(--border) 52%) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .text-indigo-600, .text-indigo-700, .text-indigo-800, .text-indigo-900,
+    .text-purple-600, .text-purple-700, .text-purple-800, .text-purple-900,
+    .text-violet-600, .text-violet-700, .text-violet-800, .text-violet-900,
+    .text-fuchsia-600, .text-fuchsia-700, .text-fuchsia-800, .text-fuchsia-900
+  ) {
+  color: oklch(0.88 0.08 285) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-rose-50, .bg-rose-100, .bg-rose-50\/40, .bg-rose-50\/50, .bg-rose-50\/60, .bg-rose-50\/80,
+    .bg-pink-50, .bg-pink-100
+  ) {
+  background-color: var(--semantic-danger-bg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-rose-200, .border-rose-300,
+    .border-pink-200, .border-pink-300
+  ) {
+  border-color: var(--semantic-danger-border) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .text-rose-600, .text-rose-700, .text-rose-800, .text-rose-900,
+    .text-pink-600, .text-pink-700, .text-pink-800, .text-pink-900
+  ) {
+  color: var(--semantic-danger-fg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-orange-50, .bg-orange-100, .bg-orange-50\/50,
+    .bg-yellow-50, .bg-yellow-100, .bg-yellow-50\/50
+  ) {
+  background-color: var(--semantic-warning-bg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-orange-200, .border-orange-300,
+    .border-yellow-200, .border-yellow-300
+  ) {
+  border-color: var(--semantic-warning-border) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .text-orange-600, .text-orange-700, .text-orange-800, .text-orange-900,
+    .text-yellow-600, .text-yellow-700, .text-yellow-800, .text-yellow-900
+  ) {
+  color: var(--semantic-warning-fg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-green-50, .bg-green-100, .bg-green-50\/50,
+    .bg-teal-50, .bg-teal-100, .bg-teal-50\/50,
+    .bg-cyan-50, .bg-cyan-100, .bg-cyan-50\/50
+  ) {
+  background-color: var(--semantic-success-bg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-green-200, .border-green-300,
+    .border-teal-200, .border-teal-300,
+    .border-cyan-200, .border-cyan-300
+  ) {
+  border-color: var(--semantic-success-border) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .text-green-600, .text-green-700, .text-green-800, .text-green-900,
+    .text-teal-600, .text-teal-700, .text-teal-800, .text-teal-900,
+    .text-cyan-600, .text-cyan-700, .text-cyan-800, .text-cyan-900
+  ) {
+  color: var(--semantic-success-fg) !important;
+}
+
+/* Neutralize washed-out light/pastel Tailwind gradients on KPIs, banners & cards in dark mode */
+.dark :is(.dashboard-app, .auth-stage) :is(
+    [class*="from-white"],
+    [class*="from-slate-50"],
+    [class*="from-gray-50"],
+    [class*="from-stone-50"],
+    [class*="from-zinc-50"],
+    [class*="from-amber-50"],
+    [class*="from-amber-100"],
+    [class*="from-emerald-50"],
+    [class*="from-emerald-100"],
+    [class*="from-green-50"],
+    [class*="from-green-100"],
+    [class*="from-blue-50"],
+    [class*="from-blue-100"],
+    [class*="from-sky-50"],
+    [class*="from-indigo-50"],
+    [class*="from-indigo-100"],
+    [class*="from-purple-50"],
+    [class*="from-violet-50"],
+    [class*="from-rose-50"],
+    [class*="from-red-50"],
+    [class*="from-orange-50"],
+    [class*="from-yellow-50"],
+    [class*="from-teal-50"],
+    [class*="from-cyan-50"],
+    [class*="from-pink-50"]
+  ) {
+  background-image: none !important;
+  background-color: var(--surface-card-elevated) !important;
+  border-color: var(--border) !important;
+}
+
+/* Warm hardcoded brand-cream preview cards inside dashboard dark mode (does NOT touch print PDFs) */
+.dark .dashboard-app :is(.bg-\[\#fffaf0\], .bg-\[\#f5ead8\], .bg-\[\#f0dfbd\]) {
+  background-color: var(--surface-card-elevated) !important;
+  border-color: var(--border) !important;
+}
+
+.dark .dashboard-app :is(.text-\[\#2f2418\], .text-\[\#5e3818\]) {
+  color: var(--foreground) !important;
+}
+
+.dark .dashboard-app :is(.text-\[\#6f5c46\], .text-\[\#6f4e27\], .text-\[\#8a5a22\]) {
+  color: var(--muted-foreground) !important;
+}
+
+/* Readable dark-mode input placeholders and disabled fields */
+.dark .dashboard-app :is(input, textarea, select)::placeholder {
+  color: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
+}
+
+/* Print-mode protection: never force dark backgrounds on physical paper printouts */
+@media print {
+  .dark .dashboard-app,
+  .dark .dashboard-app * {
+    background-color: transparent;
+    color: #18120e !important;
+  }
+}
+
 
 
