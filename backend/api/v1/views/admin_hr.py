@@ -75,7 +75,25 @@ ONBOARDING_STATUS = "ONBOARDING"
 STAFF_LOGIN_ROLE_CHOICES = ((UserRole.STAFF, "Staff"),)
 KYC_STATUS_CHOICES = (("PENDING", "Pending"), ("VERIFIED", "Verified"), ("REJECTED", "Rejected"))
 DEFAULT_DEPARTMENTS = ["SALES", "COLLECTION", "DELIVERY", "INVENTORY", "ACCOUNTING", "HR", "SERVICE", "MANUFACTURING"]
-DEFAULT_TITLES = ["Sales Executive", "Cashier", "Delivery Staff", "Inventory Staff", "Accountant", "HR Executive", "Service Staff", "Helper", "Manager"]
+DEFAULT_TITLES = [
+    "Sales Executive",
+    "Cashier",
+    "Delivery Staff",
+    "Inventory Staff",
+    "Accountant",
+    "HR Executive",
+    "Service Staff",
+    "Wood Mistri / Carpenter",
+    "Bed Fitting Staff",
+    "Polish Master",
+    "Polisher",
+    "Upholstery Staff",
+    "Finishing Helper",
+    "Manufacturing Helper",
+    "Production Supervisor",
+    "Helper",
+    "Manager",
+]
 DEFAULT_ATTENDANCE_POLICIES = ["DAY_SHIFT", "SHOP_STANDARD", "FIELD_STAFF", "FLEXIBLE"]
 DEFAULT_SHIFTS = ["DAY", "EVENING", "FULL_DAY", "FIELD"]
 DEFAULT_WEEKLY_OFF = ["SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "ROTATIONAL"]
@@ -1169,3 +1187,16 @@ class AdminHrSalaryPaymentsListCreateView(_AdminBase):
         payment = serializer.save()
         record_salary_payment(performed_by=request.user, salary_payment=payment)
         return Response(SalaryPaymentSerializer(payment, context={"request": request}).data)
+
+
+class AdminHrStaffWorkSheetView(_AdminBase):
+    """Unified Staff Work Sheet for Admin Staff Profile (Case B + Case A + Advances + Cash/UPI + Salary)."""
+
+    def get(self, request, employee_id: int):
+        from service_desk.services.maintenance_service import build_employee_work_sheet
+
+        try:
+            payload = build_employee_work_sheet(employee_id=employee_id)
+        except EmployeeProfile.DoesNotExist:
+            return Response({"detail": "Staff member not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(payload)

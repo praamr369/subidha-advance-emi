@@ -274,10 +274,14 @@ class ProductionLaborLineSerializer(serializers.ModelSerializer):
             "hours_worked",
             "piece_count",
             "wage_amount",
+            "work_started_date",
+            "work_completed_date",
+            "days_taken",
             "is_posted",
             "posted_at",
             "posted_by",
             "posted_by_username",
+            "posted_journal_entry",
             "created_at",
             "updated_at",
         ]
@@ -287,6 +291,7 @@ class ProductionLaborLineSerializer(serializers.ModelSerializer):
             "posted_at",
             "posted_by",
             "posted_by_username",
+            "posted_journal_entry",
             "created_at",
             "updated_at",
         ]
@@ -311,6 +316,12 @@ class ProductionJobSerializer(serializers.ModelSerializer):
     labor_lines = ProductionLaborLineSerializer(many=True, required=False)
 
     job_type_display = serializers.CharField(source="get_job_type_display", read_only=True)
+    execution_mode_display = serializers.CharField(source="get_execution_mode_display", read_only=True)
+    vendor_name = serializers.CharField(source="vendor.name", read_only=True, default=None)
+    vendor_purchase_bill_no = serializers.CharField(source="vendor_purchase_bill.bill_no", read_only=True, default=None)
+    total_production_cost = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
+    finished_goods_unit_cost = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
+    completion_days = serializers.IntegerField(read_only=True)
     finishing_category_display = serializers.SerializerMethodField()
 
     def get_finishing_category_display(self, obj):
@@ -327,6 +338,15 @@ class ProductionJobSerializer(serializers.ModelSerializer):
             "status",
             "job_type",
             "job_type_display",
+            "execution_mode",
+            "execution_mode_display",
+            "vendor",
+            "vendor_name",
+            "vendor_challan_no",
+            "vendor_bill_amount",
+            "vendor_transport_cost",
+            "vendor_purchase_bill",
+            "vendor_purchase_bill_no",
             "finishing_category",
             "finishing_category_display",
             "bom",
@@ -342,6 +362,11 @@ class ProductionJobSerializer(serializers.ModelSerializer):
             "total_issued_cost",
             "total_received_cost",
             "total_scrap_cost",
+            "labor_cost",
+            "overhead_cost",
+            "total_production_cost",
+            "finished_goods_unit_cost",
+            "completion_days",
             "wip_cost",
             "costing_status",
             "accounting_status",

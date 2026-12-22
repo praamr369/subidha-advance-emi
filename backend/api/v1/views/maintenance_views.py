@@ -37,6 +37,8 @@ from service_desk.models import (
 )
 from service_desk.services.maintenance_pdf_service import render_maintenance_document_pdf
 from service_desk.services.maintenance_service import (
+    build_maintenance_labor_summary,
+    build_maintenance_material_summary,
     build_vendor_and_maintenance_stock_report,
     cancel_maintenance_order,
     complete_maintenance_order,
@@ -44,6 +46,7 @@ from service_desk.services.maintenance_service import (
     dispatch_maintenance_order,
     get_location_physical_qty,
     mark_in_maintenance,
+    pay_maintenance_labor_line,
     settle_and_post_maintenance_ledger,
     update_maintenance_costs_and_materials,
 )
@@ -118,6 +121,8 @@ def _serialize_maintenance_order(order: MaintenanceOrder, *, include_details: bo
         "dispatched_at": order.dispatched_at.isoformat() if order.dispatched_at else None,
         "expected_return_date": order.expected_return_date.isoformat() if order.expected_return_date else None,
         "completed_at": order.completed_at.isoformat() if order.completed_at else None,
+        "completion_days": order.completion_days,
+        "days_elapsed": order.days_elapsed,
         # Estimates & variance
         "estimated_repair_cost": str(order.estimated_repair_cost),
         "estimated_material_cost": str(order.estimated_material_cost),
@@ -165,6 +170,12 @@ def _serialize_maintenance_order(order: MaintenanceOrder, *, include_details: bo
         payload["material_lines"] = [
             {
                 "id": line.id,
+                "entry_kind": line.entry_kind,
+                "entry_kind_label": line.get_entry_kind_display(),
+                "stage": line.stage,
+                "stage_label": line.get_stage_display(),
+                "issued_to_employee_id": line.issued_to_employee_id,
+                "issued_to_employee_name": line.issued_to_employee.name if line.issued_to_employee_id else None,
                 "inventory_item_id": line.inventory_item_id,
                 "inventory_sku": line.inventory_item.sku if line.inventory_item_id else None,
                 "material_name": line.material_name,
@@ -178,10 +189,48 @@ def _serialize_maintenance_order(order: MaintenanceOrder, *, include_details: bo
                 "stock_location_name": line.stock_location.name if line.stock_location_id else None,
                 "stock_deducted": line.stock_deducted,
                 "stock_ledger_id": line.stock_ledger_id,
+                "issued_at": line.issued_at.isoformat() if line.issued_at else None,
                 "notes": line.notes,
             }
-            for line in order.material_lines.select_related("inventory_item", "stock_location").all()
+            for line in order.material_lines.select_related("inventory_item", "stock_location", "issued_to_employee").all()
         ]
+        payload["material_summary"] = build_maintenance_material_summary(order)
+        payload["labor_lines"] = [
+            {
+                "id": lr.id,
+                "stage": lr.stage,
+                "stage_label": lr.get_stage_display(),
+                "employee_id": lr.employee_id,
+                "employee_name": lr.employee.name if lr.employee_id else None,
+                "technician_id": lr.technician_id,
+                "technician_name": lr.technician.name if lr.technician_id else None,
+                "service_id": lr.service_id,
+                "service_name": lr.service.name if lr.service_id else None,
+                "work_part": lr.work_part,
+                "activity_name": lr.activity_name,
+                "wage_type": lr.wage_type,
+                "wage_type_label": lr.get_wage_type_display(),
+                "piece_count": str(lr.piece_count),
+                "rate_per_unit": str(lr.rate_per_unit),
+                "wage_amount": str(lr.wage_amount),
+                "work_started_date": lr.work_started_date.isoformat() if lr.work_started_date else None,
+                "work_completed_date": lr.work_completed_date.isoformat() if lr.work_completed_date else None,
+                "days_taken": lr.days_taken,
+                "is_paid": lr.is_paid,
+                "payment_date": lr.payment_date.isoformat() if lr.payment_date else None,
+                "payment_mode": lr.payment_mode,
+                "finance_account_id": lr.finance_account_id,
+                "finance_account_name": lr.finance_account.name if lr.finance_account_id else None,
+                "reference_no": lr.reference_no,
+                "advance_adjusted_amount": str(lr.advance_adjusted_amount),
+                "net_paid_amount": str(lr.net_paid_amount),
+                "salary_sheet_id": lr.salary_sheet_id,
+                "paid_at": lr.paid_at.isoformat() if lr.paid_at else None,
+                "notes": lr.notes,
+            }
+            for lr in order.labor_lines.select_related("employee", "technician", "service", "finance_account").all()
+        ]
+        payload["labor_summary"] = build_maintenance_labor_summary(order)
         payload["events"] = [
             {
                 "id": ev.id,
@@ -210,7 +259,15 @@ def _base_order_queryset():
         "maintenance_location",
         "return_location",
         "journal_entry",
-    ).prefetch_related("material_lines__inventory_item", "material_lines__stock_location", "events__actor")
+    ).prefetch_related(
+        "material_lines__inventory_item",
+        "material_lines__stock_location",
+        "material_lines__issued_to_employee",
+        "labor_lines__employee",
+        "labor_lines__technician",
+        "labor_lines__service",
+        "events__actor",
+    )
 
 
 @api_view(["GET"])
@@ -559,11 +616,34 @@ def admin_maintenance_order_costs_view(request, order_id: int):
             customer_van_fare=data.get("customer_van_fare"),
             customer_tax_rate_percent=data.get("customer_tax_rate_percent"),
             material_lines=data.get("material_lines") if isinstance(data.get("material_lines"), list) else None,
+            labor_lines=data.get("labor_lines") if isinstance(data.get("labor_lines"), list) else None,
             deduct_material_stock=_parse_bool(data.get("deduct_material_stock"), False),
         )
     except (ValueError, TypeError, InvalidOperation, Exception) as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     return Response(_serialize_maintenance_order(_base_order_queryset().get(pk=order.id), include_details=True))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated, IsAdmin])
+def admin_maintenance_pay_labor_line_view(request, order_id: int, labor_line_id: int):
+    """Option C direct per-job payout (Cash / UPI / Bank) with optional StaffAdvance recovery."""
+    data = request.data
+    try:
+        pay_maintenance_labor_line(
+            order_id=order_id,
+            labor_line_id=labor_line_id,
+            finance_account_id=int(data["finance_account_id"]) if data.get("finance_account_id") else None,
+            payment_mode=data.get("payment_mode") or "",
+            payment_date=_parse_date(data.get("payment_date")),
+            reference_no=data.get("reference_no") or "",
+            advance_adjust_amount=data.get("advance_adjust_amount"),
+            work_completed_date=_parse_date(data.get("work_completed_date")),
+            actor=request.user,
+        )
+    except (ValueError, TypeError, InvalidOperation, Exception) as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(_serialize_maintenance_order(_base_order_queryset().get(pk=order_id), include_details=True))
 
 
 @api_view(["POST"])

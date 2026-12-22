@@ -126,6 +126,7 @@ from api.v1.views.maintenance_views import (
     admin_maintenance_order_settle_ledger_view,
     admin_maintenance_order_start_view,
     admin_maintenance_orders_view,
+    admin_maintenance_pay_labor_line_view,
     admin_maintenance_vendor_stock_report_view,
 )
 urlpatterns = [
@@ -243,6 +244,7 @@ urlpatterns = [
     path("maintenance/orders/<int:order_id>/dispatch/", admin_maintenance_order_dispatch_view),
     path("maintenance/orders/<int:order_id>/start/", admin_maintenance_order_start_view),
     path("maintenance/orders/<int:order_id>/costs/", admin_maintenance_order_costs_view),
+    path("maintenance/orders/<int:order_id>/labor/<int:labor_line_id>/pay/", admin_maintenance_pay_labor_line_view),
     path("maintenance/orders/<int:order_id>/complete/", admin_maintenance_order_complete_view),
     path("maintenance/orders/<int:order_id>/cancel/", admin_maintenance_order_cancel_view),
     path("maintenance/orders/<int:order_id>/settle-ledger/", admin_maintenance_order_settle_ledger_view),

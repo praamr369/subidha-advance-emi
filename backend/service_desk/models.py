@@ -1806,6 +1806,7 @@ class ServiceWarrantyMaterialLine(ServiceDeskTimeStampedModel):
     )
     stock_deducted = models.BooleanField(default=False)
     stock_ledger_id = models.PositiveBigIntegerField(null=True, blank=True)
+    issued_at = models.DateTimeField(default=timezone.now, db_index=True)
     notes = models.TextField(blank=True, default="")
 
     class Meta:
@@ -2239,22 +2240,42 @@ class MaintenanceOrder(ServiceDeskTimeStampedModel):
         ]
 
     def recalculate_financials(self, *, save: bool = True) -> None:
+        mat_rows = list(self.material_lines.all())
         mat_cost_total = sum(
-            (Decimal(str(m.total_cost or MONEY_ZERO)) for m in self.material_lines.all()),
+            (
+                Decimal(str(m.total_cost or MONEY_ZERO))
+                if getattr(m, "entry_kind", "ISSUE") != "RETURN"
+                else -Decimal(str(m.total_cost or MONEY_ZERO))
+                for m in mat_rows
+            ),
             MONEY_ZERO,
         ).quantize(Decimal("0.01"))
+        if mat_cost_total < MONEY_ZERO:
+            mat_cost_total = MONEY_ZERO
         mat_bill_total = sum(
             (
                 Decimal(str(m.customer_charge_amount or MONEY_ZERO))
-                for m in self.material_lines.all()
+                if getattr(m, "entry_kind", "ISSUE") != "RETURN"
+                else -Decimal(str(m.customer_charge_amount or MONEY_ZERO))
+                for m in mat_rows
                 if m.is_billable_to_customer
             ),
             MONEY_ZERO,
         ).quantize(Decimal("0.01"))
+        if mat_bill_total < MONEY_ZERO:
+            mat_bill_total = MONEY_ZERO
 
         out_tr = Decimal(str(self.outbound_transport_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
         ret_tr = Decimal(str(self.return_transport_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
         self.total_transport_cost = (out_tr + ret_tr).quantize(Decimal("0.01"))
+
+        if self.pk:
+            labor_rows = list(self.labor_lines.all())
+            if labor_rows:
+                self.workshop_labour_cost = sum(
+                    (Decimal(str(lr.wage_amount or MONEY_ZERO)) for lr in labor_rows),
+                    MONEY_ZERO,
+                ).quantize(Decimal("0.01"))
 
         w_lab = Decimal(str(self.workshop_labour_cost or MONEY_ZERO)).quantize(Decimal("0.01"))
         v_rep = Decimal(str(self.vendor_repair_charge or MONEY_ZERO)).quantize(Decimal("0.01"))
@@ -2323,6 +2344,7 @@ class MaintenanceOrder(ServiceDeskTimeStampedModel):
             self.save(
                 update_fields=[
                     "total_transport_cost",
+                    "workshop_labour_cost",
                     "raw_material_cost",
                     "total_maintenance_cost",
                     "estimated_total_cost",
@@ -2350,17 +2372,75 @@ class MaintenanceOrder(ServiceDeskTimeStampedModel):
         self.full_clean()
         super().save(*args, **kwargs)
 
+    @property
+    def completion_days(self) -> int | None:
+        """Number of calendar days taken from dispatch/creation to completion."""
+        if not self.completed_at:
+            return None
+        start_dt = self.dispatched_at or self.created_at
+        if not start_dt:
+            return None
+        return max(0, (self.completed_at.date() - start_dt.date()).days)
+
+    @property
+    def days_elapsed(self) -> int | None:
+        """Calendar days elapsed while job is still open (or total completion days once closed)."""
+        if self.completed_at:
+            return self.completion_days
+        start_dt = self.dispatched_at or self.created_at
+        if not start_dt:
+            return None
+        return max(0, (timezone.localdate() - start_dt.date()).days)
+
     def __str__(self):
         return f"{self.order_no} ({self.get_source_type_display()} · {self.get_status_display()})"
 
 
+class MaintenanceMaterialEntryKind(models.TextChoices):
+    ISSUE = "ISSUE", "Issue (Used / Sent)"
+    RETURN = "RETURN", "Return (Leftover to Stock)"
+
+
+class MaintenanceWorkStage(models.TextChoices):
+    FITTING_WOODWORK = "FITTING_WOODWORK", "Wood Mistri / Fitting"
+    POLISH = "POLISH", "Polish / Finishing"
+    UPHOLSTERY = "UPHOLSTERY", "Upholstery / Fabric"
+    PACKING = "PACKING", "Packing"
+    OTHER = "OTHER", "Other"
+
+
+class MaintenanceWageType(models.TextChoices):
+    PIECE_RATE = "PIECE_RATE", "Per Piece"
+    HOURLY = "HOURLY", "Per Hour"
+    FIXED = "FIXED", "Fixed Amount"
+
+
 class MaintenanceOrderMaterial(ServiceDeskTimeStampedModel):
-    """Raw materials or spare parts consumed during a MaintenanceOrder."""
+    """Raw materials or accessories issued/returned during a MaintenanceOrder."""
 
     maintenance_order = models.ForeignKey(
         MaintenanceOrder,
         on_delete=models.CASCADE,
         related_name="material_lines",
+    )
+    entry_kind = models.CharField(
+        max_length=12,
+        choices=MaintenanceMaterialEntryKind.choices,
+        default=MaintenanceMaterialEntryKind.ISSUE,
+        db_index=True,
+    )
+    stage = models.CharField(
+        max_length=24,
+        choices=MaintenanceWorkStage.choices,
+        default=MaintenanceWorkStage.OTHER,
+        db_index=True,
+    )
+    issued_to_employee = models.ForeignKey(
+        "accounting.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_material_lines",
     )
     inventory_item = models.ForeignKey(
         "inventory.InventoryItem",
@@ -2405,6 +2485,7 @@ class MaintenanceOrderMaterial(ServiceDeskTimeStampedModel):
     )
     stock_deducted = models.BooleanField(default=False)
     stock_ledger_id = models.PositiveBigIntegerField(null=True, blank=True)
+    issued_at = models.DateTimeField(default=timezone.now, db_index=True)
     notes = models.TextField(blank=True, default="")
 
     class Meta:
@@ -2422,6 +2503,169 @@ class MaintenanceOrderMaterial(ServiceDeskTimeStampedModel):
             self.customer_charge_amount = MONEY_ZERO
         self.full_clean()
         super().save(*args, **kwargs)
+
+
+class MaintenanceOrderLaborLine(ServiceDeskTimeStampedModel):
+    """Per-piece / hourly / fixed worker labour line for fitting, polishing, and finishing."""
+
+    maintenance_order = models.ForeignKey(
+        MaintenanceOrder,
+        on_delete=models.CASCADE,
+        related_name="labor_lines",
+    )
+    stage = models.CharField(
+        max_length=24,
+        choices=MaintenanceWorkStage.choices,
+        default=MaintenanceWorkStage.POLISH,
+        db_index=True,
+    )
+    employee = models.ForeignKey(
+        "accounting.EmployeeProfile",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_labor_lines",
+    )
+    technician = models.ForeignKey(
+        ServiceTechnician,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_labor_lines",
+    )
+    service = models.ForeignKey(
+        "inventory.ServiceCatalogItem",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="maintenance_labor_lines",
+    )
+    work_part = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        help_text="Optional part/scope e.g. Full Bed, Headboard, Side Patti, Dasa.",
+    )
+    activity_name = models.CharField(max_length=160)
+    wage_type = models.CharField(
+        max_length=16,
+        choices=MaintenanceWageType.choices,
+        default=MaintenanceWageType.PIECE_RATE,
+        db_index=True,
+    )
+    piece_count = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("1.00"),
+        validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    rate_per_unit = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+        help_text="Custom per-piece (or per-hour) rate set by owner for this bed/item.",
+    )
+    wage_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    work_started_date = models.DateField(null=True, blank=True)
+    work_completed_date = models.DateField(null=True, blank=True)
+    days_taken = models.PositiveSmallIntegerField(null=True, blank=True)
+    is_paid = models.BooleanField(default=False, db_index=True)
+    payment_date = models.DateField(null=True, blank=True, db_index=True)
+    payment_mode = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        help_text="CASH, UPI, BANK, or SALARY_SHEET.",
+    )
+    finance_account = models.ForeignKey(
+        "accounting.FinanceAccount",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_labor_payments",
+    )
+    reference_no = models.CharField(max_length=100, blank=True, default="")
+    advance_adjusted_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    net_paid_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    salary_sheet = models.ForeignKey(
+        "accounting.SalarySheet",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_labor_lines",
+    )
+    paid_at = models.DateTimeField(null=True, blank=True)
+    paid_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="paid_maintenance_labor_lines",
+    )
+    posted_journal_entry = models.OneToOneField(
+        "accounting.JournalEntry",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="maintenance_labor_payment",
+    )
+    notes = models.TextField(blank=True, default="")
+
+    class Meta:
+        db_table = "maintenance_order_labor_lines"
+        ordering = ["id"]
+        indexes = [
+            models.Index(fields=["maintenance_order", "stage"]),
+            models.Index(fields=["employee", "is_paid"]),
+        ]
+
+    def clean(self):
+        errors = {}
+        if not (self.activity_name or "").strip():
+            errors["activity_name"] = "Work description is required."
+        if (self.wage_amount or MONEY_ZERO) < MONEY_ZERO:
+            errors["wage_amount"] = "Wage amount cannot be negative."
+        if self.work_started_date and self.work_completed_date and self.work_completed_date < self.work_started_date:
+            errors["work_completed_date"] = "Completion date cannot be earlier than start date."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.activity_name = (self.activity_name or "").strip()
+        self.work_part = (self.work_part or "").strip()
+        self.payment_mode = (self.payment_mode or "").strip().upper()
+        self.reference_no = (self.reference_no or "").strip()
+        self.notes = (self.notes or "").strip()
+        pieces = Decimal(str(self.piece_count or Decimal("1.00")))
+        rate = Decimal(str(self.rate_per_unit or MONEY_ZERO))
+        if self.wage_type in {MaintenanceWageType.PIECE_RATE, MaintenanceWageType.HOURLY} and rate > MONEY_ZERO:
+            self.wage_amount = (pieces * rate).quantize(Decimal("0.01"))
+        else:
+            self.wage_amount = Decimal(str(self.wage_amount or MONEY_ZERO)).quantize(Decimal("0.01"))
+        if self.work_started_date and self.work_completed_date:
+            self.days_taken = max(0, (self.work_completed_date - self.work_started_date).days)
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        who = self.employee.name if self.employee_id else (self.technician.name if self.technician_id else "Unassigned")
+        return f"{self.maintenance_order.order_no} · {who} · {self.activity_name} (₹{self.wage_amount})"
 
 
 class MaintenanceOrderEvent(models.Model):

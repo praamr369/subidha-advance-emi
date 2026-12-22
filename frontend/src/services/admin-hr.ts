@@ -1064,3 +1064,85 @@ export async function rejectExpenseClaim(id: number, reason: string) {
 }
 
 // queryString helper already defined at line 223, no need to redefine
+
+export type StaffWorkSheetJobRow = {
+  kind: "MAINTENANCE" | "PRODUCTION";
+  line_id: number;
+  job_id: number;
+  job_no: string;
+  product_name: string;
+  stage: string;
+  stage_label: string;
+  work_part: string;
+  activity_name: string;
+  wage_type: string;
+  piece_count: string;
+  rate_per_unit: string;
+  wage_amount: string;
+  work_started_date: string | null;
+  work_completed_date: string | null;
+  days_taken: number | null;
+  is_paid: boolean;
+  payment_date: string | null;
+  payment_mode: string;
+  finance_account_name: string | null;
+  reference_no: string;
+  advance_adjusted_amount: string;
+  net_paid_amount: string;
+  salary_sheet_id: number | null;
+  created_at: string | null;
+};
+
+export type StaffWorkSheetPayload = {
+  employee: {
+    id: number;
+    employee_code: string;
+    name: string;
+    designation: string;
+    department: string;
+    employment_type: string;
+    base_salary: string;
+    piece_rate_amount: string;
+    piece_rate_unit_label: string;
+  };
+  summary: {
+    total_job_count: number;
+    total_earned: string;
+    total_paid_direct: string;
+    total_advance_adjusted: string;
+    total_unpaid_jobs: string;
+    total_advances_given: string;
+    total_advances_outstanding: string;
+    total_salary_paid: string;
+    avg_completion_days: number | null;
+  };
+  jobs: StaffWorkSheetJobRow[];
+  advances: Array<{
+    id: number;
+    request_date: string | null;
+    amount: string;
+    recovered_amount: string;
+    outstanding_amount: string;
+    status: string;
+    reason: string;
+    reference_no: string;
+    finance_account_name: string | null;
+    maintenance_order_id: number | null;
+    maintenance_order_no: string | null;
+    production_job_id: number | null;
+    production_job_no: string | null;
+  }>;
+  salary_payments: Array<{
+    id: number;
+    payment_date: string | null;
+    amount: string;
+    finance_account_name: string | null;
+    finance_account_kind: string | null;
+    reference_no: string;
+    period: string;
+  }>;
+};
+
+export function getHrStaffWorkSheet(employeeId: number | string) {
+  return apiFetch<StaffWorkSheetPayload>(`/admin/hr/staff/${employeeId}/work-sheet/`);
+}

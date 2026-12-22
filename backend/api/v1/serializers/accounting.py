@@ -1549,12 +1549,41 @@ class StaffAdvanceSerializer(serializers.ModelSerializer):
     employee_code = serializers.CharField(source="employee.employee_code", read_only=True)
     finance_account_name = serializers.CharField(source="finance_account.name", read_only=True)
     journal_entry_no = serializers.CharField(source="posted_journal_entry.entry_no", read_only=True)
+    maintenance_order_no = serializers.CharField(source="maintenance_order.order_no", read_only=True, default=None)
+    production_job_no = serializers.CharField(source="production_job.job_no", read_only=True, default=None)
     outstanding_amount = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     recoveries = StaffAdvanceRecoverySerializer(many=True, read_only=True)
 
     class Meta:
         model = StaffAdvance
-        fields = ["id", "employee", "employee_name", "employee_code", "request_date", "amount", "recovered_amount", "outstanding_amount", "reason", "status", "finance_account", "finance_account_name", "reference_no", "approved_by", "approved_at", "disbursed_at", "posted_journal_entry", "journal_entry_no", "notes", "recoveries", "created_at", "updated_at"]
+        fields = [
+            "id",
+            "employee",
+            "employee_name",
+            "employee_code",
+            "request_date",
+            "amount",
+            "recovered_amount",
+            "outstanding_amount",
+            "reason",
+            "status",
+            "finance_account",
+            "finance_account_name",
+            "maintenance_order",
+            "maintenance_order_no",
+            "production_job",
+            "production_job_no",
+            "reference_no",
+            "approved_by",
+            "approved_at",
+            "disbursed_at",
+            "posted_journal_entry",
+            "journal_entry_no",
+            "notes",
+            "recoveries",
+            "created_at",
+            "updated_at",
+        ]
         read_only_fields = ["id", "recovered_amount", "outstanding_amount", "status", "finance_account", "approved_by", "approved_at", "disbursed_at", "posted_journal_entry", "journal_entry_no", "recoveries", "created_at", "updated_at"]
 
 

@@ -146,6 +146,10 @@ export function getStaffDashboard() {
   return request<StaffDashboardPayload>("/staff/dashboard/");
 }
 
+export function getStaffWorkSheet() {
+  return apiFetch<import("@/services/admin-hr").StaffWorkSheetPayload>("/staff/work-sheet/");
+}
+
 export function getStaffProfile() {
   return request<StaffProfilePayload>("/staff/profile/");
 }

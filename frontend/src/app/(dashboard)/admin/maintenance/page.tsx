@@ -33,16 +33,29 @@ import {
   getVendorMaintenanceStockReport,
   listMaintenanceOrders,
   openMaintenanceDocumentPdf,
+  payMaintenanceLaborLine,
   settleMaintenanceOrderLedger,
   startInMaintenanceOrder,
   updateMaintenanceCostsAndMaterials,
+  type MaintenanceLaborLine,
   type MaintenanceLocationMode,
+  type MaintenanceMaterialEntryKind,
   type MaintenanceMaterialLine,
   type MaintenanceOptions,
   type MaintenanceOrder,
   type MaintenanceSourceType,
+  type MaintenanceWageType,
+  type MaintenanceWorkStage,
   type VendorStockReport,
 } from "@/services/maintenance";
+
+const WORK_STAGES: Array<{ value: MaintenanceWorkStage; label: string }> = [
+  { value: "FITTING_WOODWORK", label: "Wood Mistri / Fitting" },
+  { value: "POLISH", label: "Polish / Finishing" },
+  { value: "UPHOLSTERY", label: "Upholstery / Fabric" },
+  { value: "PACKING", label: "Packing" },
+  { value: "OTHER", label: "Other" },
+];
 
 function fmtMoney(v: string | number | null | undefined): string {
   const n = Number(v ?? 0);
@@ -189,6 +202,16 @@ export default function AdminMaintenancePage() {
     customer_tax_rate_percent: "0.00",
   });
   const [materialLines, setMaterialLines] = useState<MaintenanceMaterialLine[]>([]);
+  const [laborLines, setLaborLines] = useState<MaintenanceLaborLine[]>([]);
+  const [payModal, setPayModal] = useState<{
+    line: MaintenanceLaborLine;
+    finance_account_id: string;
+    payment_mode: string;
+    payment_date: string;
+    reference_no: string;
+    advance_adjust_amount: string;
+    work_completed_date: string;
+  } | null>(null);
   const [returnLocId, setReturnLocId] = useState("");
   const [settleForm, setSettleForm] = useState({
     customer_paid_now: "0.00",
@@ -227,7 +250,16 @@ export default function AdminMaintenancePage() {
       customer_van_fare: order.customer_van_fare || "0.00",
       customer_tax_rate_percent: order.customer_tax_rate_percent || "0.00",
     });
-    setMaterialLines(order.material_lines ? [...order.material_lines] : []);
+    setMaterialLines(
+      order.material_lines
+        ? order.material_lines.map((ml) => ({
+            ...ml,
+            entry_kind: ml.entry_kind || "ISSUE",
+            stage: ml.stage || "OTHER",
+          }))
+        : []
+    );
+    setLaborLines(order.labor_lines ? [...order.labor_lines] : []);
     setReturnLocId(
       order.return_location_id
         ? String(order.return_location_id)
@@ -377,12 +409,13 @@ export default function AdminMaintenancePage() {
         assigned_technician_id: costForm.assigned_technician_id ? Number(costForm.assigned_technician_id) : null,
         expected_return_date: costForm.expected_return_date || null,
         material_lines: materialLines,
+        labor_lines: laborLines,
         deduct_material_stock: deductStock,
       });
       setNotice(
         deductStock
-          ? "Updated costs, materials & deducted raw material stock."
-          : "Updated maintenance costs, transport, van fare & estimates."
+          ? "Saved costs, per-piece labour & posted Issue/Return material stock."
+          : "Saved costs, per-piece labour & materials."
       );
       await loadAll(updated.id);
     } catch (err) {
@@ -599,6 +632,11 @@ export default function AdminMaintenancePage() {
                             <div className="text-xs text-muted-foreground">
                               {o.source_type_label} · {o.location_mode_label}
                               {o.vendor_name ? ` (${o.vendor_name})` : ""}
+                              {o.completion_days != null
+                                ? ` · Done in ${o.completion_days}d`
+                                : o.days_elapsed != null
+                                ? ` · Day ${o.days_elapsed}`
+                                : ""}
                             </div>
                           </div>
                           <div className="text-right text-xs tabular-nums">
@@ -936,38 +974,392 @@ export default function AdminMaintenancePage() {
                       ) : null}
                     </div>
 
-                    {/* Spare Parts / Raw Materials Consumed */}
-                    <div className="space-y-2 rounded-xl border border-border p-3.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold uppercase text-foreground flex items-center gap-1.5">
-                          <Package className="size-3.5 text-primary" /> Spare Parts &amp; Raw Materials Consumed
-                        </span>
+                    {/* Per-Piece Staff Labour (Wood Mistri / Polish) */}
+                    <div className="space-y-2.5 rounded-xl border border-indigo-200 bg-indigo-50/25 p-3.5 dark:border-indigo-900 dark:bg-indigo-950/15">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold uppercase text-foreground flex items-center gap-1.5">
+                            <Wrench className="size-3.5 text-indigo-600" /> Per-Piece Staff Labour (Fitting &amp; Polish)
+                          </span>
+                          <p className="text-[11px] text-muted-foreground">
+                            Alag-alag bed/part ke liye apna custom per-piece rate daalo. Total wage automatically (Pieces × Rate) calculate hota hai.
+                          </p>
+                        </div>
                         {!selectedOrder.ledger_posted ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setMaterialLines((prev) => [
-                                ...prev,
-                                {
-                                  material_name: "",
-                                  unit_of_measure: "PCS",
-                                  quantity: "1.000",
-                                  unit_cost: "0.00",
-                                  is_billable_to_customer: costForm.is_customer_billable,
-                                  customer_charge_amount: "0.00",
-                                },
-                              ])
-                            }
-                            className={BTN_GHOST}
-                          >
-                            <Plus className="size-3" /> Add Material
-                          </button>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLaborLines((prev) => [
+                                  ...prev,
+                                  {
+                                    stage: "FITTING_WOODWORK",
+                                    employee_id: null,
+                                    technician_id: null,
+                                    work_part: "Full Bed",
+                                    activity_name: "Wood Mistri Fitting",
+                                    wage_type: "PIECE_RATE",
+                                    piece_count: "1.00",
+                                    rate_per_unit: "0.00",
+                                    wage_amount: "0.00",
+                                  },
+                                ])
+                              }
+                              className={BTN_GHOST}
+                            >
+                              <Plus className="size-3" /> Fitting Staff
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLaborLines((prev) => [
+                                  ...prev,
+                                  {
+                                    stage: "POLISH",
+                                    employee_id: null,
+                                    technician_id: null,
+                                    work_part: "Full Bed",
+                                    activity_name: "Polish & Finishing",
+                                    wage_type: "PIECE_RATE",
+                                    piece_count: "1.00",
+                                    rate_per_unit: "0.00",
+                                    wage_amount: "0.00",
+                                  },
+                                ])
+                              }
+                              className={BTN_GHOST}
+                            >
+                              <Plus className="size-3" /> Polish Staff
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      {laborLines.length === 0 ? (
+                        <div className="rounded-lg border border-dashed border-border bg-background/70 px-3 py-2 text-xs text-muted-foreground">
+                          No per-piece worker lines yet. Flat Workshop Labour above will be used until you add staff work lines.
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          {laborLines.map((lr, idx) => {
+                            const computedWage =
+                              lr.wage_type === "FIXED"
+                                ? Number(lr.wage_amount || 0)
+                                : Number(lr.piece_count || 0) * Number(lr.rate_per_unit || 0);
+                            return (
+                              <div
+                                key={idx}
+                                className="rounded-lg border border-border bg-background p-2.5 grid gap-2 sm:grid-cols-12 items-end"
+                              >
+                                <div className="sm:col-span-2">
+                                  <label className="mb-0.5 block text-[10px] font-semibold text-muted-foreground">Stage</label>
+                                  <select
+                                    disabled={Boolean(lr.is_paid) || selectedOrder.ledger_posted}
+                                    className={SEL}
+                                    value={lr.stage}
+                                    onChange={(e) =>
+                                      setLaborLines((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx ? { ...row, stage: e.target.value as MaintenanceWorkStage } : row
+                                        )
+                                      )
+                                    }
+                                  >
+                                    {WORK_STAGES.map((st) => (
+                                      <option key={st.value} value={st.value}>{st.label}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label className="mb-0.5 block text-[10px] font-semibold text-muted-foreground">Staff / Worker</label>
+                                  <select
+                                    disabled={Boolean(lr.is_paid) || selectedOrder.ledger_posted}
+                                    className={SEL}
+                                    value={lr.employee_id ? `emp:${lr.employee_id}` : lr.technician_id ? `tech:${lr.technician_id}` : ""}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setLaborLines((prev) =>
+                                        prev.map((row, i) => {
+                                          if (i !== idx) return row;
+                                          if (val.startsWith("emp:")) {
+                                            return { ...row, employee_id: Number(val.slice(4)), technician_id: null };
+                                          }
+                                          if (val.startsWith("tech:")) {
+                                            return { ...row, technician_id: Number(val.slice(5)), employee_id: null };
+                                          }
+                                          return { ...row, employee_id: null, technician_id: null };
+                                        })
+                                      );
+                                    }}
+                                  >
+                                    <option value="">-- Select Staff --</option>
+                                    {(options?.employees || []).map((emp) => (
+                                      <option key={`e-${emp.id}`} value={`emp:${emp.id}`}>
+                                        {emp.name} ({emp.designation || emp.employee_code})
+                                      </option>
+                                    ))}
+                                    {(options?.technicians || []).map((t) => (
+                                      <option key={`t-${t.id}`} value={`tech:${t.id}`}>
+                                        [Tech] {t.name} ({t.role_label})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label className="mb-0.5 block text-[10px] font-semibold text-muted-foreground">Work / Part</label>
+                                  <input
+                                    disabled={Boolean(lr.is_paid) || selectedOrder.ledger_posted}
+                                    className={INP}
+                                    placeholder="e.g. Teak Bed Polish"
+                                    value={lr.activity_name}
+                                    onChange={(e) =>
+                                      setLaborLines((prev) =>
+                                        prev.map((row, i) => (i === idx ? { ...row, activity_name: e.target.value } : row))
+                                      )
+                                    }
+                                  />
+                                </div>
+                                <div className="sm:col-span-1">
+                                  <label className="mb-0.5 block text-[10px] font-semibold text-muted-foreground">Type</label>
+                                  <select
+                                    disabled={Boolean(lr.is_paid) || selectedOrder.ledger_posted}
+                                    className={SEL}
+                                    value={lr.wage_type}
+                                    onChange={(e) =>
+                                      setLaborLines((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx ? { ...row, wage_type: e.target.value as MaintenanceWageType } : row
+                                        )
+                                      )
+                                    }
+                                  >
+                                    <option value="PIECE_RATE">Pc</option>
+                                    <option value="HOURLY">Hr</option>
+                                    <option value="FIXED">Fix</option>
+                                  </select>
+                                </div>
+                                <div className="sm:col-span-1">
+                                  <label className="mb-0.5 block text-[10px] font-semibold text-muted-foreground">Pcs</label>
+                                  <input
+                                    type="number"
+                                    step="0.5"
+                                    min="0.01"
+                                    disabled={Boolean(lr.is_paid) || selectedOrder.ledger_posted || lr.wage_type === "FIXED"}
+                                    className={INP}
+                                    value={lr.piece_count}
+                                    onChange={(e) => {
+                                      const pcs = e.target.value;
+                                      setLaborLines((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx
+                                            ? {
+                                                ...row,
+                                                piece_count: pcs,
+                                                wage_amount: (Number(pcs || 0) * Number(row.rate_per_unit || 0)).toFixed(2),
+                                              }
+                                            : row
+                                        )
+                                      );
+                                    }}
+                                  />
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <label className="mb-0.5 block text-[10px] font-semibold text-muted-foreground">
+                                    {lr.wage_type === "FIXED" ? "Fixed (₹)" : "Rate / Pc (₹)"}
+                                  </label>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    disabled={Boolean(lr.is_paid) || selectedOrder.ledger_posted}
+                                    className={INP}
+                                    value={lr.wage_type === "FIXED" ? lr.wage_amount : lr.rate_per_unit}
+                                    onChange={(e) => {
+                                      const v = e.target.value;
+                                      setLaborLines((prev) =>
+                                        prev.map((row, i) =>
+                                          i === idx
+                                            ? row.wage_type === "FIXED"
+                                              ? { ...row, wage_amount: v }
+                                              : {
+                                                  ...row,
+                                                  rate_per_unit: v,
+                                                  wage_amount: (Number(row.piece_count || 0) * Number(v || 0)).toFixed(2),
+                                                }
+                                            : row
+                                        )
+                                      );
+                                    }}
+                                  />
+                                </div>
+                                <div className="sm:col-span-1 text-right">
+                                  <div className="text-[10px] text-muted-foreground">Payable</div>
+                                  <div className="text-xs font-bold tabular-nums text-foreground">
+                                    {fmtMoney(computedWage)}
+                                  </div>
+                                </div>
+                                <div className="sm:col-span-1 text-right">
+                                  {!lr.is_paid && !selectedOrder.ledger_posted ? (
+                                    <div className="flex items-center justify-end gap-1">
+                                      {lr.id ? (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setPayModal({
+                                              line: lr,
+                                              finance_account_id: options?.finance_accounts?.[0]?.id
+                                                ? String(options.finance_accounts[0].id)
+                                                : "",
+                                              payment_mode: "",
+                                              payment_date: new Date().toISOString().slice(0, 10),
+                                              reference_no: "",
+                                              advance_adjust_amount: "0.00",
+                                              work_completed_date: new Date().toISOString().slice(0, 10),
+                                            })
+                                          }
+                                          className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700"
+                                        >
+                                          Pay
+                                        </button>
+                                      ) : null}
+                                      <button
+                                        type="button"
+                                        onClick={() => setLaborLines((prev) => prev.filter((_, i) => i !== idx))}
+                                        className="p-1 text-rose-600 hover:bg-rose-50 rounded"
+                                      >
+                                        <Trash2 className="size-3.5" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <span className="text-[10px] font-bold text-emerald-700">
+                                      Paid{lr.payment_mode ? ` · ${lr.payment_mode}` : ""}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {selectedOrder.labor_summary && selectedOrder.labor_summary.by_worker.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200/70 bg-background px-3 py-2 text-xs">
+                          <span className="font-bold text-indigo-700 dark:text-indigo-300">Worker Payables:</span>
+                          {selectedOrder.labor_summary.by_worker.map((w) => (
+                            <span
+                              key={w.key}
+                              className="rounded-full bg-indigo-100 px-2.5 py-0.5 font-semibold text-indigo-900 dark:bg-indigo-900/40 dark:text-indigo-200"
+                            >
+                              {w.name}: {w.total_pieces} pc · {fmtMoney(w.total_wage)}
+                              {w.advance_outstanding && Number(w.advance_outstanding) > 0
+                                ? ` · Adv Due ${fmtMoney(w.advance_outstanding)}`
+                                : ""}
+                            </span>
+                          ))}
+                          <span className="ml-auto font-bold tabular-nums text-foreground">
+                            Total Labour: {fmtMoney(selectedOrder.labor_summary.total_labor_cost)}
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {/* Raw Materials & Accessories Issued / Returned */}
+                    <div className="space-y-2 rounded-xl border border-border p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold uppercase text-foreground flex items-center gap-1.5">
+                            <Package className="size-3.5 text-primary" /> Raw Materials &amp; Accessories (Issue &amp; Leftover Return)
+                          </span>
+                          <p className="text-[11px] text-muted-foreground">
+                            ISSUE = godown se nikala (stock minus). RETURN = bacha hua maal wapas godown me (stock plus).
+                          </p>
+                        </div>
+                        {!selectedOrder.ledger_posted ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMaterialLines((prev) => [
+                                  ...prev,
+                                  {
+                                    entry_kind: "ISSUE",
+                                    stage: "POLISH",
+                                    material_name: "",
+                                    unit_of_measure: "PCS",
+                                    quantity: "1.000",
+                                    unit_cost: "0.00",
+                                    is_billable_to_customer: costForm.is_customer_billable,
+                                    customer_charge_amount: "0.00",
+                                  },
+                                ])
+                              }
+                              className={BTN_GHOST}
+                            >
+                              <Plus className="size-3" /> Issue Material
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMaterialLines((prev) => [
+                                  ...prev,
+                                  {
+                                    entry_kind: "RETURN",
+                                    stage: "POLISH",
+                                    material_name: "",
+                                    unit_of_measure: "PCS",
+                                    quantity: "1.000",
+                                    unit_cost: "0.00",
+                                    is_billable_to_customer: false,
+                                    customer_charge_amount: "0.00",
+                                  },
+                                ])
+                              }
+                              className={BTN_GHOST}
+                            >
+                              <Plus className="size-3" /> Return Leftover
+                            </button>
+                          </div>
                         ) : null}
                       </div>
 
                       {materialLines.map((line, idx) => (
-                        <div key={idx} className="grid gap-2 sm:grid-cols-12 items-center">
-                          <div className="sm:col-span-4">
+                        <div key={idx} className="grid gap-2 sm:grid-cols-12 items-center rounded-lg border border-border/60 bg-background/60 p-2">
+                          <div className="sm:col-span-2">
+                            <select
+                              disabled={Boolean(line.stock_deducted) || selectedOrder.ledger_posted}
+                              className={SEL}
+                              value={line.entry_kind || "ISSUE"}
+                              onChange={(e) =>
+                                setMaterialLines((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, entry_kind: e.target.value as MaintenanceMaterialEntryKind } : r
+                                  )
+                                )
+                              }
+                            >
+                              <option value="ISSUE">ISSUE (-)</option>
+                              <option value="RETURN">RETURN (+)</option>
+                            </select>
+                          </div>
+                          <div className="sm:col-span-2">
+                            <select
+                              disabled={Boolean(line.stock_deducted) || selectedOrder.ledger_posted}
+                              className={SEL}
+                              value={line.stage || "OTHER"}
+                              onChange={(e) =>
+                                setMaterialLines((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, stage: e.target.value as MaintenanceWorkStage } : r
+                                  )
+                                )
+                              }
+                            >
+                              {WORK_STAGES.map((st) => (
+                                <option key={st.value} value={st.value}>{st.label}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="sm:col-span-3">
                             <select
                               disabled={Boolean(line.stock_deducted) || selectedOrder.ledger_posted}
                               className={SEL}
@@ -989,7 +1381,7 @@ export default function AdminMaintenancePage() {
                                 );
                               }}
                             >
-                              <option value="">-- Custom / Manual Material --</option>
+                              <option value="">-- Custom / Manual --</option>
                               {(options?.raw_materials || []).map((m) => (
                                 <option key={m.id} value={m.id}>
                                   {m.name} (Stock: {m.current_stock} {m.unit_of_measure})
@@ -997,7 +1389,7 @@ export default function AdminMaintenancePage() {
                               ))}
                             </select>
                           </div>
-                          <div className="sm:col-span-3">
+                          <div className="sm:col-span-2">
                             <input
                               disabled={Boolean(line.stock_deducted) || selectedOrder.ledger_posted}
                               className={INP}
@@ -1009,8 +1401,32 @@ export default function AdminMaintenancePage() {
                                 )
                               }
                             />
+                            <div className="mt-1 flex items-center gap-1">
+                              <select
+                                disabled={Boolean(line.stock_deducted) || selectedOrder.ledger_posted}
+                                className="rounded border border-border bg-background px-1 py-0.5 text-[10px] font-semibold"
+                                value={line.unit_of_measure || "PCS"}
+                                onChange={(e) =>
+                                  setMaterialLines((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, unit_of_measure: e.target.value } : r))
+                                  )
+                                }
+                              >
+                                {["PCS", "PAIR", "SET", "LTR", "ML", "KG", "GM", "FT", "MTR", "SQFT", "BOX", "PKT"].map((u) => (
+                                  <option key={u} value={u}>{u}</option>
+                                ))}
+                                {!["PCS", "PAIR", "SET", "LTR", "ML", "KG", "GM", "FT", "MTR", "SQFT", "BOX", "PKT"].includes((line.unit_of_measure || "PCS").toUpperCase()) && (
+                                  <option value={line.unit_of_measure}>{line.unit_of_measure}</option>
+                                )}
+                              </select>
+                              {line.issued_at && (
+                                <span className="text-[9px] text-muted-foreground">
+                                  {new Date(line.issued_at).toLocaleDateString("en-IN")}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                          <div className="sm:col-span-2">
+                          <div className="sm:col-span-1">
                             <input
                               type="number"
                               step="0.001"
@@ -1025,7 +1441,7 @@ export default function AdminMaintenancePage() {
                               }
                             />
                           </div>
-                          <div className="sm:col-span-2">
+                          <div className="sm:col-span-1">
                             <input
                               type="number"
                               step="0.01"
@@ -1050,19 +1466,58 @@ export default function AdminMaintenancePage() {
                                 <Trash2 className="size-3.5" />
                               </button>
                             ) : (
-                              <span className="text-[10px] text-emerald-700 font-bold">Posted</span>
+                              <span
+                                className={`text-[10px] font-bold ${
+                                  line.entry_kind === "RETURN" ? "text-sky-700" : "text-emerald-700"
+                                }`}
+                              >
+                                {line.entry_kind === "RETURN" ? "Returned" : "Issued"}
+                              </span>
                             )}
                           </div>
                         </div>
                       ))}
 
+                      {selectedOrder.material_summary && selectedOrder.material_summary.length > 0 ? (
+                        <div className="mt-2 overflow-x-auto rounded-lg border border-border bg-muted/20">
+                          <table className="w-full text-xs">
+                            <thead className="border-b border-border bg-muted/40 text-left text-[10px] uppercase text-muted-foreground">
+                              <tr>
+                                <th className="px-2.5 py-1.5">Material</th>
+                                <th className="px-2.5 py-1.5">Stage</th>
+                                <th className="px-2.5 py-1.5 text-right">Issued</th>
+                                <th className="px-2.5 py-1.5 text-right">Returned</th>
+                                <th className="px-2.5 py-1.5 text-right">Net Used</th>
+                                <th className="px-2.5 py-1.5 text-right">Net Cost</th>
+                                <th className="px-2.5 py-1.5 text-right">Live Godown Stock</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-border/60">
+                              {selectedOrder.material_summary.map((s) => (
+                                <tr key={s.key}>
+                                  <td className="px-2.5 py-1.5 font-medium text-foreground">{s.material_name}</td>
+                                  <td className="px-2.5 py-1.5 text-muted-foreground">{s.stage_label}</td>
+                                  <td className="px-2.5 py-1.5 text-right tabular-nums">{s.issued_qty} {s.unit_of_measure}</td>
+                                  <td className="px-2.5 py-1.5 text-right tabular-nums text-sky-700 dark:text-sky-400">{s.returned_qty}</td>
+                                  <td className="px-2.5 py-1.5 text-right tabular-nums font-bold">{s.net_used_qty}</td>
+                                  <td className="px-2.5 py-1.5 text-right tabular-nums">{fmtMoney(s.net_cost)}</td>
+                                  <td className="px-2.5 py-1.5 text-right tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
+                                    {s.live_stock_remaining ?? "—"}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : null}
+
                       {!selectedOrder.ledger_posted ? (
                         <div className="flex flex-wrap gap-2 pt-2">
                           <button type="button" disabled={busy} onClick={() => void handleSaveCosts(false)} className={BTN_PRIMARY}>
-                            Save Costs, Van Fare &amp; Materials
+                            Save Costs, Labour &amp; Materials
                           </button>
                           <button type="button" disabled={busy} onClick={() => void handleSaveCosts(true)} className={BTN_GHOST}>
-                            Save &amp; Deduct Material Stock
+                            Save &amp; Post Material Stock (Issue / Return)
                           </button>
                         </div>
                       ) : null}
@@ -1708,6 +2163,136 @@ export default function AdminMaintenancePage() {
           </div>
         ) : null}
       </div>
+
+      {payModal && selectedOrder && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-2xl space-y-3">
+            <h3 className="text-base font-bold text-foreground">
+              Pay Worker (Cash / UPI)
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              <strong>{payModal.line.employee_name || payModal.line.technician_name || "Worker"}</strong> · {payModal.line.activity_name} · Wage{" "}
+              <strong>{fmtMoney(payModal.line.wage_amount)}</strong>
+            </p>
+            {(() => {
+              const wSummary = selectedOrder.labor_summary?.by_worker.find(
+                (w) => w.employee_id && w.employee_id === payModal.line.employee_id
+              );
+              const advDue = Number(wSummary?.advance_outstanding || 0);
+              const net = Math.max(0, Number(payModal.line.wage_amount || 0) - Number(payModal.advance_adjust_amount || 0));
+              return (
+                <div className="space-y-2.5 text-xs">
+                  {advDue > 0 && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                      Open Staff Advance Balance: <strong>{fmtMoney(advDue)}</strong>
+                    </div>
+                  )}
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">Payment Account (Cash / UPI / Bank)</span>
+                    <select
+                      className={SEL}
+                      value={payModal.finance_account_id}
+                      onChange={(e) => setPayModal((prev) => (prev ? { ...prev, finance_account_id: e.target.value } : null))}
+                    >
+                      <option value="">-- Select Account --</option>
+                      {(options?.finance_accounts || []).map((fa) => (
+                        <option key={fa.id} value={fa.id}>
+                          {fa.name} ({fa.kind})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block">
+                      <span className="mb-1 block font-semibold text-muted-foreground">Payment Date</span>
+                      <input
+                        type="date"
+                        className={INP}
+                        value={payModal.payment_date}
+                        onChange={(e) => setPayModal((prev) => (prev ? { ...prev, payment_date: e.target.value } : null))}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block font-semibold text-muted-foreground">Work Completed</span>
+                      <input
+                        type="date"
+                        className={INP}
+                        value={payModal.work_completed_date}
+                        onChange={(e) => setPayModal((prev) => (prev ? { ...prev, work_completed_date: e.target.value } : null))}
+                      />
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block">
+                      <span className="mb-1 block font-semibold text-muted-foreground">Adjust Advance (₹)</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max={payModal.line.wage_amount}
+                        className={INP}
+                        value={payModal.advance_adjust_amount}
+                        onChange={(e) => setPayModal((prev) => (prev ? { ...prev, advance_adjust_amount: e.target.value } : null))}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block font-semibold text-muted-foreground">UTR / Ref No</span>
+                      <input
+                        className={INP}
+                        placeholder="Optional ref"
+                        value={payModal.reference_no}
+                        onChange={(e) => setPayModal((prev) => (prev ? { ...prev, reference_no: e.target.value } : null))}
+                      />
+                    </label>
+                  </div>
+                  <div className="rounded-lg bg-emerald-50 px-3 py-2 text-emerald-900 font-semibold dark:bg-emerald-950/30 dark:text-emerald-200">
+                    Net Cash/UPI Payable Now: {fmtMoney(net)}
+                  </div>
+                </div>
+              );
+            })()}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPayModal(null)}
+                className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy || !payModal.line.id}
+                onClick={async () => {
+                  if (!payModal.line.id) return;
+                  try {
+                    setBusy(true);
+                    setError(null);
+                    const updated = await payMaintenanceLaborLine(selectedOrder.id, payModal.line.id, {
+                      finance_account_id: payModal.finance_account_id ? Number(payModal.finance_account_id) : null,
+                      payment_mode: payModal.payment_mode,
+                      payment_date: payModal.payment_date,
+                      reference_no: payModal.reference_no,
+                      advance_adjust_amount: payModal.advance_adjust_amount,
+                      work_completed_date: payModal.work_completed_date,
+                    });
+                    syncInspector(updated, options);
+                    setPayModal(null);
+                    setNotice("Worker payout saved and advance adjusted.");
+                    await loadAll(updated.id);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Failed to record worker payout.");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+              >
+                Confirm Payout
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </ERPPageShell>
   );
 }

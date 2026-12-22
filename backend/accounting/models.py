@@ -361,6 +361,7 @@ class SalaryLineSourceType(models.TextChoices):
     LEAVE_DEDUCTION = "LEAVE_DEDUCTION", "Leave Deduction"
     STAFF_ADVANCE_DEDUCTION = "STAFF_ADVANCE_DEDUCTION", "Staff Advance Deduction"
     PRODUCTION_WAGE = "PRODUCTION_WAGE", "Production Wage"
+    MAINTENANCE_WAGE = "MAINTENANCE_WAGE", "Maintenance / Workshop Wage"
     MANUAL = "MANUAL", "Manual"
 
 
@@ -3352,6 +3353,20 @@ class StaffAdvance(AccountingTimeStampedModel):
     reason = models.TextField()
     status = models.CharField(max_length=24, choices=StaffAdvanceStatus.choices, default=StaffAdvanceStatus.DRAFT, db_index=True)
     finance_account = models.ForeignKey(FinanceAccount, on_delete=models.PROTECT, null=True, blank=True, related_name="staff_advances")
+    maintenance_order = models.ForeignKey(
+        "service_desk.MaintenanceOrder",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="staff_advances",
+    )
+    production_job = models.ForeignKey(
+        "manufacturing.ProductionJob",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="staff_advances",
+    )
     reference_no = models.CharField(max_length=100, blank=True, default="", db_index=True)
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="approved_staff_advances")
     approved_at = models.DateTimeField(null=True, blank=True)
@@ -3398,6 +3413,7 @@ class StaffAdvance(AccountingTimeStampedModel):
 class StaffAdvanceRecoverySource(models.TextChoices):
     CASH = "CASH", "Cash / Bank Recovery"
     SALARY_DEDUCTION = "SALARY_DEDUCTION", "Salary Deduction"
+    JOB_PAYOUT = "JOB_PAYOUT", "Per-Job Payout Deduction"
 
 
 class StaffAdvanceRecovery(AccountingTimeStampedModel):
@@ -3416,8 +3432,15 @@ class StaffAdvanceRecovery(AccountingTimeStampedModel):
     salary_sheet = models.ForeignKey(
         "accounting.SalarySheet", on_delete=models.PROTECT, null=True, blank=True, related_name="staff_advance_recoveries"
     )
+    maintenance_labor_line = models.ForeignKey(
+        "service_desk.MaintenanceOrderLaborLine",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="staff_advance_recoveries",
+    )
     reference_no = models.CharField(max_length=100, blank=True, default="", db_index=True)
-    posted_journal_entry = models.OneToOneField(JournalEntry, on_delete=models.PROTECT, related_name="posted_staff_advance_recovery")
+    posted_journal_entry = models.OneToOneField(JournalEntry, on_delete=models.PROTECT, null=True, blank=True, related_name="posted_staff_advance_recovery")
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="recorded_staff_advance_recoveries")
 
     class Meta:
@@ -3430,6 +3453,8 @@ class StaffAdvanceRecovery(AccountingTimeStampedModel):
             errors["finance_account"] = "Finance account is required for a cash/bank recovery."
         if self.recovery_source == StaffAdvanceRecoverySource.SALARY_DEDUCTION and not self.salary_sheet_id:
             errors["salary_sheet"] = "Salary sheet is required for a salary-deduction recovery."
+        if self.recovery_source == StaffAdvanceRecoverySource.JOB_PAYOUT and not self.maintenance_labor_line_id:
+            errors["maintenance_labor_line"] = "Maintenance labor line is required for a per-job payout recovery."
         if self.finance_account_id and self.salary_sheet_id:
             errors["__all__"] = "A recovery is either a cash/bank recovery or a salary deduction, not both."
         if errors:

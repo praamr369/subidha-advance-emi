@@ -44,6 +44,7 @@ import {
   getHrPayroll,
   getHrStaff,
   getHrStaffLeaveBalance,
+  getHrStaffWorkSheet,
   listHrAttendance,
   listHrExpenseClaims,
   listHrLeaveRequests,
@@ -71,6 +72,7 @@ import {
   type HrStaff,
   type HrStaffAdvance,
   type HrStaffDocument,
+  type StaffWorkSheetPayload,
 } from "@/services/admin-hr";
 import { listFinanceAccounts, type FinanceAccount } from "@/services/accounting";
 
@@ -78,7 +80,7 @@ import { listFinanceAccounts, type FinanceAccount } from "@/services/accounting"
 
 const DETAIL_TABS = [
   "Overview", "360 View", "Employment", "Attendance",
-  "Payroll", "Advances", "Documents", "KYC", "Access", "Timeline",
+  "Payroll", "Advances", "Work Sheet", "Documents", "KYC", "Access", "Timeline",
 ] as const;
 type DetailTab = (typeof DETAIL_TABS)[number];
 
@@ -490,6 +492,7 @@ export default function AdminHrStaffProfilePage() {
   const [salarySheets,   setSalarySheets]   = useState<HrPayrollSheet[]>([]);
   const [salaryPayments, setSalaryPayments] = useState<HrSalaryPayment[]>([]);
   const [advances,       setAdvances]       = useState<HrStaffAdvance[]>([]);
+  const [workSheet,      setWorkSheet]      = useState<StaffWorkSheetPayload | null>(null);
   const [auditEntries,   setAuditEntries]   = useState<StaffAuditEntry[]>([]);
   const [financeAccounts,setFinanceAccounts]= useState<FinanceAccount[]>([]);
 
@@ -623,6 +626,7 @@ export default function AdminHrStaffProfilePage() {
       setSalaryPayments(paymentRes.results ?? []);
       setFinanceAccounts(financeRes.results ?? []);
       setAdvances((advRes.results ?? []).filter((a) => a.employee === staffRes.id));
+      getHrStaffWorkSheet(staffRes.id).then(setWorkSheet).catch(() => setWorkSheet(null));
       setAuditEntries(
         auditPayloads
           .flatMap((entries, idx) => entries.map((e) => ({ ...e, source_label: idx === 0 ? "EmployeeProfile" : idx === 1 ? "StaffIdentity" : "EmployeeDocument" })))
@@ -1705,6 +1709,100 @@ export default function AdminHrStaffProfilePage() {
             </div>
           )}
         </DetailPanel>
+      )}
+
+      {/* ══════════════════════════════════════════ WORK SHEET */}
+      {activeTab === "Work Sheet" && (
+        <div className="space-y-4">
+          {!workSheet ? (
+            <ERPEmptyState title="No work sheet loaded" description="Maintenance and production job records for this staff member will appear here." />
+          ) : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {[
+                  { label: "Total Jobs", value: String(workSheet.summary.total_job_count) },
+                  { label: "Total Earned (Jobs)", value: `₹${Number(workSheet.summary.total_earned).toLocaleString("en-IN")}` },
+                  { label: "Paid Direct (Cash/UPI)", value: `₹${Number(workSheet.summary.total_paid_direct).toLocaleString("en-IN")}` },
+                  { label: "Advance Adjusted", value: `₹${Number(workSheet.summary.total_advance_adjusted).toLocaleString("en-IN")}` },
+                  { label: "Unpaid Jobs Due", value: `₹${Number(workSheet.summary.total_unpaid_jobs).toLocaleString("en-IN")}` },
+                  { label: "Advances Given", value: `₹${Number(workSheet.summary.total_advances_given).toLocaleString("en-IN")}` },
+                  { label: "Advances Outstanding", value: `₹${Number(workSheet.summary.total_advances_outstanding).toLocaleString("en-IN")}` },
+                  { label: "Avg Completion Days", value: workSheet.summary.avg_completion_days != null ? `${workSheet.summary.avg_completion_days}d` : "—" },
+                ].map((kpi) => (
+                  <div key={kpi.label} className="rounded-xl border border-border bg-card p-3.5 shadow-sm">
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{kpi.label}</div>
+                    <div className="mt-1 text-lg font-bold tabular-nums text-foreground">{kpi.value}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-xl border border-border bg-card p-4">
+                <h3 className="mb-3 text-sm font-bold text-foreground">Job Work Sheet (Case B Maintenance &amp; Case A Production)</h3>
+                <TinyTable
+                  empty="No maintenance or production jobs recorded for this staff member yet."
+                  columns={["Job", "Type / Stage", "Work / Part", "Qty × Rate", "Wage", "Days", "Payment Status", "Cash / UPI / Ref"]}
+                  rows={workSheet.jobs.map((j) => [
+                    <div key={`${j.kind}-${j.line_id}-job`}><span className="font-mono text-xs font-bold">{j.job_no}</span><div className="text-[11px] text-muted-foreground">{j.product_name || "—"}</div></div>,
+                    `${j.kind} · ${j.stage_label}`,
+                    j.work_part ? `${j.activity_name} (${j.work_part})` : j.activity_name,
+                    `${j.piece_count} × ₹${Number(j.rate_per_unit).toLocaleString("en-IN")}`,
+                    <span key={`${j.kind}-${j.line_id}-w`} className="font-semibold tabular-nums">₹{Number(j.wage_amount).toLocaleString("en-IN")}</span>,
+                    j.days_taken != null ? `${j.days_taken}d` : "—",
+                    j.is_paid ? (
+                      <span key={`${j.kind}-${j.line_id}-s`} className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+                        Paid {j.payment_mode ? `(${j.payment_mode})` : ""}
+                      </span>
+                    ) : (
+                      <span key={`${j.kind}-${j.line_id}-s`} className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                        Unpaid
+                      </span>
+                    ),
+                    j.is_paid ? (
+                      <div key={`${j.kind}-${j.line_id}-p`} className="text-[11px]">
+                        <div>{j.finance_account_name || j.payment_mode || "—"} {j.reference_no ? `· ${j.reference_no}` : ""}</div>
+                        {Number(j.advance_adjusted_amount) > 0 && (
+                          <div className="text-indigo-700 dark:text-indigo-300">Adv Adj: ₹{Number(j.advance_adjusted_amount).toLocaleString("en-IN")} · Net: ₹{Number(j.net_paid_amount).toLocaleString("en-IN")}</div>
+                        )}
+                      </div>
+                    ) : "—",
+                  ])}
+                />
+              </div>
+
+              <div className="grid gap-4 lg:grid-cols-2">
+                <div className="rounded-xl border border-border bg-card p-4">
+                  <h3 className="mb-3 text-sm font-bold text-foreground">Mid-Job &amp; Staff Advances</h3>
+                  <TinyTable
+                    empty="No staff advances recorded."
+                    columns={["Date", "Linked Job", "Amount", "Recovered", "Due", "Status"]}
+                    rows={workSheet.advances.map((a) => [
+                      a.request_date || "—",
+                      a.maintenance_order_no || a.production_job_no || "General",
+                      `₹${Number(a.amount).toLocaleString("en-IN")}`,
+                      `₹${Number(a.recovered_amount).toLocaleString("en-IN")}`,
+                      `₹${Number(a.outstanding_amount).toLocaleString("en-IN")}`,
+                      a.status,
+                    ])}
+                  />
+                </div>
+                <div className="rounded-xl border border-border bg-card p-4">
+                  <h3 className="mb-3 text-sm font-bold text-foreground">Salary Payments (Cash / UPI / Bank)</h3>
+                  <TinyTable
+                    empty="No salary payments recorded."
+                    columns={["Date", "Period", "Account", "Amount", "Ref"]}
+                    rows={workSheet.salary_payments.map((sp) => [
+                      sp.payment_date || "—",
+                      sp.period || "—",
+                      sp.finance_account_name || sp.finance_account_kind || "—",
+                      `₹${Number(sp.amount).toLocaleString("en-IN")}`,
+                      sp.reference_no || "—",
+                    ])}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+        </div>
       )}
 
       {/* ══════════════════════════════════════════ TIMELINE */}

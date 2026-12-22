@@ -417,3 +417,322 @@ class MaintenanceWorkflowApiTest(APITestCase):
             self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
             self.assertEqual(pdf_res["Content-Type"], "application/pdf")
             self.assertTrue(pdf_res.content.startswith(b"%PDF"))
+
+    def test_fitting_polish_material_return_and_piece_rate_labor(self):
+        """Case B workshop flow: bed stays 1x (no double count), raw material ISSUE/RETURN
+        updates godown stock with exact net usage, and per-piece fitting + polish staff
+        wages auto-calculate and roll up into order.workshop_labour_cost.
+        """
+        from accounting.models import EmployeeProfile
+
+        self.client.force_authenticate(user=self.admin)
+
+        mistri = EmployeeProfile.objects.create(
+            employee_code="EMP-MISTRI-01",
+            name="Raju Mistri",
+            phone="9000011111",
+            designation="Wood Mistri",
+            joining_date=timezone.localdate(),
+            is_active=True,
+        )
+        polisher = EmployeeProfile.objects.create(
+            employee_code="EMP-POLISH-01",
+            name="Suresh Polisher",
+            phone="9000022222",
+            designation="Polish Master",
+            joining_date=timezone.localdate(),
+            is_active=True,
+        )
+
+        fg_before = self.fg_item.current_stock_quantity()
+        raw_before = self.raw_item.current_stock_quantity()
+
+        # 1. Create & dispatch 1 Teak King Bed to Own Workshop for Fitting + Polish
+        create_res = self.client.post(
+            "/api/v1/admin/maintenance/orders/",
+            {
+                "source_type": "FINISHED_GOOD",
+                "location_mode": "OWN_WAREHOUSE",
+                "inventory_item_id": self.fg_item.id,
+                "source_location_id": self.showroom.id,
+                "quantity": "1.000",
+                "issue_title": "Fitting & PU Polish (Headboard + Footboard + Side Patti)",
+                "dispatch_immediately": True,
+            },
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED, create_res.data)
+        order_id = create_res.data["id"]
+
+        # 2. Issue 2.000 polish + return 0.450 leftover + add piece-rate Mistri (₹800) & Polisher (₹650)
+        costs_res = self.client.post(
+            f"/api/v1/admin/maintenance/orders/{order_id}/costs/",
+            {
+                "material_lines": [
+                    {
+                        "entry_kind": "ISSUE",
+                        "stage": "POLISH",
+                        "issued_to_employee_id": polisher.id,
+                        "inventory_item_id": self.raw_item.id,
+                        "material_name": self.raw_product.name,
+                        "unit_of_measure": "LTR",
+                        "quantity": "2.000",
+                        "unit_cost": "600.00",
+                    },
+                    {
+                        "entry_kind": "RETURN",
+                        "stage": "POLISH",
+                        "issued_to_employee_id": polisher.id,
+                        "inventory_item_id": self.raw_item.id,
+                        "material_name": self.raw_product.name,
+                        "unit_of_measure": "LTR",
+                        "quantity": "0.450",
+                        "unit_cost": "600.00",
+                    },
+                ],
+                "labor_lines": [
+                    {
+                        "stage": "FITTING_WOODWORK",
+                        "employee_id": mistri.id,
+                        "work_part": "Full Bed",
+                        "activity_name": "Teak Bed Fitting",
+                        "wage_type": "PIECE_RATE",
+                        "piece_count": "1.00",
+                        "rate_per_unit": "800.00",
+                    },
+                    {
+                        "stage": "POLISH",
+                        "employee_id": polisher.id,
+                        "work_part": "Full Bed",
+                        "activity_name": "Teak Bed Polish",
+                        "wage_type": "PIECE_RATE",
+                        "piece_count": "1.00",
+                        "rate_per_unit": "650.00",
+                    },
+                ],
+                "deduct_material_stock": True,
+            },
+            format="json",
+        )
+        self.assertEqual(costs_res.status_code, status.HTTP_200_OK, costs_res.data)
+
+        # Stock check: raw material decreased ONLY by net used (2.000 - 0.450 = 1.550)
+        raw_after = self.raw_item.current_stock_quantity()
+        self.assertEqual((raw_before - raw_after).quantize(Decimal("0.001")), Decimal("1.550"))
+
+        # Material summary check
+        summary = costs_res.data["material_summary"]
+        self.assertEqual(len(summary), 1)
+        self.assertEqual(summary[0]["issued_qty"], "2.000")
+        self.assertEqual(summary[0]["returned_qty"], "0.450")
+        self.assertEqual(summary[0]["net_used_qty"], "1.550")
+        self.assertEqual(summary[0]["net_cost"], "930.00")
+        self.assertEqual(Decimal(summary[0]["live_stock_remaining"]), raw_after)
+
+        # Labour check: ₹800 + ₹650 = ₹1,450 rolled into workshop_labour_cost
+        self.assertEqual(costs_res.data["workshop_labour_cost"], "1450.00")
+        self.assertEqual(costs_res.data["raw_material_cost"], "930.00")
+        self.assertEqual(costs_res.data["total_maintenance_cost"], "2380.00")
+        self.assertEqual(costs_res.data["labor_summary"]["total_labor_cost"], "1450.00")
+        worker_wages = {w["name"]: w["total_wage"] for w in costs_res.data["labor_summary"]["by_worker"]}
+        self.assertEqual(worker_wages["Raju Mistri"], "800.00")
+        self.assertEqual(worker_wages["Suresh Polisher"], "650.00")
+
+        # 3. Complete & return bed: total Finished Good stock MUST stay identical (no double counting!)
+        comp_res = self.client.post(
+            f"/api/v1/admin/maintenance/orders/{order_id}/complete/",
+            {"outcome": "RETURNED", "return_location_id": self.showroom.id},
+            format="json",
+        )
+        self.assertEqual(comp_res.status_code, status.HTTP_200_OK, comp_res.data)
+        self.assertEqual(self.fg_item.current_stock_quantity(), fg_before)
+
+    def test_mid_job_topup_worker_payout_with_advance_worksheet_and_bom_revision(self):
+        """Covers Option C direct Cash/UPI payout + StaffAdvance adjustment + Staff Work Sheet
+        + mid-job extra material top-up + Case A cost sheet + Rev+1 BOM revision + vendor outsource.
+        """
+        from accounting.models import EmployeeProfile, StaffAdvance, StaffAdvanceStatus
+        from manufacturing.models import (
+            ManufacturingBom,
+            ManufacturingBomLine,
+            ManufacturingBomStatus,
+            ProductionExecutionMode,
+            ProductionJob,
+            ProductionMaterialEntryKind,
+            ProductionMaterialIssueLine,
+        )
+        from manufacturing.services.production_service import (
+            build_production_job_cost_sheet,
+            create_bom_revision_from_job,
+        )
+
+        self.client.force_authenticate(user=self.admin)
+        worker = EmployeeProfile.objects.create(
+            employee_code="EMP-POL-ADV",
+            name="Bikash Polisher",
+            phone="9000033333",
+            designation="Polish Master",
+            joining_date=timezone.localdate(),
+            is_active=True,
+        )
+        # Disbursed mid-job advance of ₹300
+        adv = StaffAdvance.objects.create(
+            employee=worker,
+            request_date=timezone.localdate(),
+            amount=Decimal("300.00"),
+            reason="Mid-job workshop advance",
+            status=StaffAdvanceStatus.DISBURSED,
+        )
+
+        raw_before = self.raw_item.current_stock_quantity()
+        create_res = self.client.post(
+            "/api/v1/admin/maintenance/orders/",
+            {
+                "source_type": "FINISHED_GOOD",
+                "location_mode": "OWN_WAREHOUSE",
+                "inventory_item_id": self.fg_item.id,
+                "source_location_id": self.showroom.id,
+                "quantity": "1.000",
+                "issue_title": "Box Bed Polish (Mid-job top-up)",
+                "dispatch_immediately": True,
+            },
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, status.HTTP_201_CREATED, create_res.data)
+        order_id = create_res.data["id"]
+
+        # First material issue (1.000 LTR) + piece-rate labour (₹900)
+        res1 = self.client.post(
+            f"/api/v1/admin/maintenance/orders/{order_id}/costs/",
+            {
+                "material_lines": [
+                    {
+                        "entry_kind": "ISSUE",
+                        "stage": "POLISH",
+                        "inventory_item_id": self.raw_item.id,
+                        "material_name": "Wood Polish",
+                        "unit_of_measure": "LTR",
+                        "quantity": "1.000",
+                        "unit_cost": "350.00",
+                    }
+                ],
+                "labor_lines": [
+                    {
+                        "stage": "POLISH",
+                        "employee_id": worker.id,
+                        "activity_name": "Box Bed PU Polish",
+                        "wage_type": "PIECE_RATE",
+                        "piece_count": "1.00",
+                        "rate_per_unit": "900.00",
+                        "work_started_date": timezone.localdate().isoformat(),
+                    }
+                ],
+                "deduct_material_stock": True,
+            },
+            format="json",
+        )
+        self.assertEqual(res1.status_code, status.HTTP_200_OK, res1.data)
+        existing_mat = res1.data["material_lines"][0]
+        labor_line_id = res1.data["labor_lines"][0]["id"]
+        self.assertEqual(self.raw_item.current_stock_quantity(), raw_before - Decimal("1.000"))
+
+        # Mid-job extra raw material request: keep deducted line + add 0.250 LTR extra (no double-deduction!)
+        res2 = self.client.post(
+            f"/api/v1/admin/maintenance/orders/{order_id}/costs/",
+            {
+                "material_lines": [
+                    existing_mat,
+                    {
+                        "entry_kind": "ISSUE",
+                        "stage": "POLISH",
+                        "inventory_item_id": self.raw_item.id,
+                        "material_name": "Wood Polish",
+                        "unit_of_measure": "LTR",
+                        "quantity": "0.250",
+                        "unit_cost": "350.00",
+                    },
+                ],
+                "deduct_material_stock": True,
+            },
+            format="json",
+        )
+        self.assertEqual(res2.status_code, status.HTTP_200_OK, res2.data)
+        self.assertEqual(self.raw_item.current_stock_quantity(), raw_before - Decimal("1.250"))
+
+        # Option C direct payout: wage ₹900 - ₹200 advance = ₹700 net via Cash account
+        pay_res = self.client.post(
+            f"/api/v1/admin/maintenance/orders/{order_id}/labor/{labor_line_id}/pay/",
+            {
+                "finance_account_id": self.fa.id,
+                "payment_mode": "CASH",
+                "advance_adjust_amount": "200.00",
+                "reference_no": "CASH-JOB-01",
+            },
+            format="json",
+        )
+        self.assertEqual(pay_res.status_code, status.HTTP_200_OK, pay_res.data)
+        paid_line = pay_res.data["labor_lines"][0]
+        self.assertTrue(paid_line["is_paid"])
+        self.assertEqual(paid_line["advance_adjusted_amount"], "200.00")
+        self.assertEqual(paid_line["net_paid_amount"], "700.00")
+        adv.refresh_from_db()
+        self.assertEqual(adv.recovered_amount, Decimal("200.00"))
+        self.assertEqual(adv.status, StaffAdvanceStatus.PARTIALLY_RECOVERED)
+
+        # Admin Staff Work Sheet reflects job, payout, and open advance balance
+        ws_res = self.client.get(f"/api/v1/admin/hr/staff/{worker.id}/work-sheet/")
+        self.assertEqual(ws_res.status_code, status.HTTP_200_OK, ws_res.data)
+        self.assertEqual(ws_res.data["summary"]["total_earned"], "900.00")
+        self.assertEqual(ws_res.data["summary"]["total_paid_direct"], "700.00")
+        self.assertEqual(ws_res.data["summary"]["total_advance_adjusted"], "200.00")
+        self.assertEqual(ws_res.data["summary"]["total_advances_outstanding"], "100.00")
+
+        # Case A: Cost sheet + Vendor Outsource + Create New BOM Revision (Rev+1)
+        bom = ManufacturingBom.objects.create(
+            finished_good_inventory_item=self.fg_item,
+            revision_no=1,
+            status=ManufacturingBomStatus.DRAFT,
+            is_default=False,
+        )
+        ManufacturingBomLine.objects.create(
+            bom=bom,
+            inventory_item=self.raw_item,
+            quantity_per_unit=Decimal("2.000"),
+            wastage_percent=Decimal("0.00"),
+        )
+        bom.status = ManufacturingBomStatus.ACTIVE
+        bom.is_default = True
+        bom.save()
+
+        pj = ProductionJob.objects.create(
+            finished_good_inventory_item=self.fg_item,
+            bom=bom,
+            stock_location=self.showroom,
+            planned_output_qty=Decimal("1.000"),
+            execution_mode=ProductionExecutionMode.VENDOR_OUTSOURCE,
+            vendor=self.vendor,
+            vendor_challan_no="CH-OUT-99",
+            vendor_bill_amount=Decimal("4500.00"),
+            vendor_transport_cost=Decimal("500.00"),
+            total_issued_cost=Decimal("875.00"),
+        )
+        ProductionMaterialIssueLine.objects.create(
+            production_job=pj,
+            inventory_item=self.raw_item,
+            entry_kind=ProductionMaterialEntryKind.ISSUE,
+            description="Extra polish used",
+            quantity=Decimal("2.500"),
+            unit_cost_snapshot=Decimal("350.0000"),
+            line_total_cost=Decimal("875.00"),
+        )
+        sheet = build_production_job_cost_sheet(pj)
+        self.assertEqual(sheet["totals"]["total_production_cost"], "5875.00")
+        self.assertEqual(sheet["materials"][0]["variance_qty"], "0.500")
+        self.assertEqual(sheet["materials"][0]["status"], "EXCESS")
+
+        rev2 = create_bom_revision_from_job(job_id=pj.id, performed_by=self.admin, activate=False)
+        self.assertEqual(rev2.revision_no, 2)
+        self.assertEqual(rev2.lines.first().quantity_per_unit, Decimal("2.500"))
+        # Old Rev 1 stays immutable
+        bom.refresh_from_db()
+        self.assertEqual(bom.lines.first().quantity_per_unit, Decimal("2.000"))

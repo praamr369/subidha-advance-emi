@@ -58,11 +58,15 @@ from products_core.models import Product, RentalAsset
 from service_desk.models import (
     MONEY_ZERO,
     MaintenanceLocationMode,
+    MaintenanceMaterialEntryKind,
     MaintenanceOrder,
     MaintenanceOrderEvent,
+    MaintenanceOrderLaborLine,
     MaintenanceOrderMaterial,
     MaintenanceOrderStatus,
     MaintenanceSourceType,
+    MaintenanceWageType,
+    MaintenanceWorkStage,
     ServiceTechnician,
     ServiceWarrantyRequest,
 )
@@ -226,11 +230,19 @@ def _sync_material_lines(*, order: MaintenanceOrder, lines: list[dict[str, Any]]
         is_billable = bool(raw.get("is_billable_to_customer", False)) and order.is_customer_billable
         c_charge = _money(raw.get("customer_charge_amount") or "0.00") if is_billable else MONEY_ZERO
         uom = (raw.get("unit_of_measure") or (inv_item.unit_of_measure if inv_item else "PCS")).strip()
+        entry_kind = str(raw.get("entry_kind") or MaintenanceMaterialEntryKind.ISSUE).strip().upper()
+        if entry_kind not in MaintenanceMaterialEntryKind.values:
+            raise ValueError(f"Invalid material entry_kind '{entry_kind}'. Use ISSUE or RETURN.")
+        stage = str(raw.get("stage") or MaintenanceWorkStage.OTHER).strip().upper()
+        if stage not in MaintenanceWorkStage.values:
+            stage = MaintenanceWorkStage.OTHER
+        issued_emp_id = raw.get("issued_to_employee_id") or raw.get("issued_to_employee")
+        issued_emp = EmployeeProfile.objects.get(pk=issued_emp_id) if issued_emp_id not in (None, "", 0) else None
 
         if line_id:
             line = MaintenanceOrderMaterial.objects.get(pk=line_id, maintenance_order=order)
             if line.stock_deducted:
-                # Deducted lines keep stock link & qty immutable; allow customer charge update if not ledger-posted
+                # Deducted/returned lines keep stock link & qty immutable; allow customer charge update if not ledger-posted
                 line.is_billable_to_customer = is_billable
                 line.customer_charge_amount = c_charge
                 line.notes = (raw.get("notes") or "").strip()
@@ -240,6 +252,9 @@ def _sync_material_lines(*, order: MaintenanceOrder, lines: list[dict[str, Any]]
         else:
             line = MaintenanceOrderMaterial(maintenance_order=order)
 
+        line.entry_kind = entry_kind
+        line.stage = stage
+        line.issued_to_employee = issued_emp
         line.inventory_item = inv_item
         line.material_name = mat_name
         line.unit_of_measure = uom
@@ -256,6 +271,551 @@ def _sync_material_lines(*, order: MaintenanceOrder, lines: list[dict[str, Any]]
         if existing.stock_deducted:
             raise ValueError(f"Cannot remove material '{existing.material_name}' because stock was already deducted.")
         existing.delete()
+
+
+def _sync_labor_lines(*, order: MaintenanceOrder, lines: list[dict[str, Any]]) -> None:
+    if order.ledger_posted:
+        raise ValueError("Cannot change labor lines after accounting ledger posting.")
+    keep_ids: list[int] = []
+    for raw in lines:
+        line_id = raw.get("id")
+        activity = (raw.get("activity_name") or "").strip()
+        if not activity:
+            raise ValueError("Each labor line requires activity_name (e.g. Teak Bed Polish / Box Bed Fitting).")
+        stage = str(raw.get("stage") or MaintenanceWorkStage.POLISH).strip().upper()
+        if stage not in MaintenanceWorkStage.values:
+            stage = MaintenanceWorkStage.OTHER
+        wage_type = str(raw.get("wage_type") or MaintenanceWageType.PIECE_RATE).strip().upper()
+        if wage_type not in MaintenanceWageType.values:
+            wage_type = MaintenanceWageType.PIECE_RATE
+        pieces = Decimal(str(raw.get("piece_count") if raw.get("piece_count") not in (None, "") else "1.00")).quantize(Decimal("0.01"))
+        if pieces <= Decimal("0.00"):
+            raise ValueError("piece_count must be greater than zero.")
+        rate = _money(raw.get("rate_per_unit") if raw.get("rate_per_unit") not in (None, "") else "0.00")
+        if rate < MONEY_ZERO:
+            raise ValueError("rate_per_unit cannot be negative.")
+        wage_amount = _money(raw.get("wage_amount") if raw.get("wage_amount") not in (None, "") else "0.00")
+        if wage_type in {MaintenanceWageType.PIECE_RATE, MaintenanceWageType.HOURLY} and rate > MONEY_ZERO:
+            wage_amount = (pieces * rate).quantize(Decimal("0.01"))
+        emp_id = raw.get("employee_id") or raw.get("employee")
+        tech_id = raw.get("technician_id") or raw.get("technician")
+        svc_id = raw.get("service_id") or raw.get("service")
+        emp = EmployeeProfile.objects.get(pk=emp_id) if emp_id not in (None, "", 0) else None
+        tech = ServiceTechnician.objects.get(pk=tech_id) if tech_id not in (None, "", 0) else None
+        if emp is None and tech is not None and tech.employee_id:
+            emp = tech.employee
+        svc = ServiceCatalogItem.objects.get(pk=svc_id) if svc_id not in (None, "", 0) else None
+
+        if line_id:
+            line = MaintenanceOrderLaborLine.objects.get(pk=line_id, maintenance_order=order)
+            if line.is_paid:
+                keep_ids.append(line.id)
+                continue
+        else:
+            line = MaintenanceOrderLaborLine(maintenance_order=order)
+
+        line.stage = stage
+        line.employee = emp
+        line.technician = tech
+        line.service = svc
+        line.work_part = (raw.get("work_part") or "").strip()
+        line.activity_name = activity
+        line.wage_type = wage_type
+        line.piece_count = pieces
+        line.rate_per_unit = rate
+        line.wage_amount = wage_amount
+        ws_raw = raw.get("work_started_date")
+        wc_raw = raw.get("work_completed_date")
+        line.work_started_date = date.fromisoformat(str(ws_raw)[:10]) if ws_raw else None
+        line.work_completed_date = date.fromisoformat(str(wc_raw)[:10]) if wc_raw else None
+        line.notes = (raw.get("notes") or "").strip()
+        line.save()
+        keep_ids.append(line.id)
+
+    for existing in order.labor_lines.exclude(id__in=keep_ids):
+        if existing.is_paid:
+            raise ValueError(f"Cannot remove paid labor line '{existing.activity_name}'.")
+        existing.delete()
+
+
+def build_maintenance_material_summary(order: MaintenanceOrder) -> list[dict[str, Any]]:
+    """Aggregate Issued vs Returned vs Net Used vs Live Remaining Godown Stock per material."""
+    buckets: dict[str, dict[str, Any]] = {}
+    for line in order.material_lines.select_related("inventory_item", "stock_location").all():
+        key = f"inv-{line.inventory_item_id}" if line.inventory_item_id else f"manual-{line.material_name.lower()}-{line.unit_of_measure.lower()}"
+        row = buckets.get(key)
+        if row is None:
+            live_stock = (
+                str(line.inventory_item.current_stock_quantity())
+                if line.inventory_item_id and line.inventory_item
+                else None
+            )
+            row = {
+                "key": key,
+                "inventory_item_id": line.inventory_item_id,
+                "material_name": line.material_name,
+                "unit_of_measure": line.unit_of_measure,
+                "stage": line.stage,
+                "stage_label": line.get_stage_display(),
+                "issued_qty": Decimal("0.000"),
+                "returned_qty": Decimal("0.000"),
+                "issued_cost": MONEY_ZERO,
+                "returned_cost": MONEY_ZERO,
+                "live_stock_remaining": live_stock,
+            }
+            buckets[key] = row
+        qty = Decimal(str(line.quantity or "0.000"))
+        cost = Decimal(str(line.total_cost or MONEY_ZERO))
+        if line.entry_kind == MaintenanceMaterialEntryKind.RETURN:
+            row["returned_qty"] += qty
+            row["returned_cost"] += cost
+        else:
+            row["issued_qty"] += qty
+            row["issued_cost"] += cost
+
+    result: list[dict[str, Any]] = []
+    for row in buckets.values():
+        net_qty = (row["issued_qty"] - row["returned_qty"]).quantize(Decimal("0.001"))
+        net_cost = max(MONEY_ZERO, (row["issued_cost"] - row["returned_cost"]).quantize(Decimal("0.01")))
+        result.append(
+            {
+                "key": row["key"],
+                "inventory_item_id": row["inventory_item_id"],
+                "material_name": row["material_name"],
+                "unit_of_measure": row["unit_of_measure"],
+                "stage": row["stage"],
+                "stage_label": row["stage_label"],
+                "issued_qty": str(row["issued_qty"].quantize(Decimal("0.001"))),
+                "returned_qty": str(row["returned_qty"].quantize(Decimal("0.001"))),
+                "net_used_qty": str(net_qty),
+                "net_cost": str(net_cost),
+                "live_stock_remaining": row["live_stock_remaining"],
+            }
+        )
+    return result
+
+
+def build_maintenance_labor_summary(order: MaintenanceOrder) -> dict[str, Any]:
+    """Aggregate per-worker and per-stage piece-rate labour payables with open advance visibility."""
+    from accounting.models import StaffAdvance, StaffAdvanceStatus
+
+    by_worker: dict[str, dict[str, Any]] = {}
+    by_stage: dict[str, Decimal] = {}
+    total = MONEY_ZERO
+    paid_total = MONEY_ZERO
+    advance_adjusted_total = MONEY_ZERO
+    employee_ids: set[int] = set()
+    for lr in order.labor_lines.select_related("employee", "technician").all():
+        amt = Decimal(str(lr.wage_amount or MONEY_ZERO)).quantize(Decimal("0.01"))
+        total += amt
+        if lr.employee_id:
+            employee_ids.add(lr.employee_id)
+        worker_name = (
+            lr.employee.name if lr.employee_id else (lr.technician.name if lr.technician_id else "Unassigned")
+        )
+        wkey = f"emp-{lr.employee_id}" if lr.employee_id else (f"tech-{lr.technician_id}" if lr.technician_id else "unassigned")
+        bucket = by_worker.get(wkey)
+        if bucket is None:
+            bucket = {
+                "key": wkey,
+                "name": worker_name,
+                "employee_id": lr.employee_id,
+                "technician_id": lr.technician_id,
+                "total_pieces": Decimal("0.00"),
+                "total_wage": MONEY_ZERO,
+                "paid_wage": MONEY_ZERO,
+                "advance_adjusted": MONEY_ZERO,
+            }
+            by_worker[wkey] = bucket
+        bucket["total_pieces"] += Decimal(str(lr.piece_count or "0.00"))
+        bucket["total_wage"] += amt
+        if lr.is_paid:
+            bucket["paid_wage"] += amt
+            paid_total += amt
+        adv_adj = Decimal(str(lr.advance_adjusted_amount or MONEY_ZERO)).quantize(Decimal("0.01"))
+        bucket["advance_adjusted"] += adv_adj
+        advance_adjusted_total += adv_adj
+        by_stage[lr.stage] = (by_stage.get(lr.stage, MONEY_ZERO) + amt).quantize(Decimal("0.01"))
+
+    advance_map: dict[int, Decimal] = {}
+    if employee_ids:
+        for adv in StaffAdvance.objects.filter(
+            employee_id__in=employee_ids,
+            status__in=[StaffAdvanceStatus.DISBURSED, StaffAdvanceStatus.PARTIALLY_RECOVERED],
+        ):
+            advance_map[adv.employee_id] = (
+                advance_map.get(adv.employee_id, MONEY_ZERO) + adv.outstanding_amount
+            ).quantize(Decimal("0.01"))
+
+    return {
+        "total_labor_cost": str(total.quantize(Decimal("0.01"))),
+        "paid_total": str(paid_total.quantize(Decimal("0.01"))),
+        "unpaid_total": str(max(MONEY_ZERO, total - paid_total).quantize(Decimal("0.01"))),
+        "advance_adjusted_total": str(advance_adjusted_total.quantize(Decimal("0.01"))),
+        "by_worker": [
+            {
+                "key": b["key"],
+                "name": b["name"],
+                "employee_id": b["employee_id"],
+                "technician_id": b["technician_id"],
+                "total_pieces": str(b["total_pieces"].quantize(Decimal("0.01"))),
+                "total_wage": str(b["total_wage"].quantize(Decimal("0.01"))),
+                "paid_wage": str(b["paid_wage"].quantize(Decimal("0.01"))),
+                "unpaid_wage": str(max(MONEY_ZERO, b["total_wage"] - b["paid_wage"]).quantize(Decimal("0.01"))),
+                "advance_adjusted": str(b["advance_adjusted"].quantize(Decimal("0.01"))),
+                "advance_outstanding": str(advance_map.get(b["employee_id"], MONEY_ZERO)) if b["employee_id"] else "0.00",
+            }
+            for b in by_worker.values()
+        ],
+        "by_stage": {k: str(v) for k, v in by_stage.items()},
+    }
+
+
+@transaction.atomic
+def pay_maintenance_labor_line(
+    *,
+    order_id: int,
+    labor_line_id: int,
+    finance_account_id: int | None = None,
+    payment_mode: str = "",
+    payment_date: date | None = None,
+    reference_no: str = "",
+    advance_adjust_amount: Decimal | str | None = None,
+    work_completed_date: date | None = None,
+    actor=None,
+) -> MaintenanceOrderLaborLine:
+    """Option C hybrid direct per-job payout (Cash / UPI / Bank) with optional StaffAdvance recovery."""
+    from accounting.models import (
+        FinanceAccount,
+        StaffAdvance,
+        StaffAdvanceRecovery,
+        StaffAdvanceRecoverySource,
+        StaffAdvanceStatus,
+    )
+
+    order = MaintenanceOrder.objects.select_for_update().get(pk=order_id)
+    line = (
+        MaintenanceOrderLaborLine.objects.select_for_update()
+        .select_related("employee", "technician")
+        .get(pk=labor_line_id, maintenance_order=order)
+    )
+    if line.is_paid:
+        raise ValueError("This labour line is already marked paid.")
+    wage = _money(line.wage_amount)
+    if wage <= MONEY_ZERO:
+        raise ValueError("Cannot pay a zero-amount labour line.")
+
+    adv_req = _money(advance_adjust_amount) if advance_adjust_amount not in (None, "") else MONEY_ZERO
+    if adv_req < MONEY_ZERO:
+        raise ValueError("Advance adjustment cannot be negative.")
+    if adv_req > wage:
+        raise ValueError("Advance adjustment cannot exceed the labour wage amount.")
+
+    net_to_pay = (wage - adv_req).quantize(Decimal("0.01"))
+    fa = None
+    if finance_account_id:
+        fa = FinanceAccount.objects.get(pk=finance_account_id)
+        if not fa.is_active:
+            raise ValueError("Selected finance account is inactive.")
+    elif net_to_pay > MONEY_ZERO:
+        raise ValueError("Select a Cash/UPI/Bank finance account for the net payout.")
+
+    mode = (payment_mode or "").strip().upper()
+    if not mode and fa is not None:
+        kind = str(getattr(fa, "kind", "") or "").upper()
+        if "UPI" in kind:
+            mode = "UPI"
+        elif "CASH" in kind:
+            mode = "CASH"
+        else:
+            mode = "BANK"
+    if not mode:
+        mode = "CASH" if net_to_pay == MONEY_ZERO else "BANK"
+
+    pay_dt = payment_date or timezone.localdate()
+    remaining_adv = adv_req
+    adjusted_total = MONEY_ZERO
+    if remaining_adv > MONEY_ZERO:
+        if not line.employee_id:
+            raise ValueError("Link an HR employee profile to this labour line before adjusting staff advance.")
+        open_advances = list(
+            StaffAdvance.objects.select_for_update()
+            .filter(
+                employee_id=line.employee_id,
+                status__in=[StaffAdvanceStatus.DISBURSED, StaffAdvanceStatus.PARTIALLY_RECOVERED],
+            )
+            .order_by("request_date", "id")
+        )
+        available_adv = sum((a.outstanding_amount for a in open_advances), MONEY_ZERO)
+        if remaining_adv > available_adv:
+            raise ValueError(
+                f"Requested advance adjustment (₹{remaining_adv:.2f}) exceeds open staff advance balance (₹{available_adv:.2f})."
+            )
+        for adv in open_advances:
+            if remaining_adv <= MONEY_ZERO:
+                break
+            take = min(remaining_adv, adv.outstanding_amount).quantize(Decimal("0.01"))
+            if take <= MONEY_ZERO:
+                continue
+            StaffAdvanceRecovery.objects.create(
+                staff_advance=adv,
+                recovery_date=pay_dt,
+                amount=take,
+                recovery_source=StaffAdvanceRecoverySource.JOB_PAYOUT,
+                maintenance_labor_line=line,
+                reference_no=(reference_no or f"{order.order_no}-L{line.id}")[:100],
+                recorded_by=actor,
+            )
+            adv.recovered_amount = (adv.recovered_amount + take).quantize(Decimal("0.01"))
+            adv.status = (
+                StaffAdvanceStatus.RECOVERED
+                if adv.recovered_amount >= adv.amount
+                else StaffAdvanceStatus.PARTIALLY_RECOVERED
+            )
+            adv.save(update_fields=["recovered_amount", "status", "updated_at"])
+            remaining_adv -= take
+            adjusted_total += take
+
+    line.is_paid = True
+    line.payment_date = pay_dt
+    line.payment_mode = mode
+    line.finance_account = fa
+    line.reference_no = (reference_no or "").strip()[:100]
+    line.advance_adjusted_amount = adjusted_total
+    line.net_paid_amount = (wage - adjusted_total).quantize(Decimal("0.01"))
+    line.paid_at = timezone.now()
+    line.paid_by = actor
+    if work_completed_date:
+        line.work_completed_date = work_completed_date
+    elif not line.work_completed_date:
+        line.work_completed_date = pay_dt
+    if not line.work_started_date:
+        start_dt = order.dispatched_at or order.created_at
+        if start_dt:
+            line.work_started_date = start_dt.date()
+    line.save()
+
+    worker_name = line.employee.name if line.employee_id else (line.technician.name if line.technician_id else "Worker")
+    _record_event(
+        order=order,
+        event_type="WORKER_PAID",
+        actor=actor,
+        note=(
+            f"Paid {worker_name} for '{line.activity_name}': Wage ₹{wage:.2f}, "
+            f"Advance Adjusted ₹{adjusted_total:.2f}, Net Paid ₹{line.net_paid_amount:.2f} via {mode}"
+            + (f" ({fa.name})" if fa else "")
+            + "."
+        ),
+        payload={
+            "labor_line_id": line.id,
+            "employee_id": line.employee_id,
+            "wage_amount": str(wage),
+            "advance_adjusted_amount": str(adjusted_total),
+            "net_paid_amount": str(line.net_paid_amount),
+            "payment_mode": mode,
+            "finance_account_id": fa.id if fa else None,
+            "reference_no": line.reference_no,
+        },
+    )
+    return line
+
+
+def build_employee_work_sheet(*, employee_id: int) -> dict[str, Any]:
+    """Unified Staff Work Sheet: Case B Maintenance + Case A Production + Advances + Salary/Cash/UPI Payouts."""
+    from accounting.models import SalaryPayment, SalarySheet, StaffAdvance, StaffAdvanceStatus
+    from manufacturing.models import ProductionLaborLine
+
+    emp = EmployeeProfile.objects.get(pk=employee_id)
+
+    maint_lines = list(
+        MaintenanceOrderLaborLine.objects.filter(employee_id=emp.id)
+        .select_related("maintenance_order", "finance_account", "salary_sheet")
+        .order_by("-created_at", "-id")[:200]
+    )
+    prod_lines = list(
+        ProductionLaborLine.objects.filter(employee_id=emp.id)
+        .select_related("production_job", "production_job__finished_good_inventory_item__product")
+        .order_by("-created_at", "-id")[:200]
+    )
+    advances = list(
+        StaffAdvance.objects.filter(employee_id=emp.id)
+        .select_related("finance_account", "maintenance_order", "production_job")
+        .order_by("-request_date", "-id")[:100]
+    )
+    salary_payments = list(
+        SalaryPayment.objects.filter(salary_sheet__employee_id=emp.id)
+        .select_related("salary_sheet", "finance_account")
+        .order_by("-payment_date", "-id")[:100]
+    )
+
+    jobs: list[dict[str, Any]] = []
+    total_earned = MONEY_ZERO
+    total_paid_direct = MONEY_ZERO
+    total_advance_adjusted = MONEY_ZERO
+    total_unpaid = MONEY_ZERO
+    completion_days_samples: list[int] = []
+
+    for ml in maint_lines:
+        order = ml.maintenance_order
+        wage = Decimal(str(ml.wage_amount or MONEY_ZERO)).quantize(Decimal("0.01"))
+        total_earned += wage
+        days = ml.days_taken if ml.days_taken is not None else order.completion_days
+        if days is not None:
+            completion_days_samples.append(days)
+        if ml.is_paid:
+            total_paid_direct += Decimal(str(ml.net_paid_amount or MONEY_ZERO))
+            total_advance_adjusted += Decimal(str(ml.advance_adjusted_amount or MONEY_ZERO))
+        else:
+            total_unpaid += wage
+        jobs.append(
+            {
+                "kind": "MAINTENANCE",
+                "line_id": ml.id,
+                "job_id": order.id,
+                "job_no": order.order_no,
+                "product_name": order.product_name_snapshot,
+                "stage": ml.stage,
+                "stage_label": ml.get_stage_display(),
+                "work_part": ml.work_part,
+                "activity_name": ml.activity_name,
+                "wage_type": ml.wage_type,
+                "piece_count": str(ml.piece_count),
+                "rate_per_unit": str(ml.rate_per_unit),
+                "wage_amount": str(wage),
+                "work_started_date": ml.work_started_date.isoformat() if ml.work_started_date else (order.dispatched_at.date().isoformat() if order.dispatched_at else None),
+                "work_completed_date": ml.work_completed_date.isoformat() if ml.work_completed_date else (order.completed_at.date().isoformat() if order.completed_at else None),
+                "days_taken": days,
+                "is_paid": ml.is_paid,
+                "payment_date": ml.payment_date.isoformat() if ml.payment_date else None,
+                "payment_mode": ml.payment_mode,
+                "finance_account_name": ml.finance_account.name if ml.finance_account_id else None,
+                "reference_no": ml.reference_no,
+                "advance_adjusted_amount": str(ml.advance_adjusted_amount),
+                "net_paid_amount": str(ml.net_paid_amount),
+                "salary_sheet_id": ml.salary_sheet_id,
+                "created_at": ml.created_at.isoformat() if ml.created_at else None,
+            }
+        )
+
+    for pl in prod_lines:
+        pj = pl.production_job
+        wage = Decimal(str(pl.wage_amount or MONEY_ZERO)).quantize(Decimal("0.01"))
+        total_earned += wage
+        days = pl.days_taken if pl.days_taken is not None else pj.completion_days
+        if days is not None:
+            completion_days_samples.append(days)
+        if not pl.is_posted:
+            total_unpaid += wage
+        prod_name = (
+            pj.finished_good_inventory_item.product.name
+            if pj.finished_good_inventory_item_id and pj.finished_good_inventory_item.product_id
+            else ""
+        )
+        jobs.append(
+            {
+                "kind": "PRODUCTION",
+                "line_id": pl.id,
+                "job_id": pj.id,
+                "job_no": pj.job_no,
+                "product_name": prod_name,
+                "stage": pj.job_type,
+                "stage_label": pj.get_job_type_display(),
+                "work_part": "",
+                "activity_name": pl.activity_name,
+                "wage_type": "PIECE_RATE" if pl.piece_count else "FIXED",
+                "piece_count": str(pl.piece_count or 1),
+                "rate_per_unit": str(
+                    (wage / Decimal(str(pl.piece_count))).quantize(Decimal("0.01"))
+                    if pl.piece_count and pl.piece_count > 0
+                    else wage
+                ),
+                "wage_amount": str(wage),
+                "work_started_date": pl.work_started_date.isoformat() if pl.work_started_date else (pj.started_at.date().isoformat() if pj.started_at else None),
+                "work_completed_date": pl.work_completed_date.isoformat() if pl.work_completed_date else (pj.completed_at.date().isoformat() if pj.completed_at else None),
+                "days_taken": days,
+                "is_paid": pl.is_posted,
+                "payment_date": pl.posted_at.date().isoformat() if pl.posted_at else None,
+                "payment_mode": "SALARY_SHEET" if pl.is_posted else "",
+                "finance_account_name": None,
+                "reference_no": "",
+                "advance_adjusted_amount": "0.00",
+                "net_paid_amount": "0.00",
+                "salary_sheet_id": None,
+                "created_at": pl.created_at.isoformat() if pl.created_at else None,
+            }
+        )
+
+    adv_total = MONEY_ZERO
+    adv_outstanding = MONEY_ZERO
+    adv_rows: list[dict[str, Any]] = []
+    for adv in advances:
+        if adv.status != StaffAdvanceStatus.CANCELLED:
+            adv_total += Decimal(str(adv.amount or MONEY_ZERO))
+        if adv.status in {StaffAdvanceStatus.DISBURSED, StaffAdvanceStatus.PARTIALLY_RECOVERED}:
+            adv_outstanding += adv.outstanding_amount
+        adv_rows.append(
+            {
+                "id": adv.id,
+                "request_date": adv.request_date.isoformat() if adv.request_date else None,
+                "amount": str(adv.amount),
+                "recovered_amount": str(adv.recovered_amount),
+                "outstanding_amount": str(adv.outstanding_amount),
+                "status": adv.status,
+                "reason": adv.reason,
+                "reference_no": adv.reference_no,
+                "finance_account_name": adv.finance_account.name if adv.finance_account_id else None,
+                "maintenance_order_id": adv.maintenance_order_id,
+                "maintenance_order_no": adv.maintenance_order.order_no if adv.maintenance_order_id else None,
+                "production_job_id": adv.production_job_id,
+                "production_job_no": adv.production_job.job_no if adv.production_job_id else None,
+            }
+        )
+
+    salary_paid_total = sum((Decimal(str(sp.amount or MONEY_ZERO)) for sp in salary_payments), MONEY_ZERO)
+    avg_days = (
+        round(sum(completion_days_samples) / len(completion_days_samples), 1)
+        if completion_days_samples
+        else None
+    )
+
+    return {
+        "employee": {
+            "id": emp.id,
+            "employee_code": emp.employee_code,
+            "name": emp.name,
+            "designation": emp.designation,
+            "department": emp.department,
+            "employment_type": emp.employment_type,
+            "base_salary": str(emp.base_salary or MONEY_ZERO),
+            "piece_rate_amount": str(emp.piece_rate_amount or MONEY_ZERO),
+            "piece_rate_unit_label": emp.piece_rate_unit_label or "",
+        },
+        "summary": {
+            "total_job_count": len(jobs),
+            "total_earned": str(total_earned.quantize(Decimal("0.01"))),
+            "total_paid_direct": str(total_paid_direct.quantize(Decimal("0.01"))),
+            "total_advance_adjusted": str(total_advance_adjusted.quantize(Decimal("0.01"))),
+            "total_unpaid_jobs": str(total_unpaid.quantize(Decimal("0.01"))),
+            "total_advances_given": str(adv_total.quantize(Decimal("0.01"))),
+            "total_advances_outstanding": str(adv_outstanding.quantize(Decimal("0.01"))),
+            "total_salary_paid": str(salary_paid_total.quantize(Decimal("0.01"))),
+            "avg_completion_days": avg_days,
+        },
+        "jobs": sorted(jobs, key=lambda r: r.get("created_at") or "", reverse=True),
+        "advances": adv_rows,
+        "salary_payments": [
+            {
+                "id": sp.id,
+                "payment_date": sp.payment_date.isoformat() if sp.payment_date else None,
+                "amount": str(sp.amount),
+                "finance_account_name": sp.finance_account.name if sp.finance_account_id else None,
+                "finance_account_kind": sp.finance_account.kind if sp.finance_account_id else None,
+                "reference_no": sp.reference_no or "",
+                "period": f"{sp.salary_sheet.year}-{sp.salary_sheet.month:02d}" if sp.salary_sheet_id else "",
+            }
+            for sp in salary_payments
+        ],
+    }
 
 
 @transaction.atomic
@@ -740,6 +1300,7 @@ def update_maintenance_costs_and_materials(
     customer_van_fare: Decimal | str | None = None,
     customer_tax_rate_percent: Decimal | str | None = None,
     material_lines: list[dict[str, Any]] | None = None,
+    labor_lines: list[dict[str, Any]] | None = None,
     deduct_material_stock: bool = False,
 ) -> MaintenanceOrder:
     order = MaintenanceOrder.objects.select_for_update().get(pk=order_id)
@@ -813,6 +1374,9 @@ def update_maintenance_costs_and_materials(
     if material_lines is not None:
         _sync_material_lines(order=order, lines=material_lines)
 
+    if labor_lines is not None:
+        _sync_labor_lines(order=order, lines=labor_lines)
+
     order.recalculate_financials(save=True)
 
     if deduct_material_stock:
@@ -844,26 +1408,42 @@ def deduct_material_stock_for_maintenance_order(*, order_id: int, actor=None) ->
         raise ValueError("Cannot deduct material stock for scrapped or cancelled orders.")
 
     ledger_ids: list[int] = []
+    issued_count = 0
+    returned_count = 0
     for line in order.material_lines.select_for_update().select_related("inventory_item", "stock_location").all():
         if line.stock_deducted or not line.inventory_item_id:
             continue
         inv = InventoryItem.objects.select_for_update().get(pk=line.inventory_item_id)
-        avail = inv.available_qty()
-        if avail < line.quantity:
-            raise ValueError(
-                f"Insufficient available stock for material '{line.material_name}': available {avail:.3f}, needed {line.quantity:.3f}."
-            )
         loc = line.stock_location or inv.default_stock_location or order.source_location
-        entry = post_movement(
-            inventory_item=inv,
-            movement_type=StockMovementType.ADJUSTMENT_OUT,
-            quantity=line.quantity,
-            stock_location=loc,
-            reference_model="MaintenanceOrderMaterial",
-            reference_id=line.id,
-            posted_by=actor,
-            notes=f"{order.order_no}: Raw material consumed for maintenance",
-        )
+        if line.entry_kind == MaintenanceMaterialEntryKind.RETURN:
+            entry = post_movement(
+                inventory_item=inv,
+                movement_type=StockMovementType.PRODUCTION_RETURN_IN,
+                quantity=line.quantity,
+                stock_location=loc,
+                reference_model="MaintenanceOrderMaterial",
+                reference_id=line.id,
+                posted_by=actor,
+                notes=f"{order.order_no}: Leftover material returned from workshop",
+            )
+            returned_count += 1
+        else:
+            avail = inv.available_qty()
+            if avail < line.quantity:
+                raise ValueError(
+                    f"Insufficient available stock for material '{line.material_name}': available {avail:.3f}, needed {line.quantity:.3f}."
+                )
+            entry = post_movement(
+                inventory_item=inv,
+                movement_type=StockMovementType.ADJUSTMENT_OUT,
+                quantity=line.quantity,
+                stock_location=loc,
+                reference_model="MaintenanceOrderMaterial",
+                reference_id=line.id,
+                posted_by=actor,
+                notes=f"{order.order_no}: Raw material issued/consumed for maintenance",
+            )
+            issued_count += 1
         line.stock_location = loc
         line.stock_deducted = True
         line.stock_ledger_id = entry.id
@@ -875,8 +1455,8 @@ def deduct_material_stock_for_maintenance_order(*, order_id: int, actor=None) ->
             order=order,
             event_type="MATERIAL_STOCK_DEDUCTED",
             actor=actor,
-            note=f"Deducted {len(ledger_ids)} spare/raw material line(s) from inventory stock.",
-            payload={"stock_ledger_ids": ledger_ids},
+            note=f"Posted material stock: {issued_count} issued, {returned_count} returned to godown.",
+            payload={"stock_ledger_ids": ledger_ids, "issued_count": issued_count, "returned_count": returned_count},
         )
     return ledger_ids
 

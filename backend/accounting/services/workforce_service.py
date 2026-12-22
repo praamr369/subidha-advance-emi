@@ -1790,6 +1790,38 @@ def calculate_payslip_preview_lines(
     except LookupError:
         pass
 
+    # Option C hybrid payout: pull UNPAID maintenance/workshop per-piece labour lines
+    # that were NOT already paid directly via Cash/UPI on the job.
+    try:
+        from service_desk.models import MaintenanceOrderLaborLine
+
+        maint_labor_qs = MaintenanceOrderLaborLine.objects.filter(
+            employee=employee,
+            is_paid=False,
+            salary_sheet__isnull=True,
+        ).filter(
+            Q(work_completed_date__range=(date_from, date_to))
+            | Q(work_completed_date__isnull=True, created_at__date__range=(date_from, date_to))
+        )
+        maint_labor_lines = list(maint_labor_qs)
+        maint_labor_amount = sum((_money(ml.wage_amount) for ml in maint_labor_lines), Decimal("0.00"))
+        if maint_labor_amount > MONEY_ZERO:
+            lines.append(
+                {
+                    "component_name": "Workshop / Fitting & Polish Wages",
+                    "component_type": CompensationComponentType.EARNING,
+                    "source_type": SalaryLineSourceType.MAINTENANCE_WAGE,
+                    "source_reference": ref_label,
+                    "quantity": Decimal("1.00"),
+                    "rate": maint_labor_amount,
+                    "amount": maint_labor_amount,
+                    "sort_order": len(lines) + 1,
+                    "notes": f"Derived from {len(maint_labor_lines)} unpaid workshop/maintenance job lines in {ref_label}",
+                }
+            )
+    except (LookupError, ImportError):
+        pass
+
     bonus_amount = _optional_decimal(
         override.get("bonus_amount"),
         quantizer=Decimal("0.01"),

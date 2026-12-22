@@ -509,3 +509,15 @@ class StaffLeaveBalanceView(APIView):
         year = timezone.localdate().year
         rows = leave_balance_rows(employee=identity.employee, year=year)
         return Response({"year": year, "results": rows}, status=status.HTTP_200_OK)
+
+
+class StaffWorkSheetView(APIView):
+    """Self-service read-only work sheet: Case B maintenance + Case A production + advances + payouts."""
+
+    permission_classes = [permissions.IsAuthenticated, IsStaff]
+
+    def get(self, request):
+        identity = staff_identity_for_user(request.user)
+        from service_desk.services.maintenance_service import build_employee_work_sheet
+
+        return Response(build_employee_work_sheet(employee_id=identity.employee_id), status=status.HTTP_200_OK)

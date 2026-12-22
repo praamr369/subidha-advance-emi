@@ -194,12 +194,19 @@ def _seed_labor_lines_from_bom(job: ProductionJob) -> list["ProductionLaborLine"
 
     created_lines: list[ProductionLaborLine] = []
     for bom_service in job.bom.service_lines.select_related("service", "default_employee").all():
+        svc_rate = getattr(bom_service.service, "standard_rate", None) or getattr(bom_service.service, "default_rate", None) or MONEY_ZERO
+        qty = Decimal(str(bom_service.quantity or "1"))
+        planned_units = Decimal(str(job.planned_output_qty or "1"))
+        computed_wage = _money(Decimal(str(svc_rate)) * qty * planned_units)
         created_lines.append(
             ProductionLaborLine(
                 production_job=job,
                 employee=bom_service.default_employee,
                 service=bom_service.service,
                 activity_name=bom_service.service.name if bom_service.service else "General Labor",
+                hours_worked=qty.quantize(Decimal("0.01")),
+                piece_count=max(1, int(planned_units)),
+                wage_amount=computed_wage,
             )
         )
     if created_lines:
@@ -1178,6 +1185,7 @@ def _build_bridge_lines_for_labor(line) -> list[dict] | None:
     except Exception:
         return None
 
+    worker_label = line.employee.name if line.employee_id else "Workshop Staff"
     return [
         {
             "chart_account_id": wip_account_id,
@@ -1190,7 +1198,7 @@ def _build_bridge_lines_for_labor(line) -> list[dict] | None:
             "chart_account_id": salary_expense_account_id,
             "debit_amount": MONEY_ZERO,
             "credit_amount": line.wage_amount,
-            "notes": f"Labor absorption {line.employee.name}",
+            "notes": f"Labor absorption {worker_label}",
             "is_system_generated": True,
         },
     ]
@@ -1276,3 +1284,171 @@ def post_production_labor(*, job_id: int, labor_lines: list[dict] | None = None,
         },
     )
     return job, True
+
+
+def build_production_job_cost_sheet(job: ProductionJob) -> dict:
+    """Planned BOM vs Actual raw materials, shortage/excess variance, labor, overhead & vendor outsource cost sheet."""
+    output_basis = (
+        Decimal(str(job.completed_output_qty))
+        if (job.completed_output_qty or QUANTITY_ZERO) > QUANTITY_ZERO
+        else Decimal(str(job.planned_output_qty or Decimal("1.000")))
+    )
+    material_buckets: dict[int, dict] = {}
+
+    if job.bom_id:
+        for bl in job.bom.lines.select_related("inventory_item", "inventory_item__product").all():
+            planned_total = (
+                Decimal(str(bl.quantity_per_unit))
+                * (Decimal("1.00") + (Decimal(str(bl.wastage_percent or "0")) / Decimal("100.00")))
+                * output_basis
+            ).quantize(Decimal("0.001"))
+            material_buckets[bl.inventory_item_id] = {
+                "inventory_item_id": bl.inventory_item_id,
+                "sku": bl.inventory_item.sku,
+                "name": bl.inventory_item.product.name if bl.inventory_item.product_id else bl.inventory_item.sku,
+                "unit_of_measure": bl.inventory_item.unit_of_measure,
+                "planned_qty": planned_total,
+                "issued_qty": QUANTITY_ZERO,
+                "returned_qty": QUANTITY_ZERO,
+                "actual_cost": MONEY_ZERO,
+            }
+
+    for ml in job.material_issue_lines.select_related("inventory_item", "inventory_item__product").all():
+        b = material_buckets.get(ml.inventory_item_id)
+        if b is None:
+            b = {
+                "inventory_item_id": ml.inventory_item_id,
+                "sku": ml.inventory_item.sku,
+                "name": ml.inventory_item.product.name if ml.inventory_item.product_id else ml.inventory_item.sku,
+                "unit_of_measure": ml.inventory_item.unit_of_measure,
+                "planned_qty": QUANTITY_ZERO,
+                "issued_qty": QUANTITY_ZERO,
+                "returned_qty": QUANTITY_ZERO,
+                "actual_cost": MONEY_ZERO,
+            }
+            material_buckets[ml.inventory_item_id] = b
+        qty = Decimal(str(ml.quantity or QUANTITY_ZERO))
+        cost = Decimal(str(ml.line_total_cost or MONEY_ZERO))
+        if ml.entry_kind == ProductionMaterialEntryKind.RETURN:
+            b["returned_qty"] += qty
+            b["actual_cost"] -= cost
+        else:
+            b["issued_qty"] += qty
+            b["actual_cost"] += cost
+
+    materials: list[dict] = []
+    for b in material_buckets.values():
+        net_used = (b["issued_qty"] - b["returned_qty"]).quantize(Decimal("0.001"))
+        variance = (net_used - b["planned_qty"]).quantize(Decimal("0.001"))
+        materials.append(
+            {
+                "inventory_item_id": b["inventory_item_id"],
+                "sku": b["sku"],
+                "name": b["name"],
+                "unit_of_measure": b["unit_of_measure"],
+                "planned_qty": f"{b['planned_qty']:.3f}",
+                "issued_qty": f"{b['issued_qty']:.3f}",
+                "returned_qty": f"{b['returned_qty']:.3f}",
+                "net_used_qty": f"{net_used:.3f}",
+                "variance_qty": f"{variance:.3f}",
+                "status": "EXCESS" if variance > QUANTITY_ZERO else ("SAVED" if variance < QUANTITY_ZERO else "EXACT"),
+                "actual_cost": f"{max(MONEY_ZERO, b['actual_cost']):.2f}",
+                "actual_per_unit": f"{(max(QUANTITY_ZERO, net_used) / output_basis).quantize(Decimal('0.001')):.3f}" if output_basis > QUANTITY_ZERO else "0.000",
+            }
+        )
+
+    raw_cost = _money(job.total_issued_cost)
+    labor_cost = _money(job.labor_cost)
+    overhead_cost = _money(job.overhead_cost)
+    vendor_bill = _money(job.vendor_bill_amount)
+    vendor_transport = _money(job.vendor_transport_cost)
+    total_cost = (raw_cost + labor_cost + overhead_cost + vendor_bill + vendor_transport).quantize(Decimal("0.01"))
+    unit_cost = (total_cost / output_basis).quantize(Decimal("0.01")) if output_basis > QUANTITY_ZERO else MONEY_ZERO
+
+    return {
+        "job_id": job.id,
+        "job_no": job.job_no,
+        "execution_mode": job.execution_mode,
+        "vendor_name": job.vendor.name if job.vendor_id else None,
+        "vendor_challan_no": job.vendor_challan_no,
+        "vendor_purchase_bill_no": getattr(job.vendor_purchase_bill, "bill_no", None) if job.vendor_purchase_bill_id else None,
+        "output_basis_qty": f"{output_basis:.3f}",
+        "completion_days": job.completion_days,
+        "totals": {
+            "raw_material_cost": f"{raw_cost:.2f}",
+            "labor_cost": f"{labor_cost:.2f}",
+            "overhead_cost": f"{overhead_cost:.2f}",
+            "vendor_bill_amount": f"{vendor_bill:.2f}",
+            "vendor_transport_cost": f"{vendor_transport:.2f}",
+            "total_production_cost": f"{total_cost:.2f}",
+            "cost_per_finished_unit": f"{unit_cost:.2f}",
+        },
+        "materials": materials,
+    }
+
+
+@transaction.atomic
+def create_bom_revision_from_job(
+    *,
+    job_id: int,
+    performed_by=None,
+    activate: bool = False,
+    set_default: bool = True,
+    notes: str = "",
+) -> ManufacturingBom:
+    """Create a NEW BOM revision (max_rev + 1) from a job's actual net material usage.
+
+    Never mutates an existing Active BOM so historical jobs and audits stay 100% intact.
+    """
+    job = (
+        ProductionJob.objects.select_related("bom", "finished_good_inventory_item")
+        .prefetch_related("material_issue_lines", "material_issue_lines__inventory_item")
+        .get(pk=job_id)
+    )
+    sheet = build_production_job_cost_sheet(job)
+    fg = job.finished_good_inventory_item
+    max_rev = (
+        ManufacturingBom.objects.filter(finished_good_inventory_item=fg)
+        .order_by("-revision_no")
+        .values_list("revision_no", flat=True)
+        .first()
+        or 0
+    )
+    lines_payload = []
+    idx = 1
+    for mat in sheet["materials"]:
+        per_unit = _quantity(mat["actual_per_unit"])
+        if per_unit <= QUANTITY_ZERO:
+            continue
+        lines_payload.append(
+            {
+                "inventory_item": InventoryItem.objects.get(pk=mat["inventory_item_id"]),
+                "quantity_per_unit": per_unit,
+                "wastage_percent": Decimal("0.00"),
+                "sort_order": idx,
+                "notes": f"Derived from {job.job_no} actual usage",
+            }
+        )
+        idx += 1
+    if not lines_payload:
+        raise ValueError("Cannot create BOM revision: job has no net positive material usage.")
+
+    new_bom = ManufacturingBom.objects.create(
+        finished_good_inventory_item=fg,
+        revision_no=max_rev + 1,
+        status=ManufacturingBomStatus.DRAFT,
+        is_default=False,
+        notes=_string(notes) or f"Revision created from actuals of {job.job_no}",
+    )
+    _replace_bom_lines(bom=new_bom, lines=lines_payload)
+    if activate:
+        new_bom, _ = activate_manufacturing_bom(bom_id=new_bom.id, performed_by=performed_by)
+        if set_default:
+            ManufacturingBom.objects.filter(
+                finished_good_inventory_item=fg,
+                is_default=True,
+                status=ManufacturingBomStatus.ACTIVE,
+            ).exclude(pk=new_bom.id).update(is_default=False)
+            new_bom.is_default = True
+            new_bom.save(update_fields=["is_default", "updated_at"])
+    return new_bom

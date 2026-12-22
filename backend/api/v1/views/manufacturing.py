@@ -234,3 +234,26 @@ class ProductionJobViewSet(AdminManufacturingModelViewSet):
         payload = ProductionJobSerializer(updated_job, context=self.get_serializer_context())
         return Response({"updated": True, "job": payload.data}, status=status.HTTP_200_OK)
 
+    @action(detail=True, methods=["get"], url_path="cost-sheet")
+    def cost_sheet(self, request, pk=None):
+        from manufacturing.services.production_service import build_production_job_cost_sheet
+
+        return Response(build_production_job_cost_sheet(self.get_object()), status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"], url_path="create-bom-revision")
+    def create_bom_revision(self, request, pk=None):
+        from manufacturing.services.production_service import create_bom_revision_from_job
+
+        try:
+            new_bom = create_bom_revision_from_job(
+                job_id=self.get_object().id,
+                performed_by=request.user,
+                activate=bool(request.data.get("activate", False)),
+                set_default=bool(request.data.get("set_default", True)),
+                notes=str(request.data.get("notes") or ""),
+            )
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        payload = ManufacturingBomSerializer(new_bom, context=self.get_serializer_context())
+        return Response({"created": True, "bom": payload.data}, status=status.HTTP_201_CREATED)
+

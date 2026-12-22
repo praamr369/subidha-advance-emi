@@ -105,6 +105,11 @@ class ProductionMaterialEntryKind(models.TextChoices):
     RETURN = "RETURN", "Return"
 
 
+class ProductionExecutionMode(models.TextChoices):
+    IN_HOUSE = "IN_HOUSE", "In-House Manufacturing"
+    VENDOR_OUTSOURCE = "VENDOR_OUTSOURCE", "Vendor Outsource"
+
+
 class ManufacturingBom(ManufacturingTimeStampedModel):
     bom_no = models.CharField(max_length=40, unique=True, default=generate_bom_no, db_index=True)
     finished_good_inventory_item = models.ForeignKey(
@@ -326,6 +331,43 @@ class ProductionJob(ManufacturingTimeStampedModel):
         db_index=True,
         help_text="MANUFACTURING = normal production; FINISHING = post-production finishing work (polish, install, woodwork, etc.)",
     )
+    execution_mode = models.CharField(
+        max_length=24,
+        choices=ProductionExecutionMode.choices,
+        default=ProductionExecutionMode.IN_HOUSE,
+        db_index=True,
+        help_text="IN_HOUSE = own workshop/staff; VENDOR_OUTSOURCE = outsourced to external vendor.",
+    )
+    vendor = models.ForeignKey(
+        "accounting.Vendor",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="outsourced_production_jobs",
+    )
+    vendor_challan_no = models.CharField(max_length=80, blank=True, default="")
+    vendor_bill_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+        help_text="Direct outsource manufacturing charge billed by vendor.",
+    )
+    vendor_transport_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+        help_text="Transport cost for sending/receiving outsourced finished goods.",
+    )
+    vendor_purchase_bill = models.ForeignKey(
+        "inventory.PurchaseBill",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="outsourced_production_jobs",
+        help_text="Optional linked Purchase Bill in Vendor Ledger (hybrid outsource costing).",
+    )
     finishing_category = models.CharField(
         max_length=16,
         choices=FinishingCategory.choices,
@@ -389,12 +431,23 @@ class ProductionJob(ManufacturingTimeStampedModel):
 
     @property
     def total_production_cost(self) -> Decimal:
-        """Sum of material, labor, and overhead costs for this job."""
+        """Sum of material, labor, overhead, and optional vendor outsource costs for this job."""
         return (
             (self.total_issued_cost or MONEY_ZERO)
             + (self.labor_cost or MONEY_ZERO)
             + (self.overhead_cost or MONEY_ZERO)
+            + (self.vendor_bill_amount or MONEY_ZERO)
+            + (self.vendor_transport_cost or MONEY_ZERO)
         )
+
+    @property
+    def completion_days(self) -> int | None:
+        if not self.completed_at:
+            return None
+        start_dt = self.started_at or self.released_at or self.created_at
+        if not start_dt:
+            return None
+        return max(0, (self.completed_at.date() - start_dt.date()).days)
 
     @property
     def finished_goods_unit_cost(self) -> Decimal:
@@ -738,6 +791,9 @@ class ProductionLaborLine(ManufacturingTimeStampedModel):
         default=MONEY_ZERO,
         validators=[MinValueValidator(MONEY_ZERO)],
     )
+    work_started_date = models.DateField(null=True, blank=True)
+    work_completed_date = models.DateField(null=True, blank=True)
+    days_taken = models.PositiveSmallIntegerField(null=True, blank=True)
     is_posted = models.BooleanField(default=False, db_index=True)
     posted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     posted_by = models.ForeignKey(
@@ -746,6 +802,13 @@ class ProductionLaborLine(ManufacturingTimeStampedModel):
         null=True,
         blank=True,
         related_name="posted_production_labor_lines",
+    )
+    posted_journal_entry = models.OneToOneField(
+        JournalEntry,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="production_labor_line",
     )
 
     class Meta:
@@ -767,6 +830,8 @@ class ProductionLaborLine(ManufacturingTimeStampedModel):
     def save(self, *args, **kwargs):
         _guard_posted_line(self)
         self.activity_name = (self.activity_name or "").strip()
+        if self.work_started_date and self.work_completed_date:
+            self.days_taken = max(0, (self.work_completed_date - self.work_started_date).days)
         self.full_clean()
         super().save(*args, **kwargs)
         if getattr(self.production_job, "update_labor_cost", None):

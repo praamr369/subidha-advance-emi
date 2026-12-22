@@ -16,12 +16,15 @@ import { formatRupee } from "@/lib/utils/currency";
 import {
   cancelProductionJob,
   completeProductionJob,
+  createBomRevisionFromJob,
   getProductionJob,
+  getProductionJobCostSheet,
   postProductionMaterials,
   postProductionOutput,
   postProductionLabor,
   releaseProductionJob,
   type ProductionJob,
+  type ProductionJobCostSheet,
 } from "@/services/manufacturing";
 import { listHrStaff, type HrStaff } from "@/services/admin-hr";
 
@@ -66,6 +69,7 @@ export default function AdminManufacturingJobDetailPage() {
     notes: "",
   });
   const [employees, setEmployees] = useState<HrStaff[]>([]);
+  const [costSheet, setCostSheet] = useState<ProductionJobCostSheet | null>(null);
   const [laborForm, setLaborForm] = useState({
     id: undefined as number | undefined,
     employee: "",
@@ -101,6 +105,9 @@ export default function AdminManufacturingJobDetailPage() {
       setJob(rqQuery.data.next);
       setEmployees(rqQuery.data.staffRes.results);
       setErrorState(null);
+      if (jobId) {
+        getProductionJobCostSheet(jobId as string).then(setCostSheet).catch(() => setCostSheet(null));
+      }
     } else if (rqQuery.error) {
       setJob(null);
     }
@@ -895,6 +902,103 @@ export default function AdminManufacturingJobDetailPage() {
                 </div>
               </ERPSectionShell>
             </div>
+
+            {costSheet && (
+              <ERPSectionShell
+                title="Planned vs Actual Cost Sheet & BOM Revision"
+                description="Full per-bed manufacturing cost (Raw Materials + Labor + Overhead + Vendor Outsource) with safe Rev+1 BOM versioning."
+              >
+                <div className="space-y-4">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="rounded-xl border border-border bg-background p-3">
+                      <div className="text-[11px] font-semibold uppercase text-muted-foreground">Execution Mode</div>
+                      <div className="mt-1 text-sm font-bold">{costSheet.execution_mode === "VENDOR_OUTSOURCE" ? "Vendor Outsource" : "In-House"}</div>
+                      {costSheet.vendor_name && <div className="text-xs text-muted-foreground">{costSheet.vendor_name} {costSheet.vendor_challan_no ? `· ${costSheet.vendor_challan_no}` : ""}</div>}
+                    </div>
+                    <div className="rounded-xl border border-border bg-background p-3">
+                      <div className="text-[11px] font-semibold uppercase text-muted-foreground">Total Job Cost</div>
+                      <div className="mt-1 text-lg font-bold tabular-nums">{formatRupee(costSheet.totals.total_production_cost)}</div>
+                      <div className="text-[11px] text-muted-foreground">Raw {formatRupee(costSheet.totals.raw_material_cost)} · Lab {formatRupee(costSheet.totals.labor_cost)}</div>
+                    </div>
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 dark:border-emerald-900 dark:bg-emerald-950/20">
+                      <div className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">Cost / Finished Unit</div>
+                      <div className="mt-1 text-lg font-bold tabular-nums text-emerald-800 dark:text-emerald-200">{formatRupee(costSheet.totals.cost_per_finished_unit)}</div>
+                      <div className="text-[11px] text-muted-foreground">Basis qty: {costSheet.output_basis_qty}</div>
+                    </div>
+                    <div className="rounded-xl border border-border bg-background p-3">
+                      <div className="text-[11px] font-semibold uppercase text-muted-foreground">Outsource / Bill / Days</div>
+                      <div className="mt-1 text-sm font-bold tabular-nums">
+                        {Number(costSheet.totals.vendor_bill_amount) > 0 ? formatRupee(costSheet.totals.vendor_bill_amount) : "—"}
+                        {costSheet.completion_days != null ? ` · ${costSheet.completion_days}d` : ""}
+                      </div>
+                      {costSheet.vendor_purchase_bill_no && <div className="text-[11px] text-muted-foreground">Bill: {costSheet.vendor_purchase_bill_no}</div>}
+                    </div>
+                  </div>
+
+                  {costSheet.materials.length > 0 && (
+                    <div className="overflow-x-auto rounded-xl border border-border">
+                      <table className="min-w-full text-xs">
+                        <thead className="bg-muted/60 text-left text-[11px] font-semibold uppercase text-muted-foreground">
+                          <tr>
+                            <th className="px-3 py-2">Material</th>
+                            <th className="px-3 py-2 text-right">Planned</th>
+                            <th className="px-3 py-2 text-right">Issued</th>
+                            <th className="px-3 py-2 text-right">Returned</th>
+                            <th className="px-3 py-2 text-right">Net Used</th>
+                            <th className="px-3 py-2 text-right">Variance</th>
+                            <th className="px-3 py-2 text-right">Actual / Unit</th>
+                            <th className="px-3 py-2 text-right">Cost</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {costSheet.materials.map((m) => (
+                            <tr key={m.inventory_item_id}>
+                              <td className="px-3 py-2 font-medium">{m.name} <span className="text-muted-foreground">({m.unit_of_measure})</span></td>
+                              <td className="px-3 py-2 text-right tabular-nums">{m.planned_qty}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{m.issued_qty}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{m.returned_qty}</td>
+                              <td className="px-3 py-2 text-right font-semibold tabular-nums">{m.net_used_qty}</td>
+                              <td className={`px-3 py-2 text-right font-bold tabular-nums ${m.status === "EXCESS" ? "text-rose-700" : m.status === "SAVED" ? "text-emerald-700" : "text-muted-foreground"}`}>
+                                {m.variance_qty}
+                              </td>
+                              <td className="px-3 py-2 text-right tabular-nums">{m.actual_per_unit}</td>
+                              <td className="px-3 py-2 text-right font-semibold tabular-nums">{formatRupee(m.actual_cost)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">
+                      Purana Active BOM kabhi change nahi hota. Actual usage se nayi Revision (Rev+1) banegi taaki costing aur audit 100% accurate rahe.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={saving || costSheet.materials.length === 0}
+                      onClick={async () => {
+                        if (!job) return;
+                        try {
+                          setSaving(true);
+                          setNotice(null);
+                          const res = await createBomRevisionFromJob(job.id, { activate: false, set_default: true });
+                          setNotice(`New BOM Draft ${res.bom.bom_no} (Rev ${res.bom.revision_no}) created from actual usage.`);
+                          await loadPage();
+                        } catch (err) {
+                          setErrorState(toErrorMessage(err));
+                        } finally {
+                          setSaving(false);
+                        }
+                      }}
+                      className="rounded-xl border border-primary bg-primary/10 px-4 py-2 text-xs font-bold text-primary hover:bg-primary/20 disabled:opacity-60"
+                    >
+                      + Create New BOM Revision (Rev+1) from Actuals
+                    </button>
+                  </div>
+                </div>
+              </ERPSectionShell>
+            )}
           </>
         ) : null}
       </div>

@@ -149,9 +149,23 @@ export type ProductionJob = {
   stock_location_name?: string | null;
   planned_output_qty: string;
   completed_output_qty: string;
+  execution_mode?: "IN_HOUSE" | "VENDOR_OUTSOURCE";
+  execution_mode_display?: string;
+  vendor?: number | null;
+  vendor_name?: string | null;
+  vendor_challan_no?: string;
+  vendor_bill_amount?: string;
+  vendor_transport_cost?: string;
+  vendor_purchase_bill?: number | null;
+  vendor_purchase_bill_no?: string | null;
   total_issued_cost: string;
   total_received_cost: string;
   total_scrap_cost: string;
+  labor_cost?: string;
+  overhead_cost?: string;
+  total_production_cost?: string;
+  finished_goods_unit_cost?: string;
+  completion_days?: number | null;
   wip_cost: string;
   costing_status: "PENDING" | "READY" | "DEFERRED";
   accounting_status: "NOT_REQUIRED" | "PENDING" | "POSTED" | "DEFERRED";
@@ -404,4 +418,55 @@ export function postProductionLabor(
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export type ProductionJobCostSheet = {
+  job_id: number;
+  job_no: string;
+  execution_mode: "IN_HOUSE" | "VENDOR_OUTSOURCE";
+  vendor_name: string | null;
+  vendor_challan_no: string;
+  vendor_purchase_bill_no: string | null;
+  output_basis_qty: string;
+  completion_days: number | null;
+  totals: {
+    raw_material_cost: string;
+    labor_cost: string;
+    overhead_cost: string;
+    vendor_bill_amount: string;
+    vendor_transport_cost: string;
+    total_production_cost: string;
+    cost_per_finished_unit: string;
+  };
+  materials: Array<{
+    inventory_item_id: number;
+    sku: string;
+    name: string;
+    unit_of_measure: string;
+    planned_qty: string;
+    issued_qty: string;
+    returned_qty: string;
+    net_used_qty: string;
+    variance_qty: string;
+    status: "EXCESS" | "SAVED" | "EXACT";
+    actual_cost: string;
+    actual_per_unit: string;
+  }>;
+};
+
+export function getProductionJobCostSheet(id: number | string) {
+  return apiFetch<ProductionJobCostSheet>(`/manufacturing/jobs/${id}/cost-sheet/`);
+}
+
+export function createBomRevisionFromJob(
+  id: number | string,
+  payload: { activate?: boolean; set_default?: boolean; notes?: string } = {}
+) {
+  return apiFetch<{ created: boolean; bom: ManufacturingBom }>(
+    `/manufacturing/jobs/${id}/create-bom-revision/`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
 }

@@ -12,8 +12,23 @@ export type MaintenanceOrderStatus =
   | "SCRAPPED"
   | "CANCELLED";
 
+export type MaintenanceMaterialEntryKind = "ISSUE" | "RETURN";
+export type MaintenanceWorkStage =
+  | "FITTING_WOODWORK"
+  | "POLISH"
+  | "UPHOLSTERY"
+  | "PACKING"
+  | "OTHER";
+export type MaintenanceWageType = "PIECE_RATE" | "HOURLY" | "FIXED";
+
 export type MaintenanceMaterialLine = {
   id?: number;
+  entry_kind?: MaintenanceMaterialEntryKind;
+  entry_kind_label?: string;
+  stage?: MaintenanceWorkStage;
+  stage_label?: string;
+  issued_to_employee_id?: number | null;
+  issued_to_employee_name?: string | null;
   inventory_item_id?: number | null;
   inventory_sku?: string | null;
   material_name: string;
@@ -27,7 +42,75 @@ export type MaintenanceMaterialLine = {
   stock_location_name?: string | null;
   stock_deducted?: boolean;
   stock_ledger_id?: number | null;
+  issued_at?: string | null;
   notes?: string;
+};
+
+export type MaintenanceMaterialSummaryRow = {
+  key: string;
+  inventory_item_id: number | null;
+  material_name: string;
+  unit_of_measure: string;
+  stage: MaintenanceWorkStage;
+  stage_label: string;
+  issued_qty: string;
+  returned_qty: string;
+  net_used_qty: string;
+  net_cost: string;
+  live_stock_remaining: string | null;
+};
+
+export type MaintenanceLaborLine = {
+  id?: number;
+  stage: MaintenanceWorkStage;
+  stage_label?: string;
+  employee_id?: number | null;
+  employee_name?: string | null;
+  technician_id?: number | null;
+  technician_name?: string | null;
+  service_id?: number | null;
+  service_name?: string | null;
+  work_part?: string;
+  activity_name: string;
+  wage_type: MaintenanceWageType;
+  wage_type_label?: string;
+  piece_count: string;
+  rate_per_unit: string;
+  wage_amount: string;
+  work_started_date?: string | null;
+  work_completed_date?: string | null;
+  days_taken?: number | null;
+  is_paid?: boolean;
+  payment_date?: string | null;
+  payment_mode?: string;
+  finance_account_id?: number | null;
+  finance_account_name?: string | null;
+  reference_no?: string;
+  advance_adjusted_amount?: string;
+  net_paid_amount?: string;
+  salary_sheet_id?: number | null;
+  paid_at?: string | null;
+  notes?: string;
+};
+
+export type MaintenanceLaborSummary = {
+  total_labor_cost: string;
+  paid_total?: string;
+  unpaid_total?: string;
+  advance_adjusted_total?: string;
+  by_worker: Array<{
+    key: string;
+    name: string;
+    employee_id: number | null;
+    technician_id: number | null;
+    total_pieces: string;
+    total_wage: string;
+    paid_wage?: string;
+    unpaid_wage: string;
+    advance_adjusted?: string;
+    advance_outstanding?: string;
+  }>;
+  by_stage: Record<string, string>;
 };
 
 export type MaintenanceOrderEvent = {
@@ -88,6 +171,8 @@ export type MaintenanceOrder = {
   dispatched_at: string | null;
   expected_return_date: string | null;
   completed_at: string | null;
+  completion_days?: number | null;
+  days_elapsed?: number | null;
   estimated_repair_cost: string;
   estimated_material_cost: string;
   estimated_transport_cost: string;
@@ -128,6 +213,9 @@ export type MaintenanceOrder = {
   created_at: string | null;
   updated_at: string | null;
   material_lines?: MaintenanceMaterialLine[];
+  material_summary?: MaintenanceMaterialSummaryRow[];
+  labor_lines?: MaintenanceLaborLine[];
+  labor_summary?: MaintenanceLaborSummary;
   events?: MaintenanceOrderEvent[];
 };
 
@@ -397,5 +485,26 @@ export function openMaintenanceDocumentPdf(
   return openAuthenticatedBillFile(
     apiPaths.maintenance.document(id, docType),
     `${docType.toLowerCase()}-mnt-${id}.pdf`
+  );
+}
+
+export function payMaintenanceLaborLine(
+  orderId: number | string,
+  laborLineId: number | string,
+  payload: {
+    finance_account_id?: number | null;
+    payment_mode?: string;
+    payment_date?: string;
+    reference_no?: string;
+    advance_adjust_amount?: string;
+    work_completed_date?: string;
+  }
+) {
+  return apiFetch<MaintenanceOrder>(
+    `/admin/maintenance/orders/${orderId}/labor/${laborLineId}/pay/`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
   );
 }
