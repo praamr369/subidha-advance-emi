@@ -149,6 +149,10 @@ export type WhatsAppDirectInitialData = {
   paidAmount?: string | number;
   month?: string | number;
   planLabel?: string;
+  dueDate?: string;
+  batchCode?: string;
+  billingDay?: string;
+  language?: "en" | "hi" | "bn";
   sourceModel?: string;
   sourceId?: string;
 };
@@ -222,7 +226,105 @@ const TEMPLATE_OPTIONS: EventTemplateOption[] = [
     value: "DUE_REMINDER",
     label: "Instalment Due",
     icon: Clock,
-    description: "Upcoming monthly EMI or rent instalment reminder.",
+    description: "Upcoming monthly SFEMI or rent instalment reminder with due date.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "RENT_RECURRING_REMINDER",
+    label: "Rent Monthly Date",
+    icon: Calendar,
+    description: "Recurring monthly rent billing date & due reminder for rental customers.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "SFEMI_BATCH_ENTRY",
+    label: "SFEMI Batch Entry",
+    icon: CheckSquare,
+    description: "Confirm batch enrollment with SFEMI ID, batch code & monthly due date.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "SFEMI_GROUP_PROMOTION",
+    label: "SFEMI Group Benefit",
+    icon: Award,
+    description: "Group announcement showing selected SFEMI ID with remaining future EMIs waived.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "SFEMI_GROUP_DUE",
+    label: "SFEMI Group Due",
+    icon: Users,
+    description: "Group broadcast reminding batch members of the monthly SFEMI due date.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "OVERDUE_NOTICE",
+    label: "Overdue Notice",
+    icon: AlertCircle,
+    description: "Strict overdue payment notice with late fee/penalty & due date.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "CONTRACT_SIGN_LINK",
+    label: "Contract E-Sign Link",
+    icon: FileCheck,
+    description: "Send mobile digital signature link for contract terms.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "DEPOSIT_SETTLEMENT",
+    label: "Deposit Refund",
+    icon: Coins,
+    description: "Share rental/lease security deposit deduction & net refund UTR.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "QUOTATION_SHARE",
+    label: "Quotation / Estimate",
+    icon: FileSpreadsheet,
+    description: "Share brochure price estimate / quotation link.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "LEASE_RENEWAL_REMINDER",
+    label: "Lease Renewal",
+    icon: RefreshCw,
+    description: "Alert customer when lease/rent tenure is ending soon.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "CONTRACT_AMENDMENT",
+    label: "Contract Update",
+    icon: FileText,
+    description: "Confirm product swap/upgrade or monthly amount amendment.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "REFUND_CREDIT_NOTE",
+    label: "Refund / Credit Note",
+    icon: Receipt,
+    description: "Send direct sale return, credit note, or overpayment refund UTR.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "SUPPORT_TICKET_UPDATE",
+    label: "Support Ticket",
+    icon: Wrench,
+    description: "Send complaint ticket status or resolution confirmation.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "SFEMI_BATCH_COMPLETED",
+    label: "SFEMI Completed",
+    icon: CheckCircle2,
+    description: "Confirm SFEMI contract tenure completion & NOC / settlement.",
+    category: "CUSTOMER",
+  },
+  {
+    value: "PICKUP_SCHEDULED",
+    label: "Return Pickup",
+    icon: Truck,
+    description: "Confirm scheduled rental/lease return pickup date & driver.",
     category: "CUSTOMER",
   },
   {
@@ -369,6 +471,41 @@ const TEMPLATE_OPTIONS: EventTemplateOption[] = [
     description: "Send partner commission ledger statement.",
     category: "PARTNER",
   },
+  {
+    value: "PARTNER_COMMISSION_PAID",
+    label: "Commission Paid (UTR)",
+    icon: CheckCircle2,
+    description: "Confirm paid commission voucher, UTR & remaining balance.",
+    category: "PARTNER",
+  },
+  {
+    value: "PARTNER_CUSTOMER_OVERDUE",
+    label: "Customer Overdue",
+    icon: AlertCircle,
+    description: "Alert partner to follow up with an overdue attached customer.",
+    category: "PARTNER",
+  },
+  {
+    value: "PARTNER_MONTHLY_SUMMARY",
+    label: "Monthly Summary",
+    icon: Award,
+    description: "Monthly enrollments, active contracts & commission summary.",
+    category: "PARTNER",
+  },
+  {
+    value: "PARTNER_BENEFIT_ALERT",
+    label: "SFEMI Benefit Alert",
+    icon: Gift,
+    description: "Notify partner when an attached SFEMI ID receives monthly waiver benefit.",
+    category: "PARTNER",
+  },
+  {
+    value: "PARTNER_WELCOME",
+    label: "Partner Welcome",
+    icon: KeyRound,
+    description: "Share partner code, commission %, login ID & portal access.",
+    category: "PARTNER",
+  },
 
   // --- Staff Templates ---
   {
@@ -404,6 +541,55 @@ const TEMPLATE_OPTIONS: EventTemplateOption[] = [
     label: "Onboarding & Agreement",
     icon: KeyRound,
     description: "Send employee code, login ID, portal access & salary agreement.",
+    category: "STAFF",
+  },
+  {
+    value: "STAFF_JOB_ASSIGNED",
+    label: "Job Assigned",
+    icon: Wrench,
+    description: "Assign fitting/polish/maintenance job with piece rate & target date.",
+    category: "STAFF",
+  },
+  {
+    value: "STAFF_WORKSHEET_PAYOUT",
+    label: "Work Sheet Payout",
+    icon: Coins,
+    description: "Send per-piece gross work, advance cut & net Cash/UPI payout receipt.",
+    category: "STAFF",
+  },
+  {
+    value: "STAFF_ADVANCE_GIVEN",
+    label: "Advance Disbursed",
+    icon: CreditCard,
+    description: "Confirm newly given Cash/UPI staff advance & total pending balance.",
+    category: "STAFF",
+  },
+  {
+    value: "STAFF_DELIVERY_TASK",
+    label: "Delivery Duty Slip",
+    icon: Truck,
+    description: "Send driver/helper task with items, collect amount & GPS map link.",
+    category: "STAFF",
+  },
+  {
+    value: "STAFF_LEAVE_DECISION",
+    label: "Leave Decision",
+    icon: Calendar,
+    description: "Notify staff of leave approval or rejection.",
+    category: "STAFF",
+  },
+  {
+    value: "STAFF_EXPENSE_UPDATE",
+    label: "Expense Claim",
+    icon: Receipt,
+    description: "Update staff on fuel/hardware/expense reimbursement status.",
+    category: "STAFF",
+  },
+  {
+    value: "STAFF_MATERIAL_SLIP",
+    label: "Material Issue Slip",
+    icon: PackageCheck,
+    description: "Confirm polish, thinner, nails, fevicol or wood issued/returned.",
     category: "STAFF",
   },
 
@@ -472,6 +658,7 @@ export default function WhatsAppDirectSenderModal({
   const [isSearching, setIsSearching] = useState(false);
 
   const [eventType, setEventType] = useState("BILL_INVOICE");
+  const [msgLang, setMsgLang] = useState<"en" | "hi" | "bn">("en");
 
   // Template fields
   const [amount, setAmount] = useState("");
@@ -480,6 +667,19 @@ export default function WhatsAppDirectSenderModal({
   const [docUrl, setDocUrl] = useState("");
   const [productName, setProductName] = useState("");
   const [dateStr, setDateStr] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [batchCode, setBatchCode] = useState("");
+  const [billingDay, setBillingDay] = useState("");
+  const [penaltyAmount, setPenaltyAmount] = useState("");
+  const [deductionAmount, setDeductionAmount] = useState("");
+  const [netAmount, setNetAmount] = useState("");
+  const [gpsLink, setGpsLink] = useState("");
+  const [driverInfo, setDriverInfo] = useState("");
+  const [materialSummary, setMaterialSummary] = useState("");
+  const [pieceCount, setPieceCount] = useState("");
+  const [ratePerUnit, setRatePerUnit] = useState("");
+  const [partnerCode, setPartnerCode] = useState("");
+  const [commissionRate, setCommissionRate] = useState("");
   const [offerText, setOfferText] = useState("");
   const [customText, setCustomText] = useState("");
   const [deliveryDate, setDeliveryDate] = useState("");
@@ -723,8 +923,36 @@ export default function WhatsAppDirectSenderModal({
               product: s.product,
               tenure: s.tenure,
               sfemiId: s.sfemi_id,
+              batchCode: s.batch_code || "",
+              billingDay: s.billing_day || "",
+              dueDate: s.next_due_date || "",
               status: s.status,
               planLabel: isRentLease ? s.plan_type.toLowerCase() : "Advance EMI (SFEMI)",
+            },
+          });
+        }
+        for (const em of res.emis_due || []) {
+          const url = em.is_registered ? resolveOriginUrl(em.doc_url) : "";
+          items.push({
+            id: `emi-${em.id}`,
+            kind: "OUTSTANDING",
+            categoryLabel: em.status === "OVERDUE" ? "Overdue Instalment" : "Instalment Due",
+            documentNo: `${em.ref} · M${em.month_no}`,
+            date: em.due_date,
+            amount: em.amount,
+            balance: em.amount,
+            status: em.status,
+            title: `Month ${em.month_no} · Due ${em.due_date}`,
+            docUrl: url,
+            previewUrl: "",
+            recommendedTemplate: "DUE_REMINDER",
+            amountToApply: em.amount,
+            refToApply: em.ref,
+            isRegistered: em.is_registered,
+            extraFields: {
+              dueDate: em.due_date,
+              status: em.status,
+              period: `Month ${em.month_no}`,
             },
           });
         }
@@ -798,6 +1026,7 @@ export default function WhatsAppDirectSenderModal({
             isRegistered: o.is_registered,
             pdfApiPath: o.pdf_api_path || "",
             pdfFilename: o.pdf_filename || "",
+            extraFields: { dueDate: o.due_date || "", balance: o.balance },
           });
         }
       } else if (res.role === "VENDOR") {
@@ -997,6 +1226,10 @@ export default function WhatsAppDirectSenderModal({
     if (extra.username !== undefined) setUsername(extra.username);
     if (extra.portalUrl !== undefined) setPortalUrl(extra.portalUrl);
     if (extra.itemsSummary !== undefined) setItemsSummary(extra.itemsSummary);
+    if (extra.dueDate !== undefined) setDueDate(extra.dueDate);
+    if (extra.batchCode !== undefined) setBatchCode(extra.batchCode);
+    if (extra.billingDay !== undefined) setBillingDay(extra.billingDay);
+    if (extra.language !== undefined) setMsgLang(extra.language);
   };
 
   const handleSelectCustomerDoc = (doc: CustomerDocItem) => {
@@ -1232,6 +1465,10 @@ export default function WhatsAppDirectSenderModal({
     if (data.paidAmount !== undefined) setPaidAmount(String(data.paidAmount));
     if (data.month !== undefined) setBenefitMonth(String(data.month));
     if (data.planLabel !== undefined) setPlanLabel(data.planLabel);
+    if (data.dueDate !== undefined) setDueDate(data.dueDate);
+    if (data.batchCode !== undefined) setBatchCode(data.batchCode);
+    if (data.billingDay !== undefined) setBillingDay(data.billingDay);
+    if (data.language !== undefined) setMsgLang(data.language);
     if (data.sourceModel) setSourceModel(data.sourceModel);
     if (data.sourceId) setSourceId(data.sourceId);
 
@@ -1350,13 +1587,92 @@ export default function WhatsAppDirectSenderModal({
     const ref = refNo.trim() || "REF-001";
     const amt = amount.trim() || "0";
     const date = dateStr.trim() || new Date().toISOString().split("T")[0];
+    const due = dueDate.trim() || date;
+    const explicitDue = dueDate.trim();
+    const bCode = batchCode.trim();
+    const bDay = billingDay.trim();
     const doc = docUrl.trim();
     const docLinkText = doc ? `\n\n📄 View Document: ${doc}` : "";
+    const lang = msgLang;
+    const dueLine = explicitDue
+      ? lang === "hi"
+        ? `\nअंतिम तिथि (Due Date): ${explicitDue}`
+        : lang === "bn"
+          ? `\nশেষ তারিখ (Due Date): ${explicitDue}`
+          : `\nDue Date: ${explicitDue}`
+      : "";
+    const batchLine = bCode
+      ? lang === "hi"
+        ? `\nबैच: ${bCode}`
+        : lang === "bn"
+          ? `\nব্যাচ: ${bCode}`
+          : `\nBatch: ${bCode}`
+      : "";
+    const batchDisplay = bCode || "SFEMI Batch";
     const defaultLoginUrl =
       portalUrl.trim() ||
       (typeof window !== "undefined" ? `${window.location.origin}/login` : "https://subidha.com/login");
 
     switch (eventType) {
+      case "RENT_RECURRING_REMINDER": {
+        const prod = productName.trim() || "your rented furniture";
+        if (lang === "hi") {
+          const dayLine = bDay ? `\nमासिक बिलिंग दिन: हर महीने की ${bDay} तारीख` : "";
+          return `नमस्ते ${name} जी,\n${company} की ओर से मासिक किराया (Rent) रिमाइंडर:\nकॉन्ट्रैक्ट: ${ref}\nसामान: ${prod}\nमासिक किराया: ₹${amt}${dayLine}\nअंतिम तिथि (Due Date): ${due}${docLinkText}\n\nकृपया समय पर भुगतान करें ताकि सेवा सुचारू रहे। UPI लिंक के लिए यहाँ रिप्लाई करें। — ${company}`;
+        }
+        if (lang === "bn") {
+          const dayLine = bDay ? `\nমাসিক বিলিং দিন: প্রতি মাসের ${bDay} তারিখ` : "";
+          return `নমস্কার ${name},\n${company} থেকে মাসিক ভাড়া (Rent) রিমাইন্ডার:\nচুক্তি: ${ref}\nপণ্য: ${prod}\nমাসিক ভাড়া: ₹${amt}${dayLine}\nশেষ তারিখ (Due Date): ${due}${docLinkText}\n\nনিরবচ্ছিন্ন পরিষেবার জন্য শেষ তারিখের মধ্যে পেমেন্ট করুন। UPI লিঙ্কের জন্য রিপ্লাই করুন। — ${company}`;
+        }
+        const dayLine = bDay ? `\nRecurring Billing Day: Every month on day ${bDay}` : "";
+        return `Dear ${name},\nMonthly Rent Reminder from ${company}:\nContract: ${ref}\nItem: ${prod}\nMonthly Rent: ₹${amt}${dayLine}\nDue Date: ${due}${docLinkText}\n\nPlease pay on or before the due date to continue uninterrupted service. Reply here for UPI link. — ${company}`;
+      }
+
+      case "SFEMI_BATCH_ENTRY": {
+        const prod = productName.trim() || "SFEMI Furniture Plan";
+        const ten = tenure.trim() || "12";
+        const sId = sfemiId.trim();
+        const sIdLine = sId ? `\nSFEMI ID: ${sId}` : "";
+        if (lang === "hi") {
+          return `${company} में आपका स्वागत है, ${name} जी!\nआपकी SFEMI बैच एंट्री कन्फर्म हो गई है।\nकॉन्ट्रैक्ट: ${ref}\nप्रोडक्ट: ${prod}${batchLine}${sIdLine}\nअवधि: ${ten} महीने | मासिक राशि: ₹${amt}${dueLine}${docLinkText}\n\nहमारे साथ जुड़ने के लिए धन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `${company}-এ স্বাগতম, ${name}!\nআপনার SFEMI ব্যাচ এন্ট্রি কনফার্ম হয়েছে।\nচুক্তি: ${ref}\nপণ্য: ${prod}${batchLine}${sIdLine}\nমেয়াদ: ${ten} মাস | মাসিক কিস্তি: ₹${amt}${dueLine}${docLinkText}\n\nআমাদের সাথে যুক্ত হওয়ার জন্য ধন্যবাদ! — ${company}`;
+        }
+        return `Welcome to ${company}, ${name}!\nYour SFEMI Advance EMI batch entry is confirmed.\nContract: ${ref}\nProduct: ${prod}${batchLine}${sIdLine}\nTenure: ${ten} months | Monthly: ₹${amt}${dueLine}${docLinkText}\n\nThank you for joining ${company}!`;
+      }
+
+      case "SFEMI_GROUP_PROMOTION": {
+        const mNo = benefitMonth.trim() || period.trim() || "This Month";
+        const sId = sfemiId.trim() || "—";
+        const wName = referredCustomerName.trim() ? ` (${referredCustomerName.trim()})` : "";
+        if (lang === "hi") {
+          return `सभी SFEMI सदस्यों (${batchDisplay}) को नमस्ते,\n${company} की ओर से मासिक प्रमोशनल बेनिफिट अपडेट:\nमाह: ${mNo}\nचयनित SFEMI ID: ${sId}${wName}\nलाभ: SFEMI नियमों के अनुसार बाकी भविष्य की किस्तें माफ (Waived)।\n\nहार्दिक बधाई! अगले महीने की जानकारी इसी ग्रुप में दी जाएगी। — ${company}`;
+        }
+        if (lang === "bn") {
+          return `সম্মানিত SFEMI সদস্যবৃন্দ (${batchDisplay}),\n${company} থেকে মাসিক প্রোমোশনাল বেনিফিট আপডেট:\nমাস: ${mNo}\nনির্বাচিত SFEMI ID: ${sId}${wName}\nসুবিধা: SFEMI নিয়ম অনুযায়ী বাকি ভবিষ্যতের কিস্তি মকুব (Waived)।\n\nআন্তরিক অভিনন্দন! পরবর্তী মাসের আপডেট এই গ্রুপেই জানানো হবে। — ${company}`;
+        }
+        return `Dear SFEMI Members (${batchDisplay}),\nMonthly Promotional Benefit Update from ${company}:\nMonth: ${mNo}\nSelected SFEMI ID: ${sId}${wName}\nBenefit: Remaining future EMIs waived as per SFEMI program rules.\n\nHearty congratulations! Next cycle updates will be shared in this group. — ${company}`;
+      }
+
+      case "SFEMI_GROUP_DUE": {
+        const mNo = benefitMonth.trim() || period.trim() || "This Month";
+        const amtLine =
+          amount.trim() && Number(amount.trim()) > 0
+            ? lang === "hi"
+              ? `\nमासिक राशि: ₹${amt}`
+              : lang === "bn"
+                ? `\nমাসিক কিস্তি: ₹${amt}`
+                : `\nMonthly Amount: ₹${amt}`
+            : "";
+        if (lang === "hi") {
+          return `सभी SFEMI सदस्यों (${batchDisplay}) को नमस्ते,\n${company} की ओर से मासिक किस्त अंतिम तिथि रिमाइंडर:\nमाह: ${mNo}\nअंतिम तिथि (Due Date): ${due}${amtLine}\n\nकृपया समय पर भुगतान कर अपना SFEMI ID सक्रिय रखें। UPI के लिए शोरूम से संपर्क करें। — ${company}`;
+        }
+        if (lang === "bn") {
+          return `সম্মানিত SFEMI সদস্যবৃন্দ (${batchDisplay}),\n${company} থেকে মাসিক কিস্তির শেষ তারিখ রিমাইন্ডার:\nমাস: ${mNo}\nশেষ তারিখ (Due Date): ${due}${amtLine}\n\nসময়মতো পেমেন্ট করে আপনার SFEMI ID সক্রিয় রাখুন। UPI-এর জন্য শোরুমে যোগাযোগ করুন। — ${company}`;
+        }
+        return `Dear SFEMI Members (${batchDisplay}),\nMonthly EMI Due Date Reminder from ${company}:\nMonth: ${mNo}\nDue Date: ${due}${amtLine}\n\nPlease pay on or before the due date to keep your SFEMI ID active for monthly updates. Contact showroom for UPI payment. — ${company}`;
+      }
       case "REVIEW_REQUEST": {
         const origin =
           typeof window !== "undefined" && window.location?.origin
@@ -1365,13 +1681,25 @@ export default function WhatsAppDirectSenderModal({
         const webappReviewUrl = `${origin}/reviews`;
         const subject = [ref && ref !== "Review Request" ? ref : "", productName.trim() ? `(${productName.trim()})` : ""]
           .filter(Boolean)
-          .join(" ") || "your furniture order";
+          .join(" ") || (lang === "hi" ? "आपके फर्नीचर ऑर्डर" : lang === "bn" ? "আপনার ফার্নিচার অর্ডার" : "your furniture order");
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n\n${subject} के लिए ${company} चुनने के लिए धन्यवाद!\nआशा है आपको हमारे प्रोडक्ट्स और सर्विस पसंद आए होंगे।\n\nकृपया 30 सेकंड निकालकर अपना कीमती रिव्यू दें:\n• वेबऐप पर रिव्यू करें: ${webappReviewUrl}\n\nआपकी राय हमें और बेहतर सेवा देने में मदद करती है।\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n\n${subject}-এর জন্য ${company} বেছে নেওয়ার জন্য ধন্যবাদ!\nআশা করি আমাদের পণ্য ও পরিষেবা আপনার ভালো লেগেছে।\n\nঅনুগ্রহ করে ৩০ সেকেন্ড সময় নিয়ে আপনার মূল্যবান রিভিউ দিন:\n• ওয়েবঅ্যাপে রিভিউ দিন: ${webappReviewUrl}\n\nআপনার মতামত আমাদের আরও ভালো পরিষেবা দিতে সাহায্য করে।\nধন্যবাদ! — ${company}`;
+        }
         return `Namaste ${name},\n\nThank you for choosing ${company} for ${subject}!\nWe hope you are loving our products and service.\n\nCould you please take 30 seconds to share your valuable review?\n• Review on our Webapp: ${webappReviewUrl}\n\nYour feedback helps us serve you better.\nThank you!\n${company}`;
       }
 
       case "CUSTOMER_WELCOME": {
         const uid = username.trim() || phone.trim() || ref;
-        const pHint = passwordHint.trim() || "Login with your registered password / OTP";
+        const pHint = passwordHint.trim() || (lang === "hi" ? "अपने रजिस्टर्ड पासवर्ड / OTP से लॉगिन करें" : lang === "bn" ? "আপনার রেজিস্টার্ড পাসওয়ার্ড / OTP দিয়ে লগইন করুন" : "Login with your registered password / OTP");
+        if (lang === "hi") {
+          return `${company} में आपका स्वागत है, ${name} जी!\nआपकी ग्राहक प्रोफाइल बन गई है (${ref})।\n\nपोर्टल लॉगिन: ${defaultLoginUrl}\nयूजर आईडी: ${uid}\nपासवर्ड / एक्सेस: ${pHint}\n\nकभी भी कॉन्ट्रैक्ट, EMI, रसीद और डिलीवरी स्टेटस देखें! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `${company}-এ স্বাগতম, ${name}!\nআপনার গ্রাহক প্রোফাইল তৈরি হয়েছে (${ref})।\n\nপোর্টাল লগইন: ${defaultLoginUrl}\nইউজার আইডি: ${uid}\nপাসওয়ার্ড / অ্যাক্সেস: ${pHint}\n\nযেকোনো সময় চুক্তি, EMI, রশিদ ও ডেলিভারি স্ট্যাটাস দেখুন! — ${company}`;
+        }
         return `Welcome to ${company}, ${name}!\nYour customer profile is created (${ref}).\n\nPortal Login: ${defaultLoginUrl}\nUser ID: ${uid}\nPassword / Access: ${pHint}\n\nCheck contracts, EMIs, receipts & deliveries anytime! — ${company}`;
       }
 
@@ -1381,14 +1709,26 @@ export default function WhatsAppDirectSenderModal({
         const ten = tenure.trim() || "12";
         const sId = sfemiId.trim() || "Assigned on activation";
         const st = statusLabel.trim() || "CREATED";
-        return `Dear ${name},\nYour ${pLabel} contract (${ref}) for ${prod} has been created on ${date}.\nTenure: ${ten} months | Monthly: ₹${amt}\nSFEMI ID: ${sId} | Status: ${st}${docLinkText}\n\nThank you for choosing ${company}!`;
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\nआपका ${pLabel} कॉन्ट्रैक्ट (${ref}) ${prod} के लिए ${date} को बन गया है।${batchLine}\nअवधि: ${ten} महीने | मासिक: ₹${amt}\nSFEMI ID: ${sId} | स्थिति: ${st}${dueLine}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\nআপনার ${pLabel} চুক্তি (${ref}) ${prod}-এর জন্য ${date} তারিখে তৈরি হয়েছে।${batchLine}\nমেয়াদ: ${ten} মাস | মাসিক: ₹${amt}\nSFEMI ID: ${sId} | অবস্থা: ${st}${dueLine}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
+        return `Dear ${name},\nYour ${pLabel} contract (${ref}) for ${prod} has been created on ${date}.${batchLine}\nTenure: ${ten} months | Monthly: ₹${amt}\nSFEMI ID: ${sId} | Status: ${st}${dueLine}${docLinkText}\n\nThank you for choosing ${company}!`;
       }
 
       case "CONTRACT_ACTIVATED": {
         const pLabel = planLabel.trim() || "SFEMI / Furniture";
         const prod = productName.trim() || "Furniture Contract";
         const sId = sfemiId.trim() ? ` | SFEMI ID: ${sfemiId.trim()}` : "";
-        return `Dear ${name},\nYour ${pLabel} contract (${ref}) for ${prod} is now ACTIVE!\nMonthly Installment: ₹${amt}${sId}${docLinkText}\n\nThank you for choosing ${company}!`;
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\nआपका ${pLabel} कॉन्ट्रैक्ट (${ref}) ${prod} अब सक्रिय (ACTIVE) है।${batchLine}\nमासिक किस्त: ₹${amt}${sId}${dueLine}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\nআপনার ${pLabel} চুক্তি (${ref}) ${prod} এখন সক্রিয় (ACTIVE)।${batchLine}\nমাসিক কিস্তি: ₹${amt}${sId}${dueLine}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
+        return `Dear ${name},\nYour ${pLabel} contract (${ref}) for ${prod} is now ACTIVE!${batchLine}\nMonthly Installment: ₹${amt}${sId}${dueLine}${docLinkText}\n\nThank you for choosing ${company}!`;
       }
 
       case "BILL_INVOICE": {
@@ -1412,104 +1752,255 @@ export default function WhatsAppDirectSenderModal({
               }`
             : "";
         const invoiceLinkLine = doc ? `\n📄 View & Download Invoice: ${doc}` : "";
+        if (lang === "hi") {
+          const hiItems = itemsSummary.trim() ? `\nसामान: ${itemsSummary.trim()}` : productName.trim() ? `\nसामान: ${productName.trim()}` : "";
+          const hiPay =
+            paidAmount.trim() || balance.trim() || statusLabel.trim()
+              ? `\nभुगतान: ₹${paidAmount.trim() || "0.00"}${
+                  balNum > 0
+                    ? ` | बकाया: ₹${balance.trim()}`
+                    : statusLabel.trim()
+                      ? ` | स्थिति: ${statusLabel.trim()}`
+                      : paidNum > 0
+                        ? " | पूरा भुगतान"
+                        : ""
+                }`
+              : "";
+          return `नमस्ते ${name} जी,\n${company} से खरीदारी के लिए धन्यवाद!\n🧾 बिल / इनवॉइस: ${ref}\n📅 दिनांक: ${date}${hiItems}\n💰 कुल राशि: ₹${amt}${hiPay}${invoiceLinkLine}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          const bnItems = itemsSummary.trim() ? `\nপণ্য: ${itemsSummary.trim()}` : productName.trim() ? `\nপণ্য: ${productName.trim()}` : "";
+          const bnPay =
+            paidAmount.trim() || balance.trim() || statusLabel.trim()
+              ? `\nপ্রদত্ত: ₹${paidAmount.trim() || "0.00"}${
+                  balNum > 0
+                    ? ` | বকেয়া: ₹${balance.trim()}`
+                    : statusLabel.trim()
+                      ? ` | অবস্থা: ${statusLabel.trim()}`
+                      : paidNum > 0
+                        ? " | সম্পূর্ণ পরিশোধিত"
+                        : ""
+                }`
+              : "";
+          return `নমস্কার ${name},\n${company} থেকে কেনাকাটার জন্য ধন্যবাদ!\n🧾 বিল / ইনভয়েস: ${ref}\n📅 তারিখ: ${date}${bnItems}\n💰 মোট টাকা: ₹${amt}${bnPay}${invoiceLinkLine}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nThank you for your purchase at ${company}!\n🧾 Bill / Invoice: ${ref}\n📅 Date: ${date}${itemsLine}\n💰 Total Amount: ₹${amt}${paymentLine}${invoiceLinkLine}\n\nThank you for shopping with us! — ${company}`;
       }
 
       case "PAYMENT_RECEIPT": {
         const rcpt = receiptNo.trim() || ref;
-        const mode = paymentMode.trim() ? ` via ${paymentMode.trim()}` : "";
+        const mode = paymentMode.trim() ? ` (${paymentMode.trim()})` : "";
         const rcptLinkLine = doc ? `\n📄 View Receipt: ${doc}` : "";
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${company} में आपका ₹${amt}${mode} का भुगतान (${date}) ${ref} के लिए प्राप्त हो गया है।\n🧾 रसीद नं.: ${rcpt}${rcptLinkLine}\n\nसमय पर भुगतान के लिए धन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${company}-এ আপনার ₹${amt}${mode} টাকা পেমেন্ট (${date}) ${ref}-এর জন্য পাওয়া গেছে।\n🧾 রশিদ নং: ${rcpt}${rcptLinkLine}\n\nসময়মতো পেমেন্টের জন্য ধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nWe have received your payment of ₹${amt}${mode} on ${date} for ${ref}.\n🧾 Receipt No: ${rcpt}.${rcptLinkLine}\n\nThank you for paying on time. — ${company}`;
       }
 
-      case "OUTSTANDING_REMINDER":
-        return `Dear ${name},\nThis is a gentle reminder from ${company}.\nYou have an outstanding balance of ₹${amt} on your account (${ref}).\nPlease clear the payment at your earliest convenience. Reply to this chat for UPI payment or assistance.${docLinkText}\n\nThank you! — ${company}`;
+      case "OUTSTANDING_REMINDER": {
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${company} की ओर से विनम्र निवेदन:\nखाता / बिल: ${ref}\nकुल बकाया राशि: ₹${amt}${dueLine}\nकृपया जल्द से जल्द भुगतान करें। UPI पेमेंट या सहायता के लिए इस चैट पर रिप्लाई करें।${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${company} থেকে বিনীত অনুরোধ:\nঅ্যাকাউন্ট / বিল: ${ref}\nমোট বকেয়া: ₹${amt}${dueLine}\nঅনুগ্রহ করে দ্রুত পেমেন্ট পরিশোধ করুন। UPI পেমেন্ট বা সাহায্যের জন্য রিপ্লাই করুন।${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
+        return `Dear ${name},\nThis is a gentle reminder from ${company}.\nAccount / Ref: ${ref}\nOutstanding Balance: ₹${amt}${dueLine}\nPlease clear the payment at your earliest convenience. Reply to this chat for UPI payment or assistance.${docLinkText}\n\nThank you! — ${company}`;
+      }
 
-      case "DUE_REMINDER":
-        return `Dear ${name},\nYour instalment of ₹${amt} for ${ref} is due on ${date}.\nPlease pay on time to keep your plan in good standing.${docLinkText}\n\n— ${company}`;
+      case "DUE_REMINDER": {
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\nयाद दिलाना: आपकी किस्त (${ref}) बकाया है।${batchLine}\nदेय राशि: ₹${amt}\nअंतिम तिथि (Due Date): ${due}\nकृपया समय पर भुगतान करें। UPI पेमेंट के लिए यहाँ रिप्लाई करें।${docLinkText}\n\n— ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\nমনে করিয়ে দেওয়া: আপনার কিস্তি (${ref}) বাকি আছে।${batchLine}\nদেয় টাকা: ₹${amt}\nশেষ তারিখ (Due Date): ${due}\nদয়া করে সময়মতো পেমেন্ট করুন। UPI পেমেন্টের জন্য এখানে রিপ্লাই করুন।${docLinkText}\n\n— ${company}`;
+        }
+        return `Dear ${name},\nReminder: Your instalment for ${ref} is due.${batchLine}\nAmount Due: ₹${amt}\nDue Date: ${due}\nPlease pay on time to keep your plan active. Reply here for UPI payment help.${docLinkText}\n\n— ${company}`;
+      }
 
       case "DELIVERY_SCHEDULED": {
         const prod = productName.trim() || "your furniture order";
         const dDate = deliveryDate.trim() || date;
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\nआपके ${prod} (${ref}) की डिलीवरी ${dDate} को तय की गई है। आने से पहले हमारी टीम कॉल करेगी।${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\nআপনার ${prod} (${ref})-এর ডেলিভারি ${dDate} তারিখে নির্ধারিত হয়েছে। আসার আগে আমাদের টিম ফোন করবে।${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nDelivery of your ${prod} (${ref}) is scheduled for ${dDate}.\nOur delivery team will call before arriving.${docLinkText}\n\nThank you! — ${company}`;
       }
 
       case "OUT_FOR_DELIVERY": {
         const prod = productName.trim() || "your furniture order";
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\nआपका ${prod} (${ref}) आज डिलीवरी के लिए निकल चुका है। कृपया अपना फोन चालू रखें।${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\nআপনার ${prod} (${ref}) আজ ডেলিভারির জন্য বেরিয়ে গেছে। অনুগ্রহ করে ফোন চালু রাখুন।${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nYour ${prod} (${ref}) is OUT FOR DELIVERY today! Please keep your phone reachable.${docLinkText}\n\nThank you! — ${company}`;
       }
 
       case "DELIVERED": {
         const prod = productName.trim() || "your furniture order";
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\nआपका ${prod} (${ref}) सफलतापूर्वक डिलीवर हो गया है। किसी भी सहायता के लिए इस चैट पर रिप्लाई करें।${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\nআপনার ${prod} (${ref}) সফলভাবে ডেলিভারি হয়েছে। যেকোনো সাহায্যের জন্য এখানে রিপ্লাই করুন।${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nYour ${prod} (${ref}) has been delivered successfully.\nThank you for choosing ${company}! Reply here anytime for service or support.${docLinkText}`;
       }
 
       case "HANDOVER_RETURNED": {
         const prod = productName.trim() || "rented furniture";
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\nआपके रेंट कॉन्ट्रैक्ट ${ref} का सामान (${prod}) वापस प्राप्त हो गया है। जांच के बाद सिक्योरिटी डिपॉजिट सेटल किया जाएगा।${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\nআপনার রেন্ট চুক্তি ${ref}-এর পণ্য (${prod}) ফেরত পাওয়া গেছে। যাচাইয়ের পর সিকিউরিটি ডিপোজিট নিষ্পত্তি হবে।${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nWe have received back the ${prod} against contract ${ref}.\nSecurity deposit settlement will follow after return inspection.${docLinkText}\n\nThank you! — ${company}`;
       }
 
       case "WARRANTY_CLAIM": {
-        const prod = productName.trim() || "your product";
+        const prod = productName.trim() || (lang === "hi" ? "आपका प्रोडक्ट" : lang === "bn" ? "আপনার পণ্য" : "your product");
         const st = statusLabel.trim() || "UNDER REVIEW";
-        const rsn = reasonText.trim() || "Warranty service update";
+        const rsn = reasonText.trim() || (lang === "hi" ? "वारंटी सर्विस अपडेट" : lang === "bn" ? "ওয়ারেন্টি সার্ভিস আপডেট" : "Warranty service update");
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${prod} (केस #${ref}) का वारंटी/रिपेयर अपडेट:\nस्थिति: ${st}\nविवरण: ${rsn}\nअनुमान / शुल्क: ₹${amt}${docLinkText}\n\n— ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${prod} (কেস #${ref}) ওয়ারেন্টি/রিপেয়ার আপডেট:\nঅবস্থা: ${st}\nবিবরণ: ${rsn}\nআনুমানিক খরচ: ₹${amt}${docLinkText}\n\n— ${company}`;
+        }
         return `Dear ${name},\nWarranty & repair update for ${prod} (Case #${ref}):\nStatus: ${st}\nDetails: ${rsn}\nEstimate / Charge: ₹${amt}${docLinkText}\n\n— ${company}`;
       }
 
       case "SERVICE_UPDATE": {
-        const prod = productName.trim() || "your furniture";
+        const prod = productName.trim() || (lang === "hi" ? "आपका फर्नीचर" : lang === "bn" ? "আপনার ফার্নিচার" : "your furniture");
         const st = statusLabel.trim() || "IN SERVICE";
-        const rsn = reasonText.trim() || "Technician / service progress update";
+        const rsn = reasonText.trim() || (lang === "hi" ? "सर्विस प्रगति अपडेट" : lang === "bn" ? "সার্ভিস অগ্রগতির আপডেট" : "Technician / service progress update");
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\nसर्विस अपडेट #${ref} (${prod}):\nस्थिति: ${st} | सर्विस शुल्क: ₹${amt}\nनोट: ${rsn}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\nসার্ভিস আপডেট #${ref} (${prod}):\nঅবস্থা: ${st} | সার্ভিস খরচ: ₹${amt}\nনোট: ${rsn}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nService Desk update for #${ref} (${prod}):\nStatus: ${st} | Service Charge: ₹${amt}\nNotes: ${rsn}${docLinkText}\n\nThank you! — ${company}`;
       }
 
       case "DRAW_WINNER": {
         const mNo = benefitMonth.trim() || period.trim() || "this cycle";
-        return `Congratulations ${name}! Your SFEMI subscription (${ref}) has been selected for the SFEMI Monthly Promotional Benefit for month ${mNo}.\nRemaining future EMIs are waived as per SFEMI program policy. Our showroom team will contact you.${docLinkText}\n\n— ${company}`;
+        const sIdLine = sfemiId.trim() ? `\nSFEMI ID: ${sfemiId.trim()}` : "";
+        if (lang === "hi") {
+          return `बधाई हो ${name} जी!\nआपका SFEMI कॉन्ट्रैक्ट (${ref}) मासिक प्रमोशनल बेनिफिट के लिए चुना गया है।${batchLine}${sIdLine}\nमाह: ${mNo}\nलाभ: SFEMI योजना नियमों के अनुसार बाकी भविष्य की किस्तें माफ (Waived) की गई हैं। हमारी टीम जल्द संपर्क करेगी।${docLinkText}\n\n— ${company}`;
+        }
+        if (lang === "bn") {
+          return `অভিনন্দন ${name}!\nআপনার SFEMI চুক্তি (${ref}) মাসিক প্রোমোশনাল বেনিফিটের জন্য নির্বাচিত হয়েছে।${batchLine}${sIdLine}\nমাস: ${mNo}\nসুবিধা: SFEMI নিয়ম অনুযায়ী বাকি ভবিষ্যতের কিস্তি মকুব (Waived) করা হয়েছে। আমাদের টিম শীঘ্রই যোগাযোগ করবে।${docLinkText}\n\n— ${company}`;
+        }
+        return `Congratulations ${name}! Your SFEMI subscription (${ref}) has been selected for the SFEMI Monthly Promotional Benefit for month ${mNo}.${batchLine}${sIdLine}\nRemaining future EMIs are waived as per SFEMI program policy. Our showroom team will contact you.${docLinkText}\n\n— ${company}`;
       }
 
       case "KYC_VERIFIED":
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\nआपका KYC सत्यापन पूरा (APPROVED) हो गया है! आपका ${company} खाता तैयार है।${docLinkText}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\nআপনার KYC যাচাই সম্পন্ন (APPROVED) হয়েছে! আপনার ${company} অ্যাকাউন্ট প্রস্তুত।${docLinkText}`;
+        }
         return `Dear ${name},\nYour KYC documents and identity verification are APPROVED! Your ${company} account is ready.${docLinkText}`;
 
-      case "KYC_REJECTED":
-        return `Dear ${name},\nWe could not complete your KYC verification (${reasonText.trim() || "please re-upload clear photo / ID proof"}). Please share clear copies or reply to this chat. — ${company}`;
+      case "KYC_REJECTED": {
+        const kRsn = reasonText.trim() || (lang === "hi" ? "कृपया साफ फोटो / आईडी प्रूफ दोबारा भेजें" : lang === "bn" ? "অনুগ্রহ করে পরিষ্কার ছবি / আইডি প্রুফ পুনরায় পাঠান" : "please re-upload clear photo / ID proof");
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\nआपका KYC सत्यापन पूरा नहीं हो सका (${kRsn})। कृपया साफ दस्तावेज़ दोबारा भेजें या यहाँ रिप्लाई करें। — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\nআপনার KYC যাচাই সম্পন্ন হয়নি (${kRsn})। অনুগ্রহ করে পরিষ্কার কপি পুনরায় পাঠান বা এখানে রিপ্লাই করুন। — ${company}`;
+        }
+        return `Dear ${name},\nWe could not complete your KYC verification (${kRsn}). Please share clear copies or reply to this chat. — ${company}`;
+      }
 
       case "BROCHURE_CATALOG": {
         const catUrl = doc || (typeof window !== "undefined" ? `${window.location.origin}/products` : "");
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${company} की ओर से शुभकामनाएं!\n\nहमारे नवीनतम फर्नीचर, कीमतें और आसान SFEMI / रेंट / लीज प्लान देखें:\n👉 ${catUrl}\n\nसहायता के लिए यहाँ रिप्लाई करें! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${company} থেকে শুভেচ্ছা!\n\nআমাদের নতুন ফার্নিচার কালেকশন, দাম ও সহজ SFEMI / রেন্ট / লিজ প্ল্যান দেখুন:\n👉 ${catUrl}\n\nসাহায্যের জন্য এখানে রিপ্লাই করুন! — ${company}`;
+        }
         return `Hello ${name},\nGreetings from ${company}!\n\nExplore our latest furniture collections, pricing & easy EMI / Rent / Lease plans:\n👉 ${catUrl}\n\nReply to this chat for assistance! — ${company}`;
       }
 
       case "OFFER_PROMOTION": {
-        const offer = offerText.trim() || "Special seasonal discount on our best-selling furniture collections!";
-        const link = doc ? `\nExplore offers: ${doc}` : "";
+        const offer = offerText.trim() || (lang === "hi" ? "हमारे बेस्ट-सेलिंग फर्नीचर पर खास मौसमी छूट!" : lang === "bn" ? "আমাদের সেরা ফার্নিচারে বিশেষ মৌসুমি ছাড়!" : "Special seasonal discount on our best-selling furniture collections!");
+        const link = doc ? `\n${lang === "hi" ? "ऑफर देखें" : lang === "bn" ? "অফার দেখুন" : "Explore offers"}: ${doc}` : "";
+        if (lang === "hi") {
+          return `🎉 ${company} में शानदार ऑफर!\n\n${offer}${link}\n\nआज ही शोरूम आएं या अपना ऑफर बुक करने के लिए रिप्लाई करें! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `🎉 ${company}-এ দারুণ অফার!\n\n${offer}${link}\n\nআজই শোরুমে আসুন বা অফার বুক করতে রিপ্লাই করুন! — ${company}`;
+        }
         return `🎉 Exciting Offers at ${company}!\n\n${offer}${link}\n\nVisit our showroom or reply to book your offer today! — ${company}`;
       }
 
       case "CRM_FOLLOW_UP": {
-        const product = productName.trim() || "your furniture inquiry";
+        const product = productName.trim() || (lang === "hi" ? "आपकी फर्नीचर पूछताछ" : lang === "bn" ? "আপনার ফার্নিচার অনুসন্ধান" : "your furniture inquiry");
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${product} के संबंध में ${company} से फॉलो-अप।\nबेस्ट प्राइस, SFEMI / रेंट / लीज प्लान और होम डिलीवरी के लिए हम आपकी मदद कर सकते हैं। बताइए कैसे सहायता करें! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${product} সম্পর্কে ${company} থেকে ফলো-আপ।\nসেরা দাম, SFEMI / রেন্ট / লিজ প্ল্যান ও হোম ডেলিভারির জন্য আমরা সাহায্য করতে পারি। কীভাবে সাহায্য করব জানান! — ${company}`;
+        }
         return `Hello ${name},\nFollowing up from ${company} regarding ${product}.\nWe can assist you with best prices, SFEMI / Rent / Lease plans & doorstep delivery. Let us know how we can help! — ${company}`;
       }
 
       // --- Vendor Templates ---
       case "VENDOR_PO": {
         const dDate = deliveryDate.trim() || date;
-        const items = productName.trim() ? `\nItems: ${productName.trim()}` : "";
+        const items = productName.trim() ? `\n${lang === "hi" ? "सामान" : lang === "bn" ? "পণ্য" : "Items"}: ${productName.trim()}` : "";
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${company} की ओर से परचेज ऑर्डर #${ref} भेजा गया है।\nऑर्डर दिनांक: ${date}\nकुल राशि: ₹${amt}\nअपेक्षित डिलीवरी: ${dDate}${items}${docLinkText}\n\nकृपया डिस्पैच शेड्यूल की पुष्टि करें। धन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${company} থেকে পারচেজ অর্ডার #${ref} পাঠানো হলো।\nঅর্ডার তারিখ: ${date}\nমোট টাকা: ₹${amt}\nসম্ভাব্য ডেলিভারি: ${dDate}${items}${docLinkText}\n\nঅনুগ্রহ করে ডিসপ্যাচ সময়সূচী নিশ্চিত করুন। ধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nPlease find Purchase Order #${ref} from ${company}.\nOrder Date: ${date}\nTotal Amount: ₹${amt}\nExpected Delivery: ${dDate}${items}${docLinkText}\n\nPlease confirm dispatch schedule. Thank you! — ${company}`;
       }
 
       case "VENDOR_PURCHASE_BILL": {
         const poLine = poRef.trim() ? ` | PO Ref: ${poRef.trim()}` : "";
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${company} द्वारा दिनांक ${date} का परचेज बिल #${ref} दर्ज किया गया है।\nबिल कुल: ₹${amt}${poLine}${docLinkText}\n\nकिसी भी पूछताछ के लिए यहाँ रिप्लाई करें। धन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${company} কর্তৃক ${date} তারিখের পারচেজ বিল #${ref} নথিভুক্ত হয়েছে।\nমোট বিল: ₹${amt}${poLine}${docLinkText}\n\nযেকোনো প্রশ্নের জন্য রিপ্লাই করুন। ধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nPurchase Bill #${ref} dated ${date} has been recorded by ${company}.\nBill Total: ₹${amt}${poLine}${docLinkText}\n\nFor reconciliation queries, reply directly. Thank you! — ${company}`;
       }
 
       case "VENDOR_LEDGER": {
         const note = refNo.trim() ? `\nRef: ${refNo.trim()}` : "";
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${date} तक ${company} से आपका सप्लायर लेजर व बकाया विवरण:\nकुल देय बकाया: ₹${amt}${note}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${date} পর্যন্ত ${company} থেকে আপনার সাপ্লায়ার লেজার ও বকেয়া বিবরণ:\nমোট প্রদেয় বকেয়া: ₹${amt}${note}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nYour supplier ledger & payable statement from ${company} as of ${date}:\nTotal Outstanding Payable: ₹${amt}${note}${docLinkText}\n\nThank you! — ${company}`;
       }
 
       case "VENDOR_PAYMENT": {
         const mode = paymentMode.trim() || "NEFT / UPI";
         const utr = receiptNo.trim() ? `\nUTR / Ref: ${receiptNo.trim()}` : "";
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${date} को वाउचर #${ref} के विरुद्ध ${mode} द्वारा ₹${amt} का भुगतान किया गया है।${utr}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${date} তারিখে ভাউচার #${ref}-এর বিপরীতে ${mode} মাধ্যমে ₹${amt} পেমেন্ট করা হয়েছে।${utr}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nPayment of ₹${amt} processed against Voucher #${ref} via ${mode} on ${date}.${utr}${docLinkText}\n\nThank you for your business! — ${company}`;
       }
 
@@ -1517,7 +2008,13 @@ export default function WhatsAppDirectSenderModal({
       case "PARTNER_CUSTOMER_LIST": {
         const cnt = customerCount.trim() || "0";
         const act = activeContracts.trim() || "0";
-        const summary = customerSummary.trim() || "View full customer list in your Partner Portal.";
+        const summary = customerSummary.trim() || (lang === "hi" ? "पूरी सूची पार्टनर पोर्टल में देखें।" : lang === "bn" ? "সম্পূর্ণ তালিকা পার্টনার পোর্টালে দেখুন।" : "View full customer list in your Partner Portal.");
+        if (lang === "hi") {
+          return `नमस्ते पार्टनर ${name} जी,\n${company} से आपके जुड़े ग्राहकों का सारांश (${date}):\nकुल ग्राहक: ${cnt} | सक्रिय कॉन्ट्रैक्ट: ${act}\n\n${summary}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার পার্টনার ${name},\n${company}-এ আপনার যুক্ত গ্রাহকদের সারাংশ (${date}):\nমোট গ্রাহক: ${cnt} | সক্রিয় চুক্তি: ${act}\n\n${summary}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear Partner ${name},\nAttached Customer List Summary with ${company} (as of ${date}):\nTotal Attached Customers: ${cnt} | Active Contracts: ${act}\n\n${summary}${docLinkText}\n\nThank you for your partnership! — ${company}`;
       }
 
@@ -1525,29 +2022,59 @@ export default function WhatsAppDirectSenderModal({
         const cust = referredCustomerName.trim() || "Customer";
         const pAmt = paidAmount.trim() || amt;
         const rcpt = receiptNo.trim() || "Confirmed";
+        if (lang === "hi") {
+          return `नमस्ते पार्टनर ${name} जी,\n${company} से जुड़े ग्राहक के भुगतान की सूचना:\nग्राहक: ${cust}\nकॉन्ट्रैक्ट / संदर्भ: #${ref}\nप्राप्त राशि: ₹${pAmt} (${date}, रसीद: ${rcpt})\nआपका कमीशन: ₹${amt}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার পার্টনার ${name},\n${company} থেকে যুক্ত গ্রাহকের পেমেন্ট প্রাপ্তির তথ্য:\nগ্রাহক: ${cust}\nচুক্তি / রেফারেন্স: #${ref}\nপ্রাপ্ত টাকা: ₹${pAmt} (${date}, রশিদ: ${rcpt})\nআপনার কমিশন: ₹${amt}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear Partner ${name},\nLinked customer payment receipt notification from ${company}:\nCustomer: ${cust}\nContract / Ref: #${ref}\nPaid Amount: ₹${pAmt} on ${date} (Receipt: ${rcpt})\nYour Commission: ₹${amt}${docLinkText}\n\nKeep up the great work! — ${company}`;
       }
 
       case "PARTNER_COMMISSION": {
         const pMonth = period.trim() || date;
         const voucher = refNo.trim() ? `\nRef: #${refNo.trim()}` : "";
+        if (lang === "hi") {
+          return `नमस्ते पार्टनर ${name} जी,\n${company} से ${pMonth} का आपका कमीशन पेआउट विवरण तैयार है।\nदेय कमीशन राशि: ₹${amt}${voucher}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার পার্টনার ${name},\n${company} থেকে ${pMonth}-এর আপনার কমিশন পেআউট বিবরণ প্রস্তুত।\nপ্রদেয় কমিশন: ₹${amt}${voucher}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear Partner ${name},\nYour commission payout statement for ${pMonth} from ${company} is ready.\nNet Commission Payable: ₹${amt}${voucher}${docLinkText}\n\nThank you for your partnership! — ${company}`;
       }
 
       case "PARTNER_LEDGER":
+        if (lang === "hi") {
+          return `नमस्ते पार्टनर ${name} जी,\n${date} तक ${company} से आपका पार्टनर लेजर सारांश:\nवर्तमान बैलेंस: ₹${amt}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার পার্টনার ${name},\n${date} পর্যন্ত ${company} থেকে আপনার পার্টনার লেজার সারাংশ:\nবর্তমান ব্যালেন্স: ₹${amt}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear Partner ${name},\nPartner ledger summary from ${company} as of ${date}:\nCurrent Balance: ₹${amt}${docLinkText}\n\nReply for any reconciliation queries. Thank you! — ${company}`;
 
       case "PARTNER_REFERRAL": {
         const cust = referredCustomerName.trim() || "New Customer";
         const plan = productName.trim() || "SFEMI Advance EMI";
         const sId = receiptNo.trim() ? `\nSFEMI ID: ${receiptNo.trim()}` : "";
+        if (lang === "hi") {
+          return `नमस्ते पार्टनर ${name} जी,\n${company} में आपके कोड से नया ग्राहक जुड़ गया है:\nग्राहक: ${cust}\nप्लान: ${plan}\nकॉन्ट्रैक्ट: #${ref}${sId}\nमासिक किस्त: ₹${amt}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার পার্টনার ${name},\n${company}-এ আপনার কোডে নতুন গ্রাহক যুক্ত হয়েছে:\nগ্রাহক: ${cust}\nপ্ল্যান: ${plan}\nচুক্তি: #${ref}${sId}\nমাসিক কিস্তি: ₹${amt}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear Partner ${name},\nNew customer enrollment recorded under your code at ${company}:\nCustomer: ${cust}\nPlan: ${plan}\nContract: #${ref}${sId}\nMonthly Installment: ₹${amt}${docLinkText}\n\nThank you! — ${company}`;
       }
 
       // --- Staff Templates ---
       case "STAFF_SALARY": {
         const sMonth = period.trim() || date;
-        const outBal = balance.trim() ? `\nPending Balance: ₹${balance.trim()}` : "";
+        const outBal = balance.trim() ? `\n${lang === "hi" ? "बकाया बैलेंस" : lang === "bn" ? "বকেয়া ব্যালেন্স" : "Pending Balance"}: ₹${balance.trim()}` : "";
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${company} से ${sMonth} की आपकी सैलरी स्लिप तैयार है।\nकुल वेतन (Net Salary): ₹${amt}${outBal}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${company} থেকে ${sMonth}-এর আপনার বেতন স্লিপ প্রস্তুত।\nমোট বেতন (Net Salary): ₹${amt}${outBal}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nYour salary slip for ${sMonth} from ${company} is ready.\nNet Salary: ₹${amt}${outBal}${docLinkText}\n\nThank you! — ${company}`;
       }
 
@@ -1555,7 +2082,13 @@ export default function WhatsAppDirectSenderModal({
         const sMonth = period.trim() || date;
         const mode = paymentMode.trim() || "Bank / Cash";
         const rcpt = receiptNo.trim() || ref;
-        const outBal = balance.trim() ? `\nBalance Pending: ₹${balance.trim()}` : "";
+        const outBal = balance.trim() ? `\n${lang === "hi" ? "शेष बकाया" : lang === "bn" ? "বাকি ব্যালেন্স" : "Balance Pending"}: ₹${balance.trim()}` : "";
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${date} को ${sMonth} के लिए ₹${amt} का वेतन भुगतान हो गया है।\nमाध्यम: ${mode} | संदर्भ: ${rcpt}${outBal}${docLinkText}\n\nआपकी सेवा के लिए धन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${date} তারিখে ${sMonth}-এর জন্য ₹${amt} বেতন প্রদান করা হয়েছে।\nমাধ্যম: ${mode} | রেফারেন্স: ${rcpt}${outBal}${docLinkText}\n\nআপনার সেবার জন্য ধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nYour salary payment of ₹${amt} for ${sMonth} has been paid on ${date}.\nMode: ${mode} | Ref: ${rcpt}${outBal}${docLinkText}\n\nThank you for your service! — ${company}`;
       }
 
@@ -1563,20 +2096,240 @@ export default function WhatsAppDirectSenderModal({
         const sMonth = period.trim() || date;
         const pDays = presentDays.trim() || "0";
         const aDays = absentDays.trim() || "0";
-        const ot = overtimeHours.trim() ? ` | Overtime: ${overtimeHours.trim()} hrs` : "";
+        const ot = overtimeHours.trim() ? ` | ${lang === "hi" ? "ओवरटाइम" : lang === "bn" ? "ওভারটাইম" : "Overtime"}: ${overtimeHours.trim()} hrs` : "";
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${sMonth} की उपस्थिति रिपोर्ट (${company}):\nउपस्थित: ${pDays} दिन | अनुपस्थित: ${aDays} दिन${ot}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${sMonth}-এর উপস্থিতি রিপোর্ট (${company}):\nউপস্থিত: ${pDays} দিন | অনুপস্থিত: ${aDays} দিন${ot}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nAttendance report for ${sMonth} (${company}):\nPresent: ${pDays} days | Absent: ${aDays} days${ot}${docLinkText}\n\nThank you! — ${company}`;
       }
 
       case "STAFF_ADVANCE": {
-        const rec = recoveredAmount.trim() ? `\nRecovered: ₹${recoveredAmount.trim()}` : "";
-        const rem = balance.trim() ? `\nRemaining Balance: ₹${balance.trim()}` : "";
+        const rec = recoveredAmount.trim() ? `\n${lang === "hi" ? "कटौती" : lang === "bn" ? "কাটা হয়েছে" : "Recovered"}: ₹${recoveredAmount.trim()}` : "";
+        const rem = balance.trim() ? `\n${lang === "hi" ? "शेष बकाया" : lang === "bn" ? "বাকি ব্যালেন্স" : "Remaining Balance"}: ₹${balance.trim()}` : "";
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\n${company} से स्टाफ एडवांस अपडेट (${date}):\nदिया गया एडवांस: ₹${amt}${rec}${rem}${docLinkText}\n\nधन्यवाद! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\n${company} থেকে স্টাফ অ্যাডভান্স আপডেট (${date}):\nপ্রদত্ত অ্যাডভান্স: ₹${amt}${rec}${rem}${docLinkText}\n\nধন্যবাদ! — ${company}`;
+        }
         return `Dear ${name},\nStaff advance update from ${company} (${date}):\nSanctioned Advance: ₹${amt}${rec}${rem}${docLinkText}\n\nThank you! — ${company}`;
       }
 
       case "STAFF_JOINING_WELCOME": {
         const uid = username.trim() || phone.trim() || ref;
-        const pHint = passwordHint.trim() || "Use your staff login password / PIN";
+        const pHint = passwordHint.trim() || (lang === "hi" ? "अपना स्टाफ पासवर्ड / PIN उपयोग करें" : lang === "bn" ? "আপনার স্টাফ পাসওয়ার্ড / PIN ব্যবহার করুন" : "Use your staff login password / PIN");
+        if (lang === "hi") {
+          return `${company} में आपका स्वागत है, ${name} जी!\nकर्मचारी कोड: ${ref}\nपोर्टल लॉगिन: ${defaultLoginUrl}\nलॉगिन आईडी: ${uid}\nएक्सेस नोट: ${pHint}\nतय बेस / रेट: ₹${amt}${docLinkText}\n\nहमारी टीम में आपका स्वागत है! — ${company}`;
+        }
+        if (lang === "bn") {
+          return `${company}-এ স্বাগতম, ${name}!\nকর্মচারী কোড: ${ref}\nপোর্টাল লগইন: ${defaultLoginUrl}\nলগইন আইডি: ${uid}\nঅ্যাক্সেস নোট: ${pHint}\nনির্ধারিত বেস / রেট: ₹${amt}${docLinkText}\n\nআমাদের টিমে আপনাকে স্বাগতম! — ${company}`;
+        }
         return `Welcome to ${company}, ${name}!\nEmployee Code: ${ref}\nPortal Login: ${defaultLoginUrl}\nLogin ID: ${uid}\nAccess Note: ${pHint}\nAgreed Base / Rate: ₹${amt}${docLinkText}\n\nGlad to have you on the team! — ${company}`;
+      }
+
+      case "OVERDUE_NOTICE": {
+        const pen = penaltyAmount.trim() && Number(penaltyAmount.trim()) > 0
+          ? lang === "hi" ? `\nविलंब शुल्क / पेनल्टी: ₹${penaltyAmount.trim()}` : lang === "bn" ? `\nবিলম্ব ফি / পেনাল্টি: ₹${penaltyAmount.trim()}` : `\nLate Fee / Penalty: ₹${penaltyAmount.trim()}`
+          : "";
+        if (lang === "hi") return `नमस्ते ${name} जी,\n${company} की ओर से आवश्यक भुगतान सूचना (OVERDUE):\nखाता / संदर्भ: ${ref}\nबकाया राशि: ₹${amt}${pen}${dueLine}\nकृपया अतिरिक्त शुल्क से बचने के लिए तुरंत भुगतान करें। UPI लिंक के लिए रिप्लाई करें।${docLinkText}\n— ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\n${company} থেকে জরুরি পেমেন্ট নোটিশ (OVERDUE):\nঅ্যাকাউন্ট / রেফারেন্স: ${ref}\nবকেয়া টাকা: ₹${amt}${pen}${dueLine}\nঅতিরিক্ত চার্জ এড়াতে দ্রুত পেমেন্ট পরিশোধ করুন। UPI লিঙ্কের জন্য রিপ্লাই করুন।${docLinkText}\n— ${company}`;
+        return `Dear ${name},\nURGENT PAYMENT NOTICE from ${company}:\nAccount / Ref: ${ref}\nOverdue Amount: ₹${amt}${pen}${dueLine}\nPlease clear the overdue balance immediately to avoid further charges. Reply here for UPI link.${docLinkText}\n— ${company}`;
+      }
+
+      case "CONTRACT_SIGN_LINK": {
+        const pLabel = planLabel.trim() || "SFEMI / Furniture";
+        const prod = productName.trim() || "Furniture Contract";
+        if (lang === "hi") return `नमस्ते ${name} जी,\nआपका ${pLabel} कॉन्ट्रैक्ट (${ref}, ${prod}) डिजिटल हस्ताक्षर के लिए तैयार है।\nकृपया इस लिंक से शर्तें पढ़कर साइन करें:\n${doc || defaultLoginUrl}\n\nधन्यवाद! — ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\nআপনার ${pLabel} চুক্তি (${ref}, ${prod}) ডিজিটাল স্বাক্ষরের জন্য প্রস্তুত।\nনিচের লিঙ্কে ক্লিক করে শর্ত দেখে স্বাক্ষর করুন:\n${doc || defaultLoginUrl}\n\nধন্যবাদ! — ${company}`;
+        return `Dear ${name},\nYour ${pLabel} contract (${ref}) for ${prod} is ready for digital signature.\nPlease review and sign on your mobile:\n${doc || defaultLoginUrl}\n\nThank you! — ${company}`;
+      }
+
+      case "DEPOSIT_SETTLEMENT": {
+        const prod = productName.trim() || "rented furniture";
+        const ded = deductionAmount.trim() && Number(deductionAmount.trim()) > 0
+          ? lang === "hi" ? `\nकटौती: ₹${deductionAmount.trim()}` : lang === "bn" ? `\nকাটা হয়েছে: ₹${deductionAmount.trim()}` : `\nDeduction: ₹${deductionAmount.trim()}`
+          : "";
+        const net = netAmount.trim() || amt;
+        const mode = paymentMode.trim() || "UPI";
+        const rcpt = receiptNo.trim() || ref;
+        if (lang === "hi") return `नमस्ते ${name} जी,\nरेंट/लीज कॉन्ट्रैक्ट ${ref} (${prod}) का सिक्योरिटी डिपॉजिट सेटलमेंट:\nजमा डिपॉजिट: ₹${amt}${ded}\nशुद्ध रिफंड: ₹${net}\nमाध्यम / संदर्भ: ${mode} | ${rcpt} (${date})${docLinkText}\nधन्यवाद! — ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\nরেন্ট/লিজ চুক্তি ${ref} (${prod})-এর সিকিউরিটি ডিপোজিট নিষ্পত্তি:\nজমা ডিপোজিট: ₹${amt}${ded}\nনিট রিফান্ড: ₹${net}\nমাধ্যম / রেফারেন্স: ${mode} | ${rcpt} (${date})${docLinkText}\nধন্যবাদ! — ${company}`;
+        return `Dear ${name},\nSecurity Deposit Settlement for ${ref} (${prod}):\nDeposit Held: ₹${amt}${ded}\nNet Refund: ₹${net}\nMode / Ref: ${mode} | ${rcpt} (${date})${docLinkText}\nThank you! — ${company}`;
+      }
+
+      case "QUOTATION_SHARE": {
+        const prod = productName.trim() || "Furniture Item(s)";
+        if (lang === "hi") return `नमस्ते ${name} जी,\n${company} से कोटेशन / अनुमान #${ref}:\nसामान: ${prod}\nअनुमानित राशि: ₹${amt}${dueLine}${docLinkText}\nबुक करने के लिए रिप्लाई करें! — ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\n${company} থেকে কোটেশন / এস্টিমেট #${ref}:\nপণ্য: ${prod}\nআনুমানিক মূল্য: ₹${amt}${dueLine}${docLinkText}\nবুক করতে রিপ্লাই করুন! — ${company}`;
+        return `Hello ${name},\nQuotation / Estimate #${ref} from ${company}:\nItem(s): ${prod}\nEstimated Amount: ₹${amt}${dueLine}${docLinkText}\nReply here to confirm! — ${company}`;
+      }
+
+      case "LEASE_RENEWAL_REMINDER": {
+        const pLabel = planLabel.trim() || "Rent / Lease";
+        const prod = productName.trim() || "Furniture Contract";
+        if (lang === "hi") return `नमस्ते ${name} जी,\nआपका ${pLabel} कॉन्ट्रैक्ट ${ref} (${prod}) समाप्त होने वाला है।${dueLine}\nमासिक राशि: ₹${amt}\nकृपया बताएं: रिन्यू, खरीद (Buyout) या रिटर्न पिकअप? — ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\nআপনার ${pLabel} চুক্তি ${ref} (${prod}) মেয়াদ শেষ হতে চলেছে।${dueLine}\nমাসিক টাকা: ₹${amt}\nআপনি কি রিনিউ, ক্রয় (Buyout) নাকি রিটার্ন পিকআপ চান জানান। — ${company}`;
+        return `Dear ${name},\nYour ${pLabel} contract ${ref} (${prod}) is nearing end of tenure.${dueLine}\nMonthly Amount: ₹${amt}\nPlease confirm if you want to renew, buy out, or schedule return pickup. — ${company}`;
+      }
+
+      case "CONTRACT_AMENDMENT": {
+        const prod = productName.trim() || "Furniture Contract";
+        const st = statusLabel.trim() || "UPDATED";
+        const rsn = reasonText.trim() || "Terms updated";
+        if (lang === "hi") return `नमस्ते ${name} जी,\nआपका कॉन्ट्रैक्ट ${ref} (${prod}) अपडेट हुआ है (${st})।\nनई मासिक राशि: ₹${amt}\nविवरण: ${rsn}${docLinkText}\nधन्यवाद! — ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\nআপনার চুক্তি ${ref} (${prod}) আপডেট হয়েছে (${st})।\nনতুন মাসিক টাকা: ₹${amt}\nবিবরণ: ${rsn}${docLinkText}\nধন্যবাদ! — ${company}`;
+        return `Dear ${name},\nYour contract ${ref} (${prod}) has been updated (${st}).\nUpdated Amount: ₹${amt}\nDetails: ${rsn}${docLinkText}\nThank you! — ${company}`;
+      }
+
+      case "REFUND_CREDIT_NOTE": {
+        const mode = paymentMode.trim() || "UPI";
+        const rcpt = receiptNo.trim() || ref;
+        const rsn = reasonText.trim() || "Refund / return adjustment";
+        if (lang === "hi") return `नमस्ते ${name} जी,\n${date} को क्रेडिट नोट / रिफंड #${ref} प्रोसेस हुआ:\nरिफंड राशि: ₹${amt}\nमाध्यम / संदर्भ: ${mode} | ${rcpt}\nकारण: ${rsn}\nधन्यवाद! — ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\n${date} তারিখে ক্রেডিট নোট / রিফান্ড #${ref} প্রসেস হয়েছে:\nরিফান্ড টাকা: ₹${amt}\nমাধ্যম / রেফারেন্স: ${mode} | ${rcpt}\nকারণ: ${rsn}\nধন্যবাদ! — ${company}`;
+        return `Dear ${name},\nCredit Note / Refund #${ref} processed on ${date}:\nRefund Amount: ₹${amt}\nMode / Ref: ${mode} | ${rcpt}\nReason: ${rsn}\nThank you! — ${company}`;
+      }
+
+      case "SUPPORT_TICKET_UPDATE": {
+        const st = statusLabel.trim() || "IN PROGRESS";
+        const rsn = reasonText.trim() || "Our team is working on your request.";
+        if (lang === "hi") return `नमस्ते ${name} जी,\nसपोर्ट टिकट #${ref} अपडेट:\nस्थिति: ${st}\nविवरण: ${rsn}\nअधिक सहायता के लिए रिप्लाई करें। — ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\nসাপোর্ট টিকিট #${ref} আপডেট:\nঅবস্থা: ${st}\nবিবরণ: ${rsn}\nআরও সাহায্যের জন্য রিপ্লাই করুন। — ${company}`;
+        return `Dear ${name},\nSupport Ticket #${ref} update:\nStatus: ${st}\nDetails: ${rsn}\nReply here for any further help. — ${company}`;
+      }
+
+      case "SFEMI_BATCH_COMPLETED": {
+        const prod = productName.trim() || "SFEMI Furniture Plan";
+        const sIdLine = sfemiId.trim() ? `\nSFEMI ID: ${sfemiId.trim()}` : "";
+        const st = statusLabel.trim() || "COMPLETED";
+        const bal = balance.trim() || "0.00";
+        if (lang === "hi") return `बधाई हो ${name} जी!\nआपका SFEMI कॉन्ट्रैक्ट (${ref}, ${prod}) पूरा हो गया है।${batchLine}${sIdLine}\nस्थिति: ${st} | शेष बैलेंस: ₹${bal}\nधन्यवाद! — ${company}`;
+        if (lang === "bn") return `অভিনন্দন ${name}!\nআপনার SFEMI চুক্তি (${ref}, ${prod}) সম্পন্ন হয়েছে।${batchLine}${sIdLine}\nঅবস্থা: ${st} | বাকি ব্যালেন্স: ₹${bal}\nধন্যবাদ! — ${company}`;
+        return `Congratulations ${name}!\nYour SFEMI Advance EMI contract (${ref}, ${prod}) is completed.${batchLine}${sIdLine}\nStatus: ${st} | Balance: ₹${bal}\nThank you! — ${company}`;
+      }
+
+      case "PICKUP_SCHEDULED": {
+        const prod = productName.trim() || "rented furniture";
+        const pDate = deliveryDate.trim() || due;
+        const drv = driverInfo.trim() ? (lang === "hi" ? `\nड्राइवर / समय: ${driverInfo.trim()}` : lang === "bn" ? `\nড্রাইভার / সময়: ${driverInfo.trim()}` : `\nDriver / Time: ${driverInfo.trim()}`) : "";
+        if (lang === "hi") return `नमस्ते ${name} जी,\nआपके ${prod} (${ref}) का रिटर्न पिकअप ${pDate} को तय है।${drv}\nकृपया सामान तैयार रखें। — ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\nআপনার ${prod} (${ref})-এর রিটার্ন পিকআপ ${pDate} তারিখে নির্ধারিত।${drv}\nপণ্য প্রস্তুত রাখুন। — ${company}`;
+        return `Dear ${name},\nReturn pickup for ${prod} (${ref}) is scheduled on ${pDate}.${drv}\nPlease keep the item ready. — ${company}`;
+      }
+
+      case "STAFF_JOB_ASSIGNED": {
+        const prod = productName.trim() || "Fitting / Polish Work";
+        const rateLine = (pieceCount.trim() || ratePerUnit.trim())
+          ? lang === "hi" ? `\nपीस: ${pieceCount.trim() || "—"} | दर: ₹${ratePerUnit.trim() || "—"}` : lang === "bn" ? `\nপিস: ${pieceCount.trim() || "—"} | রেট: ₹${ratePerUnit.trim() || "—"}` : `\nQty: ${pieceCount.trim() || "—"} | Rate: ₹${ratePerUnit.trim() || "—"}`
+          : "";
+        const rsn = reasonText.trim() || "Workshop job assigned";
+        if (lang === "hi") return `नमस्ते ${name} जी,\nनया वर्कशॉप / मेंटेनेंस काम सौंपा गया है:\nजॉब नं.: #${ref}\nकाम / सामान: ${prod}${rateLine}${dueLine}\nनोट: ${rsn}\nशुरू/पूरा होने पर अपडेट दें। — ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\nনতুন ওয়ার্কশপ / মেইনটেন্যান্স কাজ দেওয়া হয়েছে:\nজব নং: #${ref}\nকাজ / পণ্য: ${prod}${rateLine}${dueLine}\nনোট: ${rsn}\nশুরু/শেষ হলে আপডেট দিন। — ${company}`;
+        return `Hello ${name},\nNew workshop / maintenance job assigned:\nJob Ref: #${ref}\nWork / Item: ${prod}${rateLine}${dueLine}\nNotes: ${rsn}\nPlease update once started / completed. — ${company}`;
+      }
+
+      case "STAFF_WORKSHEET_PAYOUT": {
+        const ded = deductionAmount.trim() && Number(deductionAmount.trim()) > 0
+          ? lang === "hi" ? `\nएडवांस कटौती: ₹${deductionAmount.trim()}` : lang === "bn" ? `\nঅ্যাডভান্স কাটা: ₹${deductionAmount.trim()}` : `\nAdvance Adjusted: ₹${deductionAmount.trim()}`
+          : "";
+        const net = netAmount.trim() || amt;
+        const mode = paymentMode.trim() || "Cash / UPI";
+        const rcpt = receiptNo.trim() || ref;
+        if (lang === "hi") return `नमस्ते ${name} जी,\nवर्क शीट पेआउट रसीद (${date}):\nजॉब / अवधि: ${ref}\nकुल कमाई: ₹${amt}${ded}\nशुद्ध भुगतान: ₹${net} (${mode}, संदर्भ: ${rcpt})\nधन्यवाद! — ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\nওয়ার্ক শিট পেআউট রশিদ (${date}):\nজব / সময়কাল: ${ref}\nমোট আয়: ₹${amt}${ded}\nনিট প্রদত্ত: ₹${net} (${mode}, রেফারেন্স: ${rcpt})\nধন্যবাদ! — ${company}`;
+        return `Hello ${name},\nWork Sheet Payout Receipt (${date}):\nJob / Period: ${ref}\nGross Earned: ₹${amt}${ded}\nNet Paid: ₹${net} via ${mode} (Ref: ${rcpt})\nThank you! — ${company}`;
+      }
+
+      case "STAFF_ADVANCE_GIVEN": {
+        const mode = paymentMode.trim() || "Cash / UPI";
+        const rcpt = receiptNo.trim() || ref;
+        const bal = balance.trim() || amt;
+        if (lang === "hi") return `नमस्ते ${name} जी,\n${date} को स्टाफ एडवांस दिया गया:\nराशि: ₹${amt} (${mode}, संदर्भ: ${rcpt})\nकुल बकाया एडवांस: ₹${bal}\nधन्यवाद! — ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\n${date} তারিখে স্টাফ অ্যাডভান্স দেওয়া হয়েছে:\nটাকা: ₹${amt} (${mode}, রেফারেন্স: ${rcpt})\nমোট বাকি অ্যাডভান্স: ₹${bal}\nধন্যবাদ! — ${company}`;
+        return `Hello ${name},\nStaff Advance Disbursed on ${date}:\nAmount: ₹${amt} via ${mode} (Ref: ${rcpt})\nTotal Pending Advance: ₹${bal}\nThank you! — ${company}`;
+      }
+
+      case "STAFF_DELIVERY_TASK": {
+        const cust = referredCustomerName.trim() || "Customer";
+        const prod = productName.trim() || "Furniture Order";
+        const gps = gpsLink.trim() ? (lang === "hi" ? `\nमैप लिंक: ${gpsLink.trim()}` : lang === "bn" ? `\nম্যাপ লিঙ্ক: ${gpsLink.trim()}` : `\nMap Link: ${gpsLink.trim()}`) : "";
+        const rsn = reasonText.trim() || "Call before arriving";
+        if (lang === "hi") return `नमस्ते ${name} जी,\nडिलीवरी / पिकअप ड्यूटी स्लिप #${ref} (${date}):\nग्राहक: ${cust}\nसामान: ${prod}\nलेने योग्य राशि: ₹${amt}${gps}\nनोट: ${rsn}\n— ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\nডেলিভারি / পিকআপ ডিউটি স্লিপ #${ref} (${date}):\nগ্রাহক: ${cust}\nপণ্য: ${prod}\nসংগ্রহযোগ্য টাকা: ₹${amt}${gps}\nনোট: ${rsn}\n— ${company}`;
+        return `Hello ${name},\nDelivery / Pickup Duty Slip #${ref} (${date}):\nCustomer: ${cust}\nItems: ${prod}\nCollect Amount: ₹${amt}${gps}\nNotes: ${rsn}\n— ${company}`;
+      }
+
+      case "STAFF_LEAVE_DECISION": {
+        const p = period.trim() || date;
+        const st = statusLabel.trim() || "APPROVED";
+        const rsn = reasonText.trim() || "Updated by HR";
+        if (lang === "hi") return `नमस्ते ${name} जी,\nआपकी छुट्टी (${p}) का अनुरोध ${st} कर दिया गया है।\nनोट: ${rsn}\n— ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\nআপনার ছুটির আবেদন (${p}) ${st} করা হয়েছে।\nনোট: ${rsn}\n— ${company}`;
+        return `Hello ${name},\nYour leave request (${p}) has been ${st}.\nNotes: ${rsn}\n— ${company}`;
+      }
+
+      case "STAFF_EXPENSE_UPDATE": {
+        const st = statusLabel.trim() || "APPROVED";
+        const rsn = reasonText.trim() || "Reimbursement update";
+        if (lang === "hi") return `नमस्ते ${name} जी,\nखर्च क्लेम #${ref} अपडेट:\nस्थिति: ${st} | राशि: ₹${amt}\nनोट: ${rsn}\n— ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\nখরচ ক্লেম #${ref} আপডেট:\nঅবস্থা: ${st} | টাকা: ₹${amt}\nনোট: ${rsn}\n— ${company}`;
+        return `Hello ${name},\nExpense claim #${ref} update:\nStatus: ${st} | Amount: ₹${amt}\nNotes: ${rsn}\n— ${company}`;
+      }
+
+      case "STAFF_MATERIAL_SLIP": {
+        const st = statusLabel.trim() || "ISSUED";
+        const mat = materialSummary.trim() || productName.trim() || "Polish / Nails / Fevicol / Wood";
+        if (lang === "hi") return `नमस्ते ${name} जी,\nवर्कशॉप मटेरियल स्लिप #${ref} (${date}):\nस्थिति: ${st}\nसामग्री: ${mat}\nकृपया बचा हुआ सामान संभाल कर रखें। — ${company}`;
+        if (lang === "bn") return `নমস্কার ${name},\nওয়ার্কশপ মেটেরিয়াল স্লিপ #${ref} (${date}):\nঅবস্থা: ${st}\nমালপত্র: ${mat}\nবাকি মালপত্র যত্নে রাখুন। — ${company}`;
+        return `Hello ${name},\nWorkshop Material Slip #${ref} (${date}):\nStatus: ${st}\nMaterials: ${mat}\nPlease keep remaining material safe. — ${company}`;
+      }
+
+      case "PARTNER_COMMISSION_PAID": {
+        const mode = paymentMode.trim() || "UPI / Bank";
+        const rcpt = receiptNo.trim() || ref;
+        const bal = balance.trim() || "0.00";
+        if (lang === "hi") return `नमस्ते पार्टनर ${name} जी,\n${date} को आपका कमीशन भुगतान पूरा हुआ:\nवाउचर: #${ref} | भुगतान: ₹${amt}\nमाध्यम: ${mode} | UTR: ${rcpt}\nशेष बैलेंस: ₹${bal}\nधन्यवाद! — ${company}`;
+        if (lang === "bn") return `নমস্কার পার্টনার ${name},\n${date} তারিখে আপনার কমিশন পেমেন্ট সম্পন্ন হয়েছে:\nভাউচার: #${ref} | প্রদত্ত: ₹${amt}\nমাধ্যম: ${mode} | UTR: ${rcpt}\nবাকি ব্যালেন্স: ₹${bal}\nধন্যবাদ! — ${company}`;
+        return `Dear Partner ${name},\nYour commission payout is PAID (${date}):\nVoucher: #${ref} | Paid: ₹${amt}\nMode: ${mode} | UTR: ${rcpt}\nRemaining Balance: ₹${bal}\nThank you! — ${company}`;
+      }
+
+      case "PARTNER_CUSTOMER_OVERDUE": {
+        const cust = referredCustomerName.trim() || "Customer";
+        if (lang === "hi") return `नमस्ते पार्टनर ${name} जी,\nफॉलो-अप अनुरोध:\nग्राहक: ${cust} | संदर्भ: ${ref}\nबकाया राशि: ₹${amt}${dueLine}\nकृपया समय पर भुगतान के लिए संपर्क करें। — ${company}`;
+        if (lang === "bn") return `নমস্কার পার্টনার ${name},\nফলো-আপ অনুরোধ:\nগ্রাহক: ${cust} | রেফারেন্স: ${ref}\nবকেয়া টাকা: ₹${amt}${dueLine}\nসময়মতো পেমেন্টের জন্য যোগাযোগ করুন। — ${company}`;
+        return `Dear Partner ${name},\nFollow-up request:\nCustomer: ${cust} | Ref: ${ref}\nOverdue Amount: ₹${amt}${dueLine}\nKindly help follow up for timely payment. — ${company}`;
+      }
+
+      case "PARTNER_MONTHLY_SUMMARY": {
+        const p = period.trim() || date;
+        const cnt = customerCount.trim() || "0";
+        const act = activeContracts.trim() || "0";
+        const sum = customerSummary.trim() || "";
+        if (lang === "hi") return `नमस्ते पार्टनर ${name} जी,\nमासिक रिपोर्ट (${p}):\nकुल ग्राहक: ${cnt} | सक्रिय कॉन्ट्रैक्ट: ${act}\nअर्जित कमीशन: ₹${amt}${sum ? `\n${sum}` : ""}\nधन्यवाद! — ${company}`;
+        if (lang === "bn") return `নমস্কার পার্টনার ${name},\nমাসিক রিপোর্ট (${p}):\nমোট গ্রাহক: ${cnt} | সক্রিয় চুক্তি: ${act}\nঅর্জিত কমিশন: ₹${amt}${sum ? `\n${sum}` : ""}\nধন্যবাদ! — ${company}`;
+        return `Dear Partner ${name},\nMonthly Performance Summary (${p}):\nCustomers: ${cnt} | Active Contracts: ${act}\nCommission Earned: ₹${amt}${sum ? `\n${sum}` : ""}\nThank you! — ${company}`;
+      }
+
+      case "PARTNER_BENEFIT_ALERT": {
+        const cust = referredCustomerName.trim() || "Customer";
+        const mNo = benefitMonth.trim() || period.trim() || "This Month";
+        const sIdLine = sfemiId.trim() ? `\nSFEMI ID: ${sfemiId.trim()}` : "";
+        if (lang === "hi") return `नमस्ते पार्टनर ${name} जी,\nSFEMI मासिक प्रमोशनल बेनिफिट अपडेट:\nग्राहक: ${cust}${batchLine}${sIdLine}\nमाह: ${mNo}\nलाभ: बाकी भविष्य की किस्तें माफ (Waived)। — ${company}`;
+        if (lang === "bn") return `নমস্কার পার্টনার ${name},\nSFEMI মাসিক প্রোমোশনাল বেনিফিট আপডেট:\nগ্রাহক: ${cust}${batchLine}${sIdLine}\nমাস: ${mNo}\nসুবিধা: বাকি ভবিষ্যতের কিস্তি মকুব (Waived)। — ${company}`;
+        return `Dear Partner ${name},\nSFEMI Monthly Promotional Benefit update:\nCustomer: ${cust}${batchLine}${sIdLine}\nMonth: ${mNo}\nBenefit: Remaining future EMIs waived under SFEMI rules. — ${company}`;
+      }
+
+      case "PARTNER_WELCOME": {
+        const pc = partnerCode.trim() ? (lang === "hi" ? `\nपार्टनर कोड: ${partnerCode.trim()}` : lang === "bn" ? `\nপার্টনার কোড: ${partnerCode.trim()}` : `\nPartner Code: ${partnerCode.trim()}`) : "";
+        const cr = commissionRate.trim() ? (lang === "hi" ? `\nकमीशन दर: ${commissionRate.trim()}%` : lang === "bn" ? `\nকমিশন হার: ${commissionRate.trim()}%` : `\nCommission Rate: ${commissionRate.trim()}%`) : "";
+        const uid = username.trim() || phone.trim() || ref;
+        const pHint = passwordHint.trim() || "Use your partner login password / OTP";
+        if (lang === "hi") return `${company} में आपका स्वागत है, पार्टनर ${name} जी!${pc}${cr}\nपोर्टल लॉगिन: ${defaultLoginUrl}\nयूजर आईडी: ${uid}\nएक्सेस नोट: ${pHint}\nआइए साथ आगे बढ़ें! — ${company}`;
+        if (lang === "bn") return `${company}-এ স্বাগতম, পার্টনার ${name}!${pc}${cr}\nপোর্টাল লগইন: ${defaultLoginUrl}\nইউজার আইডি: ${uid}\nঅ্যাক্সেস নোট: ${pHint}\nচলুন একসাথে এগিয়ে যাই! — ${company}`;
+        return `Welcome to ${company}, Partner ${name}!${pc}${cr}\nPortal Login: ${defaultLoginUrl}\nUser ID: ${uid}\nAccess Note: ${pHint}\nLet us grow together! — ${company}`;
       }
 
       case "CUSTOM":
@@ -1620,6 +2373,20 @@ export default function WhatsAppDirectSenderModal({
     benefitMonth,
     planLabel,
     itemsSummary,
+    dueDate,
+    batchCode,
+    billingDay,
+    msgLang,
+    penaltyAmount,
+    deductionAmount,
+    netAmount,
+    gpsLink,
+    driverInfo,
+    materialSummary,
+    pieceCount,
+    ratePerUnit,
+    partnerCode,
+    commissionRate,
   ]);
 
   const [editableBody, setEditableBody] = useState("");
@@ -1676,6 +2443,20 @@ export default function WhatsAppDirectSenderModal({
       ref: refNo || undefined,
       receipt: receiptNo || undefined,
       date: dateStr || undefined,
+      due_date: dueDate || undefined,
+      batch_code: batchCode || undefined,
+      billing_day: billingDay || undefined,
+      language: msgLang,
+      penalty_amount: penaltyAmount || undefined,
+      deduction_amount: deductionAmount || undefined,
+      net_amount: netAmount || undefined,
+      gps_link: gpsLink || undefined,
+      driver_info: driverInfo || undefined,
+      material_summary: materialSummary || undefined,
+      piece_count: pieceCount || undefined,
+      rate_per_unit: ratePerUnit || undefined,
+      partner_code: partnerCode || undefined,
+      commission_rate: commissionRate || undefined,
       product: productName || undefined,
       doc_url: docUrl || undefined,
       offer_text: offerText || undefined,
@@ -1724,6 +2505,20 @@ export default function WhatsAppDirectSenderModal({
     refNo,
     receiptNo,
     dateStr,
+    dueDate,
+    batchCode,
+    billingDay,
+    msgLang,
+    penaltyAmount,
+    deductionAmount,
+    netAmount,
+    gpsLink,
+    driverInfo,
+    materialSummary,
+    pieceCount,
+    ratePerUnit,
+    partnerCode,
+    commissionRate,
     productName,
     docUrl,
     offerText,
@@ -2377,11 +3172,37 @@ export default function WhatsAppDirectSenderModal({
             </div>
           )}
 
-          {/* Template Selection */}
+          {/* Template Selection + Language Switcher */}
           <div>
-            <label className="block text-xs font-semibold text-foreground uppercase tracking-wider mb-1.5">
-              Select Message Template
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
+                Select Message Template
+              </label>
+              <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5 text-[11px]">
+                {([
+                  { code: "en", label: "English" },
+                  { code: "hi", label: "हिन्दी" },
+                  { code: "bn", label: "বাংলা" },
+                ] as const).map((lng) => (
+                  <button
+                    key={lng.code}
+                    type="button"
+                    onClick={() => {
+                      setMsgLang(lng.code);
+                      setIsBodyManuallyEdited(false);
+                    }}
+                    className={cn(
+                      "rounded-md px-2 py-0.5 font-semibold transition",
+                      msgLang === lng.code
+                        ? "bg-[#25D366] text-slate-950 shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {lng.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {availableTemplates.map((opt) => {
                 const Icon = opt.icon;
@@ -2448,7 +3269,216 @@ export default function WhatsAppDirectSenderModal({
                   />
                 </div>
 
-                {(eventType === "CUSTOMER_WELCOME" || eventType === "STAFF_JOINING_WELCOME") && (
+                {(eventType === "OVERDUE_NOTICE" ||
+                  eventType === "DEPOSIT_SETTLEMENT" ||
+                  eventType === "STAFF_WORKSHEET_PAYOUT" ||
+                  eventType === "STAFF_JOB_ASSIGNED" ||
+                  eventType === "STAFF_DELIVERY_TASK" ||
+                  eventType === "STAFF_MATERIAL_SLIP" ||
+                  eventType === "PICKUP_SCHEDULED" ||
+                  eventType === "PARTNER_WELCOME" ||
+                  eventType === "PARTNER_CUSTOMER_OVERDUE" ||
+                  eventType === "PARTNER_BENEFIT_ALERT" ||
+                  eventType === "LEASE_RENEWAL_REMINDER" ||
+                  eventType === "QUOTATION_SHARE" ||
+                  eventType === "SFEMI_BATCH_COMPLETED") && (
+                  <>
+                    {eventType === "OVERDUE_NOTICE" && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-foreground mb-1">Late Fee / Penalty (₹)</label>
+                        <input type="text" value={penaltyAmount} onChange={(e) => setPenaltyAmount(e.target.value)} placeholder="e.g. 150.00" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                      </div>
+                    )}
+                    {(eventType === "DEPOSIT_SETTLEMENT" || eventType === "STAFF_WORKSHEET_PAYOUT") && (
+                      <>
+                        <div>
+                          <label className="block text-[11px] font-medium text-foreground mb-1">Deduction / Advance Cut (₹)</label>
+                          <input type="text" value={deductionAmount} onChange={(e) => setDeductionAmount(e.target.value)} placeholder="e.g. 500.00" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-foreground mb-1">Net Paid / Refund (₹)</label>
+                          <input type="text" value={netAmount} onChange={(e) => setNetAmount(e.target.value)} placeholder="Auto or override" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                        </div>
+                      </>
+                    )}
+                    {eventType === "STAFF_JOB_ASSIGNED" && (
+                      <>
+                        <div>
+                          <label className="block text-[11px] font-medium text-foreground mb-1">Pieces / Qty</label>
+                          <input type="text" value={pieceCount} onChange={(e) => setPieceCount(e.target.value)} placeholder="e.g. 2" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-foreground mb-1">Rate per Unit (₹)</label>
+                          <input type="text" value={ratePerUnit} onChange={(e) => setRatePerUnit(e.target.value)} placeholder="e.g. 600" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                        </div>
+                      </>
+                    )}
+                    {eventType === "STAFF_DELIVERY_TASK" && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-foreground mb-1">Customer GPS / Map Link</label>
+                        <input type="text" value={gpsLink} onChange={(e) => setGpsLink(e.target.value)} placeholder="https://maps.google.com/..." className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                      </div>
+                    )}
+                    {eventType === "PICKUP_SCHEDULED" && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-foreground mb-1">Driver / Pickup Time</label>
+                        <input type="text" value={driverInfo} onChange={(e) => setDriverInfo(e.target.value)} placeholder="e.g. Ramu 98765... · 11 AM" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                      </div>
+                    )}
+                    {eventType === "STAFF_MATERIAL_SLIP" && (
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-medium text-foreground mb-1">Materials Issued / Returned</label>
+                        <input type="text" value={materialSummary} onChange={(e) => setMaterialSummary(e.target.value)} placeholder="e.g. Polish 1.5 Ltr, Fevicol 2 Kg, Nails 500 g" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                      </div>
+                    )}
+                    {eventType === "PARTNER_WELCOME" && (
+                      <>
+                        <div>
+                          <label className="block text-[11px] font-medium text-foreground mb-1">Partner Code</label>
+                          <input type="text" value={partnerCode} onChange={(e) => setPartnerCode(e.target.value)} placeholder="e.g. PRT-101" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-foreground mb-1">Commission Rate (%)</label>
+                          <input type="text" value={commissionRate} onChange={(e) => setCommissionRate(e.target.value)} placeholder="e.g. 5" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                        </div>
+                      </>
+                    )}
+                    {(eventType === "OVERDUE_NOTICE" ||
+                      eventType === "LEASE_RENEWAL_REMINDER" ||
+                      eventType === "QUOTATION_SHARE" ||
+                      eventType === "STAFF_JOB_ASSIGNED" ||
+                      eventType === "PARTNER_CUSTOMER_OVERDUE") && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-foreground mb-1">Due / Target Date</label>
+                        <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                      </div>
+                    )}
+                    {(eventType === "PARTNER_CUSTOMER_OVERDUE" || eventType === "PARTNER_BENEFIT_ALERT" || eventType === "STAFF_DELIVERY_TASK") && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-foreground mb-1">Customer Name</label>
+                        <input type="text" value={referredCustomerName} onChange={(e) => setReferredCustomerName(e.target.value)} placeholder="Customer Name" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                      </div>
+                    )}
+                    {(eventType === "PARTNER_BENEFIT_ALERT" || eventType === "SFEMI_BATCH_COMPLETED") && (
+                      <>
+                        <div>
+                          <label className="block text-[11px] font-medium text-foreground mb-1">Batch Code</label>
+                          <input type="text" value={batchCode} onChange={(e) => setBatchCode(e.target.value)} placeholder="e.g. JAN2027" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-foreground mb-1">SFEMI ID</label>
+                          <input type="text" value={sfemiId} onChange={(e) => setSfemiId(e.target.value)} placeholder="e.g. 42" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
+
+                {(eventType === "DUE_REMINDER" ||
+                  eventType === "OUTSTANDING_REMINDER" ||
+                  eventType === "RENT_RECURRING_REMINDER" ||
+                  eventType === "SFEMI_BATCH_ENTRY" ||
+                  eventType === "SFEMI_GROUP_PROMOTION" ||
+                  eventType === "SFEMI_GROUP_DUE" ||
+                  eventType === "DRAW_WINNER" ||
+                  eventType === "CONTRACT_CREATED" ||
+                  eventType === "CONTRACT_ACTIVATED") && (
+                  <>
+                    {eventType !== "SFEMI_GROUP_PROMOTION" && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-foreground mb-1">Due Date / Next Billing Date</label>
+                        <input
+                          type="date"
+                          value={dueDate}
+                          onChange={(e) => setDueDate(e.target.value)}
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                        />
+                      </div>
+                    )}
+                    {eventType === "RENT_RECURRING_REMINDER" && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-foreground mb-1">Monthly Billing Day (1–28)</label>
+                        <input
+                          type="text"
+                          value={billingDay}
+                          onChange={(e) => setBillingDay(e.target.value)}
+                          placeholder="e.g. 5 (every month on 5th)"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                        />
+                      </div>
+                    )}
+                    {(eventType === "SFEMI_BATCH_ENTRY" ||
+                      eventType === "SFEMI_GROUP_PROMOTION" ||
+                      eventType === "SFEMI_GROUP_DUE" ||
+                      eventType === "DRAW_WINNER" ||
+                      eventType === "DUE_REMINDER" ||
+                      eventType === "CONTRACT_CREATED" ||
+                      eventType === "CONTRACT_ACTIVATED") && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-foreground mb-1">Batch Code</label>
+                        <input
+                          type="text"
+                          value={batchCode}
+                          onChange={(e) => setBatchCode(e.target.value)}
+                          placeholder="e.g. JAN2027"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                        />
+                      </div>
+                    )}
+                    {(eventType === "SFEMI_GROUP_PROMOTION" || eventType === "SFEMI_GROUP_DUE" || eventType === "DRAW_WINNER") && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-foreground mb-1">Month / Cycle</label>
+                        <input
+                          type="text"
+                          value={benefitMonth}
+                          onChange={(e) => setBenefitMonth(e.target.value)}
+                          placeholder="e.g. Dec 2026 / Month 4"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                        />
+                      </div>
+                    )}
+                    {(eventType === "SFEMI_GROUP_PROMOTION" || eventType === "SFEMI_BATCH_ENTRY" || eventType === "DRAW_WINNER") && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-foreground mb-1">SFEMI ID</label>
+                        <input
+                          type="text"
+                          value={sfemiId}
+                          onChange={(e) => setSfemiId(e.target.value)}
+                          placeholder="e.g. 42"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                        />
+                      </div>
+                    )}
+                    {eventType === "SFEMI_GROUP_PROMOTION" && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-foreground mb-1">Member Name (Optional)</label>
+                        <input
+                          type="text"
+                          value={referredCustomerName}
+                          onChange={(e) => setReferredCustomerName(e.target.value)}
+                          placeholder="Shown beside SFEMI ID"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                        />
+                      </div>
+                    )}
+                    {(eventType === "RENT_RECURRING_REMINDER" || eventType === "SFEMI_BATCH_ENTRY") && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-foreground mb-1">Product / Item</label>
+                        <input
+                          type="text"
+                          value={productName}
+                          onChange={(e) => setProductName(e.target.value)}
+                          placeholder="e.g. Teak Bed / Sofa"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background"
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {(eventType === "CUSTOMER_WELCOME" ||
+                  eventType === "STAFF_JOINING_WELCOME" ||
+                  eventType === "PARTNER_WELCOME") && (
                   <>
                     <div>
                       <label className="block text-[11px] font-medium text-foreground mb-1">User ID / Username</label>
@@ -2937,18 +3967,18 @@ export default function WhatsAppDirectSenderModal({
           </div>
 
           <div className="space-y-2 pt-2 border-t border-border">
-            {isValidPhone && editableBody.trim() ? (
+            {(isValidPhone || eventType === "SFEMI_GROUP_PROMOTION" || eventType === "SFEMI_GROUP_DUE") && editableBody.trim() ? (
               <a
                 href={webUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={handleOpenWhatsAppWebClick}
+                onClick={isValidPhone ? handleOpenWhatsAppWebClick : undefined}
                 className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#22c35e] text-slate-950 font-bold py-2.5 px-4 shadow-lg shadow-[#25D366]/20 transition cursor-pointer no-underline"
               >
                 <ExternalLink className="size-4" />
                 <span>Open in WhatsApp Web</span>
                 <span className="text-[10px] bg-slate-950/15 text-slate-950 rounded px-1.5 py-0.5 ml-1">
-                  Direct Chat
+                  {isValidPhone ? "Direct Chat" : "Pick Group"}
                 </span>
               </a>
             ) : (

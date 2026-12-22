@@ -458,9 +458,18 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
     if customer is not None:
         sub_qs = (
             Subscription.objects.filter(customer=customer)
-            .select_related("product", "lucky_id")
+            .select_related("product", "lucky_id", "batch")
             .order_by("-id")
         )
+        next_due_by_sub: dict[int, str] = {}
+        for em in (
+            Emi.objects.filter(subscription__customer=customer, status__in=["PENDING", "OVERDUE"])
+            .order_by("due_date", "month_no")
+            .values("subscription_id", "due_date")
+        ):
+            sid = em["subscription_id"]
+            if sid not in next_due_by_sub and em["due_date"]:
+                next_due_by_sub[sid] = str(em["due_date"])
         for s in sub_qs[:20]:
             ref = getattr(s, "subscription_number", None) or getattr(s, "contract_reference", None) or f"SUB-{s.id}"
             plan_up = str(s.plan_type).upper()
@@ -470,6 +479,12 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
                 pdf_api = f"/admin/lease-contracts/{s.id}/pdf/"
             else:
                 pdf_api = f"/admin/subscriptions/{s.id}/contract-pdf/"
+            batch_obj = getattr(s, "batch", None)
+            billing_day = (
+                str(getattr(batch_obj, "draw_day", "") or "")
+                if batch_obj is not None
+                else (str(s.start_date.day) if getattr(s, "start_date", None) else "")
+            )
             contracts.append(
                 {
                     "id": s.id,
@@ -481,6 +496,9 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
                     "tenure": str(s.tenure_months),
                     "status": str(s.status),
                     "sfemi_id": str(getattr(getattr(s, "lucky_id", None), "lucky_number", "") or ""),
+                    "batch_code": str(getattr(batch_obj, "batch_code", "") or ""),
+                    "billing_day": billing_day,
+                    "next_due_date": next_due_by_sub.get(s.id, ""),
                     "start_date": str(s.start_date),
                     "is_registered": is_registered_portal,
                     "doc_url": _abs_or_rel_url(origin, "/customer/contracts") if is_registered_portal else "",
@@ -1086,6 +1104,20 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
             "ref",
             "receipt",
             "date",
+            "due_date",
+            "batch_code",
+            "billing_day",
+            "language",
+            "penalty_amount",
+            "deduction_amount",
+            "net_amount",
+            "gps_link",
+            "driver_info",
+            "material_summary",
+            "piece_count",
+            "rate_per_unit",
+            "partner_code",
+            "commission_rate",
             "product",
             "doc_url",
             "offer_text",
@@ -1117,6 +1149,7 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
             if field in request.data and request.data[field] is not None:
                 context_data[field] = str(request.data[field])
 
+        language = str(request.data.get("language") or context_data.get("language") or "en").strip().lower()
         message = queue_whatsapp_message(
             event_type=event_type,
             customer=customer,
@@ -1125,6 +1158,7 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
             context=context_data,
             source_model=str(request.data.get("source_model") or "WhatsAppDirect"),
             source_id=str(request.data.get("source_id") or ""),
+            language=language,
         )
 
         if message is None:
