@@ -28,6 +28,7 @@ import {
 } from "@/services/manufacturing";
 import { listStockLocations, searchAdminInventoryItems, type AdminInventoryItemSearchRow, type StockLocation } from "@/services/inventory";
 import { listVendors, type Vendor } from "@/services/accounting";
+import { listHrStaff, type HrStaff } from "@/services/admin-hr";
 
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message.trim()) return error.message;
@@ -72,6 +73,22 @@ export default function AdminManufacturingJobsPage() {
       unit_cost_snapshot: string;
     }>
   >([]);
+  const [initialLabor, setInitialLabor] = useState<
+    Array<{
+      employee: string;
+      activity_name: string;
+      piece_count: string;
+      rate_per_unit: string;
+      wage_amount: string;
+      work_started_date: string;
+    }>
+  >([]);
+
+  const staffQuery = useQuery({
+    queryKey: ["admin", "hr", "staff", "mfg-create"],
+    queryFn: () => listHrStaff(),
+  });
+  const staffOptions: HrStaff[] = staffQuery.data?.results || [];
 
   const query = useQuery({
     queryKey: ["admin", "manufacturing", "jobs"],
@@ -189,9 +206,22 @@ export default function AdminManufacturingJobsPage() {
                   unit_cost_snapshot: m.unit_cost_snapshot || undefined,
                 }))
             : undefined,
+        labor_lines:
+          initialLabor.filter((l) => l.activity_name.trim() && Number(l.wage_amount || 0) > 0).length > 0
+            ? initialLabor
+                .filter((l) => l.activity_name.trim() && Number(l.wage_amount || 0) > 0)
+                .map((l) => ({
+                  employee: l.employee ? Number(l.employee) : null,
+                  activity_name: l.activity_name.trim(),
+                  piece_count: l.piece_count ? Math.max(1, Math.round(Number(l.piece_count))) : 1,
+                  wage_amount: l.wage_amount,
+                  work_started_date: l.work_started_date || null,
+                }))
+            : undefined,
       });
       setNotice("Production job created.");
       setInitialMaterials([]);
+      setInitialLabor([]);
       setForm({
         job_date: new Date().toISOString().slice(0, 10),
         job_type: "MANUFACTURING",
@@ -654,6 +684,186 @@ export default function AdminManufacturingJobsPage() {
                       <button
                         type="button"
                         onClick={() => setInitialMaterials((prev) => prev.filter((_, i) => i !== idx))}
+                        className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="md:col-span-2 space-y-2 rounded-xl border border-indigo-200/70 bg-indigo-50/30 p-3.5 dark:border-indigo-900 dark:bg-indigo-950/15">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold uppercase text-foreground">
+                      Fitting &amp; Polish Staff Labour (Optional at Create)
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Kaam karne wale staff ko yahin add karo (per-piece rate, pcs, start date) taaki Staff Work Sheet aur Advance hisab jud sake.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setInitialLabor((prev) => [
+                          ...prev,
+                          {
+                            employee: "",
+                            activity_name: "Bed Carpentry / Fitting",
+                            piece_count: "1",
+                            rate_per_unit: "",
+                            wage_amount: "",
+                            work_started_date: new Date().toISOString().slice(0, 10),
+                          },
+                        ])
+                      }
+                      className="rounded-lg border border-indigo-300 bg-background px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-50"
+                    >
+                      + Fitting Staff
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setInitialLabor((prev) => [
+                          ...prev,
+                          {
+                            employee: "",
+                            activity_name: "PU / Melamine Polish",
+                            piece_count: "1",
+                            rate_per_unit: "",
+                            wage_amount: "",
+                            work_started_date: new Date().toISOString().slice(0, 10),
+                          },
+                        ])
+                      }
+                      className="rounded-lg border border-indigo-300 bg-background px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-50"
+                    >
+                      + Polish Staff
+                    </button>
+                  </div>
+                </div>
+                {initialLabor.map((row, idx) => (
+                  <div key={`il-${idx}`} className="grid gap-3 sm:grid-cols-2 rounded-lg border border-indigo-200 bg-background p-3">
+                    <label className="grid gap-1 text-xs">
+                      <span>Staff / Worker</span>
+                      <select
+                        value={row.employee}
+                        onChange={(e) =>
+                          setInitialLabor((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, employee: e.target.value } : r))
+                          )
+                        }
+                        className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs"
+                      >
+                        <option value="">-- Select Staff --</option>
+                        {staffOptions.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} {s.designation ? `(${s.designation})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="grid gap-1 text-xs">
+                      <span>Work / Activity *</span>
+                      <input
+                        value={row.activity_name}
+                        onChange={(e) =>
+                          setInitialLabor((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, activity_name: e.target.value } : r))
+                          )
+                        }
+                        placeholder="e.g. Bed Frame Fitting"
+                        className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs"
+                      />
+                    </label>
+                    <label className="grid gap-1 text-xs">
+                      <span>Pieces</span>
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={row.piece_count}
+                        onChange={(e) => {
+                          const pcs = e.target.value;
+                          setInitialLabor((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? {
+                                    ...r,
+                                    piece_count: pcs,
+                                    wage_amount:
+                                      r.rate_per_unit && Number(pcs || 0) > 0
+                                        ? (Number(pcs) * Number(r.rate_per_unit)).toFixed(2)
+                                        : r.wage_amount,
+                                  }
+                                : r
+                            )
+                          );
+                        }}
+                        className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs"
+                      />
+                    </label>
+                    <label className="grid gap-1 text-xs">
+                      <span>Rate / Piece (₹)</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={row.rate_per_unit}
+                        onChange={(e) => {
+                          const rt = e.target.value;
+                          setInitialLabor((prev) =>
+                            prev.map((r, i) =>
+                              i === idx
+                                ? {
+                                    ...r,
+                                    rate_per_unit: rt,
+                                    wage_amount:
+                                      rt && Number(r.piece_count || 0) > 0
+                                        ? (Number(r.piece_count) * Number(rt)).toFixed(2)
+                                        : r.wage_amount,
+                                  }
+                                : r
+                            )
+                          );
+                        }}
+                        placeholder="Auto-calculates wage"
+                        className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs"
+                      />
+                    </label>
+                    <label className="grid gap-1 text-xs">
+                      <span>Total Wage (₹) *</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={row.wage_amount}
+                        onChange={(e) =>
+                          setInitialLabor((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, wage_amount: e.target.value } : r))
+                          )
+                        }
+                        className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-semibold"
+                      />
+                    </label>
+                    <div className="flex items-end justify-between gap-2">
+                      <label className="grid flex-1 gap-1 text-xs">
+                        <span>Start Date</span>
+                        <input
+                          type="date"
+                          value={row.work_started_date}
+                          onChange={(e) =>
+                            setInitialLabor((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, work_started_date: e.target.value } : r))
+                            )
+                          }
+                          className="rounded-lg border border-border bg-background px-2.5 py-2 text-xs"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setInitialLabor((prev) => prev.filter((_, i) => i !== idx))}
                         className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50"
                       >
                         Remove

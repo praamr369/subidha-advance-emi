@@ -274,6 +274,16 @@ export type ProductionJobPayload = {
     line_total_cost?: string;
     notes?: string;
   }>;
+  labor_lines?: Array<{
+    employee?: number | null;
+    service?: number | null;
+    activity_name: string;
+    hours_worked?: string | null;
+    piece_count?: number | null;
+    wage_amount: string;
+    work_started_date?: string | null;
+    work_completed_date?: string | null;
+  }>;
 };
 
 export function getManufacturingOverview() {

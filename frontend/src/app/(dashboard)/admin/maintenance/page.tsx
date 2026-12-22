@@ -177,6 +177,9 @@ export default function AdminMaintenancePage() {
   const [createMaterialLines, setCreateMaterialLines] = useState<MaintenanceMaterialLine[]>([]);
   const [createLaborLines, setCreateLaborLines] = useState<MaintenanceLaborLine[]>([]);
   const [createDeductMaterials, setCreateDeductMaterials] = useState(true);
+  const [createItemKind, setCreateItemKind] = useState<"FINISHED_GOOD" | "ACCESSORY">("FINISHED_GOOD");
+  const [createItemQuery, setCreateItemQuery] = useState("");
+  const [createItemOpen, setCreateItemOpen] = useState(false);
 
   // Inspector cost/material editing state
   const [costForm, setCostForm] = useState({
@@ -1678,9 +1681,48 @@ export default function AdminMaintenancePage() {
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-foreground">1. What is going for maintenance?</label>
                 <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateItemKind("FINISHED_GOOD");
+                      setCreateItemQuery("");
+                      setCreateForm((p) => ({
+                        ...p,
+                        source_type: "FINISHED_GOOD",
+                        inventory_item_id: "",
+                        is_customer_billable: false,
+                      }));
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold border transition ${
+                      createForm.source_type === "FINISHED_GOOD" && createItemKind === "FINISHED_GOOD"
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-background border-border text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Finished Goods
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreateItemKind("ACCESSORY");
+                      setCreateItemQuery("");
+                      setCreateForm((p) => ({
+                        ...p,
+                        source_type: "FINISHED_GOOD",
+                        inventory_item_id: "",
+                        is_customer_billable: false,
+                      }));
+                    }}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold border transition ${
+                      createForm.source_type === "FINISHED_GOOD" && createItemKind === "ACCESSORY"
+                        ? "bg-indigo-600 text-white border-indigo-600"
+                        : "bg-background border-border text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    Accessories
+                  </button>
                   {(
                     [
-                      ["FINISHED_GOOD", "Finished Goods / Accessories"],
                       ["RENTAL_ASSET", "Rental / Lease Asset"],
                       ["SOLD_GOOD", "Sold / Customer Good"],
                     ] as const
@@ -1740,34 +1782,102 @@ export default function AdminMaintenancePage() {
             {/* Source Specific Selectors */}
             {createForm.source_type === "FINISHED_GOOD" ? (
               <div className="grid gap-3 sm:grid-cols-3 rounded-xl border border-border bg-muted/20 p-3.5">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">Finished Good / Accessory *</label>
-                  <select
-                    required
-                    className={SEL}
-                    value={createForm.inventory_item_id}
+                <div className="relative">
+                  <label className="mb-1 block text-xs font-semibold">
+                    {createItemKind === "ACCESSORY" ? "Accessory (Search by name or SKU) *" : "Finished Good (Search by name or SKU) *"}
+                  </label>
+                  <input
+                    className={INP}
+                    value={createItemQuery}
+                    onFocus={() => setCreateItemOpen(true)}
+                    onBlur={() => setTimeout(() => setCreateItemOpen(false), 180)}
                     onChange={(e) => {
-                      const fg = options?.finished_goods.find((x) => String(x.id) === e.target.value);
-                      setCreateForm((p) => ({
-                        ...p,
-                        inventory_item_id: e.target.value,
-                        source_location_id:
-                          fg?.location_balances?.[0]?.location_id
-                            ? String(fg.location_balances[0].location_id)
-                            : fg?.default_stock_location_id
-                              ? String(fg.default_stock_location_id)
-                              : p.source_location_id,
-                      }));
+                      setCreateItemQuery(e.target.value);
+                      setCreateItemOpen(true);
+                      if (!e.target.value.trim()) {
+                        setCreateForm((p) => ({ ...p, inventory_item_id: "" }));
+                      }
                     }}
-                  >
-                    <option value="">-- Select Finished Good / Accessory --</option>
-                    {(options?.finished_goods || []).map((fg) => (
-                      <option key={fg.id} value={fg.id}>
-                        {fg.stock_item_type === "ACCESSORY" ? "[Accessory] " : ""}
-                        {fg.name} ({fg.sku || "No SKU"}) · Avail {fg.available_qty} {fg.unit_of_measure || ""}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder={
+                      createItemKind === "ACCESSORY"
+                        ? "Type e.g. side rail, dasa, ply..."
+                        : "Type e.g. bahubali, teak bed, sofa..."
+                    }
+                  />
+                  {selectedFgItem && (
+                    <div className="mt-1 flex items-center justify-between rounded bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                      <span className="truncate">
+                        Selected: {selectedFgItem.name} ({selectedFgItem.sku || "No SKU"}) · Avail {selectedFgItem.available_qty} {selectedFgItem.unit_of_measure || ""}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreateForm((p) => ({ ...p, inventory_item_id: "" }));
+                          setCreateItemQuery("");
+                        }}
+                        className="ml-2 font-bold text-rose-600"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+                  {createItemOpen && (
+                    <div className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-border bg-card shadow-xl divide-y divide-border/60">
+                      {(() => {
+                        const q = createItemQuery.trim().toLowerCase();
+                        const filtered = (options?.finished_goods || [])
+                          .filter((fg) =>
+                            createItemKind === "ACCESSORY"
+                              ? fg.stock_item_type === "ACCESSORY"
+                              : fg.stock_item_type !== "ACCESSORY"
+                          )
+                          .filter(
+                            (fg) =>
+                              !q ||
+                              fg.name.toLowerCase().includes(q) ||
+                              (fg.sku || "").toLowerCase().includes(q)
+                          );
+                        if (filtered.length === 0) {
+                          return (
+                            <div className="px-3 py-3 text-xs text-muted-foreground">
+                              No {createItemKind === "ACCESSORY" ? "accessories" : "finished goods"} match &ldquo;{createItemQuery}&rdquo;.
+                            </div>
+                          );
+                        }
+                        return filtered.slice(0, 40).map((fg) => (
+                          <button
+                            key={fg.id}
+                            type="button"
+                            onMouseDown={() => {
+                              setCreateForm((p) => ({
+                                ...p,
+                                inventory_item_id: String(fg.id),
+                                source_location_id:
+                                  fg.location_balances?.[0]?.location_id
+                                    ? String(fg.location_balances[0].location_id)
+                                    : fg.default_stock_location_id
+                                      ? String(fg.default_stock_location_id)
+                                      : p.source_location_id,
+                              }));
+                              setCreateItemQuery(fg.name);
+                              setCreateItemOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-primary/10 transition"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-foreground truncate">{fg.name}</div>
+                              <div className="text-[10px] text-muted-foreground font-mono">
+                                {fg.sku || "No SKU"} · {fg.stock_item_type === "ACCESSORY" ? "Accessory" : "Finished Good"}
+                              </div>
+                            </div>
+                            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums ${Number(fg.available_qty) > 0 ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300" : "bg-muted text-muted-foreground"}`}>
+                              {fg.available_qty} {fg.unit_of_measure || ""}
+                            </span>
+                          </button>
+                        ));
+                      })()}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold">Source Warehouse / Showroom *</label>

@@ -548,7 +548,17 @@ export default function AdminHrStaffProfilePage() {
 
   // Advance form
   const [advanceFormOpen, setAdvanceFormOpen] = useState(false);
-  const [advanceForm, setAdvanceForm] = useState({ amount: "", reason: "", notes: "", request_date: new Date().toISOString().slice(0, 10) });
+  const [advanceForm, setAdvanceForm] = useState({
+    amount: "",
+    reason: "",
+    notes: "",
+    request_date: new Date().toISOString().slice(0, 10),
+    finance_account: "",
+    reference_no: "",
+    maintenance_order: "",
+    production_job: "",
+    disburse_now: true,
+  });
   const [advanceSaving, setAdvanceSaving] = useState(false);
   const [advanceErr, setAdvanceErr] = useState<string | null>(null);
 
@@ -716,11 +726,41 @@ export default function AdminHrStaffProfilePage() {
 
   async function submitAdvance() {
     if (!staff || !advanceForm.amount.trim() || !advanceForm.reason.trim()) { setAdvanceErr("Amount and reason are required."); return; }
+    if (advanceForm.disburse_now && !advanceForm.finance_account) { setAdvanceErr("Select Cash / UPI / Bank account to disburse immediately (or uncheck 'Approve & Disburse now')."); return; }
     setAdvanceSaving(true); setAdvanceErr(null);
     try {
-      await createHrStaffAdvance({ employee: staff.id, request_date: advanceForm.request_date, amount: advanceForm.amount.trim(), reason: advanceForm.reason.trim(), notes: advanceForm.notes.trim() || undefined });
-      setNotice("Staff advance request created.");
-      setAdvanceFormOpen(false); setAdvanceForm({ amount: "", reason: "", notes: "", request_date: new Date().toISOString().slice(0, 10) });
+      const created = await createHrStaffAdvance({
+        employee: staff.id,
+        request_date: advanceForm.request_date,
+        amount: advanceForm.amount.trim(),
+        reason: advanceForm.reason.trim(),
+        notes: advanceForm.notes.trim() || undefined,
+        maintenance_order: advanceForm.maintenance_order.trim() ? Number(advanceForm.maintenance_order) : null,
+        production_job: advanceForm.production_job.trim() ? Number(advanceForm.production_job) : null,
+      });
+      if (advanceForm.disburse_now && advanceForm.finance_account && created?.id) {
+        await approveHrStaffAdvance(created.id);
+        await disburseHrStaffAdvance(created.id, {
+          finance_account: Number(advanceForm.finance_account),
+          disbursement_date: advanceForm.request_date,
+          reference_no: advanceForm.reference_no.trim() || undefined,
+        });
+        setNotice("Staff advance created, approved & disbursed via Cash/Online.");
+      } else {
+        setNotice("Staff advance request created.");
+      }
+      setAdvanceFormOpen(false);
+      setAdvanceForm({
+        amount: "",
+        reason: "",
+        notes: "",
+        request_date: new Date().toISOString().slice(0, 10),
+        finance_account: "",
+        reference_no: "",
+        maintenance_order: "",
+        production_job: "",
+        disburse_now: true,
+      });
       await load();
     } catch (err) { setAdvanceErr(err instanceof Error ? err.message : "Failed to create."); }
     finally { setAdvanceSaving(false); }
@@ -1422,10 +1462,37 @@ export default function AdminHrStaffProfilePage() {
                     <input value={advanceForm.reason} onChange={(e) => setAdvanceForm((c) => ({ ...c, reason: e.target.value }))}
                       placeholder="Reason for advance" className="h-9 rounded-lg border border-input bg-background px-3 text-sm" />
                   </label>
-                  <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide lg:col-span-4">
+                  <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide lg:col-span-2">
+                    Cash / Online (UPI / Bank) Account
+                    <select value={advanceForm.finance_account} onChange={(e) => setAdvanceForm((c) => ({ ...c, finance_account: e.target.value }))}
+                      className="h-9 rounded-lg border border-input bg-background px-3 text-sm">
+                      <option value="">-- Select Cash / UPI / Bank --</option>
+                      {financeAccounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.kind})</option>)}
+                    </select>
+                  </label>
+                  <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    UTR / Ref No
+                    <input value={advanceForm.reference_no} onChange={(e) => setAdvanceForm((c) => ({ ...c, reference_no: e.target.value }))}
+                      placeholder="Optional ref" className="h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                  </label>
+                  <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    Maint. Order ID (opt.)
+                    <input type="number" min="1" value={advanceForm.maintenance_order} onChange={(e) => setAdvanceForm((c) => ({ ...c, maintenance_order: e.target.value }))}
+                      placeholder="e.g. 12" className="h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                  </label>
+                  <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    Prod. Job ID (opt.)
+                    <input type="number" min="1" value={advanceForm.production_job} onChange={(e) => setAdvanceForm((c) => ({ ...c, production_job: e.target.value }))}
+                      placeholder="e.g. 4" className="h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                  </label>
+                  <label className="grid gap-1 text-xs font-semibold text-muted-foreground uppercase tracking-wide lg:col-span-3">
                     Notes (optional)
                     <input value={advanceForm.notes} onChange={(e) => setAdvanceForm((c) => ({ ...c, notes: e.target.value }))}
                       className="h-9 rounded-lg border border-input bg-background px-3 text-sm" />
+                  </label>
+                  <label className="flex items-center gap-2 text-xs font-semibold text-foreground lg:col-span-4 cursor-pointer">
+                    <input type="checkbox" checked={advanceForm.disburse_now} onChange={(e) => setAdvanceForm((c) => ({ ...c, disburse_now: e.target.checked }))} />
+                    Approve &amp; Disburse now via selected Cash / UPI / Bank account (1-click)
                   </label>
                 </div>
                 {advanceErr && <Notice>{advanceErr}</Notice>}

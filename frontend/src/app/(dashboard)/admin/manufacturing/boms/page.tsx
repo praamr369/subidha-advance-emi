@@ -55,50 +55,89 @@ type ItemOption = {
 function ItemSearch({ value, onChange, placeholder }: { value: ItemOption | null; onChange: (v: ItemOption | null) => void; placeholder?: string }) {
   const [query, setQuery] = useState(value?.label ?? "");
   const [options, setOptions] = useState<ItemOption[]>([]);
+  const [typeFilter, setTypeFilter] = useState<"ALL" | "RAW_MATERIAL" | "ACCESSORY">("ALL");
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => { setQuery(value?.label ?? ""); }, [value]);
 
-  function handleInput(q: string) {
-    setQuery(q);
-    if (!q.trim()) { onChange(null); setOptions([]); return; }
+  function runSearch(q: string, nextType: "ALL" | "RAW_MATERIAL" | "ACCESSORY") {
     if (debounce.current) clearTimeout(debounce.current);
     debounce.current = setTimeout(async () => {
       setLoading(true);
       try {
-        const res = await searchAdminInventoryItems({ q });
+        const res = await searchAdminInventoryItems({
+          q: q.trim() || undefined,
+          include_draft: true,
+          stock_item_type: nextType === "ALL" ? undefined : nextType,
+        });
         setOptions(
-          (res.results ?? []).map((r) => ({
-            id: r.id,
-            label: r.product_name,
-            code: r.product_code ?? "",
-            type: r.stock_item_type ?? "",
-            thumbnail_url: r.thumbnail_url || r.image_url || null,
-            attributes: r.attributes,
-          }))
+          (res.results ?? [])
+            .filter((r) => nextType === "ALL" ? r.stock_item_type !== "FINISHED_GOOD" : r.stock_item_type === nextType)
+            .map((r) => ({
+              id: r.id,
+              label: r.product_name,
+              code: r.sku || r.product_code || "",
+              type: r.stock_item_type ?? "",
+              thumbnail_url: r.thumbnail_url || r.image_url || null,
+              attributes: r.attributes,
+            }))
         );
         setOpen(true);
       } finally { setLoading(false); }
-    }, 280);
+    }, 240);
+  }
+
+  function handleInput(q: string) {
+    setQuery(q);
+    if (!q.trim()) { onChange(null); }
+    runSearch(q, typeFilter);
   }
 
   return (
     <div className="relative">
+      <div className="mb-1 flex gap-1">
+        {(
+          [
+            ["ALL", "All"],
+            ["RAW_MATERIAL", "Raw Mat"],
+            ["ACCESSORY", "Accessory"],
+          ] as const
+        ).map(([val, lbl]) => (
+          <button
+            key={val}
+            type="button"
+            onClick={() => {
+              setTypeFilter(val);
+              runSearch(query, val);
+            }}
+            className={`rounded px-1.5 py-0.5 text-[10px] font-bold border transition ${
+              typeFilter === val
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border bg-background text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {lbl}
+          </button>
+        ))}
+      </div>
       <input
         value={query}
         onChange={(e) => handleInput(e.target.value)}
-        onFocus={() => options.length && setOpen(true)}
+        onFocus={() => {
+          if (options.length) setOpen(true);
+          else runSearch(query, typeFilter);
+        }}
         onBlur={() => setTimeout(() => setOpen(false), 180)}
-        placeholder={placeholder ?? "Search material / accessory…"}
+        placeholder={placeholder ?? "Search raw material or accessory (e.g. polish, ply, nail)…"}
         className={INP}
       />
-      {loading && <span className="absolute right-3 top-2.5 text-[10px] text-muted-foreground">Searching…</span>}
+      {loading && <span className="absolute right-3 bottom-2.5 text-[10px] text-muted-foreground">Searching…</span>}
       {open && options.length > 0 && (
-        <div className="absolute z-20 mt-1 w-full overflow-y-auto rounded-xl border-2 border-slate-300 dark:border-slate-600 shadow-[0_8px_32px_rgba(0,0,0,0.22)]" style={{ maxHeight: "18rem" }}>
-          <div className="rounded-xl overflow-hidden bg-white dark:bg-slate-900 divide-y-2 divide-slate-100 dark:divide-slate-800">
-          {options.slice(0, 8).map((o) => (
+        <div className="absolute z-20 mt-1 w-full overflow-y-auto rounded-xl border-2 border-slate-300 dark:border-slate-600 shadow-[0_8px_32px_rgba(0,0,0,0.22)]" style={{ maxHeight: "20rem" }}>
+          <div className="rounded-xl overflow-hidden bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+          {options.slice(0, 20).map((o) => (
             <button
               key={o.id}
               type="button"
@@ -333,24 +372,28 @@ function CreateBomForm({ onCreated, onCancel }: { onCreated: () => void; onCance
 
   function searchFg(q: string) {
     setFgQuery(q);
-    if (!q.trim()) { setFg(null); setFgOpts([]); return; }
+    if (!q.trim()) { setFg(null); }
     if (debounce.current) clearTimeout(debounce.current);
     debounce.current = setTimeout(async () => {
-      const res = await searchAdminInventoryItems({ q, stock_item_type: "FINISHED_GOOD" });
+      const res = await searchAdminInventoryItems({
+        q: q.trim() || undefined,
+        stock_item_type: "FINISHED_GOOD",
+        include_draft: true,
+      });
       setFgOpts(
         (res.results ?? [])
           .filter((r) => r.stock_item_type === "FINISHED_GOOD")
           .map((r) => ({
             id: r.id,
             label: r.product_name,
-            code: r.product_code ?? "",
+            code: r.sku || r.product_code || "",
             type: "FINISHED_GOOD",
             thumbnail_url: r.thumbnail_url || r.image_url || null,
             attributes: r.attributes,
           }))
       );
       setFgOpen(true);
-    }, 280);
+    }, 240);
   }
 
   function updateLine(i: number, f: Partial<LineDraft>) {
@@ -414,7 +457,7 @@ function CreateBomForm({ onCreated, onCancel }: { onCreated: () => void; onCance
             {fgOpen && fgOpts.length > 0 && (
               <div className="absolute z-20 mt-1 w-full overflow-y-auto rounded-xl border-2 border-slate-300 dark:border-slate-600 shadow-[0_8px_32px_rgba(0,0,0,0.22)]" style={{ maxHeight: "18rem" }}>
                 <div className="rounded-xl overflow-hidden bg-white dark:bg-slate-900 divide-y-2 divide-slate-100 dark:divide-slate-800">
-                {fgOpts.slice(0, 8).map((o) => (
+                {fgOpts.slice(0, 20).map((o) => (
                   <button key={o.id} type="button" onMouseDown={() => { setFg(o); setFgQuery(o.label); setFgOpen(false); }}
                     className="flex w-full items-start gap-2.5 px-4 py-2.5 text-left hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors">
                     <ProductThumbnail src={o.thumbnail_url} alt={o.label} size="xs" className="mt-0.5" />

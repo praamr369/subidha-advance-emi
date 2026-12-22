@@ -53,7 +53,15 @@ export async function listHrStaffAdvances() {
   return apiFetch<{ count: number; results: HrStaffAdvance[] }>("/admin/hr/staff-advances/");
 }
 
-export async function createHrStaffAdvance(payload: { employee: number; request_date: string; amount: string; reason: string; notes?: string }) {
+export async function createHrStaffAdvance(payload: {
+  employee: number;
+  request_date: string;
+  amount: string;
+  reason: string;
+  notes?: string;
+  maintenance_order?: number | null;
+  production_job?: number | null;
+}) {
   return apiFetch<HrStaffAdvance>("/admin/hr/staff-advances/", { method: "POST", body: payload });
 }
 
