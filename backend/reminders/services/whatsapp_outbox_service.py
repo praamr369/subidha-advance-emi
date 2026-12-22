@@ -123,10 +123,9 @@ TEMPLATES: dict[str, str] = {
     ),
     WhatsAppEventType.DRAW_WINNER: (
         "Congratulations {name}!\n"
-        "Your SFEMI subscription {ref} has been selected for the SFEMI Monthly Promotional Benefit.\n"
+        "Your SFEMI subscription {ref} has been selected for the SFEMI Monthly Promotional Benefit for month {month}.\n"
         "{batch_line}"
         "{sfemi_id_line}"
-        "Month: {month}\n"
         "Benefit: Remaining future EMIs waived as per SFEMI scheme rules. Our team will contact you shortly. — {company}"
     ),
     WhatsAppEventType.KYC_VERIFIED: (
@@ -1322,7 +1321,7 @@ TEMPLATE_SETS: dict[str, dict[str, str]] = {
     "bn": TEMPLATES_BN,
 }
 
-PLAN_LABELS = {"EMI": "SFEMI Advance EMI", "RENT": "Rent", "LEASE": "Lease"}
+PLAN_LABELS = {"EMI": "SFEMI Advance EMI", "RENT": "rent", "LEASE": "lease"}
 
 
 class _SafeDict(dict):

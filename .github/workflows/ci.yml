@@ -148,7 +148,7 @@ jobs:
       # went unread for as long as it did. Keep always() so the output survives
       # even if the step is ever made non-blocking again.
       - name: Upload test output
-        if: failure()
+        if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
