@@ -66,6 +66,7 @@ from api.v1.views.inventory import (
     AdminLotTrackingListView,
     AdminStockOnHandView,
     AdminStockOnHandFacetsView,
+    AdminStockReturnablesView,
     AdminStockOnHandCalculationView,
     AdminStockLedgerListView,
     StockAdjustmentViewSet,
@@ -174,6 +175,7 @@ urlpatterns = [
     path("admin/inventory/requirements/", AdminPurchaseNeedsListView.as_view()),
     path("admin/inventory/stock-on-hand/", AdminStockOnHandView.as_view()),
     path("admin/inventory/stock-on-hand/facets/", AdminStockOnHandFacetsView.as_view()),
+    path("admin/inventory/stock-on-hand/returnables/", AdminStockReturnablesView.as_view()),
     path("admin/inventory/stock-on-hand/<int:pk>/calculation/", AdminStockOnHandCalculationView.as_view()),
     path("admin/inventory/ledger/", AdminStockLedgerListView.as_view()),
     # Accessory variant groups

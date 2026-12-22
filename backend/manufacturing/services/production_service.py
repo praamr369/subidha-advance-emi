@@ -285,6 +285,8 @@ def _refresh_job_rollups(job: ProductionJob) -> ProductionJob:
     return job
 
 
+
+
 def _normalize_material_batch_lines(*, lines: list[dict], job: ProductionJob) -> list[dict]:
     if not lines:
         raise ValueError("At least one material movement line is required.")
@@ -309,6 +311,9 @@ def _normalize_material_batch_lines(*, lines: list[dict], job: ProductionJob) ->
             {
                 "bom_line": line.get("bom_line"),
                 "inventory_item": inventory_item,
+                "issued_to_employee": line.get("issued_to_employee"),
+                "unit_of_measure": _string(line.get("unit_of_measure")) or (inventory_item.unit_of_measure or "PCS"),
+                "work_part": _string(line.get("work_part"))[:120],
                 "entry_kind": entry_kind,
                 "description": _string(line.get("description")) or inventory_item.product.name,
                 "planned_quantity": _quantity(line.get("planned_quantity")),
@@ -652,6 +657,8 @@ def upsert_production_job_draft(*, payload: dict, job_id: int | None = None, per
         )
         return job
 
+
+
     job = (
         ProductionJob.objects.select_for_update(of=("self",))
         .select_related("bom", "finished_good_inventory_item", "stock_location")
@@ -697,6 +704,8 @@ def upsert_production_job_draft(*, payload: dict, job_id: int | None = None, per
         },
     )
     return job
+
+
 
 
 @transaction.atomic
@@ -959,19 +968,23 @@ def post_production_output(*, job_id: int, output_date=None, receipt_lines: list
         else:
             deferred_count += 1
 
-        create_stock_ledger_entry(
-            inventory_item=line.inventory_item,
-            movement_type=StockMovementType.PRODUCTION_RECEIPT_IN,
-            movement_date=posting_date,
-            stock_location=job.stock_location or line.inventory_item.default_stock_location,
-            quantity_in=line.quantity,
-            quantity_out=QUANTITY_ZERO,
-            reference_model="ProductionReceiptLine",
-            reference_id=str(line.id),
-            notes=job.job_no,
-            posted_by=performed_by,
-            posted_journal_entry=journal_entry,
-        )
+        from manufacturing.models import ProductionJobType
+
+        is_stock_neutral_finishing = job.job_type == ProductionJobType.FINISHING
+        if not is_stock_neutral_finishing:
+            create_stock_ledger_entry(
+                inventory_item=line.inventory_item,
+                movement_type=StockMovementType.PRODUCTION_RECEIPT_IN,
+                movement_date=posting_date,
+                stock_location=job.stock_location or line.inventory_item.default_stock_location,
+                quantity_in=line.quantity,
+                quantity_out=QUANTITY_ZERO,
+                reference_model="ProductionReceiptLine",
+                reference_id=str(line.id),
+                notes=job.job_no,
+                posted_by=performed_by,
+                posted_journal_entry=journal_entry,
+            )
         line.is_posted = True
         line.posted_at = timezone.now()
         line.posted_by = performed_by
@@ -1230,6 +1243,12 @@ def post_production_labor(*, job_id: int, labor_lines: list[dict] | None = None,
                         existing.service_id = line["service"] or None
                     if "activity_name" in line:
                         existing.activity_name = line["activity_name"]
+                    if "work_part" in line:
+                        existing.work_part = _string(line.get("work_part"))[:120]
+                    if "wage_type" in line:
+                        existing.wage_type = _string(line.get("wage_type")).upper() or "PIECE_RATE"
+                    if "rate_per_unit" in line:
+                        existing.rate_per_unit = _money(line.get("rate_per_unit"))
                     if "hours_worked" in line:
                         existing.hours_worked = Decimal(str(line["hours_worked"])) if line.get("hours_worked") not in (None, "") else None
                     if "piece_count" in line:
@@ -1249,6 +1268,9 @@ def post_production_labor(*, job_id: int, labor_lines: list[dict] | None = None,
                     employee_id=int(emp_val) if emp_val not in (None, "") else None,
                     service_id=int(svc_val) if svc_val not in (None, "") else None,
                     activity_name=_string(line.get("activity_name")) or "General Labor",
+                    work_part=_string(line.get("work_part"))[:120],
+                    wage_type=_string(line.get("wage_type")).upper() or "PIECE_RATE",
+                    rate_per_unit=_money(line.get("rate_per_unit")),
                     hours_worked=Decimal(str(line["hours_worked"])) if line.get("hours_worked") not in (None, "") else None,
                     piece_count=int(float(line["piece_count"])) if line.get("piece_count") not in (None, "") else None,
                     wage_amount=_money(line.get("wage_amount")),
@@ -1360,6 +1382,13 @@ def build_production_job_cost_sheet(job: ProductionJob) -> dict:
     for b in material_buckets.values():
         net_used = (b["issued_qty"] - b["returned_qty"]).quantize(Decimal("0.001"))
         variance = (net_used - b["planned_qty"]).quantize(Decimal("0.001"))
+        live_stock = None
+        try:
+            inv_obj = InventoryItem.objects.filter(pk=b["inventory_item_id"]).first()
+            if inv_obj is not None:
+                live_stock = f"{inv_obj.current_stock_quantity():.3f}"
+        except Exception:
+            live_stock = None
         materials.append(
             {
                 "inventory_item_id": b["inventory_item_id"],
@@ -1374,8 +1403,42 @@ def build_production_job_cost_sheet(job: ProductionJob) -> dict:
                 "status": "EXCESS" if variance > QUANTITY_ZERO else ("SAVED" if variance < QUANTITY_ZERO else "EXACT"),
                 "actual_cost": f"{max(MONEY_ZERO, b['actual_cost']):.2f}",
                 "actual_per_unit": f"{(max(QUANTITY_ZERO, net_used) / output_basis).quantize(Decimal('0.001')):.3f}" if output_basis > QUANTITY_ZERO else "0.000",
+                "live_stock_remaining": live_stock,
             }
         )
+
+    from accounting.models import StaffAdvance, StaffAdvanceStatus
+    from manufacturing.models import ProductionJobType
+
+    labor_rows = list(job.labor_lines.select_related("employee").all())
+    by_worker: dict[str, dict] = {}
+    emp_ids: set[int] = set()
+    paid_total = MONEY_ZERO
+    adv_adj_total = MONEY_ZERO
+    for lr in labor_rows:
+        amt = _money(lr.wage_amount)
+        if lr.employee_id:
+            emp_ids.add(lr.employee_id)
+        wkey = f"emp-{lr.employee_id}" if lr.employee_id else "unassigned"
+        wname = lr.employee.name if lr.employee_id else "Unassigned"
+        wb = by_worker.get(wkey)
+        if wb is None:
+            wb = {"key": wkey, "name": wname, "employee_id": lr.employee_id, "total_wage": MONEY_ZERO, "paid_wage": MONEY_ZERO, "advance_adjusted": MONEY_ZERO}
+            by_worker[wkey] = wb
+        wb["total_wage"] += amt
+        if lr.is_paid:
+            wb["paid_wage"] += amt
+            paid_total += amt
+        adj = _money(lr.advance_adjusted_amount)
+        wb["advance_adjusted"] += adj
+        adv_adj_total += adj
+    adv_map: dict[int, Decimal] = {}
+    if emp_ids:
+        for adv in StaffAdvance.objects.filter(
+            employee_id__in=emp_ids,
+            status__in=[StaffAdvanceStatus.DISBURSED, StaffAdvanceStatus.PARTIALLY_RECOVERED],
+        ):
+            adv_map[adv.employee_id] = (adv_map.get(adv.employee_id, MONEY_ZERO) + adv.outstanding_amount).quantize(Decimal("0.01"))
 
     raw_cost = _money(job.total_issued_cost)
     labor_cost = _money(job.labor_cost)
@@ -1389,6 +1452,7 @@ def build_production_job_cost_sheet(job: ProductionJob) -> dict:
         "job_id": job.id,
         "job_no": job.job_no,
         "execution_mode": job.execution_mode,
+        "stock_neutral_finishing": job.job_type == ProductionJobType.FINISHING,
         "vendor_name": job.vendor.name if job.vendor_id else None,
         "vendor_challan_no": job.vendor_challan_no,
         "vendor_purchase_bill_no": getattr(job.vendor_purchase_bill, "bill_no", None) if job.vendor_purchase_bill_id else None,
@@ -1402,6 +1466,25 @@ def build_production_job_cost_sheet(job: ProductionJob) -> dict:
             "vendor_transport_cost": f"{vendor_transport:.2f}",
             "total_production_cost": f"{total_cost:.2f}",
             "cost_per_finished_unit": f"{unit_cost:.2f}",
+        },
+        "labor_summary": {
+            "total_labor_cost": f"{labor_cost:.2f}",
+            "paid_total": f"{paid_total:.2f}",
+            "unpaid_total": f"{max(MONEY_ZERO, labor_cost - paid_total):.2f}",
+            "advance_adjusted_total": f"{adv_adj_total:.2f}",
+            "by_worker": [
+                {
+                    "key": b["key"],
+                    "name": b["name"],
+                    "employee_id": b["employee_id"],
+                    "total_wage": f"{b['total_wage']:.2f}",
+                    "paid_wage": f"{b['paid_wage']:.2f}",
+                    "unpaid_wage": f"{max(MONEY_ZERO, b['total_wage'] - b['paid_wage']):.2f}",
+                    "advance_adjusted": f"{b['advance_adjusted']:.2f}",
+                    "advance_outstanding": f"{adv_map.get(b['employee_id'], MONEY_ZERO):.2f}" if b["employee_id"] else "0.00",
+                }
+                for b in by_worker.values()
+            ],
         },
         "materials": materials,
     }
@@ -1546,3 +1629,148 @@ def update_production_job_costing(
         },
     )
     return job
+
+
+@transaction.atomic
+def pay_production_labor_line(
+    *,
+    job_id: int,
+    labor_line_id: int,
+    finance_account_id: int | None = None,
+    payment_mode: str = "",
+    payment_date=None,
+    reference_no: str = "",
+    advance_adjust_amount: Decimal | str | None = None,
+    work_completed_date=None,
+    performed_by=None,
+):
+    """Option C hybrid direct per-job Cash/UPI/Bank payout + optional StaffAdvance adjustment on ProductionJob."""
+    from accounting.models import (
+        FinanceAccount,
+        StaffAdvance,
+        StaffAdvanceRecovery,
+        StaffAdvanceRecoverySource,
+        StaffAdvanceStatus,
+    )
+    from manufacturing.models import ProductionLaborLine
+
+    job = ProductionJob.objects.select_for_update(of=("self",)).get(pk=job_id)
+    line = (
+        ProductionLaborLine.objects.select_for_update()
+        .select_related("employee")
+        .get(pk=labor_line_id, production_job=job)
+    )
+    if line.is_paid:
+        raise ValueError("This production labor line is already marked paid.")
+    wage = _money(line.wage_amount)
+    if wage <= MONEY_ZERO:
+        raise ValueError("Cannot pay a zero-amount labor line.")
+
+    adv_req = _money(advance_adjust_amount) if advance_adjust_amount not in (None, "") else MONEY_ZERO
+    if adv_req < MONEY_ZERO:
+        raise ValueError("Advance adjustment cannot be negative.")
+    if adv_req > wage:
+        raise ValueError("Advance adjustment cannot exceed wage amount.")
+
+    net_to_pay = (wage - adv_req).quantize(Decimal("0.01"))
+    fa = None
+    if finance_account_id:
+        fa = FinanceAccount.objects.get(pk=finance_account_id)
+        if not fa.is_active:
+            raise ValueError("Selected finance account is inactive.")
+    elif net_to_pay > MONEY_ZERO:
+        raise ValueError("Select a Cash/UPI/Bank finance account for net payout.")
+
+    mode = (payment_mode or "").strip().upper()
+    if not mode and fa is not None:
+        kind = str(getattr(fa, "kind", "") or "").upper()
+        if "UPI" in kind:
+            mode = "UPI"
+        elif "CASH" in kind:
+            mode = "CASH"
+        else:
+            mode = "BANK"
+    if not mode:
+        mode = "CASH" if net_to_pay == MONEY_ZERO else "BANK"
+
+    pay_dt = payment_date or timezone.localdate()
+    remaining_adv = adv_req
+    adjusted_total = MONEY_ZERO
+    if remaining_adv > MONEY_ZERO:
+        if not line.employee_id:
+            raise ValueError("Link an HR employee profile to this labor line before adjusting staff advance.")
+        open_advances = list(
+            StaffAdvance.objects.select_for_update()
+            .filter(
+                employee_id=line.employee_id,
+                status__in=[StaffAdvanceStatus.DISBURSED, StaffAdvanceStatus.PARTIALLY_RECOVERED],
+            )
+            .order_by("request_date", "id")
+        )
+        available_adv = sum((a.outstanding_amount for a in open_advances), MONEY_ZERO)
+        if remaining_adv > available_adv:
+            raise ValueError(
+                f"Requested advance adjustment (₹{remaining_adv:.2f}) exceeds open advance balance (₹{available_adv:.2f})."
+            )
+        for adv in open_advances:
+            if remaining_adv <= MONEY_ZERO:
+                break
+            take = min(remaining_adv, adv.outstanding_amount).quantize(Decimal("0.01"))
+            if take <= MONEY_ZERO:
+                continue
+            StaffAdvanceRecovery.objects.create(
+                staff_advance=adv,
+                recovery_date=pay_dt,
+                amount=take,
+                recovery_source=StaffAdvanceRecoverySource.JOB_PAYOUT,
+                production_labor_line=line,
+                reference_no=(reference_no or f"{job.job_no}-L{line.id}")[:100],
+                recorded_by=performed_by,
+            )
+            adv.recovered_amount = (adv.recovered_amount + take).quantize(Decimal("0.01"))
+            adv.status = (
+                StaffAdvanceStatus.RECOVERED
+                if adv.recovered_amount >= adv.amount
+                else StaffAdvanceStatus.PARTIALLY_RECOVERED
+            )
+            adv.save(update_fields=["recovered_amount", "status", "updated_at"])
+            remaining_adv -= take
+            adjusted_total += take
+
+    line.is_paid = True
+    line.payment_date = pay_dt
+    line.payment_mode = mode
+    line.finance_account = fa
+    line.reference_no = (reference_no or "").strip()[:100]
+    line.advance_adjusted_amount = adjusted_total
+    line.net_paid_amount = (wage - adjusted_total).quantize(Decimal("0.01"))
+    line.paid_at = timezone.now()
+    line.paid_by = performed_by
+    if work_completed_date:
+        line.work_completed_date = work_completed_date
+    elif not line.work_completed_date:
+        line.work_completed_date = pay_dt
+    if not line.work_started_date:
+        start_dt = job.started_at or job.released_at or job.created_at
+        if start_dt:
+            line.work_started_date = start_dt.date()
+    line.save(update_fields=list(line.PAYOUT_TRACKING_FIELDS))
+
+    log_manufacturing_event(
+        action_type=AuditLog.ActionType.PRODUCTION_JOB_UPDATED,
+        instance=job,
+        performed_by=performed_by,
+        event="PRODUCTION_WORKER_PAID",
+        metadata={
+            "production_job_id": job.id,
+            "job_no": job.job_no,
+            "labor_line_id": line.id,
+            "employee_id": line.employee_id,
+            "wage_amount": f"{wage:.2f}",
+            "advance_adjusted_amount": f"{adjusted_total:.2f}",
+            "net_paid_amount": f"{line.net_paid_amount:.2f}",
+            "payment_mode": mode,
+            "reference_no": line.reference_no,
+        },
+    )
+    return job, line

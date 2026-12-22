@@ -3120,3 +3120,67 @@ export async function fetchBillingAccessoryOptions(productId: number, options?: 
   const query = options?.itemId ? `?item_id=${options.itemId}` : "";
   return apiFetch<BillingAccessoryOptionsResponse>(`/admin/inventory/finished-goods/${productId || 0}/billing-accessories/${query}`, { method: "GET" });
 }
+
+export type ReturnableStockRow = {
+  key: string;
+  subscription_id: number;
+  contract_no: string;
+  plan_type: string;
+  status: string;
+  customer_id: number | null;
+  customer_name: string;
+  customer_phone: string;
+  product_id: number;
+  product_name: string;
+  product_code: string;
+  is_accessory: boolean;
+  item_type_label: "FINISHED_GOOD" | "ACCESSORY";
+  quantity: number;
+  start_date: string | null;
+  tenure_months: number;
+  expected_return_date: string | null;
+  days_until_return: number | null;
+  return_bucket: "OVERDUE" | "DUE_30" | "DUE_90" | "LATER";
+};
+
+export type ReturnableForecastRow = {
+  product_id: number;
+  product_name: string;
+  product_code: string;
+  item_type_label: "FINISHED_GOOD" | "ACCESSORY";
+  on_hand_now: string;
+  out_on_rent_lease: number;
+  overdue_qty: number;
+  returning_30d: number;
+  returning_90d: number;
+  returning_later: number;
+  projected_stock_30d: string;
+  projected_stock_90d: string;
+  projected_total_stock: string;
+};
+
+export type ReturnableStockPayload = {
+  as_of: string;
+  summary: {
+    active_contracts_count: number;
+    total_out_qty: number;
+    finished_goods_out_qty: number;
+    accessories_out_qty: number;
+    overdue_return_qty: number;
+    due_30_days_qty: number;
+    due_90_days_qty: number;
+    due_later_qty: number;
+    rental_assets: {
+      available: number;
+      handed_over: number;
+      under_repair: number;
+      reserved: number;
+    };
+  };
+  product_forecast: ReturnableForecastRow[];
+  rows: ReturnableStockRow[];
+};
+
+export async function getStockReturnables(): Promise<ReturnableStockPayload> {
+  return apiFetch<ReturnableStockPayload>("/admin/inventory/stock-on-hand/returnables/");
+}

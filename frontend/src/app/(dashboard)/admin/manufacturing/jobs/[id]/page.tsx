@@ -20,6 +20,8 @@ import {
   createBomRevisionFromJob,
   getProductionJob,
   getProductionJobCostSheet,
+  openProductionDocumentPdf,
+  payProductionLaborLine,
   postProductionMaterials,
   postProductionOutput,
   postProductionLabor,
@@ -27,9 +29,10 @@ import {
   updateProductionJobCosting,
   type ProductionJob,
   type ProductionJobCostSheet,
+  type ProductionLaborLine,
 } from "@/services/manufacturing";
 import { listHrStaff, type HrStaff } from "@/services/admin-hr";
-import { listVendors, type Vendor } from "@/services/accounting";
+import { listFinanceAccounts, listVendors, type FinanceAccount, type Vendor } from "@/services/accounting";
 import { searchAdminInventoryItems, type AdminInventoryItemSearchRow } from "@/services/inventory";
 
 function toErrorMessage(error: unknown): string {
@@ -59,10 +62,22 @@ export default function AdminManufacturingJobDetailPage() {
     entry_kind: "ISSUE",
     inventory_item: "",
     inventory_item_option: null as EntityLookupOption | null,
+    unit_of_measure: "CFT",
+    work_part: "",
+    issued_to_employee: "",
     quantity: "",
     unit_cost_snapshot: "",
     notes: "",
   });
+  const [financeAccounts, setFinanceAccounts] = useState<FinanceAccount[]>([]);
+  const [payModal, setPayModal] = useState<{
+    line: ProductionLaborLine;
+    finance_account_id: string;
+    payment_date: string;
+    reference_no: string;
+    advance_adjust_amount: string;
+    work_completed_date: string;
+  } | null>(null);
   const [outputForm, setOutputForm] = useState({
     output_date: new Date().toISOString().slice(0, 10),
     receipt_quantity: "",
@@ -138,6 +153,9 @@ export default function AdminManufacturingJobDetailPage() {
       if (jobId) {
         getProductionJobCostSheet(jobId as string).then(setCostSheet).catch(() => setCostSheet(null));
       }
+      listFinanceAccounts({ is_active: 1 })
+        .then((r) => setFinanceAccounts(r.results || []))
+        .catch(() => setFinanceAccounts([]));
     } else if (rqQuery.error) {
       setJob(null);
     }
@@ -188,6 +206,9 @@ export default function AdminManufacturingJobDetailPage() {
             entry_kind: materialForm.entry_kind as "ISSUE" | "RETURN",
             quantity: materialForm.quantity,
             unit_cost_snapshot: materialForm.unit_cost_snapshot || undefined,
+            unit_of_measure: materialForm.unit_of_measure || undefined,
+            work_part: materialForm.work_part || undefined,
+            issued_to_employee: materialForm.issued_to_employee ? Number(materialForm.issued_to_employee) : null,
             notes: materialForm.notes,
           },
         ],
@@ -203,6 +224,9 @@ export default function AdminManufacturingJobDetailPage() {
         entry_kind: "ISSUE",
         inventory_item: "",
         inventory_item_option: null,
+        unit_of_measure: "CFT",
+        work_part: "",
+        issued_to_employee: "",
         quantity: "",
         unit_cost_snapshot: "",
         notes: "",
@@ -631,6 +655,42 @@ export default function AdminManufacturingJobDetailPage() {
                     />
                   </div>
                   <label className="grid gap-2 text-sm">
+                    <span>Unit (Wood / Raw / Acc)</span>
+                    <select
+                      value={materialForm.unit_of_measure}
+                      onChange={(e) => setMaterialForm((c) => ({ ...c, unit_of_measure: e.target.value }))}
+                      className="rounded-xl border border-border bg-background px-3 py-2"
+                    >
+                      {["CFT", "SQFT", "RFT", "SHEET", "PCS", "PAIR", "SET", "LTR", "ML", "KG", "GM", "FT", "MTR", "BUNDLE", "BOX", "PKT"].map((u) => (
+                        <option key={u} value={u}>{u}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="grid gap-2 text-sm">
+                    <span>Work Part (opt.)</span>
+                    <input
+                      placeholder="e.g. Headboard, Side Patti, Lakri"
+                      value={materialForm.work_part}
+                      onChange={(e) => setMaterialForm((c) => ({ ...c, work_part: e.target.value }))}
+                      className="rounded-xl border border-border bg-background px-3 py-2"
+                    />
+                  </label>
+                  <label className="grid gap-2 text-sm">
+                    <span>Issued To Staff (opt.)</span>
+                    <select
+                      value={materialForm.issued_to_employee}
+                      onChange={(e) => setMaterialForm((c) => ({ ...c, issued_to_employee: e.target.value }))}
+                      className="rounded-xl border border-border bg-background px-3 py-2"
+                    >
+                      <option value="">-- Store / Unassigned --</option>
+                      {employees.map((emp) => (
+                        <option key={emp.id} value={emp.id}>
+                          {emp.name} {emp.designation ? `(${emp.designation})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="grid gap-2 text-sm">
                     <span>Quantity (0.001 precision)</span>
                     <input
                       type="number"
@@ -1047,13 +1107,43 @@ export default function AdminManufacturingJobDetailPage() {
                           }
                         }}
                       >
-                        <div className="font-medium text-foreground flex justify-between items-center">
-                          <span>{line.employee_name || line.employee_code || (line.employee ? `Staff ${line.employee}` : "Unassigned Staff")} · {line.activity_name}</span>
-                          {!line.is_posted && <span className="text-[10px] bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full dark:bg-amber-900/30 dark:text-amber-300 font-semibold uppercase tracking-wider">Pending</span>}
+                        <div className="font-medium text-foreground flex flex-wrap justify-between items-center gap-2">
+                          <span>{line.employee_name || line.employee_code || (line.employee ? `Staff ${line.employee}` : "Unassigned Staff")} · {line.activity_name}{line.work_part ? ` (${line.work_part})` : ""}</span>
+                          <div className="flex items-center gap-1.5">
+                            {line.is_paid ? (
+                              <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">
+                                Paid ({line.payment_mode || "DIRECT"})
+                              </span>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    setPayModal({
+                                      line,
+                                      finance_account_id: financeAccounts[0]?.id ? String(financeAccounts[0].id) : "",
+                                      payment_date: new Date().toISOString().slice(0, 10),
+                                      reference_no: "",
+                                      advance_adjust_amount: "0.00",
+                                      work_completed_date: new Date().toISOString().slice(0, 10),
+                                    });
+                                  }}
+                                  className="rounded-lg bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700"
+                                >
+                                  Pay (Cash/UPI)
+                                </button>
+                                {!line.is_posted && <span className="text-[10px] bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full dark:bg-amber-900/30 dark:text-amber-300 font-semibold uppercase tracking-wider">Pending</span>}
+                              </>
+                            )}
+                          </div>
                         </div>
                         <div className="text-muted-foreground mt-1">
                           {line.hours_worked || 0}h · {line.piece_count || 0}pcs · Wage {formatRupee(line.wage_amount || "0")}
                           {line.days_taken != null ? ` · ${line.days_taken}d` : ""}
+                          {line.is_paid && Number(line.advance_adjusted_amount || 0) > 0
+                            ? ` · Adv Adj ${formatRupee(line.advance_adjusted_amount || "0")} · Net ${formatRupee(line.net_paid_amount || "0")}`
+                            : ""}
                           {line.is_posted ? " · Posted" : " · Click to update & post"}
                         </div>
                       </div>
@@ -1179,9 +1269,44 @@ export default function AdminManufacturingJobDetailPage() {
             {costSheet && (
               <ERPSectionShell
                 title="Planned vs Actual Cost Sheet & BOM Revision"
-                description="Full per-bed manufacturing cost (Raw Materials + Labor + Overhead + Vendor Outsource) with safe Rev+1 BOM versioning."
+                description="Full per-bed manufacturing cost (Wood/Lakri + Headboard/Footboard + Raw Materials + Labor + Overhead + Vendor Outsource) with printable PDFs & Rev+1 BOM versioning."
               >
                 <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className={`rounded-full px-3 py-1 text-xs font-bold ${costSheet.stock_neutral_finishing ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-200" : "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200"}`}>
+                      {costSheet.stock_neutral_finishing
+                        ? "Stock-Neutral Finishing (No +1 Duplicate Stock)"
+                        : "Manufacturing Mode (+Output Qty on Receipt)"}
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void openProductionDocumentPdf(job.id, "CHALLAN").catch((e) => setErrorState(toErrorMessage(e)))}
+                        className="rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-bold hover:bg-muted"
+                      >
+                        Gate Challan PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void openProductionDocumentPdf(job.id, "COST_SHEET").catch((e) => setErrorState(toErrorMessage(e)))}
+                        className="rounded-xl border border-primary/40 bg-primary/10 px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary/20"
+                      >
+                        Cost Sheet PDF
+                      </button>
+                    </div>
+                  </div>
+                  {costSheet.labor_summary && costSheet.labor_summary.by_worker.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-200/70 bg-indigo-50/40 px-3 py-2 text-xs dark:border-indigo-900 dark:bg-indigo-950/20">
+                      <span className="font-bold text-indigo-700 dark:text-indigo-300">Worker Payables:</span>
+                      {costSheet.labor_summary.by_worker.map((w) => (
+                        <span key={w.key} className="rounded-full bg-background border border-indigo-200 px-2.5 py-0.5 font-semibold">
+                          {w.name}: {formatRupee(w.total_wage)}
+                          {Number(w.paid_wage) > 0 ? ` · Paid ${formatRupee(w.paid_wage)}` : ""}
+                          {Number(w.advance_outstanding) > 0 ? ` · Adv Due ${formatRupee(w.advance_outstanding)}` : ""}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <div className="rounded-xl border border-border bg-background p-3">
                       <div className="text-[11px] font-semibold uppercase text-muted-foreground">Execution Mode</div>
@@ -1220,6 +1345,7 @@ export default function AdminManufacturingJobDetailPage() {
                             <th className="px-3 py-2 text-right">Net Used</th>
                             <th className="px-3 py-2 text-right">Variance</th>
                             <th className="px-3 py-2 text-right">Actual / Unit</th>
+                            <th className="px-3 py-2 text-right">Godown Stock</th>
                             <th className="px-3 py-2 text-right">Cost</th>
                           </tr>
                         </thead>
@@ -1235,6 +1361,7 @@ export default function AdminManufacturingJobDetailPage() {
                                 {m.variance_qty}
                               </td>
                               <td className="px-3 py-2 text-right tabular-nums">{m.actual_per_unit}</td>
+                              <td className="px-3 py-2 text-right font-semibold text-sky-700 tabular-nums">{m.live_stock_remaining ?? "—"}</td>
                               <td className="px-3 py-2 text-right font-semibold tabular-nums">{formatRupee(m.actual_cost)}</td>
                             </tr>
                           ))}
@@ -1298,6 +1425,105 @@ export default function AdminManufacturingJobDetailPage() {
           </>
         ) : null}
       </div>
+      {payModal && job && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 shadow-2xl space-y-3">
+            <h3 className="text-base font-bold text-foreground">Pay Production Worker (Cash / UPI)</h3>
+            <p className="text-xs text-muted-foreground">
+              <strong>{payModal.line.employee_name || "Worker"}</strong> · {payModal.line.activity_name} · Wage{" "}
+              <strong>{formatRupee(payModal.line.wage_amount || "0")}</strong>
+            </p>
+            {(() => {
+              const wb = costSheet?.labor_summary?.by_worker.find(
+                (w) => w.employee_id && w.employee_id === payModal.line.employee
+              );
+              const advDue = Number(wb?.advance_outstanding || 0);
+              const net = Math.max(0, Number(payModal.line.wage_amount || 0) - Number(payModal.advance_adjust_amount || 0));
+              return (
+                <div className="space-y-2.5 text-xs">
+                  {advDue > 0 && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                      Open Staff Advance Balance: <strong>{formatRupee(String(advDue))}</strong>
+                    </div>
+                  )}
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">Payment Account (Cash / UPI / Bank)</span>
+                    <select
+                      className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-xs"
+                      value={payModal.finance_account_id}
+                      onChange={(e) => setPayModal((p) => (p ? { ...p, finance_account_id: e.target.value } : null))}
+                    >
+                      <option value="">-- Select Account --</option>
+                      {financeAccounts.map((fa) => (
+                        <option key={fa.id} value={fa.id}>
+                          {fa.name} ({fa.kind})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block">
+                      <span className="mb-1 block font-semibold text-muted-foreground">Payment Date</span>
+                      <input type="date" className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-xs" value={payModal.payment_date} onChange={(e) => setPayModal((p) => (p ? { ...p, payment_date: e.target.value } : null))} />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block font-semibold text-muted-foreground">Work Completed</span>
+                      <input type="date" className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-xs" value={payModal.work_completed_date} onChange={(e) => setPayModal((p) => (p ? { ...p, work_completed_date: e.target.value } : null))} />
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block">
+                      <span className="mb-1 block font-semibold text-muted-foreground">Adjust Advance (₹)</span>
+                      <input type="number" step="0.01" min="0" max={payModal.line.wage_amount} className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-xs" value={payModal.advance_adjust_amount} onChange={(e) => setPayModal((p) => (p ? { ...p, advance_adjust_amount: e.target.value } : null))} />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block font-semibold text-muted-foreground">UTR / Ref No</span>
+                      <input className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-xs" placeholder="Optional ref" value={payModal.reference_no} onChange={(e) => setPayModal((p) => (p ? { ...p, reference_no: e.target.value } : null))} />
+                    </label>
+                  </div>
+                  <div className="rounded-lg bg-emerald-50 px-3 py-2 font-semibold text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+                    Net Cash/UPI Payable Now: {formatRupee(String(net))}
+                  </div>
+                </div>
+              );
+            })()}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPayModal(null)} className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  try {
+                    setSaving(true);
+                    const res = await payProductionLaborLine(job.id, payModal.line.id, {
+                      finance_account_id: payModal.finance_account_id ? Number(payModal.finance_account_id) : null,
+                      payment_date: payModal.payment_date,
+                      reference_no: payModal.reference_no,
+                      advance_adjust_amount: payModal.advance_adjust_amount,
+                      work_completed_date: payModal.work_completed_date,
+                    });
+                    setJob(res.job);
+                    setPayModal(null);
+                    setNotice("Production worker payout saved and advance adjusted.");
+                    if (jobId) {
+                      getProductionJobCostSheet(jobId as string).then(setCostSheet).catch(() => setCostSheet(null));
+                    }
+                  } catch (err) {
+                    setErrorState(toErrorMessage(err));
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+              >
+                Confirm Payout
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </ERPPageShell>
   );
 }

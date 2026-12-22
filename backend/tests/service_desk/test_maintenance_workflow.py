@@ -776,3 +776,132 @@ class MaintenanceWorkflowApiTest(APITestCase):
         self.assertEqual(len(labor_res.data["job"]["labor_lines"]), 1)
         self.assertEqual(labor_res.data["job"]["labor_lines"][0]["days_taken"], 0)
         self.assertEqual(labor_res.data["job"]["labor_lines"][0]["wage_amount"], "1200.00")
+
+    def test_production_hybrid_stock_neutral_wood_uom_payout_and_pdfs(self):
+        """Proves ProductionJob now matches Maintenance:
+        1) FINISHING output receipt is stock-neutral (no +1 duplicate stock).
+        2) Wood/Lakri CFT unit + work_part + live godown remaining stock.
+        3) Direct Cash/UPI payout + StaffAdvance adjustment reflected in Staff Work Sheet.
+        4) Printable Gate Challan & Cost Sheet PDFs return valid %PDF bytes.
+        """
+        from accounting.models import EmployeeProfile, StaffAdvance, StaffAdvanceStatus
+        from manufacturing.models import (
+            FinishingCategory,
+            ProductionJob,
+            ProductionJobStatus,
+            ProductionJobType,
+            ProductionLaborLine,
+            ProductionMaterialEntryKind,
+            ProductionMaterialIssueLine,
+        )
+
+        self.client.force_authenticate(user=self.admin)
+        carpenter = EmployeeProfile.objects.create(
+            employee_code="EMP-WOOD-01",
+            name="Mahesh Carpenter",
+            phone="9000044444",
+            designation="Wood Mistri / Carpenter",
+            joining_date=timezone.localdate(),
+            is_active=True,
+        )
+        adv = StaffAdvance.objects.create(
+            employee=carpenter,
+            request_date=timezone.localdate(),
+            amount=Decimal("400.00"),
+            reason="Lakri job advance",
+            status=StaffAdvanceStatus.DISBURSED,
+        )
+
+        fg_before = self.fg_item.current_stock_quantity()
+        fin_job = ProductionJob.objects.create(
+            finished_good_inventory_item=self.fg_item,
+            stock_location=self.showroom,
+            status=ProductionJobStatus.IN_PROGRESS,
+            job_type=ProductionJobType.FINISHING,
+            finishing_category=FinishingCategory.POLISH,
+            planned_output_qty=Decimal("1.000"),
+            total_issued_cost=Decimal("700.00"),
+            wip_cost=Decimal("700.00"),
+            created_by=self.admin,
+        )
+        ProductionMaterialIssueLine.objects.create(
+            production_job=fin_job,
+            inventory_item=self.raw_item,
+            issued_to_employee=carpenter,
+            unit_of_measure="CFT",
+            work_part="Headboard & Lakri Frame",
+            entry_kind=ProductionMaterialEntryKind.ISSUE,
+            description="Teak Wood Lakri",
+            quantity=Decimal("2.000"),
+            unit_cost_snapshot=Decimal("350.0000"),
+            line_total_cost=Decimal("700.00"),
+            is_posted=True,
+        )
+        ll = ProductionLaborLine.objects.create(
+            production_job=fin_job,
+            employee=carpenter,
+            activity_name="Lakri Fitting & Polish",
+            work_part="Full Bed",
+            piece_count=1,
+            rate_per_unit=Decimal("1000.00"),
+            wage_amount=Decimal("1000.00"),
+            work_started_date=timezone.localdate(),
+            is_posted=True,
+        )
+
+        # 1. Post output on FINISHING -> MUST be stock-neutral (no +1 duplicate stock!)
+        out_res = self.client.post(
+            f"/api/v1/manufacturing/jobs/{fin_job.id}/post-output/",
+            {
+                "output_date": timezone.localdate().isoformat(),
+                "receipt_lines": [{"quantity": "1.000"}],
+            },
+            format="json",
+        )
+        self.assertEqual(out_res.status_code, status.HTTP_200_OK, out_res.data)
+        self.assertEqual(self.fg_item.current_stock_quantity(), fg_before)
+
+        # 2. Option C direct Cash payout with ₹300 advance adjusted -> net ₹700
+        pay_res = self.client.post(
+            f"/api/v1/manufacturing/jobs/{fin_job.id}/labor/{ll.id}/pay/",
+            {
+                "finance_account_id": self.fa.id,
+                "payment_mode": "CASH",
+                "advance_adjust_amount": "300.00",
+                "reference_no": "CASH-PROD-01",
+            },
+            format="json",
+        )
+        self.assertEqual(pay_res.status_code, status.HTTP_200_OK, pay_res.data)
+        paid_ll = pay_res.data["job"]["labor_lines"][0]
+        self.assertTrue(paid_ll["is_paid"])
+        self.assertEqual(paid_ll["advance_adjusted_amount"], "300.00")
+        self.assertEqual(paid_ll["net_paid_amount"], "700.00")
+        adv.refresh_from_db()
+        self.assertEqual(adv.recovered_amount, Decimal("300.00"))
+        self.assertEqual(adv.status, StaffAdvanceStatus.PARTIALLY_RECOVERED)
+
+        # 3. Cost sheet exposes stock_neutral_finishing + live_stock_remaining + labor_summary
+        cs_res = self.client.get(f"/api/v1/manufacturing/jobs/{fin_job.id}/cost-sheet/")
+        self.assertEqual(cs_res.status_code, status.HTTP_200_OK, cs_res.data)
+        self.assertTrue(cs_res.data["stock_neutral_finishing"])
+        self.assertIsNotNone(cs_res.data["materials"][0]["live_stock_remaining"])
+        self.assertEqual(cs_res.data["labor_summary"]["paid_total"], "1000.00")
+        self.assertEqual(cs_res.data["labor_summary"]["advance_adjusted_total"], "300.00")
+
+        # 4. Staff Work Sheet reflects exact Production payout + advance balance
+        ws_res = self.client.get(f"/api/v1/admin/hr/staff/{carpenter.id}/work-sheet/")
+        self.assertEqual(ws_res.status_code, status.HTTP_200_OK, ws_res.data)
+        self.assertEqual(ws_res.data["summary"]["total_paid_direct"], "700.00")
+        self.assertEqual(ws_res.data["summary"]["total_advance_adjusted"], "300.00")
+        self.assertEqual(ws_res.data["summary"]["total_advances_outstanding"], "100.00")
+        self.assertEqual(ws_res.data["jobs"][0]["payment_mode"], "CASH")
+
+        # 5. Printable Gate Challan & Cost Sheet PDFs render cleanly
+        for doc_type in ("CHALLAN", "COST_SHEET"):
+            pdf_res = self.client.get(
+                f"/api/v1/manufacturing/jobs/{fin_job.id}/document/?doc_type={doc_type}"
+            )
+            self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
+            self.assertEqual(pdf_res["Content-Type"], "application/pdf")
+            self.assertTrue(pdf_res.content.startswith(b"%PDF"))

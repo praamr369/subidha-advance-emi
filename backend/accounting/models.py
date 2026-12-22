@@ -3439,6 +3439,13 @@ class StaffAdvanceRecovery(AccountingTimeStampedModel):
         blank=True,
         related_name="staff_advance_recoveries",
     )
+    production_labor_line = models.ForeignKey(
+        "manufacturing.ProductionLaborLine",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="staff_advance_recoveries",
+    )
     reference_no = models.CharField(max_length=100, blank=True, default="", db_index=True)
     posted_journal_entry = models.OneToOneField(JournalEntry, on_delete=models.PROTECT, null=True, blank=True, related_name="posted_staff_advance_recovery")
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="recorded_staff_advance_recoveries")
@@ -3453,8 +3460,12 @@ class StaffAdvanceRecovery(AccountingTimeStampedModel):
             errors["finance_account"] = "Finance account is required for a cash/bank recovery."
         if self.recovery_source == StaffAdvanceRecoverySource.SALARY_DEDUCTION and not self.salary_sheet_id:
             errors["salary_sheet"] = "Salary sheet is required for a salary-deduction recovery."
-        if self.recovery_source == StaffAdvanceRecoverySource.JOB_PAYOUT and not self.maintenance_labor_line_id:
-            errors["maintenance_labor_line"] = "Maintenance labor line is required for a per-job payout recovery."
+        if (
+            self.recovery_source == StaffAdvanceRecoverySource.JOB_PAYOUT
+            and not self.maintenance_labor_line_id
+            and not self.production_labor_line_id
+        ):
+            errors["maintenance_labor_line"] = "A maintenance or production labor line is required for a per-job payout recovery."
         if self.finance_account_id and self.salary_sheet_id:
             errors["__all__"] = "A recovery is either a cash/bank recovery or a salary deduction, not both."
         if errors:

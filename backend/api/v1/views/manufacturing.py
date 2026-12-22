@@ -182,6 +182,45 @@ class ProductionJobViewSet(AdminManufacturingModelViewSet):
         payload = ProductionJobSerializer(updated_job, context=self.get_serializer_context())
         return Response({"updated": True, "job": payload.data}, status=status.HTTP_200_OK)
 
+    @action(detail=True, methods=["post"], url_path=r"labor/(?P<labor_line_id>\d+)/pay")
+    def pay_labor_line(self, request, pk=None, labor_line_id=None):
+        from datetime import date as _date
+        from manufacturing.services.production_service import pay_production_labor_line
+
+        data = request.data
+        try:
+            pd_raw = data.get("payment_date")
+            wc_raw = data.get("work_completed_date")
+            updated_job, _line = pay_production_labor_line(
+                job_id=self.get_object().id,
+                labor_line_id=int(labor_line_id),
+                finance_account_id=int(data["finance_account_id"]) if data.get("finance_account_id") else None,
+                payment_mode=str(data.get("payment_mode") or ""),
+                payment_date=_date.fromisoformat(str(pd_raw)[:10]) if pd_raw else None,
+                reference_no=str(data.get("reference_no") or ""),
+                advance_adjust_amount=data.get("advance_adjust_amount"),
+                work_completed_date=_date.fromisoformat(str(wc_raw)[:10]) if wc_raw else None,
+                performed_by=request.user,
+            )
+        except (ValueError, TypeError, Exception) as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        payload = ProductionJobSerializer(updated_job, context=self.get_serializer_context())
+        return Response({"updated": True, "job": payload.data}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["get"], url_path="document")
+    def document_pdf(self, request, pk=None):
+        from django.http import HttpResponse
+        from manufacturing.services.production_pdf_service import render_production_document_pdf
+
+        doc_type = (request.query_params.get("doc_type") or "COST_SHEET").strip().upper()
+        try:
+            pdf_bytes, filename = render_production_document_pdf(self.get_object(), doc_type=doc_type)
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+        resp["Content-Disposition"] = f'inline; filename="{filename}"'
+        return resp
+
     @action(detail=True, methods=["post"], url_path="post-output")
     def post_output(self, request, pk=None):
         job = self.get_object()
@@ -193,6 +232,84 @@ class ProductionJobViewSet(AdminManufacturingModelViewSet):
             raise ValidationError({"detail": str(exc)}) from exc
         payload = ProductionJobSerializer(updated_job, context=self.get_serializer_context())
         return Response({"updated": True, "job": payload.data}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"], url_path=r"labor/(?P<labor_line_id>\d+)/pay")
+    def pay_labor_line(self, request, pk=None, labor_line_id=None):
+        from datetime import date as _date
+        from manufacturing.services.production_service import pay_production_labor_line
+
+        data = request.data
+        try:
+            pd_raw = data.get("payment_date")
+            wc_raw = data.get("work_completed_date")
+            updated_job, _line = pay_production_labor_line(
+                job_id=self.get_object().id,
+                labor_line_id=int(labor_line_id),
+                finance_account_id=int(data["finance_account_id"]) if data.get("finance_account_id") else None,
+                payment_mode=str(data.get("payment_mode") or ""),
+                payment_date=_date.fromisoformat(str(pd_raw)[:10]) if pd_raw else None,
+                reference_no=str(data.get("reference_no") or ""),
+                advance_adjust_amount=data.get("advance_adjust_amount"),
+                work_completed_date=_date.fromisoformat(str(wc_raw)[:10]) if wc_raw else None,
+                performed_by=request.user,
+            )
+        except (ValueError, TypeError, Exception) as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        payload = ProductionJobSerializer(updated_job, context=self.get_serializer_context())
+        return Response({"updated": True, "job": payload.data}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"], url_path=r"labor/(?P<labor_line_id>\d+)/pay")
+    def pay_labor_line(self, request, pk=None, labor_line_id=None):
+        from datetime import date as _date
+        from manufacturing.services.production_service import pay_production_labor_line
+
+        data = request.data
+        try:
+            pd_raw = data.get("payment_date")
+            wc_raw = data.get("work_completed_date")
+            updated_job, _line = pay_production_labor_line(
+                job_id=self.get_object().id,
+                labor_line_id=int(labor_line_id),
+                finance_account_id=int(data["finance_account_id"]) if data.get("finance_account_id") else None,
+                payment_mode=str(data.get("payment_mode") or ""),
+                payment_date=_date.fromisoformat(str(pd_raw)[:10]) if pd_raw else None,
+                reference_no=str(data.get("reference_no") or ""),
+                advance_adjust_amount=data.get("advance_adjust_amount"),
+                work_completed_date=_date.fromisoformat(str(wc_raw)[:10]) if wc_raw else None,
+                performed_by=request.user,
+            )
+        except (ValueError, TypeError, Exception) as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        payload = ProductionJobSerializer(updated_job, context=self.get_serializer_context())
+        return Response({"updated": True, "job": payload.data}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["get"], url_path="document")
+    def document_pdf(self, request, pk=None):
+        from django.http import HttpResponse
+        from manufacturing.services.production_pdf_service import render_production_document_pdf
+
+        doc_type = (request.query_params.get("doc_type") or "COST_SHEET").strip().upper()
+        try:
+            pdf_bytes, filename = render_production_document_pdf(self.get_object(), doc_type=doc_type)
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+        resp["Content-Disposition"] = f'inline; filename="{filename}"'
+        return resp
+
+    @action(detail=True, methods=["get"], url_path="document")
+    def document_pdf(self, request, pk=None):
+        from django.http import HttpResponse
+        from manufacturing.services.production_pdf_service import render_production_document_pdf
+
+        doc_type = (request.query_params.get("doc_type") or "COST_SHEET").strip().upper()
+        try:
+            pdf_bytes, filename = render_production_document_pdf(self.get_object(), doc_type=doc_type)
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+        resp["Content-Disposition"] = f'inline; filename="{filename}"'
+        return resp
 
     @action(detail=True, methods=["post"], url_path="post-labor")
     def post_labor(self, request, pk=None):
@@ -233,6 +350,45 @@ class ProductionJobViewSet(AdminManufacturingModelViewSet):
             raise ValidationError({"detail": str(exc)}) from exc
         payload = ProductionJobSerializer(updated_job, context=self.get_serializer_context())
         return Response({"updated": True, "job": payload.data}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"], url_path=r"labor/(?P<labor_line_id>\d+)/pay")
+    def pay_labor_line(self, request, pk=None, labor_line_id=None):
+        from datetime import date as _date
+        from manufacturing.services.production_service import pay_production_labor_line
+
+        data = request.data
+        try:
+            pd_raw = data.get("payment_date")
+            wc_raw = data.get("work_completed_date")
+            updated_job, _line = pay_production_labor_line(
+                job_id=self.get_object().id,
+                labor_line_id=int(labor_line_id),
+                finance_account_id=int(data["finance_account_id"]) if data.get("finance_account_id") else None,
+                payment_mode=str(data.get("payment_mode") or ""),
+                payment_date=_date.fromisoformat(str(pd_raw)[:10]) if pd_raw else None,
+                reference_no=str(data.get("reference_no") or ""),
+                advance_adjust_amount=data.get("advance_adjust_amount"),
+                work_completed_date=_date.fromisoformat(str(wc_raw)[:10]) if wc_raw else None,
+                performed_by=request.user,
+            )
+        except (ValueError, TypeError, Exception) as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        payload = ProductionJobSerializer(updated_job, context=self.get_serializer_context())
+        return Response({"updated": True, "job": payload.data}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["get"], url_path="document")
+    def document_pdf(self, request, pk=None):
+        from django.http import HttpResponse
+        from manufacturing.services.production_pdf_service import render_production_document_pdf
+
+        doc_type = (request.query_params.get("doc_type") or "COST_SHEET").strip().upper()
+        try:
+            pdf_bytes, filename = render_production_document_pdf(self.get_object(), doc_type=doc_type)
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+        resp["Content-Disposition"] = f'inline; filename="{filename}"'
+        return resp
 
     @action(detail=True, methods=["get"], url_path="cost-sheet")
     def cost_sheet(self, request, pk=None):
@@ -283,4 +439,43 @@ class ProductionJobViewSet(AdminManufacturingModelViewSet):
             raise ValidationError({"detail": str(exc)}) from exc
         payload = ProductionJobSerializer(updated_job, context=self.get_serializer_context())
         return Response({"updated": True, "job": payload.data}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"], url_path=r"labor/(?P<labor_line_id>\d+)/pay")
+    def pay_labor_line(self, request, pk=None, labor_line_id=None):
+        from datetime import date as _date
+        from manufacturing.services.production_service import pay_production_labor_line
+
+        data = request.data
+        try:
+            pd_raw = data.get("payment_date")
+            wc_raw = data.get("work_completed_date")
+            updated_job, _line = pay_production_labor_line(
+                job_id=self.get_object().id,
+                labor_line_id=int(labor_line_id),
+                finance_account_id=int(data["finance_account_id"]) if data.get("finance_account_id") else None,
+                payment_mode=str(data.get("payment_mode") or ""),
+                payment_date=_date.fromisoformat(str(pd_raw)[:10]) if pd_raw else None,
+                reference_no=str(data.get("reference_no") or ""),
+                advance_adjust_amount=data.get("advance_adjust_amount"),
+                work_completed_date=_date.fromisoformat(str(wc_raw)[:10]) if wc_raw else None,
+                performed_by=request.user,
+            )
+        except (ValueError, TypeError, Exception) as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        payload = ProductionJobSerializer(updated_job, context=self.get_serializer_context())
+        return Response({"updated": True, "job": payload.data}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=["get"], url_path="document")
+    def document_pdf(self, request, pk=None):
+        from django.http import HttpResponse
+        from manufacturing.services.production_pdf_service import render_production_document_pdf
+
+        doc_type = (request.query_params.get("doc_type") or "COST_SHEET").strip().upper()
+        try:
+            pdf_bytes, filename = render_production_document_pdf(self.get_object(), doc_type=doc_type)
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+        resp["Content-Disposition"] = f'inline; filename="{filename}"'
+        return resp
 

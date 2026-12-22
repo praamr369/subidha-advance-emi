@@ -110,6 +110,12 @@ class ProductionExecutionMode(models.TextChoices):
     VENDOR_OUTSOURCE = "VENDOR_OUTSOURCE", "Vendor Outsource"
 
 
+class ProductionWageType(models.TextChoices):
+    PIECE_RATE = "PIECE_RATE", "Per Piece"
+    HOURLY = "HOURLY", "Per Hour"
+    FIXED = "FIXED", "Fixed Amount"
+
+
 class ManufacturingBom(ManufacturingTimeStampedModel):
     bom_no = models.CharField(max_length=40, unique=True, default=generate_bom_no, db_index=True)
     finished_good_inventory_item = models.ForeignKey(
@@ -533,6 +539,20 @@ class ProductionMaterialIssueLine(ManufacturingTimeStampedModel):
         on_delete=models.PROTECT,
         related_name="production_material_issue_lines",
     )
+    issued_to_employee = models.ForeignKey(
+        "accounting.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="production_material_lines",
+    )
+    unit_of_measure = models.CharField(max_length=30, blank=True, default="")
+    work_part = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        help_text="Optional part/scope e.g. Headboard, Footboard, Side Patti, Dasa, Lakri, Polish.",
+    )
     entry_kind = models.CharField(
         max_length=10,
         choices=ProductionMaterialEntryKind.choices,
@@ -777,6 +797,24 @@ class ProductionLaborLine(ManufacturingTimeStampedModel):
         help_text="Optional link to the service catalog item.",
     )
     activity_name = models.CharField(max_length=120)
+    work_part = models.CharField(
+        max_length=120,
+        blank=True,
+        default="",
+        help_text="Optional part/scope e.g. Headboard, Footboard, Side Patti, Full Bed, Lakri Cutting.",
+    )
+    wage_type = models.CharField(
+        max_length=16,
+        choices=ProductionWageType.choices,
+        default=ProductionWageType.PIECE_RATE,
+        db_index=True,
+    )
+    rate_per_unit = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
     hours_worked = models.DecimalField(
         max_digits=5,
         decimal_places=2,
@@ -794,6 +832,44 @@ class ProductionLaborLine(ManufacturingTimeStampedModel):
     work_started_date = models.DateField(null=True, blank=True)
     work_completed_date = models.DateField(null=True, blank=True)
     days_taken = models.PositiveSmallIntegerField(null=True, blank=True)
+    is_paid = models.BooleanField(default=False, db_index=True)
+    payment_date = models.DateField(null=True, blank=True, db_index=True)
+    payment_mode = models.CharField(max_length=20, blank=True, default="")
+    finance_account = models.ForeignKey(
+        "accounting.FinanceAccount",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="production_labor_payments",
+    )
+    reference_no = models.CharField(max_length=100, blank=True, default="")
+    advance_adjusted_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    net_paid_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    salary_sheet = models.ForeignKey(
+        "accounting.SalarySheet",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="production_labor_lines",
+    )
+    paid_at = models.DateTimeField(null=True, blank=True)
+    paid_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="paid_production_labor_lines",
+    )
     is_posted = models.BooleanField(default=False, db_index=True)
     posted_at = models.DateTimeField(null=True, blank=True, db_index=True)
     posted_by = models.ForeignKey(
@@ -827,14 +903,45 @@ class ProductionLaborLine(ManufacturingTimeStampedModel):
         if errors:
             raise ValidationError(errors)
 
+    PAYOUT_TRACKING_FIELDS = frozenset(
+        {
+            "is_paid",
+            "payment_date",
+            "payment_mode",
+            "finance_account",
+            "reference_no",
+            "advance_adjusted_amount",
+            "net_paid_amount",
+            "salary_sheet",
+            "paid_at",
+            "paid_by",
+            "work_started_date",
+            "work_completed_date",
+            "days_taken",
+            "updated_at",
+        }
+    )
+
     def save(self, *args, **kwargs):
-        _guard_posted_line(self)
+        update_fields = kwargs.get("update_fields")
+        is_payout_update = bool(update_fields) and set(update_fields) <= self.PAYOUT_TRACKING_FIELDS
+        if not is_payout_update:
+            _guard_posted_line(self)
         self.activity_name = (self.activity_name or "").strip()
+        self.work_part = (self.work_part or "").strip()
+        self.payment_mode = (self.payment_mode or "").strip().upper()
+        self.reference_no = (self.reference_no or "").strip()
+        if not is_payout_update:
+            rate = Decimal(str(self.rate_per_unit or MONEY_ZERO))
+            if self.wage_type == ProductionWageType.PIECE_RATE and rate > MONEY_ZERO and self.piece_count:
+                self.wage_amount = (Decimal(str(self.piece_count)) * rate).quantize(Decimal("0.01"))
+            elif self.wage_type == ProductionWageType.HOURLY and rate > MONEY_ZERO and self.hours_worked:
+                self.wage_amount = (Decimal(str(self.hours_worked)) * rate).quantize(Decimal("0.01"))
         if self.work_started_date and self.work_completed_date:
             self.days_taken = max(0, (self.work_completed_date - self.work_started_date).days)
         self.full_clean()
         super().save(*args, **kwargs)
-        if getattr(self.production_job, "update_labor_cost", None):
+        if not is_payout_update and getattr(self.production_job, "update_labor_cost", None):
             self.production_job.update_labor_cost()
 
 

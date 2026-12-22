@@ -158,6 +158,7 @@ class ProductionMaterialIssueLineSerializer(serializers.ModelSerializer):
     description = serializers.CharField(required=False, allow_blank=True)
     inventory_item_sku = serializers.CharField(source="inventory_item.sku", read_only=True)
     inventory_item_product_name = serializers.CharField(source="inventory_item.product.name", read_only=True)
+    issued_to_employee_name = serializers.CharField(source="issued_to_employee.name", read_only=True, default=None)
     posted_by_username = serializers.CharField(source="posted_by.username", read_only=True)
 
     class Meta:
@@ -168,6 +169,10 @@ class ProductionMaterialIssueLineSerializer(serializers.ModelSerializer):
             "inventory_item",
             "inventory_item_sku",
             "inventory_item_product_name",
+            "issued_to_employee",
+            "issued_to_employee_name",
+            "unit_of_measure",
+            "work_part",
             "entry_kind",
             "description",
             "planned_quantity",
@@ -258,6 +263,7 @@ class ProductionLaborLineSerializer(serializers.ModelSerializer):
     employee_code = serializers.CharField(source="employee.employee_code", read_only=True)
     service_name = serializers.CharField(source="service.name", read_only=True)
     service_code = serializers.CharField(source="service.code", read_only=True)
+    finance_account_name = serializers.CharField(source="finance_account.name", read_only=True, default=None)
     posted_by_username = serializers.CharField(source="posted_by.username", read_only=True)
 
     class Meta:
@@ -272,12 +278,25 @@ class ProductionLaborLineSerializer(serializers.ModelSerializer):
             "service_name",
             "service_code",
             "activity_name",
+            "work_part",
+            "wage_type",
+            "rate_per_unit",
             "hours_worked",
             "piece_count",
             "wage_amount",
             "work_started_date",
             "work_completed_date",
             "days_taken",
+            "is_paid",
+            "payment_date",
+            "payment_mode",
+            "finance_account",
+            "finance_account_name",
+            "reference_no",
+            "advance_adjusted_amount",
+            "net_paid_amount",
+            "salary_sheet",
+            "paid_at",
             "is_posted",
             "posted_at",
             "posted_by",
@@ -465,6 +484,13 @@ class ProductionMaterialBatchLineInputSerializer(serializers.Serializer):
     quantity = serializers.DecimalField(max_digits=12, decimal_places=3)
     unit_cost_snapshot = serializers.DecimalField(max_digits=12, decimal_places=4, required=False)
     line_total_cost = serializers.DecimalField(max_digits=12, decimal_places=2, required=False)
+    unit_of_measure = serializers.CharField(required=False, allow_blank=True)
+    work_part = serializers.CharField(required=False, allow_blank=True)
+    issued_to_employee = serializers.PrimaryKeyRelatedField(
+        queryset=ProductionMaterialIssueLine._meta.get_field("issued_to_employee").remote_field.model.objects.all(),
+        required=False,
+        allow_null=True,
+    )
     notes = serializers.CharField(required=False, allow_blank=True)
 
 
@@ -478,6 +504,13 @@ class ProductionReceiptBatchLineInputSerializer(serializers.Serializer):
     quantity = serializers.DecimalField(max_digits=12, decimal_places=3)
     unit_cost_snapshot = serializers.DecimalField(max_digits=12, decimal_places=4, required=False)
     line_total_cost = serializers.DecimalField(max_digits=12, decimal_places=2, required=False)
+    unit_of_measure = serializers.CharField(required=False, allow_blank=True)
+    work_part = serializers.CharField(required=False, allow_blank=True)
+    issued_to_employee = serializers.PrimaryKeyRelatedField(
+        queryset=ProductionMaterialIssueLine._meta.get_field("issued_to_employee").remote_field.model.objects.all(),
+        required=False,
+        allow_null=True,
+    )
     notes = serializers.CharField(required=False, allow_blank=True)
 
 

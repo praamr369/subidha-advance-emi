@@ -41,10 +41,12 @@ import {
   getStockOnHandItems,
   getStockOnHandFacets,
   getStockOnHandExportPath,
+  getStockReturnables,
   type StockOnHandSummaryResponse,
   type CriticalShortagesListResponse,
   type CriticalShortage,
   type StockOnHandFacets,
+  type ReturnableStockPayload,
 } from "@/services/inventory";
 import { accountingErrorMessage } from "@/components/accounting/shared";
 import { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
@@ -103,8 +105,33 @@ export default function StockOnHandPage() {
   // Drawer state for math audit
   const [inspectItemId, setInspectItemId] = useState<number | null>(null);
 
+  // Returnable Rent & Lease stock + future forecast state
+  const [returnables, setReturnables] = useState<ReturnableStockPayload | null>(null);
+  const [returnablesLoading, setReturnablesLoading] = useState(false);
+  const [retSearch, setRetSearch] = useState("");
+  const [retFilter, setRetFilter] = useState<"ALL" | "FINISHED_GOOD" | "ACCESSORY" | "OVERDUE" | "DUE_30" | "DUE_90" | "RENT" | "LEASE">("ALL");
+
+  useEffect(() => {
+    let mounted = true;
+    setReturnablesLoading(true);
+    getStockReturnables()
+      .then((d) => {
+        if (mounted) setReturnables(d);
+      })
+      .catch(() => {
+        if (mounted) setReturnables(null);
+      })
+      .finally(() => {
+        if (mounted) setReturnablesLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   // 1. Load Scoped Facets (re-fetch when itemType, category, subcategory, or locationId changes)
   useEffect(() => {
+    if (itemType === "RETURNABLE") return;
     let mounted = true;
     getStockOnHandFacets({
       item_type: itemType,
@@ -139,6 +166,10 @@ export default function StockOnHandPage() {
 
   // 2. Load Stock on Hand Data & Summary
   const loadData = useCallback(async () => {
+    if (itemType === "RETURNABLE") {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -707,8 +738,13 @@ export default function StockOnHandPage() {
               { code: "FINISHED_GOOD", label: "Finished Goods" },
               { code: "RAW_MATERIAL", label: "Raw Materials" },
               { code: "ACCESSORY", label: "Accessories & Hardware" },
+              { code: "RETURNABLE", label: "Returnable (Rent & Lease)" },
             ].map((tab) => {
-              const stat = itemTypeStats.get(tab.code);
+              const stat = tab.code === "RETURNABLE" ? undefined : itemTypeStats.get(tab.code);
+              const badgeCount =
+                tab.code === "RETURNABLE"
+                  ? returnables?.summary.total_out_qty ?? undefined
+                  : stat?.count;
               const isActive = itemType === tab.code;
               return (
                 <button
@@ -722,20 +758,24 @@ export default function StockOnHandPage() {
                   }}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
                     isActive
-                      ? "bg-background text-foreground shadow-xs"
+                      ? tab.code === "RETURNABLE"
+                        ? "bg-indigo-600 text-white shadow-xs"
+                        : "bg-background text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   <span>{tab.label}</span>
-                  {stat && (
+                  {badgeCount !== undefined && (
                     <span
                       className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
                         isActive
-                          ? "bg-primary/15 text-primary"
+                          ? tab.code === "RETURNABLE"
+                            ? "bg-white/25 text-white"
+                            : "bg-primary/15 text-primary"
                           : "bg-muted text-muted-foreground"
                       }`}
                     >
-                      {stat.count}
+                      {badgeCount}
                     </span>
                   )}
                 </button>
@@ -831,6 +871,20 @@ export default function StockOnHandPage() {
             </button>
 
             <Link
+              href="/admin/maintenance"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
+            >
+              <Wrench className="h-3.5 w-3.5 text-indigo-600" />
+              <span>Workshop</span>
+            </Link>
+            <Link
+              href="/admin/manufacturing/jobs"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
+            >
+              <Layers className="h-3.5 w-3.5 text-amber-600" />
+              <span>Production</span>
+            </Link>
+            <Link
               href="/admin/inventory/purchase-needs"
               className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 text-xs font-bold text-primary-foreground hover:opacity-95 shadow-xs"
             >
@@ -840,6 +894,216 @@ export default function StockOnHandPage() {
           </div>
         </div>
 
+        {itemType === "RETURNABLE" ? (
+          <div className="space-y-4">
+            {returnablesLoading ? (
+              <div className="flex items-center justify-center rounded-xl border border-border bg-card p-10 text-sm text-muted-foreground gap-2">
+                <Loader2 className="h-4 w-4 animate-spin" /> Loading returnable Rent &amp; Lease stock forecast…
+              </div>
+            ) : !returnables ? (
+              <div className="rounded-xl border border-dashed border-border bg-card p-8 text-center text-sm text-muted-foreground">
+                Unable to load returnable Rent &amp; Lease stock data.
+              </div>
+            ) : (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                  {[
+                    { label: "Total Out (Rent/Lease)", value: returnables.summary.total_out_qty, cls: "text-foreground" },
+                    { label: "Finished Goods Out", value: returnables.summary.finished_goods_out_qty, cls: "text-indigo-700 dark:text-indigo-300" },
+                    { label: "Accessories Out", value: returnables.summary.accessories_out_qty, cls: "text-sky-700 dark:text-sky-300" },
+                    { label: "Overdue Returns", value: returnables.summary.overdue_return_qty, cls: returnables.summary.overdue_return_qty > 0 ? "text-rose-700" : "text-foreground" },
+                    { label: "Returning ≤ 30 Days", value: returnables.summary.due_30_days_qty, cls: "text-amber-700 dark:text-amber-300" },
+                    { label: "Returning ≤ 90 Days", value: returnables.summary.due_90_days_qty, cls: "text-emerald-700 dark:text-emerald-300" },
+                  ].map((k) => (
+                    <div key={k.label} className="rounded-xl border border-border bg-card p-3.5 shadow-2xs">
+                      <div className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">{k.label}</div>
+                      <div className={`mt-1 text-2xl font-extrabold tabular-nums ${k.cls}`}>{k.value}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-foreground">Future Stock Forecast by Product</h3>
+                      <p className="text-[11px] text-muted-foreground">
+                        On-hand stock now + upcoming returns from {returnables.summary.active_contracts_count} active Rent/Lease contracts (as of {returnables.as_of}). Serialized assets: {returnables.summary.rental_assets.available} Avail · {returnables.summary.rental_assets.handed_over} Out · {returnables.summary.rental_assets.under_repair} In Repair.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto rounded-lg border border-border">
+                    <table className="min-w-full text-xs">
+                      <thead className="bg-muted/60 text-left text-[11px] font-bold uppercase text-muted-foreground">
+                        <tr>
+                          <th className="px-3 py-2">Product</th>
+                          <th className="px-3 py-2">Type</th>
+                          <th className="px-3 py-2 text-right">On-Hand Now</th>
+                          <th className="px-3 py-2 text-right">Out (Rent/Lease)</th>
+                          <th className="px-3 py-2 text-right">Overdue</th>
+                          <th className="px-3 py-2 text-right">+30d Return</th>
+                          <th className="px-3 py-2 text-right">+90d Return</th>
+                          <th className="px-3 py-2 text-right">Stock in 30d</th>
+                          <th className="px-3 py-2 text-right">Total Future Stock</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {returnables.product_forecast.length === 0 ? (
+                          <tr>
+                            <td colSpan={9} className="px-3 py-6 text-center text-muted-foreground">
+                              No finished goods or accessories currently out on Rent / Lease.
+                            </td>
+                          </tr>
+                        ) : (
+                          returnables.product_forecast.map((pf) => (
+                            <tr key={pf.product_id} className="hover:bg-muted/30">
+                              <td className="px-3 py-2 font-semibold">{pf.product_name} <span className="font-mono text-[10px] text-muted-foreground">{pf.product_code}</span></td>
+                              <td className="px-3 py-2">
+                                <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${pf.item_type_label === "ACCESSORY" ? "bg-sky-100 text-sky-800" : "bg-indigo-100 text-indigo-800"}`}>
+                                  {pf.item_type_label === "ACCESSORY" ? "Accessory" : "Finished Good"}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2 text-right tabular-nums">{parseFloat(pf.on_hand_now).toFixed(0)}</td>
+                              <td className="px-3 py-2 text-right font-bold tabular-nums">{pf.out_on_rent_lease}</td>
+                              <td className={`px-3 py-2 text-right font-bold tabular-nums ${pf.overdue_qty > 0 ? "text-rose-700" : "text-muted-foreground"}`}>{pf.overdue_qty}</td>
+                              <td className="px-3 py-2 text-right tabular-nums text-amber-700">{pf.returning_30d}</td>
+                              <td className="px-3 py-2 text-right tabular-nums">{pf.returning_90d}</td>
+                              <td className="px-3 py-2 text-right font-bold tabular-nums text-emerald-700">{parseFloat(pf.projected_stock_30d).toFixed(0)}</td>
+                              <td className="px-3 py-2 text-right font-extrabold tabular-nums text-primary">{parseFloat(pf.projected_total_stock).toFixed(0)}</td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-bold text-foreground">Returnable Contract Schedule (Kis Customer Ke Paas Kya Hai &amp; Kab Aayega)</h3>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        value={retSearch}
+                        onChange={(e) => setRetSearch(e.target.value)}
+                        placeholder="Search customer, contract, product…"
+                        className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs w-60"
+                      />
+                      <div className="flex flex-wrap gap-1">
+                        {(
+                          [
+                            ["ALL", "All"],
+                            ["FINISHED_GOOD", "FG"],
+                            ["ACCESSORY", "Acc"],
+                            ["OVERDUE", "Overdue"],
+                            ["DUE_30", "≤30d"],
+                            ["DUE_90", "≤90d"],
+                            ["RENT", "Rent"],
+                            ["LEASE", "Lease"],
+                          ] as const
+                        ).map(([k, lbl]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => setRetFilter(k)}
+                            className={`rounded-lg px-2 py-1 text-[10px] font-bold border ${retFilter === k ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground"}`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto rounded-lg border border-border">
+                    <table className="min-w-full text-xs">
+                      <thead className="bg-muted/60 text-left text-[11px] font-bold uppercase text-muted-foreground">
+                        <tr>
+                          <th className="px-3 py-2">Contract</th>
+                          <th className="px-3 py-2">Plan</th>
+                          <th className="px-3 py-2">Customer</th>
+                          <th className="px-3 py-2">Item &amp; Type</th>
+                          <th className="px-3 py-2 text-right">Qty</th>
+                          <th className="px-3 py-2">Start</th>
+                          <th className="px-3 py-2">Expected Return</th>
+                          <th className="px-3 py-2">Days / Due</th>
+                          <th className="px-3 py-2">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {(() => {
+                          const q = retSearch.trim().toLowerCase();
+                          const filtered = returnables.rows.filter((r) => {
+                            if (retFilter === "FINISHED_GOOD" && r.is_accessory) return false;
+                            if (retFilter === "ACCESSORY" && !r.is_accessory) return false;
+                            if (retFilter === "OVERDUE" && r.return_bucket !== "OVERDUE") return false;
+                            if (retFilter === "DUE_30" && r.return_bucket !== "DUE_30" && r.return_bucket !== "OVERDUE") return false;
+                            if (retFilter === "DUE_90" && r.return_bucket === "LATER") return false;
+                            if (retFilter === "RENT" && r.plan_type !== "RENT") return false;
+                            if (retFilter === "LEASE" && r.plan_type !== "LEASE") return false;
+                            if (!q) return true;
+                            return (
+                              r.customer_name.toLowerCase().includes(q) ||
+                              r.customer_phone.toLowerCase().includes(q) ||
+                              r.contract_no.toLowerCase().includes(q) ||
+                              r.product_name.toLowerCase().includes(q)
+                            );
+                          });
+                          if (filtered.length === 0) {
+                            return (
+                              <tr>
+                                <td colSpan={9} className="px-3 py-6 text-center text-muted-foreground">
+                                  No matching returnable contracts found.
+                                </td>
+                              </tr>
+                            );
+                          }
+                          return filtered.map((r) => (
+                            <tr key={r.key} className="hover:bg-muted/30">
+                              <td className="px-3 py-2 font-mono font-bold text-primary">
+                                <Link href={`/admin/subscriptions/${r.subscription_id}`} className="hover:underline">
+                                  {r.contract_no}
+                                </Link>
+                              </td>
+                              <td className="px-3 py-2 font-semibold">{r.plan_type}</td>
+                              <td className="px-3 py-2">
+                                <div className="font-semibold">{r.customer_name || "—"}</div>
+                                <div className="text-[10px] text-muted-foreground">{r.customer_phone}</div>
+                              </td>
+                              <td className="px-3 py-2">
+                                <div className="font-medium">{r.product_name}</div>
+                                <span className={`inline-block mt-0.5 rounded px-1.5 py-0.2 text-[9px] font-bold ${r.is_accessory ? "bg-sky-100 text-sky-800" : "bg-indigo-100 text-indigo-800"}`}>
+                                  {r.is_accessory ? "Accessory" : "Finished Good"}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2 text-right font-bold tabular-nums">{r.quantity}</td>
+                              <td className="px-3 py-2 tabular-nums">{r.start_date || "—"}</td>
+                              <td className="px-3 py-2 font-semibold tabular-nums">{r.expected_return_date || "—"}</td>
+                              <td className="px-3 py-2">
+                                {r.days_until_return === null ? (
+                                  "—"
+                                ) : r.days_until_return < 0 ? (
+                                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                                    {Math.abs(r.days_until_return)}d Overdue
+                                  </span>
+                                ) : r.days_until_return <= 30 ? (
+                                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                    In {r.days_until_return}d
+                                  </span>
+                                ) : (
+                                  <span className="text-muted-foreground tabular-nums">In {r.days_until_return}d</span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2 text-[10px] font-semibold">{r.status}</td>
+                            </tr>
+                          ));
+                        })()}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        ) : (
+        <>
         {/* ── Multi-Level Filter & Dynamic Attribute Breakdown Strip ── */}
         <InventoryCategoryAttributeFilterBar
           facets={facets}
@@ -1440,6 +1704,8 @@ export default function StockOnHandPage() {
             </aside>
           )}
         </div>
+        </>
+        )}
       </div>
 
       {/* ── Math & Calculation Audit Inspector Drawer ── */}

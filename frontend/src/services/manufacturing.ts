@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/api";
+import { openAuthenticatedBillFile } from "@/services/service-warranty";
 
 type PaginatedResponse<T> = {
   count: number;
@@ -67,6 +68,10 @@ export type ProductionMaterialIssueLine = {
   inventory_item: number;
   inventory_item_sku?: string | null;
   inventory_item_product_name?: string | null;
+  issued_to_employee?: number | null;
+  issued_to_employee_name?: string | null;
+  unit_of_measure?: string;
+  work_part?: string;
   entry_kind: "ISSUE" | "RETURN";
   description: string;
   planned_quantity: string;
@@ -122,12 +127,25 @@ export type ProductionLaborLine = {
   service_name?: string | null;
   service_code?: string | null;
   activity_name: string;
+  work_part?: string;
+  wage_type?: "PIECE_RATE" | "HOURLY" | "FIXED";
+  rate_per_unit?: string;
   hours_worked: string;
   piece_count: string;
   wage_amount: string;
   work_started_date?: string | null;
   work_completed_date?: string | null;
   days_taken?: number | null;
+  is_paid?: boolean;
+  payment_date?: string | null;
+  payment_mode?: string;
+  finance_account?: number | null;
+  finance_account_name?: string | null;
+  reference_no?: string;
+  advance_adjusted_amount?: string;
+  net_paid_amount?: string;
+  salary_sheet?: number | null;
+  paid_at?: string | null;
   is_posted: boolean;
   posted_at?: string | null;
   posted_by_username?: string | null;
@@ -368,6 +386,9 @@ export function postProductionMaterials(
       quantity: string;
       unit_cost_snapshot?: string;
       line_total_cost?: string;
+      unit_of_measure?: string;
+      work_part?: string;
+      issued_to_employee?: number | null;
       notes?: string;
     }>;
   }
@@ -388,6 +409,9 @@ export function postProductionOutput(
       quantity: string;
       unit_cost_snapshot?: string;
       line_total_cost?: string;
+      unit_of_measure?: string;
+      work_part?: string;
+      issued_to_employee?: number | null;
       notes?: string;
     }>;
     scrap_lines?: Array<{
@@ -468,6 +492,7 @@ export type ProductionJobCostSheet = {
   job_id: number;
   job_no: string;
   execution_mode: "IN_HOUSE" | "VENDOR_OUTSOURCE";
+  stock_neutral_finishing?: boolean;
   vendor_name: string | null;
   vendor_challan_no: string;
   vendor_purchase_bill_no: string | null;
@@ -482,6 +507,22 @@ export type ProductionJobCostSheet = {
     total_production_cost: string;
     cost_per_finished_unit: string;
   };
+  labor_summary?: {
+    total_labor_cost: string;
+    paid_total: string;
+    unpaid_total: string;
+    advance_adjusted_total: string;
+    by_worker: Array<{
+      key: string;
+      name: string;
+      employee_id: number | null;
+      total_wage: string;
+      paid_wage: string;
+      unpaid_wage: string;
+      advance_adjusted: string;
+      advance_outstanding: string;
+    }>;
+  };
   materials: Array<{
     inventory_item_id: number;
     sku: string;
@@ -495,8 +536,40 @@ export type ProductionJobCostSheet = {
     status: "EXCESS" | "SAVED" | "EXACT";
     actual_cost: string;
     actual_per_unit: string;
+    live_stock_remaining?: string | null;
   }>;
 };
+
+export function payProductionLaborLine(
+  jobId: number | string,
+  laborLineId: number | string,
+  payload: {
+    finance_account_id?: number | null;
+    payment_mode?: string;
+    payment_date?: string;
+    reference_no?: string;
+    advance_adjust_amount?: string;
+    work_completed_date?: string;
+  }
+) {
+  return apiFetch<{ updated: boolean; job: ProductionJob }>(
+    `/manufacturing/jobs/${jobId}/labor/${laborLineId}/pay/`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function openProductionDocumentPdf(
+  jobId: number | string,
+  docType: "CHALLAN" | "COST_SHEET"
+) {
+  return openAuthenticatedBillFile(
+    `/manufacturing/jobs/${jobId}/document/?doc_type=${docType}`,
+    `${docType.toLowerCase()}-job-${jobId}.pdf`
+  );
+}
 
 export function getProductionJobCostSheet(id: number | string) {
   return apiFetch<ProductionJobCostSheet>(`/manufacturing/jobs/${id}/cost-sheet/`);

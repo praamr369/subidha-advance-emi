@@ -65,6 +65,7 @@ from inventory.services.stock_reservation_list_service import build_stock_reserv
 from inventory.services.purchase_needs_list_service import build_purchase_needs_list
 from inventory.services.lot_tracking_list_service import build_lot_tracking_list, export_lots_csv
 from inventory.services.stock_on_hand_service import (
+    build_returnable_rent_lease_stock,
     build_stock_on_hand_summary,
     export_stock_on_hand_csv,
     get_critical_shortages,
@@ -1736,6 +1737,15 @@ class AdminStockOnHandFacetsView(APIView):
                 branch_id=branch_id,
             )
         )
+
+
+class AdminStockReturnablesView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def get(self, request):
+        """Returnable Rent & Lease stock (Finished Goods + Accessories) with expected return dates & future forecast."""
+        branch_id = resolve_request_branch_id(request)
+        return Response(build_returnable_rent_lease_stock(branch_id=branch_id))
 
 
 class AdminStockOnHandCalculationView(APIView):

@@ -704,7 +704,10 @@ def build_employee_work_sheet(*, employee_id: int) -> dict[str, Any]:
         days = pl.days_taken if pl.days_taken is not None else pj.completion_days
         if days is not None:
             completion_days_samples.append(days)
-        if not pl.is_posted:
+        if pl.is_paid:
+            total_paid_direct += Decimal(str(pl.net_paid_amount or MONEY_ZERO))
+            total_advance_adjusted += Decimal(str(pl.advance_adjusted_amount or MONEY_ZERO))
+        elif not pl.is_posted:
             total_unpaid += wage
         prod_name = (
             pj.finished_good_inventory_item.product.name
@@ -720,27 +723,31 @@ def build_employee_work_sheet(*, employee_id: int) -> dict[str, Any]:
                 "product_name": prod_name,
                 "stage": pj.job_type,
                 "stage_label": pj.get_job_type_display(),
-                "work_part": "",
+                "work_part": getattr(pl, "work_part", "") or "",
                 "activity_name": pl.activity_name,
-                "wage_type": "PIECE_RATE" if pl.piece_count else "FIXED",
+                "wage_type": getattr(pl, "wage_type", "PIECE_RATE" if pl.piece_count else "FIXED"),
                 "piece_count": str(pl.piece_count or 1),
                 "rate_per_unit": str(
-                    (wage / Decimal(str(pl.piece_count))).quantize(Decimal("0.01"))
-                    if pl.piece_count and pl.piece_count > 0
-                    else wage
+                    pl.rate_per_unit
+                    if getattr(pl, "rate_per_unit", MONEY_ZERO) and pl.rate_per_unit > MONEY_ZERO
+                    else (
+                        (wage / Decimal(str(pl.piece_count))).quantize(Decimal("0.01"))
+                        if pl.piece_count and pl.piece_count > 0
+                        else wage
+                    )
                 ),
                 "wage_amount": str(wage),
                 "work_started_date": pl.work_started_date.isoformat() if pl.work_started_date else (pj.started_at.date().isoformat() if pj.started_at else None),
                 "work_completed_date": pl.work_completed_date.isoformat() if pl.work_completed_date else (pj.completed_at.date().isoformat() if pj.completed_at else None),
                 "days_taken": days,
-                "is_paid": pl.is_posted,
-                "payment_date": pl.posted_at.date().isoformat() if pl.posted_at else None,
-                "payment_mode": "SALARY_SHEET" if pl.is_posted else "",
-                "finance_account_name": None,
-                "reference_no": "",
-                "advance_adjusted_amount": "0.00",
-                "net_paid_amount": "0.00",
-                "salary_sheet_id": None,
+                "is_paid": bool(pl.is_paid),
+                "payment_date": pl.payment_date.isoformat() if pl.payment_date else (pl.posted_at.date().isoformat() if pl.posted_at else None),
+                "payment_mode": pl.payment_mode or ("SALARY_SHEET" if pl.is_posted else ""),
+                "finance_account_name": pl.finance_account.name if getattr(pl, "finance_account_id", None) else None,
+                "reference_no": getattr(pl, "reference_no", "") or "",
+                "advance_adjusted_amount": str(getattr(pl, "advance_adjusted_amount", MONEY_ZERO)),
+                "net_paid_amount": str(getattr(pl, "net_paid_amount", MONEY_ZERO)),
+                "salary_sheet_id": getattr(pl, "salary_sheet_id", None),
                 "created_at": pl.created_at.isoformat() if pl.created_at else None,
             }
         )

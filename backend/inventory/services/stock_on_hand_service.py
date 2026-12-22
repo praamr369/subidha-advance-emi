@@ -1251,3 +1251,240 @@ def get_stock_item_calculation_details(inventory_item_id: int) -> dict:
         },
         "recent_movements": recent_movements,
     }
+
+
+def build_returnable_rent_lease_stock(branch_id: int | None = None) -> dict:
+    """Live & projected returnable stock report for RENT and LEASE contracts (Finished Goods + Accessories)."""
+    from dateutil.relativedelta import relativedelta
+    from django.utils import timezone
+
+    from contracts.models import ContractItem, Subscription
+    from products_core.models import RentalAsset
+    from subscriptions.enums import PlanType, RentalAssetStatus, SubscriptionStatus
+
+    today = timezone.localdate()
+    active_statuses = [
+        SubscriptionStatus.ACTIVE,
+        SubscriptionStatus.HANDED_OVER,
+        SubscriptionStatus.RETURN_PENDING,
+        SubscriptionStatus.DEFAULTED,
+        SubscriptionStatus.DELIVERY_PENDING,
+    ]
+    subs_qs = (
+        Subscription.objects.filter(
+            plan_type__in=[PlanType.RENT, PlanType.LEASE],
+            status__in=active_statuses,
+        )
+        .select_related("customer", "product", "branch")
+        .prefetch_related("contract_items__product")
+        .order_by("start_date", "id")
+    )
+    if branch_id is not None:
+        subs_qs = subs_qs.filter(branch_id=branch_id)
+
+    subs = list(subs_qs)
+    product_ids: set[int] = set()
+    rows: list[dict] = []
+
+    for sub in subs:
+        exp_return = None
+        days_left = None
+        if sub.start_date and sub.tenure_months:
+            exp_return = sub.start_date + relativedelta(months=int(sub.tenure_months))
+            days_left = (exp_return - today).days
+        cust_name = sub.customer.name if sub.customer_id else ""
+        cust_phone = getattr(sub.customer, "phone", "") if sub.customer_id else ""
+        contract_no = getattr(sub, "subscription_code", None) or getattr(sub, "contract_no", None) or f"SUB-{sub.id}"
+
+        citems = [ci for ci in sub.contract_items.all() if ci.status == "ACTIVE"]
+        if citems:
+            for ci in citems:
+                product_ids.add(ci.product_id)
+                rows.append(
+                    {
+                        "key": f"ci-{ci.id}",
+                        "subscription_id": sub.id,
+                        "contract_no": contract_no,
+                        "plan_type": sub.plan_type,
+                        "status": sub.status,
+                        "customer_id": sub.customer_id,
+                        "customer_name": cust_name,
+                        "customer_phone": cust_phone,
+                        "product_id": ci.product_id,
+                        "product_name": ci.product.name if ci.product_id else "",
+                        "product_code": getattr(ci.product, "product_code", "") if ci.product_id else "",
+                        "is_accessory": bool(ci.is_accessory),
+                        "item_type_label": "ACCESSORY" if ci.is_accessory else "FINISHED_GOOD",
+                        "quantity": int(ci.quantity or 1),
+                        "start_date": sub.start_date.isoformat() if sub.start_date else None,
+                        "tenure_months": int(sub.tenure_months or 0),
+                        "expected_return_date": exp_return.isoformat() if exp_return else None,
+                        "days_until_return": days_left,
+                        "return_bucket": (
+                            "OVERDUE"
+                            if days_left is not None and days_left < 0
+                            else (
+                                "DUE_30"
+                                if days_left is not None and days_left <= 30
+                                else (
+                                    "DUE_90"
+                                    if days_left is not None and days_left <= 90
+                                    else "LATER"
+                                )
+                            )
+                        ),
+                    }
+                )
+        elif sub.product_id:
+            product_ids.add(sub.product_id)
+            rows.append(
+                {
+                    "key": f"sub-{sub.id}",
+                    "subscription_id": sub.id,
+                    "contract_no": contract_no,
+                    "plan_type": sub.plan_type,
+                    "status": sub.status,
+                    "customer_id": sub.customer_id,
+                    "customer_name": cust_name,
+                    "customer_phone": cust_phone,
+                    "product_id": sub.product_id,
+                    "product_name": sub.product.name if sub.product_id else "",
+                    "product_code": getattr(sub.product, "product_code", "") if sub.product_id else "",
+                    "is_accessory": False,
+                    "item_type_label": "FINISHED_GOOD",
+                    "quantity": 1,
+                    "start_date": sub.start_date.isoformat() if sub.start_date else None,
+                    "tenure_months": int(sub.tenure_months or 0),
+                    "expected_return_date": exp_return.isoformat() if exp_return else None,
+                    "days_until_return": days_left,
+                    "return_bucket": (
+                        "OVERDUE"
+                        if days_left is not None and days_left < 0
+                        else (
+                            "DUE_30"
+                            if days_left is not None and days_left <= 30
+                            else (
+                                "DUE_90"
+                                if days_left is not None and days_left <= 90
+                                else "LATER"
+                            )
+                        )
+                    ),
+                }
+            )
+
+    # Live physical on-hand stock per product for accurate future stock projection
+    on_hand_map: dict[int, Decimal] = {}
+    if product_ids:
+        inv_qs = InventoryItem.objects.filter(is_active=True, product_id__in=product_ids)
+        inv_qs = _annotate_stock_qty(inv_qs, branch_id=branch_id)
+        for inv in inv_qs:
+            on_hand_map[inv.product_id] = (
+                on_hand_map.get(inv.product_id, QUANTITY_ZERO) + Decimal(str(inv.physical_qty or "0"))
+            ).quantize(Decimal("0.001"))
+
+    # Aggregate KPIs & product future forecast
+    total_out = 0
+    fg_out = 0
+    acc_out = 0
+    overdue_qty = 0
+    due_30_qty = 0
+    due_90_qty = 0
+    due_later_qty = 0
+    forecast_map: dict[int, dict] = {}
+
+    for r in rows:
+        qty = r["quantity"]
+        total_out += qty
+        if r["is_accessory"]:
+            acc_out += qty
+        else:
+            fg_out += qty
+        if r["return_bucket"] == "OVERDUE":
+            overdue_qty += qty
+        elif r["return_bucket"] == "DUE_30":
+            due_30_qty += qty
+        elif r["return_bucket"] == "DUE_90":
+            due_90_qty += qty
+        else:
+            due_later_qty += qty
+
+        pid = r["product_id"]
+        fm = forecast_map.get(pid)
+        if fm is None:
+            on_hand_now = on_hand_map.get(pid, QUANTITY_ZERO)
+            fm = {
+                "product_id": pid,
+                "product_name": r["product_name"],
+                "product_code": r["product_code"],
+                "item_type_label": r["item_type_label"],
+                "on_hand_now": on_hand_now,
+                "out_on_rent_lease": 0,
+                "overdue_qty": 0,
+                "returning_30d": 0,
+                "returning_90d": 0,
+                "returning_later": 0,
+            }
+            forecast_map[pid] = fm
+        fm["out_on_rent_lease"] += qty
+        if r["return_bucket"] == "OVERDUE":
+            fm["overdue_qty"] += qty
+        elif r["return_bucket"] == "DUE_30":
+            fm["returning_30d"] += qty
+        elif r["return_bucket"] == "DUE_90":
+            fm["returning_90d"] += qty
+        else:
+            fm["returning_later"] += qty
+
+    product_forecast = []
+    for fm in sorted(forecast_map.values(), key=lambda x: (-x["out_on_rent_lease"], x["product_name"])):
+        on_hand = fm["on_hand_now"]
+        proj_30 = (on_hand + Decimal(fm["overdue_qty"] + fm["returning_30d"])).quantize(Decimal("0.001"))
+        proj_90 = (proj_30 + Decimal(fm["returning_90d"])).quantize(Decimal("0.001"))
+        proj_all = (on_hand + Decimal(fm["out_on_rent_lease"])).quantize(Decimal("0.001"))
+        product_forecast.append(
+            {
+                "product_id": fm["product_id"],
+                "product_name": fm["product_name"],
+                "product_code": fm["product_code"],
+                "item_type_label": fm["item_type_label"],
+                "on_hand_now": f"{on_hand:.3f}",
+                "out_on_rent_lease": fm["out_on_rent_lease"],
+                "overdue_qty": fm["overdue_qty"],
+                "returning_30d": fm["returning_30d"],
+                "returning_90d": fm["returning_90d"],
+                "returning_later": fm["returning_later"],
+                "projected_stock_30d": f"{proj_30:.3f}",
+                "projected_stock_90d": f"{proj_90:.3f}",
+                "projected_total_stock": f"{proj_all:.3f}",
+            }
+        )
+
+    asset_qs = RentalAsset.objects.all()
+    if branch_id is not None:
+        asset_qs = asset_qs.filter(current_location__branch_id=branch_id)
+    asset_counts = {
+        "available": asset_qs.filter(status=RentalAssetStatus.AVAILABLE).count(),
+        "handed_over": asset_qs.filter(status=RentalAssetStatus.HANDED_OVER).count(),
+        "under_repair": asset_qs.filter(status=RentalAssetStatus.UNDER_REPAIR).count(),
+        "reserved": asset_qs.filter(status=RentalAssetStatus.RESERVED).count(),
+    }
+
+    rows.sort(key=lambda x: (x["days_until_return"] if x["days_until_return"] is not None else 999999, x["contract_no"]))
+
+    return {
+        "as_of": today.isoformat(),
+        "summary": {
+            "active_contracts_count": len(subs),
+            "total_out_qty": total_out,
+            "finished_goods_out_qty": fg_out,
+            "accessories_out_qty": acc_out,
+            "overdue_return_qty": overdue_qty,
+            "due_30_days_qty": due_30_qty,
+            "due_90_days_qty": due_90_qty,
+            "due_later_qty": due_later_qty,
+            "rental_assets": asset_counts,
+        },
+        "product_forecast": product_forecast,
+        "rows": rows,
+    }

@@ -1770,6 +1770,8 @@ def calculate_payslip_preview_lines(
         labor_lines = ProductionLaborLine.objects.filter(
             employee=employee,
             is_posted=True,
+            is_paid=False,
+            salary_sheet__isnull=True,
             posted_at__date__range=(date_from, date_to),
         )
         labor_amount = sum((_money(line.wage_amount) for line in labor_lines), Decimal("0.00"))
