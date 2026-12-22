@@ -462,6 +462,16 @@ AI_VECTOR_SEARCH_ENABLED = _parse_bool(
     os.getenv("AI_VECTOR_SEARCH_ENABLED"),
     default=False,
 )
+# Zero-paid-API multilingual product search (EN/HI/BN + Hinglish/Banglish + local ONNX vectors).
+# Gracefully falls back to multilingual alias + phonetic + fuzzy search if fastembed is absent.
+PRODUCT_VECTOR_SEARCH_ENABLED = _parse_bool(
+    os.getenv("PRODUCT_VECTOR_SEARCH_ENABLED"),
+    default=True,
+)
+PRODUCT_EMBEDDING_MODEL = (
+    os.getenv("PRODUCT_EMBEDDING_MODEL") or "intfloat/multilingual-e5-small"
+).strip()
+PRODUCT_EMBEDDING_CACHE_DIR = (os.getenv("PRODUCT_EMBEDDING_CACHE_DIR") or "").strip()
 N8N_AI_WEBHOOK_URL = (os.getenv("N8N_AI_WEBHOOK_URL") or "http://127.0.0.1:5678/webhook/subidha-ai-query").strip()
 N8N_AI_AUTH_TOKEN = (os.getenv("N8N_AI_AUTH_TOKEN") or "").strip()
 N8N_AI_TIMEOUT_SECONDS = int(os.getenv("N8N_AI_TIMEOUT_SECONDS") or "15")

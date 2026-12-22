@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import ERPEmptyState from "@/components/erp/ERPEmptyState";
 import ERPErrorState from "@/components/erp/ERPErrorState";
@@ -19,6 +19,10 @@ import {
   type CatalogPurposeKey,
   type CatalogRole,
 } from "@/services/catalog";
+import {
+  getPublicProductSuggestions,
+  type PublicSearchConcept,
+} from "@/services/public";
 
 export type CatalogCta = {
   label: string;
@@ -51,8 +55,45 @@ export default function CatalogBrowser({ role, buildCtas, helperNote }: CatalogB
   const [category, setCategory] = useState<string>("");
   const [search, setSearch] = useState<string>("");
   const [appliedSearch, setAppliedSearch] = useState<string>("");
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [suggestionConcepts, setSuggestionConcepts] = useState<PublicSearchConcept[]>([]);
+  const [suggestionNames, setSuggestionNames] = useState<string[]>([]);
+  const searchRef = useRef<HTMLFormElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    function handleOutside(event: MouseEvent) {
+      if (searchRef.current && !searchRef.current.contains(event.target as Node)) {
+        setShowSuggestions(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (!trimmed) {
+      setSuggestionConcepts([]);
+      setSuggestionNames([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await getPublicProductSuggestions(trimmed, 6, controller.signal);
+        setSuggestionConcepts(res.concepts);
+        setSuggestionNames(res.suggestions);
+      } catch {
+        /* best-effort multilingual suggestions */
+      }
+    }, 180);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [search]);
 
   useEffect(() => {
     let active = true;
@@ -145,18 +186,28 @@ export default function CatalogBrowser({ role, buildCtas, helperNote }: CatalogB
             ))}
           </select>
           <form
-            className="flex items-center gap-2"
+            ref={searchRef}
+            className="relative flex items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
+              setShowSuggestions(false);
               setAppliedSearch(search.trim());
             }}
           >
             <input
               type="search"
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search products…"
-              className="h-9 w-56 rounded-lg border border-border bg-background px-3 text-sm"
+              onFocus={() => setShowSuggestions(true)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setShowSuggestions(false);
+              }}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setShowSuggestions(true);
+              }}
+              aria-label="Search products in English, Bengali, or Hindi"
+              placeholder="Search bed, palang, খাট, अलमारी…"
+              className="h-9 w-64 rounded-lg border border-border bg-background px-3 text-sm"
             />
             <button
               type="submit"
@@ -164,6 +215,45 @@ export default function CatalogBrowser({ role, buildCtas, helperNote }: CatalogB
             >
               Search
             </button>
+            {showSuggestions &&
+              search.trim() &&
+              (suggestionConcepts.length > 0 || suggestionNames.length > 0) && (
+                <div className="absolute left-0 top-[calc(100%+4px)] z-40 w-80 max-w-[90vw] rounded-xl border border-border bg-card p-2 shadow-xl">
+                  {suggestionConcepts.length > 0 && (
+                    <div className="mb-1.5 flex flex-wrap gap-1 border-b border-border/50 pb-1.5">
+                      {suggestionConcepts.map((c) => (
+                        <button
+                          key={c.key}
+                          type="button"
+                          onClick={() => {
+                            const next = c.label_en || c.key;
+                            setSearch(next);
+                            setAppliedSearch(next);
+                            setShowSuggestions(false);
+                          }}
+                          className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary hover:text-primary-foreground"
+                        >
+                          {c.display_label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {suggestionNames.map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => {
+                        setSearch(name);
+                        setAppliedSearch(name);
+                        setShowSuggestions(false);
+                      }}
+                      className="block w-full truncate rounded-lg px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted"
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              )}
           </form>
         </div>
       </div>

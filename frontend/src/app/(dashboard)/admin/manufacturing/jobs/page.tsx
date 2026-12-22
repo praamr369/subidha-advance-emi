@@ -27,6 +27,7 @@ import {
   type ProductionJob,
 } from "@/services/manufacturing";
 import { listStockLocations, searchAdminInventoryItems, type AdminInventoryItemSearchRow, type StockLocation } from "@/services/inventory";
+import { listVendors, type Vendor } from "@/services/accounting";
 
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message.trim()) return error.message;
@@ -44,6 +45,14 @@ export default function AdminManufacturingJobsPage() {
   const [form, setForm] = useState({
     job_date: new Date().toISOString().slice(0, 10),
     job_type: "MANUFACTURING" as "MANUFACTURING" | "FINISHING",
+    execution_mode: "IN_HOUSE" as "IN_HOUSE" | "VENDOR_OUTSOURCE",
+    vendor: "",
+    vendor_option: null as EntityLookupOption | null,
+    vendor_challan_no: "",
+    vendor_bill_amount: "0.00",
+    vendor_transport_cost: "0.00",
+    vendor_purchase_bill: "",
+    overhead_cost: "0.00",
     finishing_category: "" as string,
     finished_good_inventory_item: "",
     finished_good_inventory_item_option: null as EntityLookupOption | null,
@@ -104,6 +113,16 @@ export default function AdminManufacturingJobsPage() {
     }));
   }
 
+  async function searchVendorOptions(query: string): Promise<EntityLookupOption[]> {
+    const payload = await listVendors({ search: query, is_active: 1 });
+    return (payload.results || []).map((row: Vendor) => ({
+      id: row.id,
+      label: row.name,
+      subtitle: row.phone || row.gstin || undefined,
+      metadata: row as unknown as Record<string, unknown>,
+    }));
+  }
+
   function validateForm(): string[] {
     const errors: string[] = [];
     if (!form.finished_good_inventory_item.trim()) {
@@ -118,6 +137,9 @@ export default function AdminManufacturingJobsPage() {
     if (form.job_type === "FINISHING" && !form.finishing_category) {
       errors.push("Finishing category is required for finishing work jobs.");
     }
+    if (form.execution_mode === "VENDOR_OUTSOURCE" && !form.vendor.trim()) {
+      errors.push("Select an outsource vendor when Execution Mode is Vendor Outsource.");
+    }
     return errors;
   }
 
@@ -131,6 +153,16 @@ export default function AdminManufacturingJobsPage() {
       await createProductionJob({
         job_date: form.job_date,
         job_type: form.job_type,
+        execution_mode: form.execution_mode,
+        vendor: form.execution_mode === "VENDOR_OUTSOURCE" && form.vendor ? Number(form.vendor) : null,
+        vendor_challan_no: form.execution_mode === "VENDOR_OUTSOURCE" ? form.vendor_challan_no.trim() : "",
+        vendor_bill_amount: form.execution_mode === "VENDOR_OUTSOURCE" ? form.vendor_bill_amount || "0.00" : "0.00",
+        vendor_transport_cost: form.execution_mode === "VENDOR_OUTSOURCE" ? form.vendor_transport_cost || "0.00" : "0.00",
+        vendor_purchase_bill:
+          form.execution_mode === "VENDOR_OUTSOURCE" && form.vendor_purchase_bill.trim()
+            ? Number(form.vendor_purchase_bill)
+            : null,
+        overhead_cost: form.overhead_cost || "0.00",
         finishing_category: form.job_type === "FINISHING" ? form.finishing_category : null,
         finished_good_inventory_item: Number(form.finished_good_inventory_item),
         bom: form.bom ? Number(form.bom) : null,
@@ -142,6 +174,14 @@ export default function AdminManufacturingJobsPage() {
       setForm({
         job_date: new Date().toISOString().slice(0, 10),
         job_type: "MANUFACTURING",
+        execution_mode: "IN_HOUSE",
+        vendor: "",
+        vendor_option: null,
+        vendor_challan_no: "",
+        vendor_bill_amount: "0.00",
+        vendor_transport_cost: "0.00",
+        vendor_purchase_bill: "",
+        overhead_cost: "0.00",
         finishing_category: "",
         finished_good_inventory_item: "",
         bom: "",
@@ -187,18 +227,19 @@ export default function AdminManufacturingJobsPage() {
       },
       {
         key: "job_type",
-        title: "Type",
-        render: (row: ProductionJob) =>
-          row.job_type === "FINISHING" ? (
-            <span className="inline-flex flex-col text-xs">
-              <span className="font-medium text-amber-700">Finishing</span>
-              {row.finishing_category_display && (
-                <span className="text-muted-foreground">{row.finishing_category_display}</span>
-              )}
+        title: "Mode / Type",
+        render: (row: ProductionJob) => (
+          <span className="inline-flex flex-col text-xs">
+            <span className={`font-medium ${row.execution_mode === "VENDOR_OUTSOURCE" ? "text-amber-700" : "text-foreground"}`}>
+              {row.execution_mode === "VENDOR_OUTSOURCE" ? "Outsource" : "In-House"} · {row.job_type === "FINISHING" ? "Finishing" : "Mfg"}
             </span>
-          ) : (
-            <span className="text-xs text-muted-foreground">Manufacturing</span>
-          ),
+            {row.vendor_name ? (
+              <span className="text-[11px] text-muted-foreground">{row.vendor_name}</span>
+            ) : row.finishing_category_display ? (
+              <span className="text-[11px] text-muted-foreground">{row.finishing_category_display}</span>
+            ) : null}
+          </span>
+        ),
       },
       { key: "status", title: "Status" },
       {
@@ -206,7 +247,19 @@ export default function AdminManufacturingJobsPage() {
         title: "Output",
         render: (row: ProductionJob) => `${row.completed_output_qty} / ${row.planned_output_qty}`,
       },
-      { key: "wip_cost", title: "WIP Cost", render: (row: ProductionJob) => `₹${Number(row.wip_cost || 0).toFixed(2)}` },
+      {
+        key: "total_production_cost",
+        title: "Total / Unit Cost",
+        render: (row: ProductionJob) => (
+          <div className="text-xs tabular-nums">
+            <div className="font-semibold">₹{Number(row.total_production_cost || row.wip_cost || 0).toFixed(2)}</div>
+            <div className="text-[11px] text-muted-foreground">
+              Unit: ₹{Number(row.finished_goods_unit_cost || 0).toFixed(2)}
+              {row.completion_days != null ? ` · ${row.completion_days}d` : ""}
+            </div>
+          </div>
+        ),
+      },
       { key: "accounting_status", title: "Accounting" },
     ],
     []
@@ -380,6 +433,22 @@ export default function AdminManufacturingJobsPage() {
                 placeholder="Search stock location by code or name..."
               />
               <label className="grid gap-2 text-sm">
+                <span>Execution Mode</span>
+                <select
+                  value={form.execution_mode}
+                  onChange={(e) =>
+                    setForm((c) => ({
+                      ...c,
+                      execution_mode: e.target.value as "IN_HOUSE" | "VENDOR_OUTSOURCE",
+                    }))
+                  }
+                  className="rounded-xl border border-border bg-background px-3 py-2"
+                >
+                  <option value="IN_HOUSE">In-House (Own Workshop)</option>
+                  <option value="VENDOR_OUTSOURCE">Vendor Outsource</option>
+                </select>
+              </label>
+              <label className="grid gap-2 text-sm">
                 <span>Planned Output Qty</span>
                 <input
                   value={form.planned_output_qty}
@@ -389,6 +458,79 @@ export default function AdminManufacturingJobsPage() {
                   className="rounded-xl border border-border bg-background px-3 py-2"
                 />
               </label>
+              <label className="grid gap-2 text-sm">
+                <span>Overhead Cost (₹)</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.overhead_cost}
+                  onChange={(event) =>
+                    setForm((current) => ({ ...current, overhead_cost: event.target.value }))
+                  }
+                  className="rounded-xl border border-border bg-background px-3 py-2"
+                />
+              </label>
+              {form.execution_mode === "VENDOR_OUTSOURCE" && (
+                <div className="md:col-span-2 xl:col-span-5 grid gap-4 rounded-xl border border-amber-300/70 bg-amber-50/40 p-4 dark:border-amber-900 dark:bg-amber-950/20 md:grid-cols-2 xl:grid-cols-5">
+                  <EntityLookupCombobox
+                    label="Outsource Vendor *"
+                    value={form.vendor || null}
+                    onChange={(value, option) =>
+                      setForm((current) => ({
+                        ...current,
+                        vendor: value || "",
+                        vendor_option: option ?? null,
+                      }))
+                    }
+                    search={searchVendorOptions}
+                    required
+                    placeholder="Search vendor by name or phone..."
+                  />
+                  <label className="grid gap-2 text-sm">
+                    <span>Challan No</span>
+                    <input
+                      value={form.vendor_challan_no}
+                      onChange={(e) => setForm((c) => ({ ...c, vendor_challan_no: e.target.value }))}
+                      placeholder="e.g. CH-2026-041"
+                      className="rounded-xl border border-border bg-background px-3 py-2"
+                    />
+                  </label>
+                  <label className="grid gap-2 text-sm">
+                    <span>Vendor Charge (₹)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={form.vendor_bill_amount}
+                      onChange={(e) => setForm((c) => ({ ...c, vendor_bill_amount: e.target.value }))}
+                      className="rounded-xl border border-border bg-background px-3 py-2"
+                    />
+                  </label>
+                  <label className="grid gap-2 text-sm">
+                    <span>Transport Cost (₹)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={form.vendor_transport_cost}
+                      onChange={(e) => setForm((c) => ({ ...c, vendor_transport_cost: e.target.value }))}
+                      className="rounded-xl border border-border bg-background px-3 py-2"
+                    />
+                  </label>
+                  <label className="grid gap-2 text-sm">
+                    <span>Purchase Bill ID (optional)</span>
+                    <input
+                      type="number"
+                      min="1"
+                      value={form.vendor_purchase_bill}
+                      onChange={(e) => setForm((c) => ({ ...c, vendor_purchase_bill: e.target.value }))}
+                      placeholder="Link Vendor Ledger Bill"
+                      className="rounded-xl border border-border bg-background px-3 py-2"
+                    />
+                  </label>
+                </div>
+              )}
               <label className="grid gap-2 text-sm md:col-span-2 xl:col-span-5">
                 <span>Notes</span>
                 <textarea

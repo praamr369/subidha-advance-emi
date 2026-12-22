@@ -257,3 +257,30 @@ class ProductionJobViewSet(AdminManufacturingModelViewSet):
         payload = ManufacturingBomSerializer(new_bom, context=self.get_serializer_context())
         return Response({"created": True, "bom": payload.data}, status=status.HTTP_201_CREATED)
 
+    @action(detail=True, methods=["post"], url_path="update-costing")
+    def update_costing(self, request, pk=None):
+        from manufacturing.services.production_service import update_production_job_costing
+
+        data = request.data
+        try:
+            updated_job = update_production_job_costing(
+                job_id=self.get_object().id,
+                performed_by=request.user,
+                execution_mode=data.get("execution_mode"),
+                vendor_id=(int(data["vendor"]) if data.get("vendor") else (0 if "vendor" in data and not data.get("vendor") else None)),
+                vendor_challan_no=data.get("vendor_challan_no"),
+                vendor_bill_amount=data.get("vendor_bill_amount"),
+                vendor_transport_cost=data.get("vendor_transport_cost"),
+                vendor_purchase_bill_id=(
+                    int(data["vendor_purchase_bill"])
+                    if data.get("vendor_purchase_bill")
+                    else (0 if "vendor_purchase_bill" in data and not data.get("vendor_purchase_bill") else None)
+                ),
+                overhead_cost=data.get("overhead_cost"),
+                notes=data.get("notes"),
+            )
+        except (ValueError, TypeError, Exception) as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        payload = ProductionJobSerializer(updated_job, context=self.get_serializer_context())
+        return Response({"updated": True, "job": payload.data}, status=status.HTTP_200_OK)
+

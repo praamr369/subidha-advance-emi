@@ -343,11 +343,54 @@ export type PublicProductCategory = {
   display_order: number;
 };
 
+export type PublicSearchConcept = {
+  key: string;
+  label_en: string;
+  label_bn: string;
+  label_hi: string;
+  display_label: string;
+};
+
+export type PublicProductSearchMeta = {
+  mode: string;
+  matched_concepts: PublicSearchConcept[];
+  match_hint: string;
+  expanded_terms: string[];
+  total_matched?: number;
+};
+
+export type PublicProductSuggestionItem = {
+  id: number;
+  product_code: string;
+  name: string;
+  category: string;
+  subcategory: string;
+  base_price: string;
+  image: string | null;
+  matched_label: string;
+};
+
+export type PublicQuickSuggestion = {
+  query: string;
+  label: string;
+};
+
+export type PublicProductSuggestionsResponse = {
+  query: string;
+  mode: string;
+  match_hint: string;
+  concepts: PublicSearchConcept[];
+  suggestions: string[];
+  quick_suggestions: PublicQuickSuggestion[];
+  products: PublicProductSuggestionItem[];
+};
+
 type PublicProductsResponse = {
   count: number;
   next?: string | null;
   previous?: string | null;
   results: PublicProduct[];
+  search_meta?: PublicProductSearchMeta;
 };
 
 type FetchPublicOptions = RequestInit & {
@@ -592,6 +635,7 @@ export async function listPublicProducts(options?: {
   count: number;
   next?: string | null;
   previous?: string | null;
+  search_meta?: PublicProductSearchMeta;
 }> {
   const params = new URLSearchParams();
   if (options?.page) params.set("page", String(options.page));
@@ -620,6 +664,38 @@ export async function listPublicProducts(options?: {
     count: typeof payload.count === "number" ? payload.count : products.length,
     next: payload.next,
     previous: payload.previous,
+    search_meta: payload.search_meta,
+  };
+}
+
+export async function getPublicProductSuggestions(
+  query: string,
+  limit = 8,
+  signal?: AbortSignal
+): Promise<PublicProductSuggestionsResponse> {
+  const params = new URLSearchParams();
+  if (query.trim()) params.set("q", query.trim());
+  params.set("limit", String(limit));
+
+  const payload = await fetchPublic<PublicProductSuggestionsResponse>(
+    `/public/products/suggestions/?${params.toString()}`,
+    { cache: "no-store", signal },
+    "Unable to load product suggestions right now."
+  );
+
+  return {
+    query: payload.query || "",
+    mode: payload.mode || "quick",
+    match_hint: payload.match_hint || "",
+    concepts: Array.isArray(payload.concepts) ? payload.concepts : [],
+    suggestions: Array.isArray(payload.suggestions) ? payload.suggestions : [],
+    quick_suggestions: Array.isArray(payload.quick_suggestions) ? payload.quick_suggestions : [],
+    products: Array.isArray(payload.products)
+      ? payload.products.map((item) => ({
+          ...item,
+          image: resolveApiMediaUrl(item.image),
+        }))
+      : [],
   };
 }
 

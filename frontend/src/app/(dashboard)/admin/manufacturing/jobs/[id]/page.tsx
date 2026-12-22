@@ -11,6 +11,7 @@ import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import ERPSectionShell from "@/components/erp/ERPSectionShell";
 import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
+import { EntityLookupCombobox, type EntityLookupOption } from "@/components/erp/forms";
 import { ROUTES } from "@/lib/routes";
 import { formatRupee } from "@/lib/utils/currency";
 import {
@@ -23,10 +24,13 @@ import {
   postProductionOutput,
   postProductionLabor,
   releaseProductionJob,
+  updateProductionJobCosting,
   type ProductionJob,
   type ProductionJobCostSheet,
 } from "@/services/manufacturing";
 import { listHrStaff, type HrStaff } from "@/services/admin-hr";
+import { listVendors, type Vendor } from "@/services/accounting";
+import { searchAdminInventoryItems, type AdminInventoryItemSearchRow } from "@/services/inventory";
 
 function toErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message.trim()) return error.message;
@@ -54,6 +58,7 @@ export default function AdminManufacturingJobDetailPage() {
     movement_date: new Date().toISOString().slice(0, 10),
     entry_kind: "ISSUE",
     inventory_item: "",
+    inventory_item_option: null as EntityLookupOption | null,
     quantity: "",
     unit_cost_snapshot: "",
     notes: "",
@@ -63,6 +68,7 @@ export default function AdminManufacturingJobDetailPage() {
     receipt_quantity: "",
     receipt_unit_cost: "",
     scrap_inventory_item: "",
+    scrap_inventory_item_option: null as EntityLookupOption | null,
     scrap_quantity: "",
     scrap_unit_cost: "",
     scrap_reason: "",
@@ -70,13 +76,26 @@ export default function AdminManufacturingJobDetailPage() {
   });
   const [employees, setEmployees] = useState<HrStaff[]>([]);
   const [costSheet, setCostSheet] = useState<ProductionJobCostSheet | null>(null);
+  const [costingForm, setCostingForm] = useState({
+    execution_mode: "IN_HOUSE" as "IN_HOUSE" | "VENDOR_OUTSOURCE",
+    vendor: "",
+    vendor_option: null as EntityLookupOption | null,
+    vendor_challan_no: "",
+    vendor_bill_amount: "0.00",
+    vendor_transport_cost: "0.00",
+    vendor_purchase_bill: "",
+    overhead_cost: "0.00",
+  });
   const [laborForm, setLaborForm] = useState({
     id: undefined as number | undefined,
     employee: "",
     activity_name: "",
     hours_worked: "",
-    piece_count: "",
+    piece_count: "1",
+    rate_per_unit: "",
     wage_amount: "",
+    work_started_date: new Date().toISOString().slice(0, 10),
+    work_completed_date: "",
   });
 
   const rqQuery = useQuery({
@@ -102,8 +121,19 @@ export default function AdminManufacturingJobDetailPage() {
 
   useEffect(() => {
     if (rqQuery.data) {
-      setJob(rqQuery.data.next);
+      const loaded = rqQuery.data.next;
+      setJob(loaded);
       setEmployees(rqQuery.data.staffRes.results);
+      setCostingForm({
+        execution_mode: loaded.execution_mode === "VENDOR_OUTSOURCE" ? "VENDOR_OUTSOURCE" : "IN_HOUSE",
+        vendor: loaded.vendor ? String(loaded.vendor) : "",
+        vendor_option: loaded.vendor ? { id: loaded.vendor, label: loaded.vendor_name || `Vendor #${loaded.vendor}` } : null,
+        vendor_challan_no: loaded.vendor_challan_no || "",
+        vendor_bill_amount: loaded.vendor_bill_amount || "0.00",
+        vendor_transport_cost: loaded.vendor_transport_cost || "0.00",
+        vendor_purchase_bill: loaded.vendor_purchase_bill ? String(loaded.vendor_purchase_bill) : "",
+        overhead_cost: loaded.overhead_cost || "0.00",
+      });
       setErrorState(null);
       if (jobId) {
         getProductionJobCostSheet(jobId as string).then(setCostSheet).catch(() => setCostSheet(null));
@@ -172,10 +202,14 @@ export default function AdminManufacturingJobDetailPage() {
         movement_date: new Date().toISOString().slice(0, 10),
         entry_kind: "ISSUE",
         inventory_item: "",
+        inventory_item_option: null,
         quantity: "",
         unit_cost_snapshot: "",
         notes: "",
       });
+      if (jobId) {
+        getProductionJobCostSheet(jobId as string).then(setCostSheet).catch(() => setCostSheet(null));
+      }
     } catch (err) {
       setErrorState(toErrorMessage(err));
     } finally {
@@ -224,6 +258,7 @@ export default function AdminManufacturingJobDetailPage() {
         receipt_quantity: "",
         receipt_unit_cost: "",
         scrap_inventory_item: "",
+        scrap_inventory_item_option: null,
         scrap_quantity: "",
         scrap_unit_cost: "",
         scrap_reason: "",
@@ -252,6 +287,8 @@ export default function AdminManufacturingJobDetailPage() {
             hours_worked: laborForm.hours_worked || null,
             piece_count: laborForm.piece_count || null,
             wage_amount: laborForm.wage_amount,
+            work_started_date: laborForm.work_started_date || null,
+            work_completed_date: laborForm.work_completed_date || null,
           },
         ],
       };
@@ -259,16 +296,69 @@ export default function AdminManufacturingJobDetailPage() {
       const response = await postProductionLabor(job.id, payload);
       setJob(response.job);
       setNotice("Production labor posted successfully.");
+      if (jobId) {
+        getProductionJobCostSheet(jobId as string).then(setCostSheet).catch(() => setCostSheet(null));
+      }
       if (!isFormEmpty) {
         setLaborForm({
           id: undefined,
           employee: "",
           activity_name: "",
           hours_worked: "",
-          piece_count: "",
+          piece_count: "1",
+          rate_per_unit: "",
           wage_amount: "",
+          work_started_date: new Date().toISOString().slice(0, 10),
+          work_completed_date: "",
         });
       }
+    } catch (err) {
+      setErrorState(toErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function searchMaterialOptions(query: string): Promise<EntityLookupOption[]> {
+    const payload = await searchAdminInventoryItems({ q: query });
+    return (payload.results || []).map((row: AdminInventoryItemSearchRow) => ({
+      id: row.id,
+      label: row.product_name,
+      code: row.sku || row.product_code || undefined,
+      subtitle: row.sku ? `SKU: ${row.sku}` : undefined,
+      metadata: row as unknown as Record<string, unknown>,
+    }));
+  }
+
+  async function searchVendorOptions(query: string): Promise<EntityLookupOption[]> {
+    const payload = await listVendors({ search: query, is_active: 1 });
+    return (payload.results || []).map((row: Vendor) => ({
+      id: row.id,
+      label: row.name,
+      subtitle: row.phone || row.gstin || undefined,
+      metadata: row as unknown as Record<string, unknown>,
+    }));
+  }
+
+  async function handleSaveCosting() {
+    if (!job) return;
+    try {
+      setSaving(true);
+      setNotice(null);
+      const res = await updateProductionJobCosting(job.id, {
+        execution_mode: costingForm.execution_mode,
+        vendor: costingForm.execution_mode === "VENDOR_OUTSOURCE" && costingForm.vendor ? Number(costingForm.vendor) : null,
+        vendor_challan_no: costingForm.vendor_challan_no.trim(),
+        vendor_bill_amount: costingForm.vendor_bill_amount || "0.00",
+        vendor_transport_cost: costingForm.vendor_transport_cost || "0.00",
+        vendor_purchase_bill: costingForm.vendor_purchase_bill.trim() ? Number(costingForm.vendor_purchase_bill) : null,
+        overhead_cost: costingForm.overhead_cost || "0.00",
+      });
+      setJob(res.job);
+      if (jobId) {
+        getProductionJobCostSheet(jobId as string).then(setCostSheet).catch(() => setCostSheet(null));
+      }
+      setNotice("Outsource & overhead costing updated.");
     } catch (err) {
       setErrorState(toErrorMessage(err));
     } finally {
@@ -518,23 +608,35 @@ export default function AdminManufacturingJobDetailPage() {
                       }
                       className="rounded-xl border border-border bg-background px-3 py-2"
                     >
-                      <option value="ISSUE">Issue</option>
-                      <option value="RETURN">Return Correction</option>
+                      <option value="ISSUE">Issue (Deduct Stock)</option>
+                      <option value="RETURN">Return Leftover (+ Stock)</option>
                     </select>
                   </label>
-                  <label className="grid gap-2 text-sm">
-                    <span>Inventory Item ID</span>
-                    <input
-                      value={materialForm.inventory_item}
-                      onChange={(event) =>
-                        setMaterialForm((current) => ({ ...current, inventory_item: event.target.value }))
-                      }
-                      className="rounded-xl border border-border bg-background px-3 py-2"
+                  <div className="md:col-span-2">
+                    <EntityLookupCombobox
+                      label="Raw Material / Accessory"
+                      value={materialForm.inventory_item || null}
+                      onChange={(value, option) => {
+                        const meta = option?.metadata as { standard_unit_cost?: string; purchase_unit_cost?: string } | undefined;
+                        const autoCost = meta?.standard_unit_cost || meta?.purchase_unit_cost || "";
+                        setMaterialForm((current) => ({
+                          ...current,
+                          inventory_item: value || "",
+                          inventory_item_option: option ?? null,
+                          unit_cost_snapshot: autoCost ? String(autoCost) : current.unit_cost_snapshot,
+                        }));
+                      }}
+                      search={searchMaterialOptions}
+                      placeholder="Search polish, nails, fevicol, side patti, ply..."
                     />
-                  </label>
+                  </div>
                   <label className="grid gap-2 text-sm">
-                    <span>Quantity</span>
+                    <span>Quantity (0.001 precision)</span>
                     <input
+                      type="number"
+                      step="0.001"
+                      min="0.001"
+                      placeholder="e.g. 0.250 KG / 1.500 LTR"
                       value={materialForm.quantity}
                       onChange={(event) =>
                         setMaterialForm((current) => ({ ...current, quantity: event.target.value }))
@@ -623,16 +725,19 @@ export default function AdminManufacturingJobDetailPage() {
                       className="rounded-xl border border-border bg-background px-3 py-2"
                     />
                   </label>
-                  <label className="grid gap-2 text-sm">
-                    <span>Scrap Inventory Item ID</span>
-                    <input
-                      value={outputForm.scrap_inventory_item}
-                      onChange={(event) =>
-                        setOutputForm((current) => ({ ...current, scrap_inventory_item: event.target.value }))
-                      }
-                      className="rounded-xl border border-border bg-background px-3 py-2"
-                    />
-                  </label>
+                  <EntityLookupCombobox
+                    label="Scrap Inventory Item (optional)"
+                    value={outputForm.scrap_inventory_item || null}
+                    onChange={(value, option) =>
+                      setOutputForm((current) => ({
+                        ...current,
+                        scrap_inventory_item: value || "",
+                        scrap_inventory_item_option: option ?? null,
+                      }))
+                    }
+                    search={searchMaterialOptions}
+                    placeholder="Search item for scrap..."
+                  />
                   <label className="grid gap-2 text-sm">
                     <span>Scrap Quantity</span>
                     <input
@@ -774,16 +879,28 @@ export default function AdminManufacturingJobDetailPage() {
                         {laborForm.id && (
                           <button
                             type="button"
-                            onClick={() => setLaborForm({ id: undefined, employee: "", activity_name: "", hours_worked: "", piece_count: "", wage_amount: "" })}
+                            onClick={() =>
+                              setLaborForm({
+                                id: undefined,
+                                employee: "",
+                                activity_name: "",
+                                hours_worked: "",
+                                piece_count: "1",
+                                rate_per_unit: "",
+                                wage_amount: "",
+                                work_started_date: new Date().toISOString().slice(0, 10),
+                                work_completed_date: "",
+                              })
+                            }
                             className="ml-3 text-xs text-muted-foreground hover:text-foreground underline"
                           >
                             Cancel Edit
                           </button>
                         )}
                       </div>
-                      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-                        <div className="space-y-1.5 lg:col-span-1">
-                          <label className="text-xs font-medium text-muted-foreground">Employee</label>
+                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-medium text-muted-foreground">Staff / Mistri / Polisher</label>
                           <select id="f-movement-date-setmaterialform-current-cu"
                             value={laborForm.employee}
                             onChange={(e) => setLaborForm((prev) => ({ ...prev, employee: e.target.value }))}
@@ -792,23 +909,67 @@ export default function AdminManufacturingJobDetailPage() {
                             <option value="">Select staff</option>
                             {employees.map((emp) => (
                               <option key={emp.id} value={emp.id}>
-                                {emp.name} {emp.employee_code ? `(${emp.employee_code})` : ""}
+                                {emp.name} {emp.designation ? `(${emp.designation})` : emp.employee_code ? `(${emp.employee_code})` : ""}
                               </option>
                             ))}
                           </select>
                         </div>
-                        <div className="space-y-1.5 lg:col-span-1">
+                        <div className="space-y-1.5">
                           <label htmlFor="f-activity" className="text-xs font-medium text-muted-foreground">Activity</label>
                           <input id="f-activity"
                             type="text"
-                            placeholder={job.job_type === "FINISHING" ? `e.g. ${job.finishing_category_display || "Finishing work"}` : "e.g. Assembly"}
+                            placeholder={job.job_type === "FINISHING" ? `e.g. ${job.finishing_category_display || "Finishing work"}` : "e.g. Bed Carpentry / Polish"}
                             value={laborForm.activity_name}
                             onChange={(e) => setLaborForm((prev) => ({ ...prev, activity_name: e.target.value }))}
                             className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                           />
                         </div>
-                        <div className="space-y-1.5 lg:col-span-1">
-                          <label htmlFor="f-hours" className="text-xs font-medium text-muted-foreground">Hours</label>
+                        <div className="space-y-1.5">
+                          <label htmlFor="f-pieces" className="text-xs font-medium text-muted-foreground">Pieces</label>
+                          <input id="f-pieces"
+                            type="number"
+                            min="1"
+                            step="1"
+                            placeholder="Piece count"
+                            value={laborForm.piece_count}
+                            onChange={(e) => {
+                              const pcs = e.target.value;
+                              setLaborForm((prev) => ({
+                                ...prev,
+                                piece_count: pcs,
+                                wage_amount:
+                                  prev.rate_per_unit && Number(pcs || 0) > 0
+                                    ? (Number(pcs) * Number(prev.rate_per_unit)).toFixed(2)
+                                    : prev.wage_amount,
+                              }));
+                            }}
+                            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-medium text-muted-foreground">Rate / Piece (₹)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            placeholder="Auto-calc wage"
+                            value={laborForm.rate_per_unit}
+                            onChange={(e) => {
+                              const r = e.target.value;
+                              setLaborForm((prev) => ({
+                                ...prev,
+                                rate_per_unit: r,
+                                wage_amount:
+                                  r && Number(prev.piece_count || 0) > 0
+                                    ? (Number(prev.piece_count) * Number(r)).toFixed(2)
+                                    : prev.wage_amount,
+                              }));
+                            }}
+                            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label htmlFor="f-hours" className="text-xs font-medium text-muted-foreground">Hours (optional)</label>
                           <input id="f-hours"
                             type="number"
                             min="0"
@@ -819,20 +980,26 @@ export default function AdminManufacturingJobDetailPage() {
                             className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                           />
                         </div>
-                        <div className="space-y-1.5 lg:col-span-1">
-                          <label htmlFor="f-pieces" className="text-xs font-medium text-muted-foreground">Pieces</label>
-                          <input id="f-pieces"
-                            type="number"
-                            min="0"
-                            step="1"
-                            placeholder="Piece count"
-                            value={laborForm.piece_count}
-                            onChange={(e) => setLaborForm((prev) => ({ ...prev, piece_count: e.target.value }))}
-                            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-medium text-muted-foreground">Work Started</label>
+                          <input
+                            type="date"
+                            value={laborForm.work_started_date}
+                            onChange={(e) => setLaborForm((prev) => ({ ...prev, work_started_date: e.target.value }))}
+                            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
                           />
                         </div>
-                        <div className="space-y-1.5 lg:col-span-1">
-                          <label htmlFor="f-wage-amount" className="text-xs font-medium text-muted-foreground">Wage Amount</label>
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-medium text-muted-foreground">Work Completed</label>
+                          <input
+                            type="date"
+                            value={laborForm.work_completed_date}
+                            onChange={(e) => setLaborForm((prev) => ({ ...prev, work_completed_date: e.target.value }))}
+                            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label htmlFor="f-wage-amount" className="text-xs font-medium text-muted-foreground">Total Wage (₹)</label>
                           <input id="f-wage-amount"
                             type="number"
                             min="0"
@@ -871,8 +1038,11 @@ export default function AdminManufacturingJobDetailPage() {
                               employee: line.employee ? String(line.employee) : "",
                               activity_name: line.activity_name,
                               hours_worked: line.hours_worked || "",
-                              piece_count: line.piece_count || "",
+                              piece_count: line.piece_count || "1",
+                              rate_per_unit: "",
                               wage_amount: line.wage_amount || "",
+                              work_started_date: line.work_started_date || new Date().toISOString().slice(0, 10),
+                              work_completed_date: line.work_completed_date || "",
                             });
                           }
                         }}
@@ -882,7 +1052,9 @@ export default function AdminManufacturingJobDetailPage() {
                           {!line.is_posted && <span className="text-[10px] bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full dark:bg-amber-900/30 dark:text-amber-300 font-semibold uppercase tracking-wider">Pending</span>}
                         </div>
                         <div className="text-muted-foreground mt-1">
-                          {line.hours_worked || 0}h · {line.piece_count || 0}pcs · Wage {formatRupee(line.wage_amount || "0")} {line.is_posted ? "· Posted" : "· Click to update & post"}
+                          {line.hours_worked || 0}h · {line.piece_count || 0}pcs · Wage {formatRupee(line.wage_amount || "0")}
+                          {line.days_taken != null ? ` · ${line.days_taken}d` : ""}
+                          {line.is_posted ? " · Posted" : " · Click to update & post"}
                         </div>
                       </div>
                     ))
@@ -902,6 +1074,107 @@ export default function AdminManufacturingJobDetailPage() {
                 </div>
               </ERPSectionShell>
             </div>
+
+            {job.status !== "COMPLETED" && job.status !== "CANCELLED" && (
+              <ERPSectionShell
+                title="Vendor Outsource & Overhead Costing"
+                description="Switch between In-House and Vendor Outsource, record direct vendor bill + transport + optional Purchase Bill link, and update overhead cost."
+              >
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+                  <label className="grid gap-2 text-sm">
+                    <span>Execution Mode</span>
+                    <select
+                      value={costingForm.execution_mode}
+                      onChange={(e) =>
+                        setCostingForm((c) => ({
+                          ...c,
+                          execution_mode: e.target.value as "IN_HOUSE" | "VENDOR_OUTSOURCE",
+                        }))
+                      }
+                      className="rounded-xl border border-border bg-background px-3 py-2"
+                    >
+                      <option value="IN_HOUSE">In-House (Own Workshop)</option>
+                      <option value="VENDOR_OUTSOURCE">Vendor Outsource</option>
+                    </select>
+                  </label>
+                  <label className="grid gap-2 text-sm">
+                    <span>Overhead Cost (₹)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={costingForm.overhead_cost}
+                      onChange={(e) => setCostingForm((c) => ({ ...c, overhead_cost: e.target.value }))}
+                      className="rounded-xl border border-border bg-background px-3 py-2"
+                    />
+                  </label>
+                  {costingForm.execution_mode === "VENDOR_OUTSOURCE" && (
+                    <>
+                      <EntityLookupCombobox
+                        label="Outsource Vendor"
+                        value={costingForm.vendor || null}
+                        onChange={(value, option) =>
+                          setCostingForm((c) => ({ ...c, vendor: value || "", vendor_option: option ?? null }))
+                        }
+                        search={searchVendorOptions}
+                        placeholder="Search vendor..."
+                      />
+                      <label className="grid gap-2 text-sm">
+                        <span>Vendor Challan No</span>
+                        <input
+                          value={costingForm.vendor_challan_no}
+                          onChange={(e) => setCostingForm((c) => ({ ...c, vendor_challan_no: e.target.value }))}
+                          className="rounded-xl border border-border bg-background px-3 py-2"
+                        />
+                      </label>
+                      <label className="grid gap-2 text-sm">
+                        <span>Vendor Bill Amount (₹)</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={costingForm.vendor_bill_amount}
+                          onChange={(e) => setCostingForm((c) => ({ ...c, vendor_bill_amount: e.target.value }))}
+                          className="rounded-xl border border-border bg-background px-3 py-2"
+                        />
+                      </label>
+                      <label className="grid gap-2 text-sm">
+                        <span>Transport Cost (₹)</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={costingForm.vendor_transport_cost}
+                          onChange={(e) => setCostingForm((c) => ({ ...c, vendor_transport_cost: e.target.value }))}
+                          className="rounded-xl border border-border bg-background px-3 py-2"
+                        />
+                      </label>
+                      <label className="grid gap-2 text-sm">
+                        <span>Purchase Bill ID (optional)</span>
+                        <input
+                          type="number"
+                          min="1"
+                          value={costingForm.vendor_purchase_bill}
+                          onChange={(e) => setCostingForm((c) => ({ ...c, vendor_purchase_bill: e.target.value }))}
+                          placeholder="Vendor Ledger link"
+                          className="rounded-xl border border-border bg-background px-3 py-2"
+                        />
+                      </label>
+                    </>
+                  )}
+                </div>
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void handleSaveCosting()}
+                    className="rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                  >
+                    Save Outsource &amp; Overhead Costing
+                  </button>
+                </div>
+              </ERPSectionShell>
+            )}
 
             {costSheet && (
               <ERPSectionShell
@@ -974,27 +1247,50 @@ export default function AdminManufacturingJobDetailPage() {
                     <p className="text-xs text-muted-foreground">
                       Purana Active BOM kabhi change nahi hota. Actual usage se nayi Revision (Rev+1) banegi taaki costing aur audit 100% accurate rahe.
                     </p>
-                    <button
-                      type="button"
-                      disabled={saving || costSheet.materials.length === 0}
-                      onClick={async () => {
-                        if (!job) return;
-                        try {
-                          setSaving(true);
-                          setNotice(null);
-                          const res = await createBomRevisionFromJob(job.id, { activate: false, set_default: true });
-                          setNotice(`New BOM Draft ${res.bom.bom_no} (Rev ${res.bom.revision_no}) created from actual usage.`);
-                          await loadPage();
-                        } catch (err) {
-                          setErrorState(toErrorMessage(err));
-                        } finally {
-                          setSaving(false);
-                        }
-                      }}
-                      className="rounded-xl border border-primary bg-primary/10 px-4 py-2 text-xs font-bold text-primary hover:bg-primary/20 disabled:opacity-60"
-                    >
-                      + Create New BOM Revision (Rev+1) from Actuals
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={saving || costSheet.materials.length === 0}
+                        onClick={async () => {
+                          if (!job) return;
+                          try {
+                            setSaving(true);
+                            setNotice(null);
+                            const res = await createBomRevisionFromJob(job.id, { activate: false, set_default: false });
+                            setNotice(`Draft BOM ${res.bom.bom_no} (Rev ${res.bom.revision_no}) created from actual usage.`);
+                            await loadPage();
+                          } catch (err) {
+                            setErrorState(toErrorMessage(err));
+                          } finally {
+                            setSaving(false);
+                          }
+                        }}
+                        className="rounded-xl border border-primary bg-primary/10 px-3.5 py-2 text-xs font-bold text-primary hover:bg-primary/20 disabled:opacity-60"
+                      >
+                        + Save Draft Rev+1
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving || costSheet.materials.length === 0}
+                        onClick={async () => {
+                          if (!job) return;
+                          try {
+                            setSaving(true);
+                            setNotice(null);
+                            const res = await createBomRevisionFromJob(job.id, { activate: true, set_default: true });
+                            setNotice(`Activated BOM ${res.bom.bom_no} (Rev ${res.bom.revision_no}) as new Default.`);
+                            await loadPage();
+                          } catch (err) {
+                            setErrorState(toErrorMessage(err));
+                          } finally {
+                            setSaving(false);
+                          }
+                        }}
+                        className="rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground hover:opacity-90 disabled:opacity-60"
+                      >
+                        + Activate Rev+1 (Set Default)
+                      </button>
+                    </div>
                   </div>
                 </div>
               </ERPSectionShell>

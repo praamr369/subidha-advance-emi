@@ -683,4 +683,94 @@ class RentalAsset(TimeStampedModel):
         return f"{self.asset_code} ({self.get_status_display()})"
 
 
+class ProductSearchAlias(TimeStampedModel):
+    """Admin-editable multilingual synonym & transliteration dictionary for product search.
+
+    Supports English, Hindi (Devanagari), Hinglish, Bengali (script), Banglish,
+    and common spelling mistakes with zero paid API dependency.
+    """
+
+    concept_key = models.CharField(max_length=80, unique=True, db_index=True)
+    display_label_en = models.CharField(max_length=80, blank=True, default="")
+    display_label_hi = models.CharField(max_length=80, blank=True, default="")
+    display_label_bn = models.CharField(max_length=80, blank=True, default="")
+    match_terms = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Canonical English terms matched against product name/category/subcategory.",
+    )
+    aliases = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Multilingual aliases (EN, HI, BN, Hinglish, Banglish, typos).",
+    )
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="search_aliases",
+        help_text="Optional product-specific override/aliases.",
+    )
+    is_active = models.BooleanField(default=True, db_index=True)
+
+    class Meta:
+        db_table = "product_search_alias"
+        ordering = ["concept_key", "id"]
+        indexes = [
+            models.Index(fields=["is_active", "concept_key"]),
+        ]
+
+    @property
+    def display_label(self) -> str:
+        parts = [
+            p.strip()
+            for p in (self.display_label_en, self.display_label_bn, self.display_label_hi)
+            if p and p.strip()
+        ]
+        return " · ".join(parts) if parts else self.concept_key
+
+    def save(self, *args, **kwargs):
+        self.concept_key = slugify(self.concept_key or "")[:80] or "concept"
+        self.display_label_en = (self.display_label_en or "").strip()
+        self.display_label_hi = (self.display_label_hi or "").strip()
+        self.display_label_bn = (self.display_label_bn or "").strip()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.display_label
+
+
+class ProductSearchIndex(TimeStampedModel):
+    """Precomputed multilingual search document & local float32 vector embedding.
+
+    Stored as compact float32 bytes so it works identically on SQLite (dev) and
+    PostgreSQL 16 (production) without requiring pgvector or any paid API.
+    """
+
+    product = models.OneToOneField(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="search_index",
+    )
+    search_text = models.TextField(blank=True, default="")
+    concept_keys = models.JSONField(default=list, blank=True)
+    embedding_bytes = models.BinaryField(null=True, blank=True)
+    embedding_model = models.CharField(max_length=120, blank=True, default="")
+    embedding_dimensions = models.PositiveIntegerField(default=0)
+    content_hash = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    indexed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "product_search_index"
+        ordering = ["product_id"]
+        indexes = [
+            models.Index(fields=["embedding_model", "indexed_at"]),
+        ]
+
+    def __str__(self):
+        return f"SearchIndex({self.product_id}, {self.embedding_model or 'lexical-only'})"
+
+
+
 

@@ -1161,45 +1161,40 @@ def build_manufacturing_overview():
 
 
 def _build_bridge_lines_for_labor(line) -> list[dict] | None:
-    from accounting.models import FinanceAccountMappingPurpose
-    from accounting.services.bridge_posting_service import resolve_finance_account_mapping
-    
-    if line.wage_amount <= MONEY_ZERO:
+    """Build balanced labor accrual bridge lines (Dr WIP_INVENTORY / Cr SALARY_PAYABLE).
+
+    Returns None (deferring accounting gracefully) if wage is zero or SALARY_PAYABLE is unconfigured.
+    """
+    from accounting.models import ChartOfAccount
+
+    amount = _money(line.wage_amount)
+    if amount <= MONEY_ZERO:
         return None
-        
     try:
-        wip_account_id = resolve_finance_account_mapping(
-            finance_account_id=None,
-            purpose=FinanceAccountMappingPurpose.INVENTORY_ASSET,
-            system_code="WORK_IN_PROGRESS_INVENTORY",
-        )
+        wip_account = ensure_phase3_system_accounts().get("WIP_INVENTORY")
     except Exception:
         return None
-        
-    try:
-        salary_expense_account_id = resolve_finance_account_mapping(
-            finance_account_id=None,
-            purpose=FinanceAccountMappingPurpose.SALARY_EXPENSE,
-            system_code=None,
-        )
-    except Exception:
+    salary_payable = (
+        ChartOfAccount.objects.filter(system_code="SALARY_PAYABLE", is_active=True)
+        .order_by("id")
+        .first()
+    )
+    if wip_account is None or salary_payable is None:
         return None
 
     worker_label = line.employee.name if line.employee_id else "Workshop Staff"
     return [
         {
-            "chart_account_id": wip_account_id,
-            "debit_amount": line.wage_amount,
+            "chart_account": wip_account,
+            "description": f"Labor accrual: {line.activity_name}",
+            "debit_amount": amount,
             "credit_amount": MONEY_ZERO,
-            "notes": f"Labor accrual {line.activity_name}",
-            "is_system_generated": True,
         },
         {
-            "chart_account_id": salary_expense_account_id,
+            "chart_account": salary_payable,
+            "description": f"Salary payable: {worker_label}",
             "debit_amount": MONEY_ZERO,
-            "credit_amount": line.wage_amount,
-            "notes": f"Labor absorption {worker_label}",
-            "is_system_generated": True,
+            "credit_amount": amount,
         },
     ]
 
@@ -1218,23 +1213,48 @@ def post_production_labor(*, job_id: int, labor_lines: list[dict] | None = None,
     deferred_count = 0
     
     if labor_lines is not None:
+        from datetime import date as _date
         from manufacturing.models import ProductionLaborLine
-        new_lines = []
         for line in labor_lines:
             line_id = line.get("id")
+            ws_raw = line.get("work_started_date")
+            wc_raw = line.get("work_completed_date")
+            ws_date = _date.fromisoformat(str(ws_raw)[:10]) if ws_raw else None
+            wc_date = _date.fromisoformat(str(wc_raw)[:10]) if wc_raw else None
             if line_id:
                 existing = job.labor_lines.filter(pk=line_id, is_posted=False).first()
                 if existing:
-                    if "employee" in line: existing.employee_id = line["employee"]
-                    if "activity_name" in line: existing.activity_name = line["activity_name"]
-                    if "hours_worked" in line: existing.hours_worked = line.get("hours_worked")
-                    if "piece_count" in line: existing.piece_count = line.get("piece_count")
-                    if "wage_amount" in line: existing.wage_amount = line["wage_amount"]
+                    if "employee" in line:
+                        existing.employee_id = line["employee"] or None
+                    if "service" in line:
+                        existing.service_id = line["service"] or None
+                    if "activity_name" in line:
+                        existing.activity_name = line["activity_name"]
+                    if "hours_worked" in line:
+                        existing.hours_worked = Decimal(str(line["hours_worked"])) if line.get("hours_worked") not in (None, "") else None
+                    if "piece_count" in line:
+                        existing.piece_count = int(float(line["piece_count"])) if line.get("piece_count") not in (None, "") else None
+                    if "wage_amount" in line:
+                        existing.wage_amount = _money(line["wage_amount"])
+                    if "work_started_date" in line:
+                        existing.work_started_date = ws_date
+                    if "work_completed_date" in line:
+                        existing.work_completed_date = wc_date
                     existing.save()
             else:
-                new_lines.append(ProductionLaborLine(production_job=job, **line))
-        if new_lines:
-            ProductionLaborLine.objects.bulk_create(new_lines)
+                emp_val = line.get("employee_id") or line.get("employee")
+                svc_val = line.get("service_id") or line.get("service")
+                ProductionLaborLine.objects.create(
+                    production_job=job,
+                    employee_id=int(emp_val) if emp_val not in (None, "") else None,
+                    service_id=int(svc_val) if svc_val not in (None, "") else None,
+                    activity_name=_string(line.get("activity_name")) or "General Labor",
+                    hours_worked=Decimal(str(line["hours_worked"])) if line.get("hours_worked") not in (None, "") else None,
+                    piece_count=int(float(line["piece_count"])) if line.get("piece_count") not in (None, "") else None,
+                    wage_amount=_money(line.get("wage_amount")),
+                    work_started_date=ws_date,
+                    work_completed_date=wc_date,
+                )
     
     for line in job.labor_lines.filter(is_posted=False):
         bridge_lines = _build_bridge_lines_for_labor(line)
@@ -1452,3 +1472,77 @@ def create_bom_revision_from_job(
             new_bom.is_default = True
             new_bom.save(update_fields=["is_default", "updated_at"])
     return new_bom
+
+
+@transaction.atomic
+def update_production_job_costing(
+    *,
+    job_id: int,
+    performed_by=None,
+    execution_mode: str | None = None,
+    vendor_id: int | None = None,
+    vendor_challan_no: str | None = None,
+    vendor_bill_amount: Decimal | str | None = None,
+    vendor_transport_cost: Decimal | str | None = None,
+    vendor_purchase_bill_id: int | None = None,
+    overhead_cost: Decimal | str | None = None,
+    notes: str | None = None,
+) -> ProductionJob:
+    """Update vendor outsource & overhead costing on a draft, released, or in-progress ProductionJob."""
+    from accounting.models import Vendor
+    from inventory.models import PurchaseBill
+    from manufacturing.models import ProductionExecutionMode
+
+    job = ProductionJob.objects.select_for_update(of=("self",)).get(pk=job_id)
+    if job.status in {ProductionJobStatus.COMPLETED, ProductionJobStatus.CANCELLED}:
+        raise ValueError(f"Cannot update costing on a {job.status} production job.")
+
+    if execution_mode is not None:
+        mode = str(execution_mode).strip().upper()
+        if mode not in ProductionExecutionMode.values:
+            raise ValueError(f"Invalid execution_mode '{mode}'. Use IN_HOUSE or VENDOR_OUTSOURCE.")
+        job.execution_mode = mode
+    if vendor_id is not None:
+        job.vendor = Vendor.objects.get(pk=vendor_id) if vendor_id else None
+    if vendor_challan_no is not None:
+        job.vendor_challan_no = _string(vendor_challan_no)[:80]
+    if vendor_bill_amount not in (None, ""):
+        val = _money(vendor_bill_amount)
+        if val < MONEY_ZERO:
+            raise ValueError("vendor_bill_amount cannot be negative.")
+        job.vendor_bill_amount = val
+    if vendor_transport_cost not in (None, ""):
+        val = _money(vendor_transport_cost)
+        if val < MONEY_ZERO:
+            raise ValueError("vendor_transport_cost cannot be negative.")
+        job.vendor_transport_cost = val
+    if vendor_purchase_bill_id is not None:
+        job.vendor_purchase_bill = (
+            PurchaseBill.objects.get(pk=vendor_purchase_bill_id) if vendor_purchase_bill_id else None
+        )
+    if overhead_cost not in (None, ""):
+        val = _money(overhead_cost)
+        if val < MONEY_ZERO:
+            raise ValueError("overhead_cost cannot be negative.")
+        job.overhead_cost = val
+    if notes is not None:
+        job.notes = _string(notes)
+
+    job.save()
+    job = _refresh_job_rollups(job)
+    log_manufacturing_event(
+        action_type=AuditLog.ActionType.PRODUCTION_JOB_UPDATED,
+        instance=job,
+        performed_by=performed_by,
+        event="PRODUCTION_JOB_COSTING_UPDATED",
+        metadata={
+            "production_job_id": job.id,
+            "job_no": job.job_no,
+            "execution_mode": job.execution_mode,
+            "vendor_id": job.vendor_id,
+            "vendor_bill_amount": f"{job.vendor_bill_amount:.2f}",
+            "vendor_transport_cost": f"{job.vendor_transport_cost:.2f}",
+            "overhead_cost": f"{job.overhead_cost:.2f}",
+        },
+    )
+    return job

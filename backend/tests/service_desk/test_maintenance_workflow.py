@@ -736,3 +736,43 @@ class MaintenanceWorkflowApiTest(APITestCase):
         # Old Rev 1 stays immutable
         bom.refresh_from_db()
         self.assertEqual(bom.lines.first().quantity_per_unit, Decimal("2.000"))
+
+        # API check: update-costing endpoint & post-labor with employee int ID + dates
+        costing_res = self.client.post(
+            f"/api/v1/manufacturing/jobs/{pj.id}/update-costing/",
+            {
+                "execution_mode": "VENDOR_OUTSOURCE",
+                "vendor": self.vendor.id,
+                "vendor_challan_no": "CH-OUT-100",
+                "vendor_bill_amount": "4800.00",
+                "vendor_transport_cost": "600.00",
+                "overhead_cost": "200.00",
+            },
+            format="json",
+        )
+        self.assertEqual(costing_res.status_code, status.HTTP_200_OK, costing_res.data)
+        self.assertEqual(costing_res.data["job"]["vendor_challan_no"], "CH-OUT-100")
+        self.assertEqual(costing_res.data["job"]["overhead_cost"], "200.00")
+
+        pj.status = "IN_PROGRESS"
+        pj.save(update_fields=["status", "updated_at"])
+        labor_res = self.client.post(
+            f"/api/v1/manufacturing/jobs/{pj.id}/post-labor/",
+            {
+                "labor_lines": [
+                    {
+                        "employee": worker.id,
+                        "activity_name": "Bed Frame Assembly",
+                        "piece_count": 1,
+                        "wage_amount": "1200.00",
+                        "work_started_date": timezone.localdate().isoformat(),
+                        "work_completed_date": timezone.localdate().isoformat(),
+                    }
+                ]
+            },
+            format="json",
+        )
+        self.assertEqual(labor_res.status_code, status.HTTP_200_OK, labor_res.data)
+        self.assertEqual(len(labor_res.data["job"]["labor_lines"]), 1)
+        self.assertEqual(labor_res.data["job"]["labor_lines"][0]["days_taken"], 0)
+        self.assertEqual(labor_res.data["job"]["labor_lines"][0]["wage_amount"], "1200.00")

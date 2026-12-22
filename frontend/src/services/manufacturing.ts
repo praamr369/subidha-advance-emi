@@ -125,6 +125,9 @@ export type ProductionLaborLine = {
   hours_worked: string;
   piece_count: string;
   wage_amount: string;
+  work_started_date?: string | null;
+  work_completed_date?: string | null;
+  days_taken?: number | null;
   is_posted: boolean;
   posted_at?: string | null;
   posted_by_username?: string | null;
@@ -247,6 +250,13 @@ export type ManufacturingBomPayload = {
 export type ProductionJobPayload = {
   job_date?: string;
   job_type?: "MANUFACTURING" | "FINISHING";
+  execution_mode?: "IN_HOUSE" | "VENDOR_OUTSOURCE";
+  vendor?: number | null;
+  vendor_challan_no?: string;
+  vendor_bill_amount?: string;
+  vendor_transport_cost?: string;
+  vendor_purchase_bill?: number | null;
+  overhead_cost?: string;
   finishing_category?: string | null;
   bom?: number | null;
   finished_good_inventory_item: number;
@@ -411,6 +421,8 @@ export function postProductionLabor(
       hours_worked: string | null;
       piece_count: string | null;
       wage_amount: string;
+      work_started_date?: string | null;
+      work_completed_date?: string | null;
     }>;
   } = {}
 ) {
@@ -418,6 +430,28 @@ export function postProductionLabor(
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export function updateProductionJobCosting(
+  id: number | string,
+  payload: {
+    execution_mode?: "IN_HOUSE" | "VENDOR_OUTSOURCE";
+    vendor?: number | null;
+    vendor_challan_no?: string;
+    vendor_bill_amount?: string;
+    vendor_transport_cost?: string;
+    vendor_purchase_bill?: number | null;
+    overhead_cost?: string;
+    notes?: string;
+  }
+) {
+  return apiFetch<{ updated: boolean; job: ProductionJob }>(
+    `/manufacturing/jobs/${id}/update-costing/`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
 }
 
 export type ProductionJobCostSheet = {

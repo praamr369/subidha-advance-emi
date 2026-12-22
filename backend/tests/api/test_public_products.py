@@ -174,3 +174,162 @@ class PublicProductsApiTests(APITestCase):
         self.assertEqual(summary_resp.data["likes_count"], 0)
         self.assertEqual(summary_resp.data["dislikes_count"], 2)
         self.assertEqual(summary_resp.data["user_reaction"], "DISLIKE")
+
+
+class MultilingualProductSearchTests(APITestCase):
+    def setUp(self):
+        super().setUp()
+        from products_core.models import ProductCategoryMaster
+        from products_core.services.multilingual_search_service import invalidate_search_caches
+
+        invalidate_search_caches()
+        self.furniture_cat, _ = ProductCategoryMaster.objects.get_or_create(name="Furniture")
+        self.appliance_cat, _ = ProductCategoryMaster.objects.get_or_create(name="Home Appliances")
+
+        self.bed = create_product(name="Sagwan Bed 6 ft x 7 ft Storage", product_code="SRCH-BED-01")
+        self.bed.category_master = self.furniture_cat
+        self.bed.category = "Furniture"
+        self.bed.subcategory = "Bed"
+        self.bed.save(update_fields=["category_master", "category", "subcategory"])
+
+        self.wardrobe = create_product(name="Steel 3-Door Almirah Wardrobe", product_code="SRCH-ALM-01")
+        self.wardrobe.category_master = self.furniture_cat
+        self.wardrobe.category = "Furniture"
+        self.wardrobe.subcategory = "Wardrobe"
+        self.wardrobe.save(update_fields=["category_master", "category", "subcategory"])
+
+        self.mattress = create_product(name="Orthopedic Foam Mattress", product_code="SRCH-MAT-01")
+        self.mattress.category_master = self.furniture_cat
+        self.mattress.category = "Furniture"
+        self.mattress.subcategory = "Mattress"
+        self.mattress.save(update_fields=["category_master", "category", "subcategory"])
+
+        self.dining = create_product(name="Teak Dining Table 6 Seater", product_code="SRCH-DIN-01")
+        self.dining.category_master = self.furniture_cat
+        self.dining.category = "Furniture"
+        self.dining.subcategory = "Dining Table"
+        self.dining.save(update_fields=["category_master", "category", "subcategory"])
+
+        self.fridge = create_product(name="Double Door Refrigerator 260L", product_code="SRCH-FRG-01")
+        self.fridge.category_master = self.appliance_cat
+        self.fridge.category = "Home Appliances"
+        self.fridge.subcategory = "Refrigerator"
+        self.fridge.save(update_fields=["category_master", "category", "subcategory"])
+
+        self.inverter = create_product(name="Home Inverter 1100VA Pure Sine", product_code="SRCH-INV-01")
+        self.inverter.category_master = self.appliance_cat
+        self.inverter.category = "Home Appliances"
+        self.inverter.subcategory = "Inverter"
+        self.inverter.save(update_fields=["category_master", "category", "subcategory"])
+
+    def test_search_matches_english_hindi_bengali_hinglish_banglish_for_bed(self):
+        for query in ("bed", "palang", "bichana", "palank", "khat", "charpai", "पलंग", "बिस्तर", "खाट", "খাট", "পালঙ্ক", "বিছানা"):
+            resp = self.client.get("/api/v1/public/products/", {"search": query})
+            self.assertEqual(resp.status_code, status.HTTP_200_OK, query)
+            ids = [item["id"] for item in resp.data["results"]]
+            self.assertIn(self.bed.id, ids, f"Query '{query}' did not match bed: {ids}")
+
+    def test_search_matches_other_categories_and_typos(self):
+        cases = [
+            ("अलमारी", self.wardrobe.id),
+            ("almirha", self.wardrobe.id),
+            ("gadda", self.mattress.id),
+            ("toshok", self.mattress.id),
+            ("তোশক", self.mattress.id),
+            ("dinning", self.dining.id),
+            ("frige", self.fridge.id),
+            ("ফ্রিজ", self.fridge.id),
+            ("inviter", self.inverter.id),
+        ]
+        for query, expected_id in cases:
+            resp = self.client.get("/api/v1/public/products/", {"search": query})
+            self.assertEqual(resp.status_code, status.HTTP_200_OK, query)
+            ids = [item["id"] for item in resp.data["results"]]
+            self.assertIn(expected_id, ids, f"Query '{query}' did not match expected product {expected_id}: {ids}")
+
+    def test_suggestions_endpoint_returns_concepts_names_and_products(self):
+        resp = self.client.get("/api/v1/public/products/suggestions/", {"q": "palang", "limit": 5})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        self.assertTrue(len(resp.data["concepts"]) >= 1)
+        self.assertEqual(resp.data["concepts"][0]["key"], "bed")
+        self.assertIn("Sagwan Bed 6 ft x 7 ft Storage", resp.data["suggestions"])
+        self.assertIn(self.bed.id, [p["id"] for p in resp.data["products"]])
+        self.assertIn("Bed", resp.data["match_hint"])
+
+    def test_suggestions_endpoint_empty_query_returns_quick_suggestions(self):
+        resp = self.client.get("/api/v1/public/products/suggestions/")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["mode"], "quick")
+        self.assertTrue(len(resp.data["quick_suggestions"]) >= 4)
+
+    def test_vector_similarity_ranking_uses_stored_float32_embeddings(self):
+        from unittest.mock import patch
+
+        from products_core.models import ProductSearchIndex
+        from products_core.services.multilingual_search_service import (
+            embedding_model_name,
+            invalidate_search_caches,
+            pack_vector_float32,
+        )
+
+        ProductSearchIndex.objects.update_or_create(
+            product=self.bed,
+            defaults={
+                "search_text": "custom",
+                "concept_keys": [],
+                "embedding_bytes": pack_vector_float32([0.99, 0.1, 0.0, 0.0]),
+                "embedding_model": embedding_model_name(),
+                "embedding_dimensions": 4,
+                "content_hash": "vec-bed",
+            },
+        )
+        ProductSearchIndex.objects.update_or_create(
+            product=self.fridge,
+            defaults={
+                "search_text": "custom",
+                "concept_keys": [],
+                "embedding_bytes": pack_vector_float32([0.0, 1.0, 0.0, 0.0]),
+                "embedding_model": embedding_model_name(),
+                "embedding_dimensions": 4,
+                "content_hash": "vec-fridge",
+            },
+        )
+        invalidate_search_caches()
+
+        with patch(
+            "products_core.services.multilingual_search_service.embed_texts_local",
+            return_value=[[1.0, 0.0, 0.0, 0.0]],
+        ):
+            resp = self.client.get("/api/v1/public/products/", {"search": "sleepingspotxyz"})
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["search_meta"]["mode"], "hybrid_vector")
+        ids = [item["id"] for item in resp.data["results"]]
+        self.assertEqual(ids[0], self.bed.id)
+        self.assertNotIn(self.fridge.id, ids)
+
+    def test_custom_admin_alias_and_rebuild_command(self):
+        from io import StringIO
+
+        from django.core.management import call_command
+
+        from products_core.models import ProductSearchAlias, ProductSearchIndex
+
+        out = StringIO()
+        call_command("rebuild_product_search_index", "--skip-vectors", stdout=out)
+        self.assertTrue(ProductSearchAlias.objects.count() >= 30)
+        self.assertTrue(ProductSearchIndex.objects.filter(product=self.bed).exists())
+
+        ProductSearchAlias.objects.create(
+            concept_key="custom-shahi-khat",
+            display_label_en="Shahi Bed",
+            display_label_bn="শাহী খাট",
+            display_label_hi="शाही पलंग",
+            match_terms=["sagwan"],
+            aliases=["rajapalank", "maharajabed"],
+            product=self.bed,
+            is_active=True,
+        )
+        resp = self.client.get("/api/v1/public/products/", {"search": "rajapalank"})
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertIn(self.bed.id, [item["id"] for item in resp.data["results"]])

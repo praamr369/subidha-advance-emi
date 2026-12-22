@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useDeferredValue, useEffect, useMemo, useState, useCallback } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import {
   ArrowUpDown,
   Check,
@@ -20,7 +20,14 @@ import ProductCard3D from "@/components/public/ui/ProductCard3D";
 import { buildProductSlides } from "@/components/public/ui/product-slides";
 import { ROUTES } from "@/lib/routes";
 import { cn } from "@/lib/utils";
-import { listPublicProducts, type PublicProduct, type PublicProductCategory } from "@/services/public";
+import {
+  getPublicProductSuggestions,
+  listPublicProducts,
+  type PublicProduct,
+  type PublicProductCategory,
+  type PublicProductSearchMeta,
+  type PublicSearchConcept,
+} from "@/services/public";
 import { useWishlist } from "@/lib/wishlist";
 
 type SortOption = "discover" | "price_asc" | "price_desc" | "newest" | "name_asc";
@@ -144,6 +151,44 @@ export default function ProductGrid({
   const [currentPage, setCurrentPage] = useState(1);
   const [isFetching, setIsFetching] = useState(false);
   const [isFetchingMore, setIsFetchingMore] = useState(false);
+  const [searchMeta, setSearchMeta] = useState<PublicProductSearchMeta | null>(null);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [suggestionConcepts, setSuggestionConcepts] = useState<PublicSearchConcept[]>([]);
+  const [suggestionNames, setSuggestionNames] = useState<string[]>([]);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function handleOutside(event: MouseEvent) {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(event.target as Node)) {
+        setShowSuggestions(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSuggestionConcepts([]);
+      setSuggestionNames([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await getPublicProductSuggestions(trimmed, 6, controller.signal);
+        setSuggestionConcepts(res.concepts);
+        setSuggestionNames(res.suggestions);
+      } catch {
+        // Best-effort suggestions; grid fetch still runs independently.
+      }
+    }, 180);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery]);
 
   // Active filter computation
   const activePriceRange = PRICE_QUICK_FILTERS[selectedPriceFilter] ?? PRICE_QUICK_FILTERS[0];
@@ -201,6 +246,7 @@ export default function ProductGrid({
           setProducts(payload.products);
           setTotalCount(payload.count);
           setNextPageUrl(payload.next || null);
+          setSearchMeta(payload.search_meta || null);
           setCurrentPage(1);
         }
       } catch (err) {
@@ -355,26 +401,82 @@ export default function ProductGrid({
       {/* TOP BAR: Search Bar + Quick Actions */}
       <div className="rounded-2xl border border-border/80 bg-card p-3 sm:p-4 shadow-sm">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          {/* Main Search Input */}
-          <div className="relative flex-1">
+          {/* Main Search Input (EN / বাংলা / हिंदी + smart suggestions) */}
+          <div className="relative flex-1" ref={searchBoxRef}>
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search sofas, beds, dining tables, wardrobes, appliances..."
+              onFocus={() => setShowSuggestions(true)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setShowSuggestions(false);
+              }}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setShowSuggestions(true);
+              }}
+              aria-label="Search products in English, Bengali, or Hindi"
+              placeholder="Search bed, palang, খাট, अलमारी, sofa, fridge..."
               className="h-11 w-full rounded-xl border border-border/70 bg-muted/50 pl-10 pr-10 text-sm text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus:bg-background focus:outline-none focus:ring-2 focus:ring-primary/25 transition-all"
             />
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => setSearchQuery("")}
+                onClick={() => {
+                  setSearchQuery("");
+                  setSearchMeta(null);
+                  setShowSuggestions(false);
+                }}
                 aria-label="Clear search query"
                 className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <X className="h-4 w-4" />
               </button>
             )}
+            {showSuggestions &&
+              searchQuery.trim() &&
+              (suggestionConcepts.length > 0 || suggestionNames.length > 0) && (
+                <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-40 rounded-xl border border-border bg-card p-2 shadow-xl">
+                  {suggestionConcepts.length > 0 && (
+                    <div className="mb-1.5 flex flex-wrap items-center gap-1.5 border-b border-border/50 pb-1.5">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Matched:
+                      </span>
+                      {suggestionConcepts.map((c) => (
+                        <button
+                          key={c.key}
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery(c.label_en || c.key);
+                            setShowSuggestions(false);
+                          }}
+                          className="rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary hover:text-primary-foreground transition-colors"
+                        >
+                          {c.display_label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {suggestionNames.length > 0 && (
+                    <div className="flex flex-col gap-0.5">
+                      {suggestionNames.map((name) => (
+                        <button
+                          key={name}
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery(name);
+                            setShowSuggestions(false);
+                          }}
+                          className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-muted transition-colors"
+                        >
+                          <Search className="h-3 w-3 shrink-0 text-muted-foreground" />
+                          <span className="truncate">{name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
           </div>
 
           {/* Quick Buttons: Wishlist & Advanced Filters */}
@@ -434,6 +536,14 @@ export default function ProductGrid({
             </button>
           </div>
         </div>
+
+        {/* MULTILINGUAL MATCH HINT */}
+        {searchQuery.trim() && searchMeta?.match_hint && (
+          <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-primary/5 px-3 py-1.5 text-xs font-medium text-primary">
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span>{searchMeta.match_hint}</span>
+          </div>
+        )}
 
         {/* HORIZONTAL CATEGORY PILLS STRIP */}
         <div className="mt-3 flex items-center gap-2 overflow-x-auto pb-1 pt-1 no-scrollbar scroll-smooth">

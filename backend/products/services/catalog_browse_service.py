@@ -120,15 +120,9 @@ def filter_catalog(
 
     search_value = (search or "").strip()
     if search_value:
-        queryset = queryset.filter(
-            Q(name__icontains=search_value)
-            | Q(product_code__icontains=search_value)
-            | Q(sku__icontains=search_value)
-            | Q(category__icontains=search_value)
-            | Q(subcategory__icontains=search_value)
-            | Q(description__icontains=search_value)
-            | Q(base_specs__icontains=search_value)
-        )
+        from products_core.services.multilingual_search_service import apply_hybrid_search
+
+        queryset, _meta = apply_hybrid_search(queryset, search_value, preserve_order=True)
 
     return queryset
 

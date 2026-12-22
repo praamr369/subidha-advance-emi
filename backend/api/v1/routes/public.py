@@ -454,30 +454,31 @@ class PublicProductsView(generics.ListAPIView):
         subcategory = self.request.query_params.get("subcategory", "").strip()
         min_price = self.request.query_params.get("min_price", "").strip()
         max_price = self.request.query_params.get("max_price", "").strip()
+        ordering = self.request.query_params.get("ordering", "").strip().lower()
 
-        if search_query:
-            queryset = queryset.filter(
-                Q(name__icontains=search_query) |
-                Q(product_code__icontains=search_query) |
-                Q(category_master__name__icontains=search_query) |
-                Q(pim__attributes__value_text__icontains=search_query) |
-                Q(pim_variant__attribute_values__value_text__icontains=search_query) |
-                Q(pim__variants__attribute_values__value_text__icontains=search_query)
-            ).distinct()
-            
         if category:
             queryset = queryset.filter(category_master__name__iexact=category)
-            
+
         if subcategory:
             queryset = queryset.filter(pim__subcategory__name__iexact=subcategory)
-            
+
         if min_price and min_price.isdigit():
             queryset = queryset.filter(base_price__gte=int(min_price))
-            
+
         if max_price and max_price.isdigit():
             queryset = queryset.filter(base_price__lte=int(max_price))
 
-        ordering = self.request.query_params.get("ordering", "").strip().lower()
+        self._search_meta = None
+        if search_query:
+            from products_core.services.multilingual_search_service import apply_hybrid_search
+
+            preserve_relevance = ordering not in {"price_asc", "price_desc", "newest", "random", "name_asc", "name_desc"}
+            queryset, self._search_meta = apply_hybrid_search(
+                queryset,
+                search_query,
+                preserve_order=preserve_relevance,
+            )
+
         if ordering == "price_asc":
             queryset = queryset.order_by("base_price", "id")
         elif ordering == "price_desc":
@@ -490,8 +491,44 @@ class PublicProductsView(generics.ListAPIView):
             queryset = queryset.order_by("name", "id")
         elif ordering == "name_desc":
             queryset = queryset.order_by("-name", "id")
-            
+
         return queryset
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        search_meta = getattr(self, "_search_meta", None)
+        if search_meta and isinstance(response.data, dict):
+            response.data["search_meta"] = search_meta
+        return response
+
+
+class PublicProductSuggestionsView(APIView):
+    """Fast multilingual autocomplete suggestions (EN/HI/BN/Hinglish/Banglish + typos)."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from products_core.services.multilingual_search_service import build_product_suggestions
+
+        query = (request.query_params.get("q") or request.query_params.get("search") or "").strip()
+        raw_limit = request.query_params.get("limit") or "8"
+        try:
+            limit = max(1, min(int(raw_limit), 20))
+        except (TypeError, ValueError):
+            limit = 8
+
+        public_publish_filter = Q(pim__isnull=True) | Q(pim__is_published=True)
+        base_qs = (
+            Product.objects.filter(is_active=True, item_type="FINISHED_GOOD")
+            .filter(public_publish_filter)
+            .distinct()
+            .exclude(inventory_profile__stock_item_type__in=["RAW_MATERIAL", "ACCESSORY"])
+            .select_related("category_master", "subcategory_master")
+            .prefetch_related("pim")
+        )
+        payload = build_product_suggestions(base_qs, query, limit=limit, request=request)
+        return Response(payload)
 
 
 class PublicProductCategoriesView(APIView):
@@ -1382,6 +1419,7 @@ urlpatterns = [
     path("policies/<slug:slug>/", PublicPolicyPageDetailView.as_view(), name="public-policy-detail"),
     path("business-compliance/summary/", PublicBusinessComplianceSummaryView.as_view(), name="public-business-compliance-summary"),
     path("products/", PublicProductsView.as_view(), name="public-products"),
+    path("products/suggestions/", PublicProductSuggestionsView.as_view(), name="public-product-suggestions"),
     path(
         "catalog/whatsapp-feed.csv",
         WhatsAppCatalogFeedView.as_view(),
