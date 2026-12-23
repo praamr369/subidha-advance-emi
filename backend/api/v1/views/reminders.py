@@ -4,7 +4,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from reminders.models import NotificationTemplate, PaymentReminder
+from reminders.models import NotificationTemplate, PaymentReminder, PushSubscription
 from reminders.services.gateway_service import gateway_status
 from reminders.services.reminder_send_run_service import run_payment_reminders
 from reminders.services.reminder_service import (
@@ -13,6 +13,12 @@ from reminders.services.reminder_service import (
     retry_failed_reminder,
     schedule_payment_reminder,
     send_payment_reminder,
+)
+from reminders.services.web_push_service import (
+    deactivate_push_subscription,
+    get_vapid_status,
+    save_push_subscription,
+    send_push_to_user,
 )
 from api.v1.permissions import IsAdmin, IsCashierOrAdmin
 from api.v1.serializers.reminders import (
@@ -220,3 +226,122 @@ class NotificationTemplateViewSet(viewsets.ModelViewSet):
             "channel": template.channel,
             **rendered,
         })
+
+
+# ---------------------------------------------------------------------------
+# Free Web Push (VAPID) PWA Notification Endpoints
+# ---------------------------------------------------------------------------
+class PushSubscribeSerializer(drf_serializers.Serializer):
+    endpoint = drf_serializers.URLField(max_length=2000)
+    keys = drf_serializers.DictField(child=drf_serializers.CharField(max_length=255), required=False)
+    p256dh = drf_serializers.CharField(max_length=255, required=False, allow_blank=True)
+    auth = drf_serializers.CharField(max_length=255, required=False, allow_blank=True)
+    language = drf_serializers.ChoiceField(choices=["en", "hi", "bn"], required=False, default="en")
+
+    def validate(self, attrs):
+        keys = attrs.get("keys") or {}
+        p256dh = (attrs.get("p256dh") or keys.get("p256dh") or "").strip()
+        auth = (attrs.get("auth") or keys.get("auth") or "").strip()
+        if not p256dh or not auth:
+            raise drf_serializers.ValidationError("keys.p256dh and keys.auth are required.")
+        attrs["p256dh"] = p256dh
+        attrs["auth"] = auth
+        return attrs
+
+
+class PushUnsubscribeSerializer(drf_serializers.Serializer):
+    endpoint = drf_serializers.CharField(max_length=2000)
+
+
+class PushTestSerializer(drf_serializers.Serializer):
+    language = drf_serializers.ChoiceField(choices=["en", "hi", "bn"], required=False, default="en")
+
+
+_PUSH_TEST_MESSAGES = {
+    "en": (
+        "Subidha Furniture Alerts Active",
+        "Lock-screen notifications are working! You will receive EMI, rent, delivery and SFEMI updates here.",
+    ),
+    "hi": (
+        "सुविधा फर्नीचर अलर्ट चालू है",
+        "लॉक-स्क्रीन नोटिफिकेशन काम कर रहा है! आपको EMI, रेंट, डिलीवरी और SFEMI अपडेट यहीं मिलेंगे।",
+    ),
+    "bn": (
+        "সুবিধা ফার্নিচার অ্যালার্ট চালু আছে",
+        "লক-স্ক্রিন নোটিফিকেশন কাজ করছে! EMI, রেন্ট, ডেলিভারি ও SFEMI আপডেট এখানেই পাবেন।",
+    ),
+}
+
+
+class PushStatusView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        vapid = get_vapid_status()
+        subscribed_count = PushSubscription.objects.filter(user=request.user, is_active=True).count()
+        return Response({
+            "configured": vapid["configured"],
+            "has_keys": vapid["has_keys"],
+            "has_pywebpush": vapid["has_pywebpush"],
+            "public_key": vapid["public_key"],
+            "subscribed_count": subscribed_count,
+        })
+
+
+class PushSubscribeView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = PushSubscribeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            sub, created = save_push_subscription(
+                user=request.user,
+                endpoint=serializer.validated_data["endpoint"],
+                p256dh=serializer.validated_data["p256dh"],
+                auth=serializer.validated_data["auth"],
+                user_agent=request.META.get("HTTP_USER_AGENT", ""),
+                language=serializer.validated_data.get("language", "en"),
+            )
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        return Response(
+            {
+                "id": sub.pk,
+                "created": created,
+                "is_active": sub.is_active,
+                "language": sub.language,
+            },
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class PushUnsubscribeView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = PushUnsubscribeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        removed = deactivate_push_subscription(
+            user=request.user,
+            endpoint=serializer.validated_data["endpoint"],
+        )
+        return Response({"deactivated": removed})
+
+
+class PushTestView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        serializer = PushTestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        lang = serializer.validated_data.get("language", "en")
+        title, body = _PUSH_TEST_MESSAGES.get(lang, _PUSH_TEST_MESSAGES["en"])
+        result = send_push_to_user(
+            user=request.user,
+            title=title,
+            body=body,
+            url="/",
+            tag="subidha-push-test",
+        )
+        return Response(result, status=status.HTTP_200_OK)

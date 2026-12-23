@@ -259,6 +259,11 @@ export default function WhatsAppOutboxPage() {
       ]}
       actions={[
         {
+          label: "App Install QR Poster",
+          href: ROUTES.public.install,
+          variant: "secondary",
+        },
+        {
           label: "Direct WhatsApp (No Save Needed)",
           onClick: () => openWhatsAppDirectModal(),
           variant: "primary",

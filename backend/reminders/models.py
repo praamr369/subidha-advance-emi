@@ -369,3 +369,37 @@ class WhatsAppMessage(ReminderTimeStampedModel):
 
     def __str__(self):
         return f"WA#{self.pk} [{self.event_type}] {self.status}"
+
+
+class PushSubscription(ReminderTimeStampedModel):
+    """Browser/PWA Web Push (VAPID) subscription for free lock-screen alerts.
+
+    Works on Android Chrome, desktop Chrome/Edge/Firefox, and iOS 16.4+ Safari
+    when installed to the Home Screen. Zero paid notification API required.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="push_subscriptions",
+    )
+    role = models.CharField(max_length=32, blank=True, default="", db_index=True)
+    endpoint = models.TextField(unique=True)
+    p256dh = models.CharField(max_length=255)
+    auth = models.CharField(max_length=255)
+    user_agent = models.CharField(max_length=255, blank=True, default="")
+    language = models.CharField(max_length=8, blank=True, default="en")
+    is_active = models.BooleanField(default=True, db_index=True)
+    last_sent_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "reminders_push_subscriptions"
+        ordering = ["-updated_at", "-id"]
+        indexes = [
+            models.Index(fields=["user", "is_active"]),
+            models.Index(fields=["role", "is_active"]),
+        ]
+
+    def __str__(self):
+        return f"Push#{self.pk} user={self.user_id} active={self.is_active}"

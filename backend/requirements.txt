@@ -60,3 +60,5 @@ requests==2.32.3
 # Free local multilingual vector embeddings for product search (no paid API)
 numpy>=1.26.0
 fastembed>=0.4.0
+# Free open-source Web Push (VAPID) notifications for PWA lock-screen alerts (no paid API)
+pywebpush>=2.0.0

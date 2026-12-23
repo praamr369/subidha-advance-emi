@@ -823,6 +823,13 @@ REMINDER_GATEWAY_TIMEOUT_SECONDS = _parse_int(
     name="REMINDER_GATEWAY_TIMEOUT_SECONDS",
 )
 
+# Free Web Push (VAPID) notifications for PWA lock-screen alerts (zero paid API cost)
+VAPID_PUBLIC_KEY = (os.getenv("VAPID_PUBLIC_KEY") or "").strip()
+VAPID_PRIVATE_KEY = (os.getenv("VAPID_PRIVATE_KEY") or "").strip()
+VAPID_CLAIMS_EMAIL = (
+    os.getenv("VAPID_CLAIMS_EMAIL") or "mailto:subidhafurnitureofficial@gmail.com"
+).strip()
+
 CORS_ALLOW_CREDENTIALS = _parse_bool(
     os.getenv("CORS_ALLOW_CREDENTIALS"), default=bool(CORS_ALLOWED_ORIGINS)
 )

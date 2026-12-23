@@ -7,6 +7,10 @@ from api.v1.views.reminders import (
     PaymentReminderGatewayStatusView,
     PaymentReminderRunView,
     PaymentReminderViewSet,
+    PushStatusView,
+    PushSubscribeView,
+    PushTestView,
+    PushUnsubscribeView,
 )
 from api.v1.views.automated_dunning import AutomatedDunningRunView
 
@@ -21,6 +25,10 @@ template_router.register(r"", NotificationTemplateViewSet, basename="notificatio
 
 urlpatterns = [
     path("gateway/status/", PaymentReminderGatewayStatusView.as_view()),
+    path("push/status/", PushStatusView.as_view()),
+    path("push/subscribe/", PushSubscribeView.as_view()),
+    path("push/unsubscribe/", PushUnsubscribeView.as_view()),
+    path("push/test/", PushTestView.as_view()),
     path("run/", PaymentReminderRunView.as_view()),
     path("run-automated-dunning/", AutomatedDunningRunView.as_view()),
     path("whatsapp/", include(whatsapp_router.urls)),

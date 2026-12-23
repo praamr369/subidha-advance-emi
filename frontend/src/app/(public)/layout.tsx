@@ -36,19 +36,23 @@ export default async function PublicLayout({ children }: { children: ReactNode }
     <I18nProvider locale={locale} dictionary={dict}>
       <DocumentLang locale={locale} />
       <PublicVisitorTracker />
-      <div className="public-app flex min-h-screen flex-col pb-16 lg:pb-0">
+      <div className="public-app flex min-h-screen flex-col pb-16 lg:pb-0 print:pb-0">
         <PublicStructuredData />
         <a
           href="#main-content"
-          className="sr-only z-50 rounded-xl bg-foreground px-4 py-2 text-sm font-semibold text-background shadow-lg focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:outline-none focus:ring-2 focus:ring-[var(--ring)]/45 focus:ring-offset-2"
+          className="sr-only z-50 rounded-xl bg-foreground px-4 py-2 text-sm font-semibold text-background shadow-lg focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:outline-none focus:ring-2 focus:ring-[var(--ring)]/45 focus:ring-offset-2 print:hidden"
         >
           Skip to main content
         </a>
-        <PublicNav />
+        <div className="print:hidden">
+          <PublicNav />
+        </div>
         <PublicVisualShell>{children}</PublicVisualShell>
-        <PublicOperationalDisclosure />
-        <PublicFooter />
-        <PublicBottomNav />
+        <div className="print:hidden">
+          <PublicOperationalDisclosure />
+          <PublicFooter />
+          <PublicBottomNav />
+        </div>
       </div>
     </I18nProvider>
   );

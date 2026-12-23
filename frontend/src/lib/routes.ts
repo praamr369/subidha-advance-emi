@@ -1,6 +1,7 @@
 export const ROUTES = {
   public: {
     home: "/",
+    install: "/install",
     products: "/products",
     apply: "/apply",
     about: "/about",

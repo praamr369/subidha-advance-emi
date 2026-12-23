@@ -12,6 +12,7 @@ import { brandConfig } from "@/config/brand";
 import { useAuth } from "@/hooks/useAuth";
 import { useLogout } from "@/hooks/useLogout";
 import { InstallAppMenuItem } from "@/components/common/PwaInstallPrompt";
+import { PushNotificationToggle } from "@/components/common/PushNotificationToggle";
 import {
   Bell,
   ChevronRight,
@@ -250,6 +251,7 @@ export default function CustomerShellRouter({
             </nav>
 
             <div className="mt-auto px-3 pb-6 pt-4 border-t border-border space-y-3">
+              <PushNotificationToggle compact />
               <InstallAppMenuItem onComplete={closeMobileMenu} />
               <button
                 onClick={() => {

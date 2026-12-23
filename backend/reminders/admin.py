@@ -1,7 +1,7 @@
 from unfold.admin import ModelAdmin as UnfoldModelAdmin, TabularInline as UnfoldTabularInline, StackedInline as UnfoldStackedInline
 from django.contrib import admin
 
-from reminders.models import PaymentReminder, NotificationTemplate
+from reminders.models import PaymentReminder, NotificationTemplate, PushSubscription
 
 
 @admin.register(PaymentReminder)
@@ -31,4 +31,20 @@ class NotificationTemplateAdmin(UnfoldModelAdmin):
     list_filter = ("channel", "is_active")
     search_fields = ("key", "name")
     readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(PushSubscription)
+class PushSubscriptionAdmin(UnfoldModelAdmin):
+    list_display = (
+        "id",
+        "user",
+        "role",
+        "language",
+        "is_active",
+        "last_sent_at",
+        "updated_at",
+    )
+    list_filter = ("is_active", "role", "language")
+    search_fields = ("user__username", "user__email", "endpoint", "user_agent")
+    readonly_fields = ("created_at", "updated_at", "last_sent_at", "last_error")
 
