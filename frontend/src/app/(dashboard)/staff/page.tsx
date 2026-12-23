@@ -33,19 +33,19 @@ function StaffWorkSheetCard() {
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <div className="rounded-xl bg-muted/50 p-2.5">
-          <div className="text-[10px] font-semibold uppercase text-muted-foreground">Earned</div>
+          <div className="text-xs font-semibold uppercase text-muted-foreground">Earned</div>
           <div className="text-sm font-bold"><Money value={sheet.summary.total_earned} /></div>
         </div>
         <div className="rounded-xl bg-emerald-50/80 p-2.5 dark:bg-emerald-950/30">
-          <div className="text-[10px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">Paid Direct</div>
+          <div className="text-xs font-semibold uppercase text-emerald-700 dark:text-emerald-300">Paid Direct</div>
           <div className="text-sm font-bold text-emerald-800 dark:text-emerald-200"><Money value={sheet.summary.total_paid_direct} /></div>
         </div>
         <div className="rounded-xl bg-amber-50/80 p-2.5 dark:bg-amber-950/30">
-          <div className="text-[10px] font-semibold uppercase text-amber-700 dark:text-amber-300">Pending</div>
+          <div className="text-xs font-semibold uppercase text-amber-700 dark:text-amber-300">Pending</div>
           <div className="text-sm font-bold text-amber-800 dark:text-amber-200"><Money value={sheet.summary.total_unpaid_jobs} /></div>
         </div>
         <div className="rounded-xl bg-rose-50/80 p-2.5 dark:bg-rose-950/30">
-          <div className="text-[10px] font-semibold uppercase text-rose-700 dark:text-rose-300">Advance Due</div>
+          <div className="text-xs font-semibold uppercase text-rose-700 dark:text-rose-300">Advance Due</div>
           <div className="text-sm font-bold text-rose-800 dark:text-rose-200"><Money value={sheet.summary.total_advances_outstanding} /></div>
         </div>
       </div>
@@ -54,11 +54,11 @@ function StaffWorkSheetCard() {
           <div key={`${j.kind}-${j.line_id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-background px-3 py-2 text-xs">
             <div className="min-w-0">
               <div className="font-semibold text-foreground">{j.activity_name} {j.product_name ? `· ${j.product_name}` : ""}</div>
-              <div className="text-[11px] text-muted-foreground">{j.job_no} · {j.piece_count} pc × ₹{Number(j.rate_per_unit).toLocaleString("en-IN")}{j.days_taken != null ? ` · ${j.days_taken}d` : ""}</div>
+              <div className="text-xs text-muted-foreground">{j.job_no} · {j.piece_count} pc × ₹{Number(j.rate_per_unit).toLocaleString("en-IN")}{j.days_taken != null ? ` · ${j.days_taken}d` : ""}</div>
             </div>
             <div className="text-right">
               <div className="font-bold"><Money value={j.wage_amount} /></div>
-              <div className={`text-[10px] font-bold ${j.is_paid ? "text-emerald-700" : "text-amber-700"}`}>
+              <div className={`text-xs font-bold ${j.is_paid ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"}`}>
                 {j.is_paid ? `Paid${j.payment_mode ? ` (${j.payment_mode})` : ""}` : "Pending"}
               </div>
             </div>

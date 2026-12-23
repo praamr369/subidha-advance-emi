@@ -240,10 +240,10 @@ export default function PartnerProductRequestsPage() {
                           {row.batch_code ? ` · ${row.batch_code}` : ""}
                         </div>
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${colorCls}`}>
+                          <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold uppercase ${colorCls}`}>
                             {statusLabel(s)}
                           </span>
-                          <span className="text-[11px] text-muted-foreground">{fmtDate(row.created_at)}</span>
+                          <span className="text-xs text-muted-foreground">{fmtDate(row.created_at)}</span>
                         </div>
                         {row.review_note ? (
                           <div className="mt-1.5 text-xs text-muted-foreground italic">{row.review_note}</div>

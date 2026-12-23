@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, useTra
 import {
   AlertCircle,
   Award,
+  Bell,
   Briefcase,
   Building2,
   Calendar,
@@ -659,6 +660,7 @@ export default function WhatsAppDirectSenderModal({
 
   const [eventType, setEventType] = useState("BILL_INVOICE");
   const [msgLang, setMsgLang] = useState<"en" | "hi" | "bn">("en");
+  const [alsoSendPush, setAlsoSendPush] = useState(true);
 
   // Template fields
   const [amount, setAmount] = useState("");
@@ -2486,6 +2488,7 @@ export default function WhatsAppDirectSenderModal({
       items_summary: itemsSummary || undefined,
       source_model: sourceModel,
       source_id: sourceId,
+      send_push: alsoSendPush,
     };
 
     try {
@@ -2548,6 +2551,7 @@ export default function WhatsAppDirectSenderModal({
     itemsSummary,
     sourceModel,
     sourceId,
+    alsoSendPush,
   ]);
 
   const handleSavePdfAndOpenWhatsAppWeb = async () => {
@@ -3967,6 +3971,17 @@ export default function WhatsAppDirectSenderModal({
           </div>
 
           <div className="space-y-2 pt-2 border-t border-border">
+            <label className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-foreground cursor-pointer select-none hover:bg-muted/70 transition">
+              <input
+                type="checkbox"
+                checked={alsoSendPush}
+                onChange={(e) => setAlsoSendPush(e.target.checked)}
+                className="size-4 accent-primary rounded cursor-pointer"
+              />
+              <Bell className="size-3.5 shrink-0 text-primary" />
+              <span className="font-semibold">Also send App Push</span>
+              <span className="ml-auto text-[11px] text-muted-foreground">Free lock-screen alert</span>
+            </label>
             {(isValidPhone || eventType === "SFEMI_GROUP_PROMOTION" || eventType === "SFEMI_GROUP_DUE") && editableBody.trim() ? (
               <a
                 href={webUrl}

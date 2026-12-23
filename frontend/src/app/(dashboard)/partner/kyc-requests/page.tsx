@@ -75,7 +75,7 @@ function KycBadge({ status }: { status?: string | null }) {
     EXCEPTION_APPROVED: "KYC Exception",
   };
   return (
-    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${map[s] ?? map.NOT_PROVIDED}`}>
+    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${map[s] ?? map.NOT_PROVIDED}`}>
       {labels[s] ?? s}
     </span>
   );
@@ -337,7 +337,7 @@ export default function PartnerKycRequestsPage() {
           <div key={label} className="flex flex-col items-center gap-1 rounded-2xl border border-border bg-card p-3 shadow-sm text-center">
             <Icon className={`size-5 ${color}`} />
             <div className="text-xl font-extrabold leading-none text-foreground">{value}</div>
-            <div className="text-[11px] font-medium text-muted-foreground">{label}</div>
+            <div className="text-xs font-medium text-muted-foreground">{label}</div>
           </div>
         ))}
       </div>

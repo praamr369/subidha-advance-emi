@@ -250,7 +250,7 @@ export default function WhatsAppOutboxPage() {
       eyebrow="Customer Messaging"
       title="WhatsApp Outbox"
       subtitle="Receipts, delivery updates, draw results, KYC decisions and reminders are prepared here automatically. Open each one in WhatsApp, tap Send, then confirm."
-      helperNote="Messages are sent from your own WhatsApp Business app or WhatsApp Web through wa.me links. Nothing is sent automatically, so there is no API cost and your number stays on your phone."
+      helperNote="Messages are sent from your own WhatsApp Business app or WhatsApp Web through wa.me links (zero API cost). Every queued or composed template also mirrors automatically as a free lock-screen push alert to the user's installed app when enabled."
       helperTone="info"
       breadcrumbs={[
         { label: "Admin", href: ROUTES.admin.dashboard },

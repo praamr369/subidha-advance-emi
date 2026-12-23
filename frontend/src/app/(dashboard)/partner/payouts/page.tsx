@@ -202,7 +202,7 @@ export default function PartnerPayoutsPage() {
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <StatusBadge status={row.status || "PENDING"} />
-                    <span className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">
+                    <span className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">
                       Created {formatDate(row.created_at)}
                     </span>
                   </div>

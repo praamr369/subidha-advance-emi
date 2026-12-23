@@ -73,7 +73,7 @@ export default function StaffAttendancePage() {
       </header>
 
       {!loading && data && !attendanceRequired ? (
-        <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 text-sm text-blue-900">
+        <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 text-sm text-blue-900 dark:border-blue-900/50 dark:bg-blue-950/40 dark:text-blue-200">
           Your staff profile is registered as{" "}
           <strong>{(data.employment_type || "non-monthly").replace(/_/g, " ")}</strong>. Daily
           attendance sheets and self check-in are not required for your employment type.
@@ -81,12 +81,12 @@ export default function StaffAttendancePage() {
       ) : null}
 
       {message && (
-        <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">
+        <div className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-900/50 dark:bg-green-950/40 dark:text-green-200">
           {message}
         </div>
       )}
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
           {error}
         </div>
       )}
@@ -99,7 +99,7 @@ export default function StaffAttendancePage() {
         </p>
       ) : (
         <div className="space-y-4">
-          <section className="grid gap-3 sm:grid-cols-4">
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {Object.entries(data.counts ?? {}).map(([status, count]) => (
               <div
                 key={status}
@@ -114,7 +114,24 @@ export default function StaffAttendancePage() {
               </div>
             ))}
           </section>
-          <section className="overflow-x-auto rounded-2xl border border-border bg-card shadow-sm">
+          {/* Mobile Card View */}
+          <section className="space-y-3 md:hidden">
+            {attendanceRows.map((row) => (
+              <div key={row.id} className="rounded-2xl border border-border bg-card p-4 shadow-sm space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-foreground">{row.attendance_date}</span>
+                  <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-bold text-foreground">{row.status}</span>
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <span>Worked: <strong className="text-foreground">{row.worked_hours || "0.00"}h</strong></span>
+                  <span>Overtime: <strong className="text-foreground">{row.overtime_hours || "0.00"}h</strong></span>
+                </div>
+                {row.notes ? <p className="text-xs text-muted-foreground">{row.notes}</p> : null}
+              </div>
+            ))}
+          </section>
+          {/* Desktop Table View */}
+          <section className="hidden overflow-x-auto rounded-2xl border border-border bg-card shadow-sm md:block">
             <table className="min-w-full divide-y divide-border text-sm">
               <thead className="bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>

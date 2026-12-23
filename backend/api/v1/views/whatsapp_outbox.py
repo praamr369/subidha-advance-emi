@@ -1150,6 +1150,11 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
                 context_data[field] = str(request.data[field])
 
         language = str(request.data.get("language") or context_data.get("language") or "en").strip().lower()
+        raw_send_push = request.data.get("send_push", True)
+        if isinstance(raw_send_push, bool):
+            send_push = raw_send_push
+        else:
+            send_push = str(raw_send_push).strip().lower() not in {"false", "0", "no", "off"}
         message = queue_whatsapp_message(
             event_type=event_type,
             customer=customer,
@@ -1159,6 +1164,7 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
             source_model=str(request.data.get("source_model") or "WhatsAppDirect"),
             source_id=str(request.data.get("source_id") or ""),
             language=language,
+            send_push=send_push,
         )
 
         if message is None:

@@ -174,7 +174,7 @@ export default function PartnerCatalogPage() {
                     {formatRupee(row.base_price)}
                   </div>
                   {row.flags?.rent && row.rent_yield_estimates && (
-                    <div className="mt-1.5 rounded-md border border-amber-100 bg-amber-50/50 p-1.5 text-[10px] dark:border-amber-900/30 dark:bg-amber-900/10">
+                    <div className="mt-1.5 rounded-md border border-amber-200 bg-amber-50/70 p-2 text-xs dark:border-amber-900/40 dark:bg-amber-950/30">
                       <div className="font-semibold text-amber-700 dark:text-amber-400 mb-0.5">Est. Monthly Rent:</div>
                       <div className="flex justify-between text-amber-600 dark:text-amber-300">
                         <span>Short tenure (8-10%):</span>

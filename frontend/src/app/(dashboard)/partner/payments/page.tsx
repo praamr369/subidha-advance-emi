@@ -211,7 +211,7 @@ export default function PartnerPaymentsPage() {
                 <div className="mt-0.5 text-xs font-medium text-muted-foreground truncate">{row.subscription_number || `SUB-${row.subscription}`}</div>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <StatusBadge status={row.method || "UNKNOWN"} />
-                  <span className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold">
+                  <span className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">
                     {formatDateTime(row.created_at || row.payment_date)}
                   </span>
                 </div>

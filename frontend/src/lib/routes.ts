@@ -608,10 +608,12 @@ export const ROUTES = {
     root: "/staff",
     dashboard: "/staff",
     profile: "/staff/profile",
+    tasks: "/staff/tasks",
     attendance: "/staff/attendance",
     payslips: "/staff/payslips",
     salary: "/staff/salary",
     leave: "/staff/leave",
+    notifications: "/staff/notifications",
   },
 
   vendor: {

@@ -157,3 +157,83 @@ class WebPushApiAndServiceTests(TestCase):
         self.assertFalse(resp.data["configured"])
         self.assertEqual(resp.data["sent"], 0)
         self.assertIn("VAPID", resp.data["reason"])
+
+    def test_all_whatsapp_event_types_have_multilingual_push_meta(self):
+        from reminders.models import WhatsAppEventType
+
+        missing = []
+        for event_value, _label in WhatsAppEventType.choices:
+            if event_value not in web_push_service.WHATSAPP_EVENT_PUSH_META:
+                missing.append(event_value)
+                continue
+            en_title, hi_title, bn_title, url = web_push_service.WHATSAPP_EVENT_PUSH_META[event_value]
+            self.assertTrue(en_title.strip(), f"Empty EN title for {event_value}")
+            self.assertTrue(hi_title.strip(), f"Empty HI title for {event_value}")
+            self.assertTrue(bn_title.strip(), f"Empty BN title for {event_value}")
+            self.assertTrue(url.startswith("/"), f"Invalid push URL for {event_value}: {url}")
+
+        self.assertEqual(missing, [], f"Missing push metadata for WhatsApp events: {missing}")
+        self.assertEqual(
+            web_push_service.get_push_meta_for_whatsapp_event("PAYMENT_RECEIPT", "hi"),
+            ("भुगतान प्राप्त हुआ", "/customer/receipts"),
+        )
+        self.assertEqual(
+            web_push_service.get_push_meta_for_whatsapp_event("STAFF_SALARY_PAYMENT", "bn"),
+            ("বেতন পরিশোধ সম্পন্ন", "/staff/payslips"),
+        )
+        self.assertEqual(
+            web_push_service.get_push_meta_for_whatsapp_event("PARTNER_COMMISSION_PAID", "en"),
+            ("Commission Paid", "/partner/payouts"),
+        )
+        self.assertEqual(
+            web_push_service.get_push_meta_for_whatsapp_event("VENDOR_PO", "en"),
+            ("New Purchase Order", "/vendor"),
+        )
+
+    def test_phone_fallback_resolves_user_for_direct_push(self):
+        users = web_push_service._resolve_whatsapp_push_recipients(
+            event_type="STAFF_JOB_ASSIGNED",
+            phone_e164="919876500001",
+        )
+        self.assertEqual([u.pk for u in users], [self.user_a.pk])
+
+    def test_queue_whatsapp_message_mirrors_push_on_commit_and_respects_dedupe_and_opt_out(self):
+        from reminders.services.whatsapp_outbox_service import queue_whatsapp_message
+
+        with (
+            patch.object(web_push_service, "send_push_for_whatsapp_event") as mock_push,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            msg = queue_whatsapp_message(
+                event_type="OFFER_PROMOTION",
+                phone="9876500001",
+                context={"offer_text": "Festive 10% off", "doc_url": "https://example.com/catalog"},
+                dedupe_key="push-test-offer-1",
+                language="hi",
+            )
+            self.assertIsNotNone(msg)
+            # Duplicate dedupe_key must NOT push a second time
+            dup = queue_whatsapp_message(
+                event_type="OFFER_PROMOTION",
+                phone="9876500001",
+                context={"offer_text": "Festive 10% off", "doc_url": "https://example.com/catalog"},
+                dedupe_key="push-test-offer-1",
+                language="hi",
+            )
+            self.assertEqual(dup.pk, msg.pk)
+            # send_push=False must skip push completely
+            skipped_push = queue_whatsapp_message(
+                event_type="OFFER_PROMOTION",
+                phone="9876500001",
+                context={"offer_text": "No push test", "doc_url": "https://example.com/catalog"},
+                dedupe_key="push-test-offer-2",
+                send_push=False,
+            )
+            self.assertIsNotNone(skipped_push)
+
+        self.assertEqual(mock_push.call_count, 1)
+        kwargs = mock_push.call_args.kwargs
+        self.assertEqual(kwargs["event_type"], "OFFER_PROMOTION")
+        self.assertEqual(kwargs["phone_e164"], "919876500001")
+        self.assertEqual(kwargs["language"], "hi")
+

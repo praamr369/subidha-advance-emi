@@ -31,6 +31,10 @@ from api.v1.views.service_warranty_views import (
     staff_assigned_service_jobs_view,
     staff_service_job_status_view,
 )
+from api.v1.views.notifications import (
+    StaffNotificationListView,
+    StaffNotificationSummaryView,
+)
 
 urlpatterns = [
     path("dashboard/", StaffDashboardView.as_view(), name="staff-dashboard"),
@@ -58,4 +62,7 @@ urlpatterns = [
     path("kyc/documents/upload/", StaffSelfKycDocumentListUploadView.as_view(), name="staff-kyc-upload"),
     path("kyc/documents/<int:doc_id>/download/", StaffSelfKycDocumentDownloadView.as_view(), name="staff-kyc-download"),
     path("kyc/audit-trail/", StaffSelfKycAuditTrailView.as_view(), name="staff-kyc-audit-trail"),
+    # Notifications
+    path("notifications/", StaffNotificationListView.as_view(), name="staff-notifications"),
+    path("notifications/summary/", StaffNotificationSummaryView.as_view(), name="staff-notifications-summary"),
 ]

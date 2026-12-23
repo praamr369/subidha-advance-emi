@@ -4,7 +4,7 @@ from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from api.v1.permissions import IsAdmin, IsCashier, IsCustomer, IsPartner, IsVendor
+from api.v1.permissions import IsAdmin, IsCashier, IsCustomer, IsPartner, IsStaff, IsVendor
 from api.v1.serializers.notifications import NotificationSerializer
 from system_jobs.models import Notification
 
@@ -258,3 +258,11 @@ class VendorNotificationListView(NotificationListView):
 
 class VendorNotificationSummaryView(NotificationSummaryView):
     permission_classes = [permissions.IsAuthenticated, IsVendor]
+
+
+class StaffNotificationListView(NotificationListView):
+    permission_classes = [permissions.IsAuthenticated, IsStaff]
+
+
+class StaffNotificationSummaryView(NotificationSummaryView):
+    permission_classes = [permissions.IsAuthenticated, IsStaff]

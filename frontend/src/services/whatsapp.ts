@@ -107,6 +107,7 @@ export type DirectWhatsAppComposePayload = {
   items_summary?: string;
   source_model?: string;
   source_id?: string;
+  send_push?: boolean;
 };
 
 export interface WhatsAppPartySearchItem {

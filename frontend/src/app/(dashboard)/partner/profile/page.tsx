@@ -83,7 +83,7 @@ function ReadonlyField({ label, value, icon: Icon }: { label: string; value?: st
     <div className="flex items-start gap-3 rounded-xl border border-border bg-muted/40 px-4 py-3">
       {Icon ? <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : null}
       <div className="min-w-0 flex-1">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</div>
+        <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</div>
         <div className="mt-0.5 text-sm font-semibold text-foreground break-words">{value || "—"}</div>
       </div>
     </div>

@@ -153,3 +153,17 @@ export async function listVendorNotifications(params?: {
 export async function getVendorNotificationSummary(): Promise<NotificationSummaryResponse> {
   return apiFetch("/vendor/notifications/summary/");
 }
+
+export async function listStaffNotifications(params?: {
+  module?: string;
+  category?: string;
+  severity?: string;
+  unread?: boolean;
+  limit?: number;
+}): Promise<NotificationListResponse> {
+  return apiFetch(`/staff/notifications/${buildQuery(params ?? {})}`);
+}
+
+export async function getStaffNotificationSummary(): Promise<NotificationSummaryResponse> {
+  return apiFetch("/staff/notifications/summary/");
+}

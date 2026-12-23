@@ -51,28 +51,46 @@ export default function VendorPurchaseReturnsPage() {
           />
         ) : null}
         {!loading && !error && rows.length > 0 ? (
-          <div className="overflow-auto rounded-2xl border border-border/70 bg-[var(--surface-card-elevated)] text-sm shadow-[inset_0_1px_0_var(--hairline-shine)]">
-            <table className="w-full min-w-[720px] text-left">
-              <thead className="bg-muted/50">
-                <tr>
-                  <th className="p-3">Return</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3 text-right">Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row, idx) => (
-                  <tr key={idx} className="border-t border-border">
-                    <td className="p-3 font-medium">{String(row.return_no ?? "—")}</td>
-                    <td className="p-3">
-                      <ERPStatusBadge status={String(row.status ?? "—")} />
-                    </td>
-                    <td className="p-3 text-right tabular-nums">{String(row.grand_total ?? "—")}</td>
+          <>
+            {/* Mobile Card View */}
+            <div className="space-y-3 md:hidden">
+              {rows.map((row, idx) => (
+                <div key={idx} className="rounded-2xl border border-border bg-card p-4 shadow-xs space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-foreground">{String(row.return_no ?? "—")}</span>
+                    <ERPStatusBadge status={String(row.status ?? "—")} />
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>Grand total</span>
+                    <span className="text-sm font-bold tabular-nums text-foreground">{String(row.grand_total ?? "—")}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {/* Desktop Table View */}
+            <div className="hidden overflow-auto rounded-2xl border border-border/70 bg-[var(--surface-card-elevated)] text-sm shadow-[inset_0_1px_0_var(--hairline-shine)] md:block">
+              <table className="w-full text-left">
+                <thead className="bg-muted/50">
+                  <tr>
+                    <th className="p-3">Return</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3 text-right">Total</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {rows.map((row, idx) => (
+                    <tr key={idx} className="border-t border-border">
+                      <td className="p-3 font-medium">{String(row.return_no ?? "—")}</td>
+                      <td className="p-3">
+                        <ERPStatusBadge status={String(row.status ?? "—")} />
+                      </td>
+                      <td className="p-3 text-right tabular-nums">{String(row.grand_total ?? "—")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         ) : null}
       </ERPSectionShell>
     </ERPPageShell>

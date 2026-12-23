@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
-import DashboardShell from "@/components/layout/DashboardShell";
-import RoleGuard from "@/components/guards/RoleGuard";
+import VendorShellRouter from "@/components/layout/VendorShellRouter";
 import { buildPortalMetadata } from "@/lib/portal-metadata";
 
 export const metadata: Metadata = buildPortalMetadata(
@@ -11,9 +10,5 @@ export const metadata: Metadata = buildPortalMetadata(
 );
 
 export default function VendorLayout({ children }: { children: ReactNode }) {
-  return (
-    <RoleGuard allowedRoles={["VENDOR"]}>
-      <DashboardShell>{children}</DashboardShell>
-    </RoleGuard>
-  );
+  return <VendorShellRouter>{children}</VendorShellRouter>;
 }

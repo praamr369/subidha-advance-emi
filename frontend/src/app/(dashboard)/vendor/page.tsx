@@ -109,7 +109,7 @@ function StatusPill({ status }: { status?: string }) {
       ? "bg-red-50 text-red-800 border-red-200"
       : "bg-muted text-muted-foreground border-border";
   return (
-    <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${cls}`}>
+    <span className={`inline-flex rounded-full border px-2 py-0.5 text-xs font-semibold uppercase tracking-wide ${cls}`}>
       {status ?? "—"}
     </span>
   );
@@ -147,7 +147,7 @@ function KPICard({ label, value, sub, href, icon, tone }: {
       }`} />
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">{label}</div>
+          <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{label}</div>
           <div className="mt-2 text-2xl font-bold text-foreground tabular-nums">{value}</div>
           {sub ? <div className="mt-1 text-xs text-muted-foreground">{sub}</div> : null}
         </div>
@@ -181,7 +181,7 @@ function ProductCard({ product }: { product: VendorProduct }) {
             sizes="(max-width: 768px) 50vw, 25vw"
           />
           {isApproved ? (
-            <div className="absolute right-2 top-2 flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow">
+            <div className="absolute right-2 top-2 flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white shadow">
               <CheckCircle2 className="h-3 w-3" /> Approved
             </div>
           ) : null}
@@ -190,7 +190,7 @@ function ProductCard({ product }: { product: VendorProduct }) {
         <div className="relative flex h-36 w-full items-center justify-center bg-muted/50">
           <Package className="h-10 w-10 text-muted-foreground/40" />
           {isApproved ? (
-            <div className="absolute right-2 top-2 flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white shadow">
+            <div className="absolute right-2 top-2 flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white shadow">
               <CheckCircle2 className="h-3 w-3" /> Approved
             </div>
           ) : null}
@@ -199,7 +199,7 @@ function ProductCard({ product }: { product: VendorProduct }) {
       <div className="p-3">
         <div className="truncate text-sm font-semibold text-foreground">{name}</div>
         {product.product_code ? (
-          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">{product.product_code}</div>
+          <div className="mt-0.5 font-mono text-xs text-muted-foreground">{product.product_code}</div>
         ) : null}
         <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           {product.category ? (
@@ -331,7 +331,7 @@ export default function VendorDashboardPage() {
           <div className="flex flex-1 items-center gap-3">
             <WorkspaceBrandMark size={32} variant="onLight" className="rounded-xl shadow-xs" />
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">{brandConfig.companyName} · Vendor Portal</div>
+              <div className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">{brandConfig.companyName} · Vendor Portal</div>
               <div className="text-lg font-bold text-foreground">Dashboard</div>
             </div>
           </div>
@@ -347,7 +347,7 @@ export default function VendorDashboardPage() {
             <Link href={ROUTES.vendor.notifications} className="relative flex h-8 w-8 items-center justify-center rounded-xl border border-border bg-card hover:bg-muted">
               <Bell className="h-4 w-4" />
               {unread > 0 ? (
-                <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-destructive text-[9px] font-bold text-destructive-foreground">
+                <span className="absolute -right-1 -top-1 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-destructive px-1 text-xs font-bold leading-none text-destructive-foreground">
                   {unread > 9 ? "9+" : unread}
                 </span>
               ) : null}
@@ -554,11 +554,11 @@ export default function VendorDashboardPage() {
                     <table className="w-full text-sm">
                       <thead>
                         <tr className="border-b border-border bg-muted/40">
-                          <th className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">PO Number</th>
-                          <th className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Date</th>
-                          <th className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Items</th>
-                          <th className="px-4 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Status</th>
-                          <th className="px-4 py-2.5 text-right text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Action</th>
+                          <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">PO Number</th>
+                          <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">Date</th>
+                          <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">Items</th>
+                          <th className="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">Status</th>
+                          <th className="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wide text-muted-foreground">Action</th>
                         </tr>
                       </thead>
                       <tbody>

@@ -2,23 +2,48 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { type ReactNode, useCallback, useState } from "react";
+import {
+  Bell,
+  CalendarDays,
+  ChevronRight,
+  ClipboardList,
+  FileText,
+  Home,
+  LayoutGrid,
+  LogOut,
+  User,
+  Wallet,
+} from "lucide-react";
 
-import RoleGuard from "@/components/guards/RoleGuard";
-import { ROUTES } from "@/lib/routes";
-import { LogOut } from "lucide-react";
-import { useLogout } from "@/hooks/useLogout";
 import { WorkspaceBrandMark } from "@/components/brand/WorkspaceBrandMark";
+import { InstallAppMenuItem } from "@/components/common/PwaInstallPrompt";
+import { PushNotificationToggle } from "@/components/common/PushNotificationToggle";
+import RoleGuard from "@/components/guards/RoleGuard";
+import RoleSidebar from "@/components/layout/RoleSidebar";
 import { brandConfig } from "@/config/brand";
+import { useAuth } from "@/hooks/useAuth";
+import { useLogout } from "@/hooks/useLogout";
+import { ROUTES } from "@/lib/routes";
+import { cn } from "@/lib/utils";
 
 const STAFF_NAV = [
-  { href: ROUTES.staff.dashboard, label: "Dashboard" },
-  { href: ROUTES.staff.profile, label: "My Profile" },
-  { href: ROUTES.staff.attendance, label: "Attendance" },
-  { href: ROUTES.staff.leave, label: "Leave" },
-  { href: ROUTES.staff.payslips, label: "Payslips" },
-  { href: ROUTES.staff.salary, label: "Salary Summary" },
-];
+  { href: ROUTES.staff.dashboard, label: "Dashboard", icon: Home },
+  { href: ROUTES.staff.tasks, label: "My Tasks", icon: ClipboardList },
+  { href: ROUTES.staff.attendance, label: "Attendance", icon: CalendarDays },
+  { href: ROUTES.staff.leave, label: "Leave", icon: CalendarDays },
+  { href: ROUTES.staff.payslips, label: "Payslips", icon: FileText },
+  { href: ROUTES.staff.salary, label: "Salary", icon: Wallet },
+  { href: ROUTES.staff.notifications, label: "Alerts", icon: Bell },
+  { href: ROUTES.staff.profile, label: "Profile", icon: User },
+] as const;
+
+const STAFF_MOBILE_TABS = [
+  { href: ROUTES.staff.dashboard, label: "Home", icon: Home },
+  { href: ROUTES.staff.tasks, label: "Tasks", icon: ClipboardList },
+  { href: ROUTES.staff.attendance, label: "Attendance", icon: CalendarDays },
+  { href: ROUTES.staff.payslips, label: "Payslips", icon: FileText },
+] as const;
 
 function isActive(pathname: string, href: string): boolean {
   if (href === ROUTES.staff.dashboard) return pathname === href;
@@ -27,30 +52,44 @@ function isActive(pathname: string, href: string): boolean {
 
 export default function StaffShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() || "";
+  const { user } = useAuth();
   const { logout, isLoggingOut } = useLogout();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const displayName = user?.name || "Staff";
+  const openMenu = useCallback(() => setMobileMenuOpen(true), []);
+  const closeMenu = useCallback(() => setMobileMenuOpen(false), []);
 
   return (
     <RoleGuard allowedRoles={["STAFF"]}>
-      <div className="min-h-screen bg-background text-foreground">
-        <header className="border-b border-border bg-card/95 px-4 py-4 shadow-sm">
-          <div className="mx-auto flex max-w-7xl flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-center gap-3">
-              <WorkspaceBrandMark size={36} variant="onLight" className="rounded-xl shadow-xs" />
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{brandConfig.companyName} · Staff Portal</div>
-                <div className="text-lg font-bold text-foreground">My work, attendance, and payroll</div>
+      <div className="relative flex min-h-screen flex-col overflow-x-clip bg-background text-foreground">
+        {/* Sticky Mobile-First Top Header */}
+        <header className="sticky top-0 z-30 border-b border-border bg-card/95 px-4 py-3 shadow-xs backdrop-blur-xl">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <WorkspaceBrandMark size={34} variant="onLight" className="shrink-0 rounded-xl shadow-xs" />
+              <div className="min-w-0">
+                <div className="truncate text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                  {brandConfig.companyName} · Staff Portal
+                </div>
+                <div className="truncate text-sm font-bold text-foreground sm:text-base">
+                  {displayName}
+                </div>
               </div>
             </div>
-            <nav className="flex flex-wrap gap-2">
+
+            {/* Desktop Navigation */}
+            <nav className="hidden items-center gap-1.5 lg:flex" aria-label="Staff navigation">
               {STAFF_NAV.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}
-                  className={`inline-flex min-h-[44px] items-center rounded-xl border px-3.5 py-2 text-sm font-bold transition touch-manipulation active:scale-95 ${
+                  className={cn(
+                    "inline-flex min-h-[40px] items-center rounded-xl border px-3 py-1.5 text-xs font-bold transition",
                     isActive(pathname, item.href)
-                      ? "border-foreground bg-foreground text-background"
+                      ? "border-primary bg-primary text-primary-foreground"
                       : "border-border bg-background text-foreground hover:bg-muted"
-                  }`}
+                  )}
                 >
                   {item.label}
                 </Link>
@@ -59,15 +98,133 @@ export default function StaffShell({ children }: { children: ReactNode }) {
                 type="button"
                 onClick={logout}
                 disabled={isLoggingOut}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-border bg-background px-3.5 py-2 text-sm font-bold text-destructive transition hover:bg-destructive hover:text-destructive-foreground active:scale-95 touch-manipulation disabled:opacity-50"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-bold text-destructive transition hover:bg-destructive hover:text-destructive-foreground disabled:opacity-50"
               >
-                <LogOut className="h-4 w-4" />
-                {isLoggingOut ? "Logging out..." : "Logout"}
+                <LogOut className="size-3.5" />
+                {isLoggingOut ? "..." : "Logout"}
               </button>
             </nav>
+
+            {/* Mobile Header Actions */}
+            <div className="flex items-center gap-1.5 lg:hidden">
+              <Link
+                href={ROUTES.staff.notifications}
+                className="inline-flex size-10 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-95"
+                aria-label="Notifications"
+              >
+                <Bell className="size-5" />
+              </Link>
+              <button
+                type="button"
+                onClick={logout}
+                disabled={isLoggingOut}
+                className="inline-flex size-10 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-95 disabled:opacity-50"
+                aria-label="Sign out"
+              >
+                <LogOut className="size-5" />
+              </button>
+            </div>
           </div>
         </header>
-        <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>
+
+        <main className="mx-auto w-full max-w-7xl flex-1 px-3 py-4 pb-24 sm:px-4 sm:py-6 lg:pb-8">
+          {children}
+        </main>
+
+        {/* Mobile Bottom Navigation */}
+        <nav
+          className="fixed inset-x-0 bottom-0 z-40 flex h-16 items-stretch border-t border-border bg-card/95 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-md lg:hidden"
+          aria-label="Staff mobile navigation"
+        >
+          {STAFF_MOBILE_TABS.map((tab) => {
+            const active = isActive(pathname, tab.href);
+            return (
+              <Link
+                key={tab.href}
+                href={tab.href}
+                className={cn(
+                  "relative flex min-h-[48px] flex-1 flex-col items-center justify-center gap-1 py-1 text-xs font-semibold transition-colors touch-manipulation",
+                  active ? "text-primary" : "text-muted-foreground active:text-foreground"
+                )}
+              >
+                <tab.icon className={cn("size-5", active && "scale-105")} />
+                <span>{tab.label}</span>
+                {active ? <span className="absolute top-0 h-0.5 w-8 rounded-full bg-primary" /> : null}
+              </Link>
+            );
+          })}
+          <button
+            type="button"
+            onClick={openMenu}
+            className="flex min-h-[48px] flex-1 flex-col items-center justify-center gap-1 py-1 text-xs font-semibold text-muted-foreground transition-colors active:text-foreground touch-manipulation"
+            aria-label="Open staff menu"
+          >
+            <LayoutGrid className="size-5" />
+            <span>More</span>
+          </button>
+        </nav>
+
+        {/* Mobile Slide-Over Drawer */}
+        <RoleSidebar mobile alwaysDrawer mobileOpen={mobileMenuOpen} onOverlayClick={closeMenu}>
+          <div className="flex h-full flex-col overflow-y-auto bg-card p-4 text-card-foreground">
+            <div className="mb-5 flex items-center justify-between border-b border-border pb-3">
+              <div className="flex items-center gap-2.5">
+                <WorkspaceBrandMark size={32} variant="onLight" className="rounded-lg shadow-xs" />
+                <div>
+                  <h2 className="text-sm font-bold text-foreground">{brandConfig.companyName}</h2>
+                  <p className="text-xs text-muted-foreground">{displayName} · Staff</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close menu"
+                onClick={closeMenu}
+                className="rounded-full bg-muted p-2 text-muted-foreground transition hover:bg-muted/80"
+              >
+                <ChevronRight className="size-4 rotate-180" />
+              </button>
+            </div>
+
+            <nav className="flex flex-col gap-1.5">
+              {STAFF_NAV.map((item) => {
+                const active = isActive(pathname, item.href);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={closeMenu}
+                    className={cn(
+                      "flex min-h-[44px] items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-medium transition-colors active:scale-95",
+                      active
+                        ? "bg-primary/10 font-bold text-primary"
+                        : "text-foreground hover:bg-muted"
+                    )}
+                  >
+                    <item.icon className={cn("size-5", active ? "text-primary" : "text-muted-foreground")} />
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </nav>
+
+            <div className="mt-auto space-y-3 border-t border-border pt-5 pb-4">
+              <PushNotificationToggle compact />
+              <InstallAppMenuItem onComplete={closeMenu} />
+              <button
+                type="button"
+                onClick={() => {
+                  closeMenu();
+                  logout();
+                }}
+                disabled={isLoggingOut}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-destructive/10 px-4 py-2.5 text-sm font-bold text-destructive transition hover:bg-destructive/20 disabled:opacity-50"
+              >
+                <LogOut className="size-4" />
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </RoleSidebar>
       </div>
     </RoleGuard>
   );

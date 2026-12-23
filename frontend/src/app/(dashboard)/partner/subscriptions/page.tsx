@@ -237,7 +237,7 @@ export default function PartnerSubscriptionsPage() {
               className="flex items-center gap-3 rounded-2xl border border-border bg-card p-4 min-h-[72px] shadow-sm transition active:scale-[0.98] touch-manipulation"
             >
               <div className="flex flex-col items-center justify-center min-w-[54px] px-2 py-1.5 shrink-0 rounded-xl bg-primary/10 text-primary">
-                <span className="text-[10px] font-bold uppercase tracking-wider opacity-75">SFEMI</span>
+                <span className="text-xs font-bold uppercase tracking-wider opacity-75">SFEMI</span>
                 <span className="text-xs font-black">#{row.lucky_number ?? "—"}</span>
               </div>
               <div className="min-w-0 flex-1">

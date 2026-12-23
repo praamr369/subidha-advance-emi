@@ -171,7 +171,47 @@ export default function StaffLeavePage() {
             </div>
           </section>
 
-          <section className="overflow-x-auto rounded-2xl border border-border bg-card shadow-sm">
+          {/* Mobile Card View */}
+          <section className="space-y-3 md:hidden">
+            {requests.length === 0 ? (
+              <div className="rounded-2xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">
+                No leave requests yet.
+              </div>
+            ) : (
+              requests.map((row) => (
+                <div key={row.id} className="rounded-2xl border border-border bg-card p-4 shadow-sm space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-bold text-foreground">{row.leave_type_name}</div>
+                      <div className="font-mono text-xs text-muted-foreground">{row.request_no}</div>
+                    </div>
+                    <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-bold text-foreground">{row.status}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span>{row.start_date} → {row.end_date}</span>
+                    <span className="font-semibold text-foreground">{row.day_count}d</span>
+                    {(Boolean(row.is_half_day) || Number(row.day_count) === 0.5) ? (
+                      <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-800 dark:bg-violet-950/50 dark:text-violet-300">
+                        Half Day
+                      </span>
+                    ) : null}
+                  </div>
+                  {row.reason ? <p className="text-xs text-muted-foreground">{row.reason}</p> : null}
+                  {row.status === "DRAFT" ? (
+                    <button
+                      onClick={() => void handleCancel(row.id)}
+                      className="inline-flex min-h-[38px] items-center justify-center rounded-xl border border-red-200 bg-red-50 px-3.5 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
+                    >
+                      Cancel Request
+                    </button>
+                  ) : null}
+                </div>
+              ))
+            )}
+          </section>
+
+          {/* Desktop Table View */}
+          <section className="hidden overflow-x-auto rounded-2xl border border-border bg-card shadow-sm md:block">
             <table className="min-w-full divide-y divide-border text-sm">
               <thead className="bg-muted/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>
@@ -198,7 +238,7 @@ export default function StaffLeavePage() {
                       <td className="px-4 py-3">
                         {row.day_count}d
                         {(Boolean(row.is_half_day) || Number(row.day_count) === 0.5) ? (
-                          <span className="ml-1.5 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-800">
+                          <span className="ml-1.5 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-semibold text-violet-800 dark:bg-violet-950/50 dark:text-violet-300">
                             Half Day
                           </span>
                         ) : null}
@@ -209,7 +249,7 @@ export default function StaffLeavePage() {
                         {row.status === "DRAFT" ? (
                           <button
                             onClick={() => void handleCancel(row.id)}
-                            className="rounded-lg border border-red-200 bg-red-50 px-3 py-1 text-xs font-semibold text-red-800 hover:bg-red-100"
+                            className="rounded-lg border border-red-200 bg-red-50 px-3 py-1 text-xs font-semibold text-red-800 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
                           >
                             Cancel
                           </button>

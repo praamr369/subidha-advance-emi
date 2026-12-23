@@ -1505,8 +1505,9 @@ def queue_whatsapp_message(
     dedupe_key: str | None = None,
     phone: str | None = None,
     language: str = "en",
+    send_push: bool = True,
 ) -> WhatsAppMessage | None:
-    """Queue one message. Returns None (never raises) when it cannot be queued."""
+    """Queue one message and mirror to free Web Push on commit. Returns None (never raises) when it cannot be queued."""
     try:
         if customer is None and subscription is not None:
             customer = getattr(subscription, "customer", None)
@@ -1531,7 +1532,7 @@ def queue_whatsapp_message(
             if existing:
                 return existing
         with transaction.atomic():
-            return WhatsAppMessage.objects.create(
+            msg = WhatsAppMessage.objects.create(
                 event_type=event_type,
                 customer=customer,
                 subscription=subscription,
@@ -1543,6 +1544,31 @@ def queue_whatsapp_message(
                 source_id=str(source_id or ""),
                 dedupe_key=dedupe_key,
             )
+            if send_push:
+                batch_code = str(ctx.get("batch_code") or "")
+                msg_pk = msg.pk
+
+                def _dispatch_push():
+                    try:
+                        from reminders.services.web_push_service import send_push_for_whatsapp_event
+
+                        send_push_for_whatsapp_event(
+                            event_type=event_type,
+                            body=body,
+                            customer=customer,
+                            subscription=subscription,
+                            phone_e164=phone_e164,
+                            source_model=source_model,
+                            source_id=source_id,
+                            batch_code=batch_code,
+                            language=language,
+                            tag=f"wa-{msg_pk}",
+                        )
+                    except Exception:  # pragma: no cover - push must never break outbox
+                        logger.warning("Push mirror callback failed for WA#%s", msg_pk)
+
+                transaction.on_commit(_dispatch_push)
+            return msg
     except IntegrityError:
         # Lost a dedupe race to a concurrent writer: the message already exists.
         return WhatsAppMessage.objects.filter(dedupe_key=dedupe_key).first() if dedupe_key else None

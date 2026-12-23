@@ -13,7 +13,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useLogout } from "@/hooks/useLogout";
 import { InstallAppMenuItem } from "@/components/common/PwaInstallPrompt";
 import { PushNotificationToggle } from "@/components/common/PushNotificationToggle";
-import { LogOut, FileText, ScrollText, Bell, LineChart, Package, ShieldCheck, CreditCard, ChevronRight } from "lucide-react";
+import { LogOut, FileText, ScrollText, Bell, LineChart, Package, ShieldCheck, CreditCard, ChevronRight, Home, Users, Wallet, ClipboardList, Wrench, User, BadgePercent } from "lucide-react";
 import Link from "next/link";
 
 export default function PartnerShellRouter({ children }: { children: ReactNode }) {
@@ -77,14 +77,31 @@ export default function PartnerShellRouter({ children }: { children: ReactNode }
               </button>
             </div>
 
-            <nav className="flex flex-col gap-2">
+            <nav className="flex flex-col gap-1">
+              <p className="px-4 pt-1 pb-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">Overview</p>
+              <SidebarLink href="/partner" icon={Home} label="Dashboard" onClick={closeMobileMenu} />
+              <SidebarLink href="/partner/customers" icon={Users} label="Customers" onClick={closeMobileMenu} />
+              <SidebarLink href="/partner/subscriptions" icon={ScrollText} label="Subscriptions" onClick={closeMobileMenu} />
               <SidebarLink href="/partner/catalog" icon={Package} label="Product Catalog" onClick={closeMobileMenu} />
+
+              <p className="px-4 pt-3 pb-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">Requests &amp; Service</p>
+              <SidebarLink href="/partner/subscription-requests" icon={ClipboardList} label="Subscription Requests" onClick={closeMobileMenu} />
+              <SidebarLink href="/partner/product-requests" icon={ClipboardList} label="Product Requests" onClick={closeMobileMenu} />
               <SidebarLink href="/partner/contract-amendments" icon={ScrollText} label="Contract Amendments" onClick={closeMobileMenu} />
               <SidebarLink href="/partner/kyc-requests" icon={ShieldCheck} label="KYC Requests" onClick={closeMobileMenu} />
+              <SidebarLink href="/partner/service-desk" icon={Wrench} label="Service Desk" onClick={closeMobileMenu} />
+
+              <p className="px-4 pt-3 pb-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">Money &amp; Reports</p>
+              <SidebarLink href="/partner/collections" icon={Wallet} label="Collections" onClick={closeMobileMenu} />
+              <SidebarLink href="/partner/collection-requests" icon={Wallet} label="Collection Requests" onClick={closeMobileMenu} />
               <SidebarLink href="/partner/payments" icon={CreditCard} label="Payments History" onClick={closeMobileMenu} />
+              <SidebarLink href="/partner/commissions" icon={BadgePercent} label="Commissions" onClick={closeMobileMenu} />
               <SidebarLink href="/partner/payouts" icon={FileText} label="Payouts" onClick={closeMobileMenu} />
               <SidebarLink href="/partner/reports" icon={LineChart} label="Reports" onClick={closeMobileMenu} />
+
+              <p className="px-4 pt-3 pb-1 text-xs font-bold uppercase tracking-wider text-muted-foreground">Account</p>
               <SidebarLink href="/partner/notifications" icon={Bell} label="Notifications" onClick={closeMobileMenu} />
+              <SidebarLink href="/partner/profile" icon={User} label="My Profile &amp; KYC" onClick={closeMobileMenu} />
             </nav>
 
             <div className="mt-auto pt-6 pb-4 space-y-3">
@@ -114,7 +131,7 @@ function SidebarLink({ href, icon: Icon, label, onClick }: { href: string; icon:
     <Link
       href={href}
       onClick={onClick}
-      className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium text-foreground transition-colors hover:bg-muted active:scale-95"
+      className="flex min-h-[44px] items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted active:scale-95"
     >
       <Icon className="size-5 text-muted-foreground" />
       {label}

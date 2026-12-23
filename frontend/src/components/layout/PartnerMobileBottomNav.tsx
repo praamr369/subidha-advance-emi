@@ -69,7 +69,7 @@ export default function PartnerMobileBottomNav({ pathname, onOpenMenu }: Props) 
       {TABS.map((tab) => {
         const isActive = tab.match ? tab.match(pathname) : false;
         const commonCls = cn(
-          "flex flex-1 flex-col items-center justify-center gap-1 text-[11px] font-bold tracking-wide transition-colors min-h-[48px] py-1 touch-manipulation",
+          "flex flex-1 flex-col items-center justify-center gap-1 text-xs font-bold tracking-wide transition-colors min-h-[48px] py-1 touch-manipulation",
           isActive
             ? "text-primary"
             : "text-muted-foreground active:text-foreground"

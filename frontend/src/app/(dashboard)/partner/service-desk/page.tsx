@@ -290,7 +290,7 @@ export default function PartnerServiceDeskPage() {
               className="flex flex-col items-start gap-1 rounded-2xl border border-border bg-background p-3 text-left transition hover:border-primary/50 hover:bg-muted/40"
             >
               <div className="text-xs font-bold text-foreground">{p.title}</div>
-              <div className="text-[11px] text-muted-foreground leading-tight">{p.subtitle}</div>
+              <div className="text-xs text-muted-foreground leading-tight">{p.subtitle}</div>
             </button>
           ))}
         </div>

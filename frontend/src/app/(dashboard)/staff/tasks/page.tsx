@@ -25,15 +25,15 @@ function formatDate(value: string | null): string {
 }
 
 const PRIORITY_STYLE: Record<string, string> = {
-  HIGH: "bg-red-100 text-red-700",
-  MEDIUM: "bg-amber-100 text-amber-700",
+  HIGH: "bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-300",
+  MEDIUM: "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300",
   LOW: "bg-muted text-muted-foreground",
 };
 
 const STATUS_STYLE: Record<string, string> = {
-  OPEN: "bg-blue-100 text-blue-700",
-  IN_PROGRESS: "bg-amber-100 text-amber-700",
-  DONE: "bg-green-100 text-green-700",
+  OPEN: "bg-blue-100 text-blue-800 dark:bg-blue-950/50 dark:text-blue-300",
+  IN_PROGRESS: "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300",
+  DONE: "bg-green-100 text-green-800 dark:bg-green-950/50 dark:text-green-300",
   CANCELLED: "bg-muted text-muted-foreground",
 };
 
@@ -149,9 +149,9 @@ export default function StaffTasksPage() {
           <button
             key={key}
             onClick={() => setFilter(key)}
-            className={`rounded-full px-3 py-1 text-sm font-medium capitalize transition ${
+            className={`rounded-full px-3.5 py-1.5 text-sm font-medium capitalize transition min-h-[38px] touch-manipulation ${
               filter === key
-                ? "bg-blue-100 text-blue-700"
+                ? "bg-primary text-primary-foreground"
                 : "bg-muted text-muted-foreground hover:bg-muted/70"
             }`}
           >
@@ -161,7 +161,7 @@ export default function StaffTasksPage() {
       </div>
 
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
           {error}
         </div>
       )}

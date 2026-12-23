@@ -86,7 +86,7 @@ function KpiCard({ icon, label, value, sub, href, tone = "default" }: KpiCardPro
         {icon}
       </div>
       <div className="min-w-0 flex-1">
-        <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground truncate">{label}</p>
+        <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground truncate">{label}</p>
         <p className={`mt-0.5 text-2xl font-black tracking-tight ${valueClass}`}>{value}</p>
         {sub ? <p className="mt-0.5 text-xs font-medium text-muted-foreground truncate">{sub}</p> : null}
       </div>
@@ -348,11 +348,11 @@ export default function PartnerDashboardPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-bold text-foreground">{item.customer_name || "Customer"}</span>
                         {overdue ? (
-                          <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-red-700 dark:bg-red-900/40 dark:text-red-300">
+                          <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-red-700 dark:bg-red-900/40 dark:text-red-300">
                             Overdue {item.overdue_days ? `${item.overdue_days}d` : ""}
                           </span>
                         ) : (
-                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+                          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
                             Due soon
                           </span>
                         )}
@@ -403,7 +403,7 @@ export default function PartnerDashboardPage() {
                     <div className="mt-0.5 text-xs text-muted-foreground">{item.subscription_number || "—"} · <span className="font-semibold text-foreground">{money(item.amount)}</span></div>
                   </div>
                   <div className="flex flex-col items-end gap-1">
-                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide ${statusColors[s] ?? "bg-muted text-muted-foreground"}`}>
+                    <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold uppercase tracking-wide ${statusColors[s] ?? "bg-muted text-muted-foreground"}`}>
                       {s === "UNDER_REVIEW" ? "Under Review" : s.charAt(0) + s.slice(1).toLowerCase()}
                     </span>
                     <span className="text-xs text-muted-foreground">{fmtDate(item.payment_date)}</span>
@@ -436,7 +436,7 @@ export default function PartnerDashboardPage() {
                 </div>
                 <div className="text-right">
                   <div className="text-sm font-bold text-emerald-700 dark:text-emerald-300">{money(item.amount)}</div>
-                  <div className="text-[10px] text-muted-foreground">{fmtDate(item.payment_date)}</div>
+                  <div className="text-xs text-muted-foreground">{fmtDate(item.payment_date)}</div>
                 </div>
               </div>
             ))}
@@ -500,7 +500,7 @@ export default function PartnerDashboardPage() {
                     <div className="p-3">
                       <div className="truncate text-sm font-bold text-foreground">{product.name}</div>
                       {product.category ? (
-                        <div className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
+                        <div className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
                           <Tag className="size-3" /> {product.category}
                         </div>
                       ) : null}
@@ -541,7 +541,7 @@ export default function PartnerDashboardPage() {
               <div className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
                 {icon}
               </div>
-              <span className="text-[11px] font-semibold text-foreground leading-tight">{label}</span>
+              <span className="text-xs font-semibold text-foreground leading-tight">{label}</span>
             </Link>
           ))}
         </div>
