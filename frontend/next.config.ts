@@ -185,6 +185,8 @@ function securityCspHeaders(): Array<{ key: string; value: string }> {
   connectSrc.add("https://stats.g.doubleclick.net");
   connectSrc.add("https://connect.facebook.net");
   connectSrc.add("https://www.facebook.com");
+  // Google Identity Services (Sign in with Google)
+  connectSrc.add("https://accounts.google.com");
 
   const csp = [
     "default-src 'self'",
@@ -193,11 +195,11 @@ function securityCspHeaders(): Array<{ key: string; value: string }> {
     "frame-ancestors 'self'",
     "form-action 'self'",
     "img-src 'self' data: blob: https: https://*.google-analytics.com https://*.googletagmanager.com https://www.facebook.com",
-    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://www.googletagmanager.com https://*.googletagmanager.com https://*.google-analytics.com https://connect.facebook.net",
-    "style-src 'self' 'unsafe-inline'",
+    "script-src 'self' 'unsafe-inline' https://accounts.google.com https://cdn.jsdelivr.net https://www.googletagmanager.com https://*.googletagmanager.com https://*.google-analytics.com https://connect.facebook.net",
+    "style-src 'self' 'unsafe-inline' https://accounts.google.com",
     "font-src 'self' data:",
     `connect-src ${Array.from(connectSrc).join(" ")}`,
-    "frame-src 'self' blob: data: https://www.google.com https://maps.google.com",
+    "frame-src 'self' blob: data: https://accounts.google.com https://www.google.com https://maps.google.com",
     "worker-src 'self' blob:",
   ].join("; ");
   return [{ key: "Content-Security-Policy", value: csp }];
