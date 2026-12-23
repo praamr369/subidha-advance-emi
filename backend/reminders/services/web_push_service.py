@@ -144,6 +144,12 @@ def _send_single(sub: PushSubscription, payload: str) -> tuple[bool, str]:
         return False, "pywebpush package is not installed on the server."
 
     private_key = (getattr(settings, "VAPID_PRIVATE_KEY", "") or "").strip()
+    if (private_key.startswith('"') and private_key.endswith('"')) or (
+        private_key.startswith("'") and private_key.endswith("'")
+    ):
+        private_key = private_key[1:-1].strip()
+    if "\\n" in private_key:
+        private_key = private_key.replace("\\n", "\n")
     claims_sub = _normalize_claims_email(getattr(settings, "VAPID_CLAIMS_EMAIL", ""))
 
     subscription_info = {

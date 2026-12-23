@@ -237,3 +237,38 @@ class WebPushApiAndServiceTests(TestCase):
         self.assertEqual(kwargs["phone_e164"], "919876500001")
         self.assertEqual(kwargs["language"], "hi")
 
+    @override_settings(
+        VAPID_PUBLIC_KEY="test-public-key",
+        VAPID_PRIVATE_KEY='"-----BEGIN PRIVATE KEY-----\\nABC123\\n-----END PRIVATE KEY-----\\n"',
+        VAPID_CLAIMS_EMAIL="mailto:test@subidha.local",
+    )
+    def test_private_key_normalizes_quotes_and_escaped_newlines(self):
+        web_push_service.save_push_subscription(
+            user=self.user_a,
+            endpoint="https://fcm.googleapis.com/fcm/send/pem-test-1",
+            p256dh="keyPem",
+            auth="authPem",
+        )
+        captured = {}
+
+        def fake_webpush(subscription_info, data, vapid_private_key, vapid_claims, ttl):
+            captured["key"] = vapid_private_key
+            return SimpleNamespace(status_code=201)
+
+        with (
+            patch.object(web_push_service, "_HAS_PYWEBPUSH", True),
+            patch.object(web_push_service, "WebPushException", FakeWebPushException),
+            patch.object(web_push_service, "webpush", side_effect=fake_webpush),
+        ):
+            res = web_push_service.send_push_to_user(
+                user=self.user_a,
+                title="Test",
+                body="PEM normalization",
+            )
+
+        self.assertEqual(res["sent"], 1)
+        self.assertEqual(
+            captured["key"],
+            "-----BEGIN PRIVATE KEY-----\nABC123\n-----END PRIVATE KEY-----\n",
+        )
+
