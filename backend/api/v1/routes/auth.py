@@ -213,9 +213,16 @@ urlpatterns = [
     path("resend-reset-otp/", resend_password_reset_otp_view, name="resend-reset-otp"),
     path("reset-password/", confirm_password_reset_view, name="reset-password"),
 ]
-from api.v1.views.auth_security import MFASetupView, SessionListView, SessionRevokeView, SessionRevokeAllView
+from api.v1.views.auth_security import (
+    MFASetupView,
+    SelfPasswordChangeView,
+    SessionListView,
+    SessionRevokeAllView,
+    SessionRevokeView,
+)
 
 urlpatterns.extend([
+    path("change-password/", SelfPasswordChangeView.as_view(), name="auth-change-password"),
     path("mfa/setup/", MFASetupView.as_view(), name="mfa-setup"),
     path("sessions/", SessionListView.as_view(), name="sessions-list"),
     path("sessions/<int:pk>/revoke/", SessionRevokeView.as_view(), name="session-revoke"),

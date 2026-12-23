@@ -14,6 +14,8 @@ import {
   AlertTriangle,
   KeyRound,
   ArrowLeft,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
 import ERPPageShell from "@/components/erp/ERPPageShell";
@@ -57,6 +59,15 @@ export default function MFASetupPage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [resetSubmitting, setResetSubmitting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
+
+  // Change password states
+  const [pwCurrent, setPwCurrent] = useState("");
+  const [pwNew, setPwNew] = useState("");
+  const [pwConfirm, setPwConfirm] = useState("");
+  const [pwVisible, setPwVisible] = useState(false);
+  const [pwSubmitting, setPwSubmitting] = useState(false);
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwSuccess, setPwSuccess] = useState<string | null>(null);
 
   async function loadMfa() {
     if (!accessToken) return;
@@ -159,6 +170,37 @@ export default function MFASetupPage() {
       setResetError(err instanceof Error ? err.message : "Failed to reset MFA. Check your password.");
     } finally {
       setResetSubmitting(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwError(null);
+    setPwSuccess(null);
+
+    if (pwNew !== pwConfirm) {
+      setPwError("New password and confirm password do not match.");
+      return;
+    }
+
+    setPwSubmitting(true);
+    try {
+      const res = await apiFetch<{ changed: boolean; detail: string }>("/api/v1/auth/change-password/", {
+        method: "POST",
+        body: {
+          current_password: pwCurrent,
+          new_password: pwNew,
+          confirm_password: pwConfirm,
+        },
+      });
+      setPwSuccess(res.detail || "Password changed successfully. Save it in Bitwarden.");
+      setPwCurrent("");
+      setPwNew("");
+      setPwConfirm("");
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : "Could not change password.");
+    } finally {
+      setPwSubmitting(false);
     }
   };
 
@@ -541,6 +583,100 @@ export default function MFASetupPage() {
           </div>
         </div>
       )}
+
+      {/* CHANGE MY PASSWORD */}
+      <div className="mt-6">
+        <ERPSectionShell
+          title="Change My Password"
+          description="Update your login password anytime. All active sessions will be cleared automatically after changing."
+        >
+          <form onSubmit={handleChangePassword} className="max-w-xl space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor="pw-current" className="text-sm font-medium text-foreground">
+                Current Password
+              </label>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  id="pw-current"
+                  type={pwVisible ? "text" : "password"}
+                  autoComplete="current-password"
+                  value={pwCurrent}
+                  onChange={(e) => setPwCurrent(e.target.value)}
+                  placeholder="Enter current password"
+                  className="h-11 w-full rounded-xl border border-border bg-card pl-10 pr-10 text-sm text-foreground outline-none transition focus-visible:border-[var(--ring)] focus-visible:ring-2 focus-visible:ring-[var(--ring)]/35"
+                  required
+                />
+                <button
+                  type="button"
+                  aria-label={pwVisible ? "Hide passwords" : "Show passwords"}
+                  onClick={() => setPwVisible((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  {pwVisible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label htmlFor="pw-new" className="text-sm font-medium text-foreground">
+                  New Password
+                </label>
+                <input
+                  id="pw-new"
+                  type={pwVisible ? "text" : "password"}
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={pwNew}
+                  onChange={(e) => setPwNew(e.target.value)}
+                  placeholder="Min 8 strong characters"
+                  className="h-11 w-full rounded-xl border border-border bg-card px-3.5 text-sm text-foreground outline-none transition focus-visible:border-[var(--ring)] focus-visible:ring-2 focus-visible:ring-[var(--ring)]/35"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="pw-confirm" className="text-sm font-medium text-foreground">
+                  Confirm New Password
+                </label>
+                <input
+                  id="pw-confirm"
+                  type={pwVisible ? "text" : "password"}
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={pwConfirm}
+                  onChange={(e) => setPwConfirm(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className="h-11 w-full rounded-xl border border-border bg-card px-3.5 text-sm text-foreground outline-none transition focus-visible:border-[var(--ring)] focus-visible:ring-2 focus-visible:ring-[var(--ring)]/35"
+                  required
+                />
+              </div>
+            </div>
+
+            {pwError ? (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
+                {pwError}
+              </div>
+            ) : null}
+
+            {pwSuccess ? (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+                {pwSuccess}
+              </div>
+            ) : null}
+
+            <button
+              type="submit"
+              disabled={pwSubmitting || !pwCurrent || !pwNew || !pwConfirm}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-5 text-sm font-semibold text-primary-foreground shadow transition hover:bg-primary/90 disabled:opacity-50"
+            >
+              <KeyRound className="h-4 w-4" />
+              {pwSubmitting ? "Updating Password..." : "Update Password"}
+            </button>
+          </form>
+        </ERPSectionShell>
+      </div>
     </ERPPageShell>
   );
 }

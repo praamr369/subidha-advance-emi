@@ -2,7 +2,9 @@ import pyotp
 import qrcode
 import io
 import base64
+from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -153,4 +155,56 @@ class SessionRevokeAllView(APIView):
             UserSession.objects.filter(user=request.user, is_active=True).update(is_active=False)
         
         return Response({"detail": "All sessions revoked successfully."})
+
+
+class SelfPasswordChangeView(APIView):
+    """Authenticated self-service password change for any user (incl. Admin)."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        current_password = str(request.data.get("current_password") or "")
+        new_password = str(request.data.get("new_password") or "")
+        confirm_password = str(request.data.get("confirm_password") or "")
+
+        if not current_password or not new_password or not confirm_password:
+            return Response(
+                {"detail": "Current password, new password, and confirm password are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if new_password != confirm_password:
+            return Response(
+                {"detail": "New password and confirm password do not match."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user = request.user
+        if not user.check_password(current_password):
+            return Response(
+                {"detail": "Current password is incorrect."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if user.check_password(new_password):
+            return Response(
+                {"detail": "New password must be different from your current password."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            validate_password(new_password, user=user)
+        except DjangoValidationError as exc:
+            msg = " ".join(exc.messages) if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        user.set_password(new_password)
+        user.save(update_fields=["password"])
+        UserSession.objects.filter(user=user).update(is_active=False)
+
+        return Response(
+            {
+                "changed": True,
+                "detail": "Password changed successfully. Active sessions were cleared; save the new password in Bitwarden.",
+            },
+            status=status.HTTP_200_OK,
+        )
 

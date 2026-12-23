@@ -174,3 +174,65 @@ class SecurityIdentityTests(TestCase):
         resp = client.post(reverse("login"), {"identifier": "admin", "password": "password", "mfa_code": spaced_code})
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
+    def test_self_password_change_endpoint(self):
+        client = APIClient()
+        url = reverse("auth-change-password")
+
+        # Unauthenticated blocked
+        self.assertIn(client.post(url, {}, format="json").status_code, {401, 403})
+
+        client.force_authenticate(user=self.admin_user)
+        UserSession.objects.create(user=self.admin_user, session_token="sess-test-1", is_active=True)
+
+        # Wrong current password
+        r_wrong = client.post(
+            url,
+            {
+                "current_password": "wrong",
+                "new_password": "NewStrongPassword#2027",
+                "confirm_password": "NewStrongPassword#2027",
+            },
+            format="json",
+        )
+        self.assertEqual(r_wrong.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Mismatch confirm password
+        r_mismatch = client.post(
+            url,
+            {
+                "current_password": "password",
+                "new_password": "NewStrongPassword#2027",
+                "confirm_password": "OtherStrongPassword#2027",
+            },
+            format="json",
+        )
+        self.assertEqual(r_mismatch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Reusing current password rejected
+        r_same = client.post(
+            url,
+            {
+                "current_password": "password",
+                "new_password": "password",
+                "confirm_password": "password",
+            },
+            format="json",
+        )
+        self.assertEqual(r_same.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Valid strong password updates hash and revokes sessions
+        r_ok = client.post(
+            url,
+            {
+                "current_password": "password",
+                "new_password": "NewStrongPassword#2027",
+                "confirm_password": "NewStrongPassword#2027",
+            },
+            format="json",
+        )
+        self.assertEqual(r_ok.status_code, status.HTTP_200_OK)
+        self.assertTrue(r_ok.data["changed"])
+        self.admin_user.refresh_from_db()
+        self.assertTrue(self.admin_user.check_password("NewStrongPassword#2027"))
+        self.assertFalse(UserSession.objects.filter(user=self.admin_user, is_active=True).exists())
+
