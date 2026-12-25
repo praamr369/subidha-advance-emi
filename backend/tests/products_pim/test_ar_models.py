@@ -612,3 +612,101 @@ class PimVideoMultipartUploadTests(TempMediaMixin, APITestCase):
         with self.assertRaises(ValidationError) as ctx:
             _save_pim_upload(None, fake_big, folder="pim/gallery", kind=MediaKind.VIDEO)
         self.assertIn("50 MB", str(ctx.exception))
+
+
+class VariantMediaIsolationTests(TempMediaMixin, APITestCase):
+    """Ensure Variant A's private photo never bleeds onto Variant B in list/detail APIs."""
+
+    def setUp(self):
+        super().setUp()
+        from products_pim.models import ProductVariant
+
+        self.admin = create_admin_user(username="iso_admin", phone="9364000897")
+        self.client.force_authenticate(user=self.admin)
+        category = ProductCategory.objects.create(name="Bedside", slug="bedside-iso-test")
+        self.base = PimProduct.objects.create(
+            code="BEDSIDE-BASE",
+            name="Bedside Tool",
+            category=category,
+            base_price=Decimal("0"),
+        )
+        self.child_a = PimProduct.objects.create(
+            code="BEDSIDE-MDF",
+            name="Bedside Tool (MDF)",
+            parent=self.base,
+            category=category,
+            base_price=Decimal("9630"),
+        )
+        self.child_b = PimProduct.objects.create(
+            code="BEDSIDE-SAGWAN",
+            name="Bedside Tool (Sagwan)",
+            parent=self.base,
+            category=category,
+            base_price=Decimal("10500"),
+        )
+        self.var_a = ProductVariant.objects.create(product=self.base, sku="BEDSIDE-MDF", price=Decimal("9630"))
+        self.var_b = ProductVariant.objects.create(product=self.base, sku="BEDSIDE-SAGWAN", price=Decimal("10500"))
+
+    @staticmethod
+    def _png(color) -> bytes:
+        import io
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (48, 48), color=color).save(buf, format="PNG")
+        return buf.getvalue()
+
+    def test_variant_a_photo_does_not_leak_to_variant_b_and_heroes_stay_independent(self):
+        from products_pim.serializers import PimProductListSerializer
+
+        # Upload photo for Variant A only
+        r_a = self.client.post(
+            MEDIA_URL,
+            {
+                "product": str(self.base.id),
+                "variant": str(self.var_a.id),
+                "kind": MediaKind.IMAGE,
+                "scope": MediaScope.VARIANT,
+                "is_hero": "true",
+                "file": SimpleUploadedFile("mdf.png", self._png((200, 180, 150)), content_type="image/png"),
+            },
+            format="multipart",
+        )
+        self.assertEqual(r_a.status_code, status.HTTP_201_CREATED)
+        url_a = r_a.data["file"]
+
+        data_a = PimProductListSerializer(self.child_a).data
+        data_b = PimProductListSerializer(self.child_b).data
+        # Variant A gets its own photo; Variant B MUST stay empty (no bleed!)
+        self.assertEqual(data_a["image"], url_a)
+        self.assertEqual(len(data_a["media_items"]), 1)
+        self.assertIsNone(data_b["image"], "Variant B must NOT inherit Variant A's private photo!")
+        self.assertEqual(data_b["media_items"], [])
+
+        # Upload a DIFFERENT photo for Variant B and mark it hero
+        r_b = self.client.post(
+            MEDIA_URL,
+            {
+                "product": str(self.base.id),
+                "variant": str(self.var_b.id),
+                "kind": MediaKind.IMAGE,
+                "scope": MediaScope.VARIANT,
+                "is_hero": "true",
+                "file": SimpleUploadedFile("sagwan.png", self._png((90, 50, 20)), content_type="image/png"),
+            },
+            format="multipart",
+        )
+        self.assertEqual(r_b.status_code, status.HTTP_201_CREATED)
+        url_b = r_b.data["file"]
+        self.assertNotEqual(url_a, url_b)
+
+        # Both variants keep their OWN distinct photo AND both remain hero in their own scope
+        item_a = ProductMediaItem.objects.get(pk=r_a.data["id"])
+        item_b = ProductMediaItem.objects.get(pk=r_b.data["id"])
+        self.assertTrue(item_a.is_hero)
+        self.assertTrue(item_b.is_hero)
+
+        data_a2 = PimProductListSerializer(self.child_a).data
+        data_b2 = PimProductListSerializer(self.child_b).data
+        self.assertEqual(data_a2["image"], url_a)
+        self.assertEqual(data_b2["image"], url_b)

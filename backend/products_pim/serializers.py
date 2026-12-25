@@ -439,7 +439,12 @@ def resolve_pim_variant_id(obj):
     return variant.id if variant else None
 
 
-def resolve_pim_image_url(obj, request=None, _visited: set[int] | None = None):
+def resolve_pim_image_url(
+    obj,
+    request=None,
+    _visited: set[int] | None = None,
+    _allow_variant_fallback: bool = True,
+):
     """
     Resolve canonical image URL for a PimProduct instance.
     Checks in order:
@@ -465,12 +470,19 @@ def resolve_pim_image_url(obj, request=None, _visited: set[int] | None = None):
         if resolved:
             return resolved
 
-    # Own media items (prioritizing shared ALL_VARIANTS hero first, then any shared, then variant media)
+    # Own media items (prioritizing shared ALL_VARIANTS hero first; when resolving
+    # as a parent fallback for a sibling child variant, NEVER leak another variant's
+    # private scope="VARIANT" photo!)
     if hasattr(obj, "media_items"):
         try:
             media_list = [
                 m for m in obj.media_items.all()
-                if getattr(m, "kind", None) == "IMAGE" and getattr(m, "file", None)
+                if getattr(m, "kind", None) == "IMAGE"
+                and getattr(m, "file", None)
+                and (
+                    _allow_variant_fallback
+                    or getattr(m, "scope", "ALL_VARIANTS") == "ALL_VARIANTS"
+                )
             ]
             if media_list:
                 media_list.sort(
@@ -505,8 +517,9 @@ def resolve_pim_image_url(obj, request=None, _visited: set[int] | None = None):
         if own_variant and getattr(own_variant, "image", None):
             return _resolve_absolute_media_url(request, own_variant.image)
 
-    # Base blueprint variants
-    if not getattr(obj, "parent_id", None) and hasattr(obj, "variants"):
+    # Base blueprint variants (only allowed when resolving the base row itself,
+    # NEVER when resolving a parent fallback for a child variant SKU)
+    if _allow_variant_fallback and not getattr(obj, "parent_id", None) and hasattr(obj, "variants"):
         try:
             for v in obj.variants.all():
                 if getattr(v, "image", None):
@@ -531,9 +544,15 @@ def resolve_pim_image_url(obj, request=None, _visited: set[int] | None = None):
         except Exception:
             pass
 
-    # Parent fallback
+    # Parent fallback: only inherit SHARED (ALL_VARIANTS) parent media/assets,
+    # never a sibling variant's private photo!
     if getattr(obj, "parent_id", None) and getattr(obj, "parent", None):
-        return resolve_pim_image_url(obj.parent, request=request, _visited=visited)
+        return resolve_pim_image_url(
+            obj.parent,
+            request=request,
+            _visited=visited,
+            _allow_variant_fallback=False,
+        )
 
     return None
 

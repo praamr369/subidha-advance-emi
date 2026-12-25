@@ -112,6 +112,20 @@ export default function ProductMediaGallery({ productId, variants = [] }: Props)
     if (pendingUpload.current.scope === "VARIANT" && pendingUpload.current.variant) {
       fd.append("variant", String(pendingUpload.current.variant.id));
     }
+    // Automatically star the first image uploaded into this exact scope/variant
+    if (kind === "IMAGE") {
+      const scopeVariantId = pendingUpload.current.scope === "VARIANT" ? pendingUpload.current.variant?.id : null;
+      const hasHeroInScope = items.some(
+        (i) =>
+          i.kind === "IMAGE" &&
+          i.is_hero &&
+          i.scope === pendingUpload.current.scope &&
+          (pendingUpload.current.scope !== "VARIANT" || i.variant === scopeVariantId)
+      );
+      if (!hasHeroInScope) {
+        fd.append("is_hero", "true");
+      }
+    }
     try {
       const created = await pimService.uploadMedia(fd);
       setItems((prev) => [...prev, created]);
@@ -160,9 +174,16 @@ export default function ProductMediaGallery({ productId, variants = [] }: Props)
   async function handleSetHero(id: number) {
     try {
       const updated = await pimService.setHeroMedia(id);
-      // Hero is per kind: starring a 3D model leaves the hero photo alone.
+      // Hero is scoped per kind + scope + variant (matches backend _clear_hero_in_scope),
+      // so starring Variant A's photo never clears Variant B's or Shared hero photos.
       setItems((prev) =>
-        prev.map((i) => (i.kind === updated.kind ? { ...i, is_hero: i.id === updated.id } : i))
+        prev.map((i) => {
+          const sameScope =
+            i.kind === updated.kind &&
+            i.scope === updated.scope &&
+            (updated.scope !== "VARIANT" || i.variant === updated.variant);
+          return sameScope ? { ...i, is_hero: i.id === updated.id } : i;
+        })
       );
     } catch {
       setError("Failed to set hero.");
@@ -395,7 +416,9 @@ function MediaCard({
 }
 
 function getRowMediaItems(product: PimProduct): PimProductListMediaItem[] {
-  if (product.media_items && product.media_items.length > 0) {
+  // Respect an explicit API media_items array (even when empty []) so child variants
+  // never fabricate a fake "own hero" thumbnail from a fallback product.image.
+  if (Array.isArray(product.media_items)) {
     return product.media_items;
   }
   if (product.image) {
@@ -493,9 +516,9 @@ export function ProductRowMediaCell({
     setError(null);
     setUploadingState({ kind, done: 0, total: list.length });
 
-    // Variant SKU rows upload to the parent blueprint with scope=VARIANT & matching ProductVariant id
+    // Variant SKU rows always keep scope=VARIANT so uploads never bleed across siblings
     const targetProductId = product.parent_id && product.variant_id ? product.parent_id : product.id;
-    const targetScope = product.parent_id && product.variant_id ? "VARIANT" : "ALL_VARIANTS";
+    const targetScope = product.parent_id ? "VARIANT" : "ALL_VARIANTS";
 
     let failed = 0;
     let firstError: string | null = null;
@@ -799,7 +822,7 @@ function ProductRowMediaModal({
     setError(null);
     setUploadingState({ kind, done: 0, total: list.length });
     const targetProductId = product.parent_id && product.variant_id ? product.parent_id : product.id;
-    const targetScope = product.parent_id && product.variant_id ? "VARIANT" : "ALL_VARIANTS";
+    const targetScope = product.parent_id ? "VARIANT" : "ALL_VARIANTS";
     const hasOwnImages = ownItems.some((item) => item.kind === "IMAGE");
 
     let failed = 0;
