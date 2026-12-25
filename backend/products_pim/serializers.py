@@ -159,7 +159,31 @@ class VariantAttributeValueSerializer(serializers.ModelSerializer):
         ]
 
 
+def _validate_media_location(value: str) -> str:
+    """Allow http(s) URLs (including local/internal hosts) or relative /media/ paths."""
+    cleaned = (value or "").strip()
+    if not cleaned:
+        return ""
+    if cleaned.startswith(("http://", "https://", "/")):
+        return cleaned
+    raise serializers.ValidationError("Enter a valid http(s) URL or relative media path.")
+
+
 class ProductVariantSerializer(serializers.ModelSerializer):
+    image = serializers.CharField(
+        max_length=500,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        validators=[_validate_media_location],
+    )
+    video = serializers.CharField(
+        max_length=500,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        validators=[_validate_media_location],
+    )
     attribute_values = VariantAttributeValueSerializer(many=True, read_only=True)
     quantity_on_hand = serializers.SerializerMethodField()
     is_low_stock = serializers.SerializerMethodField()
@@ -1384,6 +1408,20 @@ class PimProductCreateUpdateSerializer(serializers.ModelSerializer):
 
 
 class ProductVariantCreateSerializer(serializers.ModelSerializer):
+    image = serializers.CharField(
+        max_length=500,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        validators=[_validate_media_location],
+    )
+    video = serializers.CharField(
+        max_length=500,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        validators=[_validate_media_location],
+    )
     attribute_values = serializers.ListField(child=serializers.DictField(), write_only=True, required=False)
 
     class Meta:
@@ -1551,6 +1589,19 @@ def _check_model_file(upload, *, suffix, magic, label):
 
 
 class ProductMediaItemSerializer(serializers.ModelSerializer):
+    file = serializers.CharField(
+        max_length=500,
+        required=False,
+        allow_blank=True,
+        validators=[_validate_media_location],
+    )
+    ios_file = serializers.CharField(
+        max_length=500,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        validators=[_validate_media_location],
+    )
     file_url = serializers.SerializerMethodField()
     ios_file_url = serializers.SerializerMethodField()
     variant_sku = serializers.CharField(source="variant.sku", read_only=True, allow_null=True)
@@ -1563,7 +1614,6 @@ class ProductMediaItemSerializer(serializers.ModelSerializer):
             "title", "is_hero", "display_order", "created_at",
         ]
         read_only_fields = ["id", "created_at", "file_url", "ios_file_url", "variant_sku"]
-        extra_kwargs = {"ios_file": {"required": False, "allow_null": True}}
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

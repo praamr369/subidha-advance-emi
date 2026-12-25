@@ -42,6 +42,113 @@ from .serializers import (
     PriceListQuoteRequestSerializer,
 )
 
+_ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif", ".bmp"}
+_ALLOWED_VIDEO_EXTS = {".mp4", ".webm", ".mov", ".m4v", ".3gp"}
+_IMAGE_MIME_TO_EXT = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/avif": ".avif",
+    "image/bmp": ".bmp",
+}
+_VIDEO_MIME_TO_EXT = {
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
+    "video/quicktime": ".mov",
+    "video/x-m4v": ".m4v",
+    "video/3gpp": ".3gp",
+}
+
+
+def _copy_non_file_data(request) -> dict:
+    """Copy non-file fields without deepcopying TemporaryUploadedFile handles.
+
+    Django's QueryDict.copy() calls copy.deepcopy(), which raises
+    `TypeError: cannot pickle 'BufferedRandom' instances` for any multipart
+    upload larger than FILE_UPLOAD_MAX_MEMORY_SIZE (2.5 MB).
+    """
+    raw = request.data
+    file_keys = set(request.FILES.keys())
+    out: dict = {}
+    if hasattr(raw, "keys"):
+        for key in raw.keys():
+            if key in file_keys:
+                continue
+            out[key] = raw.get(key)
+    return out
+
+
+def _save_pim_upload(request, file_obj, *, folder: str, kind: str) -> str:
+    """Validate format/size, save upload with clean UUID filename, return URL."""
+    import os
+    import uuid
+    from django.core.files.storage import default_storage
+    from rest_framework.exceptions import ValidationError
+
+    orig_name = str(getattr(file_obj, "name", "") or "").strip()
+    _, raw_ext = os.path.splitext(orig_name)
+    ext = raw_ext.lower()
+    content_type = str(getattr(file_obj, "content_type", "") or "").split(";")[0].strip().lower()
+    size = int(getattr(file_obj, "size", 0) or 0)
+    upper_kind = str(kind or "IMAGE").upper()
+
+    if size <= 0:
+        raise ValidationError({"file": "Uploaded file is empty."})
+
+    if upper_kind == "IMAGE":
+        if size > 25 * 1024 * 1024:
+            raise ValidationError({"file": "Image must be under 25 MB."})
+        if ext not in _ALLOWED_IMAGE_EXTS:
+            ext = _IMAGE_MIME_TO_EXT.get(content_type, "")
+        if not ext:
+            raise ValidationError(
+                {"file": "Unsupported image format. Upload PNG, JPG, JPEG, WEBP, GIF, AVIF, or BMP."}
+            )
+        if ext in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
+            try:
+                from PIL import Image
+
+                file_obj.seek(0)
+                with Image.open(file_obj) as img:
+                    img.verify()
+            except Exception as exc:
+                raise ValidationError(
+                    {"file": "Uploaded file is not a valid or readable image."}
+                ) from exc
+            finally:
+                file_obj.seek(0)
+    elif upper_kind == "VIDEO":
+        if size > 50 * 1024 * 1024:
+            raise ValidationError({"file": "Video must be under 50 MB."})
+        if ext not in _ALLOWED_VIDEO_EXTS:
+            ext = _VIDEO_MIME_TO_EXT.get(content_type, "")
+        if not ext:
+            raise ValidationError(
+                {"file": "Unsupported video format. Upload MP4, WEBM, MOV, M4V, or 3GP."}
+            )
+    elif upper_kind == "MODEL_3D":
+        if size > 25 * 1024 * 1024:
+            raise ValidationError({"file": "3D model must be under 25 MB."})
+        file_obj.seek(0)
+        head = file_obj.read(4)
+        file_obj.seek(0)
+        if ext == ".usdz":
+            if head != b"PK\x03\x04":
+                raise ValidationError({"ios_file": "This does not look like a valid .usdz file."})
+        else:
+            if ext != ".glb" or head != b"glTF":
+                raise ValidationError({"file": "This does not look like a valid .glb file."})
+    else:
+        if not ext:
+            ext = ".bin"
+
+    filename = f"{uuid.uuid4().hex[:12]}{ext}"
+    file_obj.seek(0)
+    path = default_storage.save(f"{folder}/{filename}", file_obj)
+    return request.build_absolute_uri(default_storage.url(path))
+
 
 class AttributeOptionViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAuthenticated, IsAdmin]
@@ -1501,24 +1608,21 @@ class ProductVariantViewSet(viewsets.ModelViewSet):
             logging.getLogger(__name__).warning("Failed to record variant audit log: %s", e)
 
     def _handle_variant_file_uploads(self, request):
-        data = request.data.copy() if hasattr(request.data, "copy") else request.data
-        from django.core.files.storage import default_storage
-        import uuid
-        
-        if 'image' in request.FILES:
-            file_obj = request.FILES['image']
-            ext = file_obj.name.split('.')[-1] if '.' in file_obj.name else 'bin'
-            filename = f"{uuid.uuid4().hex[:10]}.{ext}"
-            path = default_storage.save(f"pim/variants/{filename}", file_obj)
-            data['image'] = request.build_absolute_uri(default_storage.url(path))
-            
-        if 'video' in request.FILES:
-            file_obj = request.FILES['video']
-            ext = file_obj.name.split('.')[-1] if '.' in file_obj.name else 'bin'
-            filename = f"{uuid.uuid4().hex[:10]}.{ext}"
-            path = default_storage.save(f"pim/variants/videos/{filename}", file_obj)
-            data['video'] = request.build_absolute_uri(default_storage.url(path))
-            
+        data = _copy_non_file_data(request)
+        if "image" in request.FILES:
+            data["image"] = _save_pim_upload(
+                request,
+                request.FILES["image"],
+                folder="pim/variants",
+                kind="IMAGE",
+            )
+        if "video" in request.FILES:
+            data["video"] = _save_pim_upload(
+                request,
+                request.FILES["video"],
+                folder="pim/variants/videos",
+                kind="VIDEO",
+            )
         return data
 
     def create(self, request, *args, **kwargs):
@@ -2200,25 +2304,23 @@ class ProductMediaItemViewSet(viewsets.ModelViewSet):
             qs = qs.filter(kind=kind)
         return qs
 
-    def _handle_file_uploads(self, request):
-        data = request.data.copy() if hasattr(request.data, "copy") else request.data
-        from django.core.files.storage import default_storage
-        import uuid
-        
-        if 'file' in request.FILES:
-            file_obj = request.FILES['file']
-            ext = file_obj.name.split('.')[-1] if '.' in file_obj.name else 'bin'
-            filename = f"{uuid.uuid4().hex[:10]}.{ext}"
-            path = default_storage.save(f"pim/gallery/{filename}", file_obj)
-            data['file'] = request.build_absolute_uri(default_storage.url(path))
-            
-        if 'ios_file' in request.FILES:
-            file_obj = request.FILES['ios_file']
-            ext = file_obj.name.split('.')[-1] if '.' in file_obj.name else 'bin'
-            filename = f"{uuid.uuid4().hex[:10]}.{ext}"
-            path = default_storage.save(f"pim/models/ios/{filename}", file_obj)
-            data['ios_file'] = request.build_absolute_uri(default_storage.url(path))
-            
+    def _handle_file_uploads(self, request, fallback_kind="IMAGE"):
+        data = _copy_non_file_data(request)
+        kind = str(data.get("kind") or fallback_kind or "IMAGE").upper()
+        if "file" in request.FILES:
+            data["file"] = _save_pim_upload(
+                request,
+                request.FILES["file"],
+                folder="pim/gallery",
+                kind=kind,
+            )
+        if "ios_file" in request.FILES:
+            data["ios_file"] = _save_pim_upload(
+                request,
+                request.FILES["ios_file"],
+                folder="pim/models/ios",
+                kind="MODEL_3D",
+            )
         return data
 
     def _clear_hero_in_scope(self, item):
@@ -2250,7 +2352,7 @@ class ProductMediaItemViewSet(viewsets.ModelViewSet):
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop('partial', False)
         instance = self.get_object()
-        data = self._handle_file_uploads(request)
+        data = self._handle_file_uploads(request, fallback_kind=instance.kind)
         serializer = self.get_serializer(instance, data=data, partial=partial)
         serializer.is_valid(raise_exception=True)
         self.perform_update(serializer)

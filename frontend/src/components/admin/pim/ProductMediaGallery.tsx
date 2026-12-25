@@ -34,8 +34,12 @@ type UploadTarget = { scope: "ALL_VARIANTS"; variant?: undefined } | { scope: "V
 
 const MB = 1024 * 1024;
 const LIMITS: Record<UploadKind, { accept: string; maxBytes: number; label: string }> = {
-  IMAGE: { accept: "image/*", maxBytes: 25 * MB, label: "Image" },
-  VIDEO: { accept: "video/mp4,video/webm,video/quicktime", maxBytes: 50 * MB, label: "Video" },
+  IMAGE: { accept: "image/png,image/jpeg,image/webp,image/gif,image/avif,image/*", maxBytes: 25 * MB, label: "Image" },
+  VIDEO: {
+    accept: "video/mp4,video/webm,video/quicktime,video/x-m4v,video/3gpp,.mp4,.webm,.mov,.m4v,.3gp,video/*",
+    maxBytes: 50 * MB,
+    label: "Video",
+  },
   MODEL_3D: { accept: ".glb,model/gltf-binary", maxBytes: 25 * MB, label: "3D model" },
 };
 
@@ -565,7 +569,7 @@ export function ProductRowMediaCell({
       <input
         ref={videoInputRef}
         type="file"
-        accept="video/mp4,video/webm,video/quicktime,video/*"
+        accept={LIMITS.VIDEO.accept}
         multiple
         className="hidden"
         onChange={(e) => {
@@ -881,7 +885,7 @@ function ProductRowMediaModal({
         <input
           ref={videoInputRef}
           type="file"
-          accept="video/mp4,video/webm,video/quicktime,video/*"
+          accept={LIMITS.VIDEO.accept}
           multiple
           className="hidden"
           onChange={(e) => {

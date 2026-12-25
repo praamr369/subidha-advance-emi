@@ -386,3 +386,229 @@ class ArAdminActionTests(TempMediaMixin, APITestCase):
         response = self.client.post(f"{PRODUCTS_URL}fill_ar_sizes/")
 
         self.assertIn(response.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+
+class PimImageMultipartUploadTests(TempMediaMixin, APITestCase):
+    """Ensure PNG, JPEG, WEBP, uppercase extensions, and >2.5MB TemporaryUploadedFiles upload cleanly."""
+
+    def setUp(self):
+        super().setUp()
+        self.admin = create_admin_user(username="img_admin", phone="9364000899")
+        self.client.force_authenticate(user=self.admin)
+        category = ProductCategory.objects.create(name="Tables", slug="tables-img-test")
+        self.product = PimProduct.objects.create(
+            code="IMG-TABLE",
+            name="Bedside Table",
+            category=category,
+            base_price=Decimal("9630"),
+        )
+
+    @staticmethod
+    def _make_image_bytes(fmt: str, size=(64, 64)) -> bytes:
+        import io
+        from PIL import Image
+
+        buf = io.BytesIO()
+        img = Image.new("RGB", size, color=(120, 80, 50))
+        img.save(buf, format=fmt)
+        return buf.getvalue()
+
+    def test_upload_png_jpeg_webp_and_uppercase(self):
+        cases = [
+            ("photo.png", "PNG", "image/png", ".png"),
+            ("photo.PNG", "PNG", "image/png", ".png"),
+            ("photo.jpg", "JPEG", "image/jpeg", ".jpg"),
+            ("photo.jpeg", "JPEG", "image/jpeg", ".jpeg"),
+            ("photo.webp", "WEBP", "image/webp", ".webp"),
+            ("Gemini_Generated_Image_7efbc41c72563ebe (4).png", "PNG", "image/png", ".png"),
+        ]
+        for filename, fmt, ctype, expected_ext in cases:
+            payload = self._make_image_bytes(fmt)
+            upload = SimpleUploadedFile(filename, payload, content_type=ctype)
+            resp = self.client.post(
+                MEDIA_URL,
+                {
+                    "product": str(self.product.id),
+                    "kind": MediaKind.IMAGE,
+                    "scope": MediaScope.ALL_VARIANTS,
+                    "file": upload,
+                },
+                format="multipart",
+            )
+            self.assertEqual(resp.status_code, status.HTTP_201_CREATED, f"Failed for {filename}: {resp.data}")
+            self.assertTrue(resp.data["file"].endswith(expected_ext), f"Bad saved URL: {resp.data['file']}")
+
+    def test_upload_large_png_over_2_5mb_does_not_crash(self):
+        """Regression: QueryDict.copy() crashed with BufferedRandom pickle error on >2.5MB files."""
+        import os
+        import tempfile
+        from django.core.files.uploadedfile import TemporaryUploadedFile
+
+        raw_png = self._make_image_bytes("PNG", size=(32, 32))
+        # Pad PNG tail with harmless trailing bytes so size exceeds FILE_UPLOAD_MAX_MEMORY_SIZE (2.5MB)
+        # while remaining a readable PNG for Pillow Image.verify().
+        padded = raw_png + (b"\x00" * (2_800_000))
+        upload = TemporaryUploadedFile(
+            "Gemini_Generated_Image_7efbc41c72563ebe (4).png",
+            "image/png",
+            len(padded),
+            "utf-8",
+        )
+        upload.write(padded)
+        upload.seek(0)
+        try:
+            resp = self.client.post(
+                MEDIA_URL,
+                {
+                    "product": str(self.product.id),
+                    "kind": MediaKind.IMAGE,
+                    "scope": MediaScope.ALL_VARIANTS,
+                    "file": upload,
+                },
+                format="multipart",
+            )
+        finally:
+            upload.close()
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED, f"Large PNG failed: {resp.data}")
+        self.assertTrue(resp.data["file"].endswith(".png"))
+
+    def test_rejects_corrupted_fake_png_with_400(self):
+        fake = SimpleUploadedFile("fake.png", b"not an image at all", content_type="image/png")
+        resp = self.client.post(
+            MEDIA_URL,
+            {
+                "product": str(self.product.id),
+                "kind": MediaKind.IMAGE,
+                "scope": MediaScope.ALL_VARIANTS,
+                "file": fake,
+            },
+            format="multipart",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("file", resp.data)
+
+    def test_rejects_unsupported_extension_with_400(self):
+        bad = SimpleUploadedFile("doc.pdf", b"%PDF-1.4", content_type="application/pdf")
+        resp = self.client.post(
+            MEDIA_URL,
+            {
+                "product": str(self.product.id),
+                "kind": MediaKind.IMAGE,
+                "scope": MediaScope.ALL_VARIANTS,
+                "file": bad,
+            },
+            format="multipart",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("file", resp.data)
+
+
+class PimVideoMultipartUploadTests(TempMediaMixin, APITestCase):
+    """Ensure MP4, WEBM, MOV, M4V, 3GP, and >2.5MB video uploads work on gallery and variants."""
+
+    def setUp(self):
+        super().setUp()
+        self.admin = create_admin_user(username="vid_admin", phone="9364000898")
+        self.client.force_authenticate(user=self.admin)
+        category = ProductCategory.objects.create(name="Beds", slug="beds-vid-test")
+        self.product = PimProduct.objects.create(
+            code="VID-BED",
+            name="Teak Bed",
+            category=category,
+            base_price=Decimal("32000"),
+        )
+
+    def test_upload_video_formats_and_uppercase(self):
+        minimal_mp4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+        cases = [
+            ("tour.mp4", "video/mp4", ".mp4"),
+            ("TOUR.MP4", "video/mp4", ".mp4"),
+            ("clip.webm", "video/webm", ".webm"),
+            ("iphone.mov", "video/quicktime", ".mov"),
+            ("promo.m4v", "video/x-m4v", ".m4v"),
+            ("mobile.3gp", "video/3gpp", ".3gp"),
+            ("Teak Bed Video (1).mp4", "video/mp4", ".mp4"),
+        ]
+        for filename, ctype, expected_ext in cases:
+            upload = SimpleUploadedFile(filename, minimal_mp4, content_type=ctype)
+            resp = self.client.post(
+                MEDIA_URL,
+                {
+                    "product": str(self.product.id),
+                    "kind": MediaKind.VIDEO,
+                    "scope": MediaScope.ALL_VARIANTS,
+                    "file": upload,
+                },
+                format="multipart",
+            )
+            self.assertEqual(resp.status_code, status.HTTP_201_CREATED, f"Failed for {filename}: {resp.data}")
+            self.assertTrue(resp.data["file"].endswith(expected_ext), f"Bad saved URL: {resp.data['file']}")
+            self.assertEqual(resp.data["kind"], MediaKind.VIDEO)
+
+    def test_upload_large_mp4_over_2_5mb_does_not_crash(self):
+        """Regression: QueryDict.copy() crashed with BufferedRandom pickle error on >2.5MB videos."""
+        from django.core.files.uploadedfile import TemporaryUploadedFile
+
+        payload = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + (b"\x00" * 3_000_000)
+        upload = TemporaryUploadedFile("Showroom Tour (2).mp4", "video/mp4", len(payload), "utf-8")
+        upload.write(payload)
+        upload.seek(0)
+        try:
+            resp = self.client.post(
+                MEDIA_URL,
+                {
+                    "product": str(self.product.id),
+                    "kind": MediaKind.VIDEO,
+                    "scope": MediaScope.ALL_VARIANTS,
+                    "file": upload,
+                },
+                format="multipart",
+            )
+        finally:
+            upload.close()
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED, f"Large MP4 failed: {resp.data}")
+        self.assertTrue(resp.data["file"].endswith(".mp4"))
+
+    def test_rejects_empty_and_unsupported_video(self):
+        empty = SimpleUploadedFile("empty.mp4", b"", content_type="video/mp4")
+        r_empty = self.client.post(
+            MEDIA_URL,
+            {
+                "product": str(self.product.id),
+                "kind": MediaKind.VIDEO,
+                "scope": MediaScope.ALL_VARIANTS,
+                "file": empty,
+            },
+            format="multipart",
+        )
+        self.assertEqual(r_empty.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("file", r_empty.data)
+
+        bad = SimpleUploadedFile("notes.txt", b"hello", content_type="text/plain")
+        r_bad = self.client.post(
+            MEDIA_URL,
+            {
+                "product": str(self.product.id),
+                "kind": MediaKind.VIDEO,
+                "scope": MediaScope.ALL_VARIANTS,
+                "file": bad,
+            },
+            format="multipart",
+        )
+        self.assertEqual(r_bad.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("file", r_bad.data)
+
+    def test_rejects_video_over_50mb_without_crashing(self):
+        from types import SimpleNamespace
+        from rest_framework.exceptions import ValidationError
+        from products_pim.viewsets import _save_pim_upload
+
+        fake_big = SimpleNamespace(
+            name="huge.mp4",
+            content_type="video/mp4",
+            size=51 * 1024 * 1024,
+            seek=lambda _pos: None,
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            _save_pim_upload(None, fake_big, folder="pim/gallery", kind=MediaKind.VIDEO)
+        self.assertIn("50 MB", str(ctx.exception))

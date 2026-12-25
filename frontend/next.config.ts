@@ -195,6 +195,7 @@ function securityCspHeaders(): Array<{ key: string; value: string }> {
     "frame-ancestors 'self'",
     "form-action 'self'",
     "img-src 'self' data: blob: https: https://*.google-analytics.com https://*.googletagmanager.com https://www.facebook.com",
+    "media-src 'self' data: blob: https:",
     "script-src 'self' 'unsafe-inline' https://accounts.google.com https://cdn.jsdelivr.net https://www.googletagmanager.com https://*.googletagmanager.com https://*.google-analytics.com https://connect.facebook.net",
     "style-src 'self' 'unsafe-inline' https://accounts.google.com",
     "font-src 'self' data:",
