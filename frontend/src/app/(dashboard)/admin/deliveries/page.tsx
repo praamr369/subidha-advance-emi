@@ -23,6 +23,7 @@ import {
   createAdminDelivery,
   getAdminDeliverySourceDirectSalePrefill,
   getAdminDeliverySourceSubscriptionPrefill,
+  getPhasedReleaseQueue,
   listAdminDeliveries,
   listAdminDeliverySourceDirectSales,
   listAdminDeliverySourceSubscriptions,
@@ -33,6 +34,7 @@ import {
   type DeliverySourceDirectSale,
   type DeliveryStatus,
   type DeliverySourceSubscription,
+  type PhasedReleaseLane,
   type SubscriptionPlanType,
   type SubscriptionDeliveryProgress,
 } from "@/services/deliveries";
@@ -204,6 +206,72 @@ export default function AdminDeliveriesPage() {
   const [dsSourceResults, setDsSourceResults] = useState<DeliverySourceDirectSale[]>([]);
   const [selectedDsSource, setSelectedDsSource] = useState<DeliverySourceDirectSale | null>(null);
   const [dsPrefillLoading, setDsPrefillLoading] = useState(false);
+
+  const [phasedQueueOpen, setPhasedQueueOpen] = useState(false);
+  const [phasedBatchId, setPhasedBatchId] = useState("");
+  const [phasedMinMonths, setPhasedMinMonths] = useState(10);
+  const [phasedMaxMonths, setPhasedMaxMonths] = useState<"12" | "all">("12");
+  const [phasedZeroArrears, setPhasedZeroArrears] = useState(true);
+  const [phasedIncludeReleased, setPhasedIncludeReleased] = useState(false);
+  const [phasedQuery, setPhasedQuery] = useState("");
+
+  const phasedQueueQuery = useQuery({
+    queryKey: [
+      "admin-phased-release-queue",
+      phasedBatchId,
+      phasedMinMonths,
+      phasedMaxMonths,
+      phasedZeroArrears,
+      phasedIncludeReleased,
+      phasedQuery,
+    ],
+    queryFn: () =>
+      getPhasedReleaseQueue({
+        batch_id: phasedBatchId || null,
+        min_paid_months: phasedMinMonths,
+        max_paid_months: phasedMaxMonths === "all" ? "all" : Number(phasedMaxMonths),
+        zero_arrears_only: phasedZeroArrears,
+        include_released: phasedIncludeReleased,
+        q: phasedQuery,
+        limit: 150,
+      }),
+    enabled: phasedQueueOpen,
+  });
+
+  function phasedLaneBadge(lane: PhasedReleaseLane): { label: string; cls: string } {
+    switch (lane) {
+      case "SFEMI_BENEFICIARY":
+        return {
+          label: "SFEMI Beneficiary",
+          cls: "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-200",
+        };
+      case "TENURE_COMPLETED":
+        return {
+          label: "Tenure Completed",
+          cls: "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-700 dark:bg-sky-950/60 dark:text-sky-200",
+        };
+      case "PHASED_RELEASE_WINDOW":
+        return {
+          label: "M10–12 Phased Eligible",
+          cls: "border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200",
+        };
+      case "ARREARS_HOLD":
+        return {
+          label: "Arrears Hold",
+          cls: "border-red-300 bg-red-50 text-red-800 dark:border-red-700 dark:bg-red-950/60 dark:text-red-200",
+        };
+      case "ALREADY_RELEASED":
+        return {
+          label: "Already Released",
+          cls: "border-border bg-muted text-foreground",
+        };
+      default:
+        return {
+          label: "Below Window",
+          cls: "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200",
+        };
+    }
+  }
 
   useEffect(() => {
     setQInput(initialQ);
@@ -641,6 +709,263 @@ export default function AdminDeliveriesPage() {
             {message}
           </div>
         ) : null}
+
+        <div className="order-0">
+          <SectionCard
+            title="SFEMI Phased Release Queue (Months 10–12)"
+            description="Read-only operational queue for 90+ member SFEMI batches. Separates SFEMI Beneficiaries, completed tenures, and regular non-selected accounts ready for Admin-approved gradual release based on payment posture and zero arrears. Does not alter any EMI or waiver math."
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPhasedQueueOpen((prev) => !prev)}
+                  className="inline-flex h-9 items-center justify-center rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground transition hover:opacity-90"
+                >
+                  {phasedQueueOpen ? "Hide Phased Release Queue" : "Open Phased Release Queue (M10–12)"}
+                </button>
+                <Link
+                  href={ROUTES.admin.controlPolicies}
+                  className="inline-flex h-9 items-center justify-center rounded-xl border border-border bg-background px-3.5 text-sm font-medium text-foreground transition hover:bg-muted"
+                >
+                  Review / Sync Live Policies
+                </Link>
+              </div>
+              <span className="text-xs font-medium text-muted-foreground">
+                Immediate delivery lane: Direct Sale / Hire-Purchase (70%–80% upfront)
+              </span>
+            </div>
+
+            {phasedQueueOpen ? (
+              <div className="mt-4 space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 dark:border-emerald-800 dark:bg-emerald-950/40">
+                    <div className="text-xs font-medium text-emerald-800 dark:text-emerald-200">SFEMI Beneficiaries Ready</div>
+                    <div className="mt-1 text-xl font-semibold tabular-nums text-emerald-950 dark:text-emerald-100">
+                      {phasedQueueQuery.data?.summary.beneficiary_ready_count ?? "—"}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-800 dark:bg-sky-950/40">
+                    <div className="text-xs font-medium text-sky-800 dark:text-sky-200">Tenure Completed Ready</div>
+                    <div className="mt-1 text-xl font-semibold tabular-nums text-sky-950 dark:text-sky-100">
+                      {phasedQueueQuery.data?.summary.completed_ready_count ?? "—"}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 dark:border-indigo-800 dark:bg-indigo-950/40">
+                    <div className="text-xs font-medium text-indigo-800 dark:text-indigo-200">M10–12 Clean Candidates</div>
+                    <div className="mt-1 text-xl font-semibold tabular-nums text-indigo-950 dark:text-indigo-100">
+                      {phasedQueueQuery.data?.summary.phased_candidate_count ?? "—"}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-red-200 bg-red-50/70 p-3 dark:border-red-800 dark:bg-red-950/40">
+                    <div className="text-xs font-medium text-red-800 dark:text-red-200">Held (Overdue Arrears)</div>
+                    <div className="mt-1 text-xl font-semibold tabular-nums text-red-950 dark:text-red-100">
+                      {phasedQueueQuery.data?.summary.arrears_held_count ?? "—"}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-border bg-muted/40 p-3">
+                    <div className="text-xs font-medium text-muted-foreground">Already Delivered</div>
+                    <div className="mt-1 text-xl font-semibold tabular-nums text-foreground">
+                      {phasedQueueQuery.data?.summary.already_delivered_count ?? "—"}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5">
+                  <select
+                    value={phasedBatchId}
+                    onChange={(event) => setPhasedBatchId(event.target.value)}
+                    aria-label="Filter phased release by SFEMI batch"
+                    className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  >
+                    <option value="">All SFEMI batches</option>
+                    {(phasedQueueQuery.data?.batches ?? []).map((b) => (
+                      <option key={b.id} value={String(b.id)}>
+                        {b.batch_code} ({b.duration_months}m · {b.status})
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={String(phasedMinMonths)}
+                    onChange={(event) => setPhasedMinMonths(Number(event.target.value))}
+                    aria-label="Minimum paid EMI months"
+                    className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  >
+                    <option value="9">Min 9 paid months</option>
+                    <option value="10">Min 10 paid months</option>
+                    <option value="11">Min 11 paid months</option>
+                    <option value="12">Min 12 paid months</option>
+                  </select>
+                  <select
+                    value={phasedMaxMonths}
+                    onChange={(event) => setPhasedMaxMonths(event.target.value as "12" | "all")}
+                    aria-label="Maximum paid EMI months"
+                    className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  >
+                    <option value="12">Up to Month 12</option>
+                    <option value="all">Up to full tenure</option>
+                  </select>
+                  <input
+                    value={phasedQuery}
+                    onChange={(event) => setPhasedQuery(event.target.value)}
+                    placeholder="Search name, phone, SFEMI ID, product"
+                    className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+                  />
+                  <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-foreground">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={phasedZeroArrears}
+                        onChange={(event) => setPhasedZeroArrears(event.target.checked)}
+                        className="h-4 w-4 rounded border-border"
+                      />
+                      Zero arrears only
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={phasedIncludeReleased}
+                        onChange={(event) => setPhasedIncludeReleased(event.target.checked)}
+                        className="h-4 w-4 rounded border-border"
+                      />
+                      Show released
+                    </label>
+                  </div>
+                </div>
+
+                {phasedQueueQuery.isLoading ? (
+                  <LoadingBlock label="Loading SFEMI phased release queue..." />
+                ) : phasedQueueQuery.error ? (
+                  <ErrorState
+                    title="Unable to load phased release queue"
+                    description={toErrorMessage(phasedQueueQuery.error, "Failed to load queue.")}
+                    onRetry={() => void phasedQueueQuery.refetch()}
+                  />
+                ) : (phasedQueueQuery.data?.results.length ?? 0) === 0 ? (
+                  <EmptyState
+                    title="No SFEMI accounts match this phased release filter"
+                    description="Try lowering minimum paid months, choosing another batch, or unchecking Zero arrears only to inspect held accounts."
+                  />
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-border">
+                    <table className="min-w-full divide-y divide-border text-sm">
+                      <thead className="bg-muted/60 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        <tr>
+                          <th className="px-3 py-2.5">SFEMI ID / Batch</th>
+                          <th className="px-3 py-2.5">Customer & KYC</th>
+                          <th className="px-3 py-2.5">Product</th>
+                          <th className="px-3 py-2.5">EMIs & Posture</th>
+                          <th className="px-3 py-2.5">Release Lane</th>
+                          <th className="px-3 py-2.5 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border bg-card">
+                        {(phasedQueueQuery.data?.results ?? []).map((row) => {
+                          const badge = phasedLaneBadge(row.release_lane);
+                          return (
+                            <tr key={row.subscription_id} className="hover:bg-muted/30">
+                              <td className="px-3 py-2.5 align-top">
+                                <div className="font-mono font-semibold text-foreground">
+                                  {row.sfemi_id_number ? `ID ${row.sfemi_id_number}` : `SUB-${row.subscription_id}`}
+                                </div>
+                                <div className="text-xs text-muted-foreground">
+                                  {row.batch_code || "No batch"}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 align-top">
+                                <div className="font-medium text-foreground">{row.customer_name || "—"}</div>
+                                <div className="text-xs text-muted-foreground">
+                                  {row.customer_phone || "—"} ·{" "}
+                                  <span
+                                    className={
+                                      row.kyc_verified
+                                        ? "font-medium text-emerald-700 dark:text-emerald-300"
+                                        : "font-medium text-amber-700 dark:text-amber-300"
+                                    }
+                                  >
+                                    {row.kyc_verified ? "KYC Verified" : "KYC Pending"}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 align-top">
+                                <div className="text-foreground">{row.product_name || "—"}</div>
+                                <div className="text-xs text-muted-foreground">
+                                  {row.subscription_number || row.contract_reference || `#${row.subscription_id}`}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 align-top">
+                                <div className="font-medium tabular-nums text-foreground">
+                                  {row.paid_emi_count}/{row.total_emi_count} paid ({row.paid_ratio_pct}%)
+                                  {row.waived_emi_count > 0 ? ` · ${row.waived_emi_count} waived` : ""}
+                                </div>
+                                <div
+                                  className={
+                                    row.overdue_emi_count === 0
+                                      ? "text-xs font-medium text-emerald-700 dark:text-emerald-300"
+                                      : "text-xs font-medium text-red-700 dark:text-red-300"
+                                  }
+                                >
+                                  {row.overdue_emi_count === 0
+                                    ? "Clean on-time (0 arrears)"
+                                    : `${row.overdue_emi_count} overdue EMI(s)`}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 align-top">
+                                <span
+                                  className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${badge.cls}`}
+                                >
+                                  {badge.label}
+                                </span>
+                                {row.latest_delivery_status ? (
+                                  <div className="mt-1 text-xs text-muted-foreground">
+                                    Delivery: {row.latest_delivery_status}
+                                  </div>
+                                ) : null}
+                              </td>
+                              <td className="px-3 py-2.5 text-right align-top">
+                                {row.has_delivered || row.has_open_delivery ? (
+                                  row.latest_delivery_id ? (
+                                    <Link
+                                      href={`/admin/deliveries/${row.latest_delivery_id}`}
+                                      className="inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-muted"
+                                    >
+                                      View Delivery
+                                    </Link>
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground">Released</span>
+                                  )
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setCreatePortfolio("ADVANCE_EMI");
+                                      void prefillFromSubscriptionId(row.subscription_id);
+                                      createSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                                    }}
+                                    className="inline-flex h-8 items-center justify-center rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
+                                  >
+                                    Prepare Delivery
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                      <span>
+                        Showing {phasedQueueQuery.data?.results.length ?? 0} of{" "}
+                        {phasedQueueQuery.data?.total_matched ?? 0} matched SFEMI accounts.
+                      </span>
+                      <span>{phasedQueueQuery.data?.safety_contract}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </SectionCard>
+        </div>
 
         <div className="order-1">
           <SectionCard

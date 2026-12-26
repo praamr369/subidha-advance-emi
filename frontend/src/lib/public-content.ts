@@ -53,7 +53,7 @@ export const HOW_IT_WORKS_STEPS: TimelineStep[] = [
   {
     title: "5. Transparent promotional cycle (Commit-then-Reveal)",
     description:
-      "Monthly draws use cryptographic SHA-256 commitment hashes published prior to the draw, proving outcomes cannot be retrospectively altered.",
+      "Monthly SFEMI promotional benefit selections use cryptographic SHA-256 commitment hashes published prior to the reveal, proving outcomes cannot be retrospectively altered.",
   },
   {
     title: "6. Approved future-EMI benefit or ownership completion",
@@ -121,8 +121,9 @@ export const PUBLIC_LEGAL_DISCLAIMER_POINTS = [
 export const READ_BEFORE_APPLY = {
   advanceEmi: [
     "SFEMI ID allocation (00–99) provides promotional-cycle eligibility only and does NOT guarantee any benefit.",
-    "Advance Delivery (60% to 80% down payment) unlocks immediate same-day delivery under Hire-Purchase title retention.",
-    "If an advance-delivery customer wins a draw, remaining future EMIs (20% to 40%) are 100% waived; ZERO cash refund is given for settled down payments.",
+    "Advance/same-day delivery is NOT bundled inside SFEMI; immediate delivery is available via the separate Direct Sale / Hire-Purchase lane (70% to 80% upfront, no SFEMI promotional selection).",
+    "For 90+ member batches, non-selected regular SFEMI payers with clean payment posture and credit approval may be gradually released between Months 10 and 12 (Admin Approval only; remaining EMIs continue).",
+    "If an SFEMI member is selected for a promotional benefit, remaining unpaid future EMIs are 100% waived; ZERO cash refund is given for already-settled EMIs.",
     "Subidha Furniture retains legal title until 100% settled and reserves enforceable 30-day default repossession rights.",
     "All payments must generate an official system receipt to be recognized as valid.",
   ],
@@ -198,11 +199,12 @@ export const ADVANCE_EMI_POLICY = {
       ],
     },
     {
-      title: "Advance Delivery Prepayment Provision (60%–80%)",
+      title: "Separate Direct HP Lane & Phased SFEMI Release (Months 10–12)",
       points: [
-        "Customers remitting an advance prepayment threshold (60% to 80% upfront) qualify for Same-Day Enrollment & Same-Day Delivery.",
+        "Immediate/same-day delivery is NOT mixed into SFEMI batches. Customers needing immediate possession use the separate Direct Sale / Hire-Purchase lane (70% to 80% upfront, remaining balance scheduled, without SFEMI promotional selection).",
+        "In 90+ member batches, non-selected regular SFEMI subscribers with strong on-time payment posture and credit clearance may be gradually released between Months 10 and 12 under explicit, audited Admin Approval.",
         "Physical handover requires verified customer ID, co-signed Delivery Handover Note, room photo, and GPS-tagged driver confirmation.",
-        "Subscriptions with advance delivery operate under Hire-Purchase principles with legal title retained by Subidha Furniture until full settlement.",
+        "Any goods delivered prior to 100% settlement operate under Hire-Purchase principles with legal title retained by Subidha Furniture until full settlement.",
       ],
     },
     {
@@ -489,24 +491,24 @@ export const FULL_PUBLIC_FAQ = [
       "No. An SFEMI ID provides eligibility only and never guarantees a benefit. Participation constitutes an installment purchase agreement, not an investment or prize entitlement.",
   },
   {
-    question: "Do I receive a refund of already-paid EMIs if I win?",
+    question: "Do I receive a refund of already-paid EMIs if I become an SFEMI Beneficiary?",
     answer:
-      "No. Winning waives 100% of future unpaid EMI installments from the winning month onward. Under our core append-only financial invariants, EMIs or advance down payments settled prior to the winning draw are non-refundable in cash, bank transfer, or credit. The customer receives full ownership title to the furniture without paying the remaining balance.",
+      "No. Becoming an SFEMI Beneficiary waives 100% of future unpaid EMI installments from the benefit month onward. Under our core append-only financial invariants, EMIs settled prior to the selection are non-refundable in cash, bank transfer, or credit. The customer receives full ownership title to the furniture without paying the remaining balance.",
   },
   {
-    question: "What is the Advance Delivery facility (60% to 80% prepayment)?",
+    question: "Can I get immediate delivery under SFEMI, or when is furniture delivered?",
     answer:
-      "Customers who prefer immediate furniture possession at enrollment may pay an advance prepayment threshold (between 60% and 80% of total contract value upfront). This unlocks Same-Day Enrollment & Same-Day Delivery under Hire-Purchase title retention. If this customer subsequently wins a draw, the remaining 20% to 40% unpaid installments are waived, with zero cash refund on settled advance payments.",
+      "Immediate/same-day delivery is NOT mixed into SFEMI batches so every member participates on equal monthly terms. If you want immediate delivery, choose our separate Direct Sale / Hire-Purchase lane (70% to 80% upfront, remaining balance on agreed schedule, without SFEMI promotional selection). Inside SFEMI, delivery unlocks upon promotional benefit selection (WON) or tenure completion (COMPLETED). For large 90+ member batches, management may also progressively release deliveries for regular, on-time payers between Months 10 and 12 based on payment posture, credit rules, and Admin Approval.",
   },
   {
     question: "What is Hire-Purchase Title Retention and Repossession?",
     answer:
-      "For products delivered under advance prepayment, legal title and ownership remain strictly with Subidha Furniture until 100% of the contract value is settled (either by completing remaining installments or via an audited draw waiver). In case of payment default exceeding thirty (30) days following formal notice, Subidha Furniture reserves the enforceable legal right to repossess the goods.",
+      "For products delivered before full settlement (via the separate Direct Sale / Hire-Purchase lane or Admin-approved phased SFEMI release), legal title and ownership remain strictly with Subidha Furniture until 100% of the contract value is settled (either by completing remaining installments or via an audited SFEMI promotional benefit waiver). In case of payment default exceeding thirty (30) days following formal notice, Subidha Furniture reserves the enforceable legal right to repossess the goods.",
   },
   {
-    question: "How is the monthly fair draw conducted transparently?",
+    question: "How is the monthly SFEMI promotional selection conducted transparently?",
     answer:
-      "Draws use a cryptographic SHA-256 commit-then-reveal protocol. Prior to the draw, a commitment hash is published on our public website. Following the open physical draw, the secret seed and winning number are revealed. Anyone can verify that the revealed values match the pre-published hash, mathematically proving that results were not altered retrospectively.",
+      "Selections use a cryptographic SHA-256 commit-then-reveal protocol. Prior to the selection, a commitment hash is published on our public website. Following the open physical reveal, the secret seed and selected SFEMI ID are published. Anyone can verify that the revealed values match the pre-published hash, mathematically proving that results were not altered retrospectively.",
   },
   {
     question: "What is the Rent and Lease 45-Day Arrears Cutoff?",
@@ -556,25 +558,26 @@ export const RULEBOOK_SECTIONS = [
   },
   {
     id: "fair-draw-cryptography",
-    title: "2. Cryptographic Fair Draw Procedure (Commit-then-Reveal)",
+    title: "2. Cryptographic SFEMI Selection Procedure (Commit-then-Reveal)",
     rules: [
-      "Batch eligibility is locked 24 hours prior to draw execution, generating an immutable DrawEligibilitySnapshot.",
-      "Prior to the draw, the system generates a secret cryptographic seed and publishes its SHA-256 commitment hash publicly.",
-      "The draw is conducted openly at the showroom in the presence of customers.",
-      "Following draw selection, the secret seed is revealed, allowing public verification that Hash == SHA256(seed + winning_number).",
+      "Batch eligibility is locked 24 hours prior to selection execution, generating an immutable DrawEligibilitySnapshot.",
+      "Prior to the selection, the system generates a secret cryptographic seed and publishes its SHA-256 commitment hash publicly.",
+      "The selection reveal is conducted openly at the showroom in the presence of customers.",
+      "Following selection, the secret seed is revealed, allowing public verification that Hash == SHA256(seed + selected_sfemi_id).",
       "Public benefit displays mask personal customer names to comply with the DPDP Act, 2023.",
-      "No customer or administrative action can alter or manipulate a revealed draw outcome.",
+      "No customer or administrative action can alter or manipulate a revealed selection outcome.",
     ],
   },
   {
     id: "advance-delivery-sfemi-benefit",
-    title: "3. Advance Delivery & SFEMI Benefit Invariants",
+    title: "3. Phased Release (Months 10–12), Direct HP Lane & SFEMI Benefit Invariants",
     rules: [
-      "Customers paying an advance prepayment threshold (60% to 80% upfront) qualify for Same-Day Enrollment & Same-Day Delivery.",
+      "Immediate/same-day delivery is NOT combined with SFEMI batches; immediate-delivery buyers are routed to the separate Direct Sale / Hire-Purchase lane (70% to 80% upfront, no SFEMI promotional selection).",
+      "For active 90+ member SFEMI batches, management may gradually release deliveries for non-selected regular subscribers between Months 10 and 12 based on on-time payment posture, credit rules, stock readiness, and explicit Admin Approval (remaining EMIs continue).",
       "Physical handover requires verified customer ID, co-signed Delivery Handover Note, room photo, and driver GPS confirmation.",
-      "SFEMI Benefit: Any approved future-EMI treatment is governed by the signed contract and applies only to future obligations.",
-      "Zero Cash Refund Invariant: Under no circumstances is any settled EMI or advance down payment refunded in cash or bank transfer.",
-      "The customer retains full, unencumbered ownership of the already-delivered furniture once the waiver is executed.",
+      "SFEMI Benefit: Any approved future-EMI treatment is governed by the signed contract and applies only to future unpaid obligations.",
+      "Zero Cash Refund Invariant: Under no circumstances is any settled EMI refunded in cash or bank transfer.",
+      "The customer retains full, unencumbered ownership of the already-delivered furniture once the full balance is settled or waived.",
     ],
   },
   {
@@ -625,7 +628,7 @@ export const RULEBOOK_SECTIONS = [
     id: "delivery-handover-pod",
     title: "8. Delivery Window Eligibility & Proof of Delivery (POD)",
     rules: [
-      "Delivery window unlocks ONLY upon: (1) Draw Winner, OR (2) Completed Tenure, OR (3) 60%–80% Advance Prepayment threshold.",
+      "Delivery window unlocks upon: (1) Promotional Benefit Selection (WON), OR (2) Completed Tenure (COMPLETED), OR (3) Management-approved Phased Operational Release (typically Months 10–12 for 90+ member batches based on clean payment posture and credit rules). Immediate delivery is handled separately via Direct Sale / Hire-Purchase (70%–80% upfront).",
       "Admin Override deliveries for ineligible subscriptions require executive sign-off and permanently carry a visible Admin Override audit badge.",
       "Secure Mobile Handover Link: Store admin generates a tamper-proof, time-limited request link (valid 7 days) sent to the delivery driver or customer via WhatsApp/SMS without sharing admin credentials.",
       "Mandatory Quality Proof (Rule CTRL-RENT-2): Delivery cannot transition to DELIVERED status without an attached Proof of Delivery (POD) record.",
@@ -715,7 +718,7 @@ export const CUSTOMERS_PAGE_CONTENT = {
     "Interactive tracking of service desk tickets and warranty maintenance requests",
     "Verification of KYC approval status and registered contact details",
     "Security deposit tracking, itemized deduction statements, and refund statuses",
-    "Access to monthly Fair Draw commitment hashes, reveal proofs, and winner showcases",
+    "Access to monthly SFEMI promotional commitment hashes, reveal proofs, and SFEMI Beneficiary showcases",
   ],
   documentsToKeep: [
     "Approved and signed Contract Document (Subscription, Rent, or Lease)",
@@ -770,24 +773,24 @@ export const HOW_IT_WORKS_JOURNEY_A = [
     description: "An exclusive SFEMI ID (00–99) is allocated within your batch and permanently linked to your contract.",
   },
   {
-    title: "4. Optional Advance Delivery Provision (60%–80%)",
-    description: "Pay 60%–80% upfront to unlock immediate Same-Day Delivery under Hire-Purchase title retention.",
+    title: "4. Phased Release (Months 10–12) or Separate Direct HP Lane",
+    description: "Need immediate delivery? Use the separate Direct Sale / Hire-Purchase lane (70%–80% upfront). Inside SFEMI, non-selected on-time payers in 90+ member batches may receive Admin-approved phased delivery between Months 10 and 12.",
   },
   {
     title: "5. Pay Monthly Advance EMIs",
     description: "Remit scheduled advance EMIs via Cash Counter, authorized UPI, or Bank Transfer, receiving instant receipts.",
   },
   {
-    title: "6. Transparent Fair Draw (Commit-then-Reveal)",
-    description: "Monthly draws use cryptographic SHA-256 commitment hashes published prior to the open draw.",
+    title: "6. Transparent SFEMI Selection (Commit-then-Reveal)",
+    description: "Monthly selections use cryptographic SHA-256 commitment hashes published prior to the open reveal.",
   },
   {
-    title: "7. Winner Benefit (100% Future EMI Waiver)",
-    description: "Winners have all remaining future EMIs waived 100% with zero cash refund on settled payments.",
+    title: "7. SFEMI Beneficiary Benefit (100% Future EMI Waiver)",
+    description: "Selected SFEMI Beneficiaries have all remaining future EMIs waived 100% with zero cash refund on settled payments.",
   },
   {
     title: "8. Tenure Completion & Ownership Title",
-    description: "Non-winning subscribers complete scheduled tenure and receive full unencumbered ownership.",
+    description: "All other regular subscribers complete scheduled tenure (with Admin-approved phased release in Months 10–12 for large batches) and receive full unencumbered ownership.",
   },
 ] as const;
 
@@ -879,7 +882,7 @@ export const HOW_IT_WORKS_JOURNEY_E = [
   },
   {
     title: "3. Milestone Payment Verification",
-    description: "Billing desk confirms required threshold: Winner status, Completed status, or 60%–80% Advance Prepayment.",
+    description: "Billing desk confirms required gate: Promotional Benefit (WON), Completed status (COMPLETED), or Admin-approved Phased Release (Months 10–12 based on payment posture & credit rules).",
   },
   {
     title: "4. Stock-on-Hand Allocation",
@@ -906,14 +909,14 @@ export const PHASE10C_FAQ = [
       "Subidha Core is the enterprise ERP and financial ledger system powering Subidha Furniture. It manages retail sales, SFEMI subscriptions, rent, lease, stock movements, and double-entry accounting with strict append-only auditability.",
   },
   {
-    question: "What is the Advance Delivery threshold for SFEMI?",
+    question: "Can I get immediate delivery inside SFEMI?",
     answer:
-      "Customers who pay an advance prepayment threshold of 60% to 80% upfront qualify for Same-Day Enrollment & Same-Day Delivery under Hire-Purchase title retention.",
+      "No. Immediate/same-day delivery is routed through our separate Direct Sale / Hire-Purchase lane (70% to 80% upfront, outside SFEMI promotional selection). Inside SFEMI, delivery occurs on promotional benefit selection (WON), tenure completion (COMPLETED), or Admin-approved phased operational release (typically Months 10 to 12 for 90+ member batches based on clean payment posture and credit rules).",
   },
   {
-    question: "Is there any cash refund if an advance-delivery customer wins?",
+    question: "Is there any cash refund if an SFEMI member receives a promotional benefit?",
     answer:
-      "No. Receiving promotional benefit waives 100% of remaining future installments (20% to 40%). Settled advance payments are non-refundable in cash or bank transfer.",
+      "No. Receiving an SFEMI promotional benefit waives 100% of remaining unpaid future installments only. Already-settled EMIs are non-refundable in cash or bank transfer.",
   },
   {
     question: "What happens if rent arrears exceed 45 days?",
@@ -926,9 +929,9 @@ export const PHASE10C_FAQ = [
       "No. Partner commissions are internal automated calculations requiring managerial authorization. Partners cannot self-approve payouts, and commissions are clawed back if a subscription cancels.",
   },
   {
-    question: "How do I verify the monthly fair draw commitment hash?",
+    question: "How do I verify the monthly SFEMI selection commitment hash?",
     answer:
-      "The SHA-256 commitment hash is published on our public website prior to the draw. Following the draw, the secret seed and winning number are revealed, allowing anyone to verify Hash == SHA256(seed + winning_number).",
+      "The SHA-256 commitment hash is published on our public website prior to the selection. Following the reveal, the secret seed and selected SFEMI ID are published, allowing anyone to verify Hash == SHA256(seed + selected_sfemi_id).",
   },
 ] as const;
 

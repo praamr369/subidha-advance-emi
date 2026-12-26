@@ -1081,3 +1081,108 @@ export async function getCustomerDelivery(id: number | string): Promise<Delivery
   const payload = await apiFetch<unknown>(`/customer/deliveries/${id}/`);
   return normalizeDeliveryRecord(payload);
 }
+
+export type PhasedReleasePaymentPosture = "CLEAN_ON_TIME" | "MINOR_DELAY" | "ARREARS_HOLD";
+
+export type PhasedReleaseLane =
+  | "SFEMI_BENEFICIARY"
+  | "TENURE_COMPLETED"
+  | "PHASED_RELEASE_WINDOW"
+  | "ARREARS_HOLD"
+  | "TOO_EARLY"
+  | "ALREADY_RELEASED";
+
+export type PhasedReleaseRow = {
+  subscription_id: number;
+  subscription_number?: string | null;
+  contract_reference?: string | null;
+  status: string;
+  batch_id?: number | null;
+  batch_code?: string | null;
+  sfemi_id_number?: string | null;
+  customer_id?: number | null;
+  customer_name: string;
+  customer_phone: string;
+  kyc_verified: boolean;
+  product_id?: number | null;
+  product_name: string;
+  tenure_months: number;
+  total_emi_count: number;
+  paid_emi_count: number;
+  waived_emi_count: number;
+  overdue_emi_count: number;
+  pending_future_count: number;
+  paid_ratio_pct: number;
+  payment_posture: PhasedReleasePaymentPosture;
+  release_lane: PhasedReleaseLane;
+  has_delivered: boolean;
+  has_open_delivery: boolean;
+  latest_delivery_id?: number | null;
+  latest_delivery_status?: string | null;
+};
+
+export type PhasedReleaseQueueResponse = {
+  filters: {
+    batch_id: number | null;
+    min_paid_months: number;
+    max_paid_months: number | null;
+    zero_arrears_only: boolean;
+    include_released: boolean;
+    q: string;
+    limit: number;
+  };
+  summary: {
+    total_active_sfemi: number;
+    beneficiary_ready_count: number;
+    completed_ready_count: number;
+    phased_candidate_count: number;
+    arrears_held_count: number;
+    already_delivered_count: number;
+  };
+  batches: Array<{
+    id: number;
+    batch_code: string;
+    duration_months: number;
+    status: string;
+  }>;
+  total_matched: number;
+  results: PhasedReleaseRow[];
+  safety_contract?: string;
+};
+
+export async function getPhasedReleaseQueue(params: {
+  batch_id?: number | string | null;
+  min_paid_months?: number;
+  max_paid_months?: number | "all" | null;
+  zero_arrears_only?: boolean;
+  include_released?: boolean;
+  q?: string;
+  limit?: number;
+} = {}): Promise<PhasedReleaseQueueResponse> {
+  const search = new URLSearchParams();
+  if (params.batch_id !== undefined && params.batch_id !== null && String(params.batch_id).trim() !== "") {
+    search.set("batch_id", String(params.batch_id));
+  }
+  if (params.min_paid_months !== undefined) {
+    search.set("min_paid_months", String(params.min_paid_months));
+  }
+  if (params.max_paid_months !== undefined && params.max_paid_months !== null) {
+    search.set("max_paid_months", String(params.max_paid_months));
+  }
+  if (params.zero_arrears_only !== undefined) {
+    search.set("zero_arrears_only", params.zero_arrears_only ? "true" : "false");
+  }
+  if (params.include_released !== undefined) {
+    search.set("include_released", params.include_released ? "true" : "false");
+  }
+  if (params.q && params.q.trim()) {
+    search.set("q", params.q.trim());
+  }
+  if (params.limit !== undefined) {
+    search.set("limit", String(params.limit));
+  }
+  const query = search.toString();
+  return apiFetch<PhasedReleaseQueueResponse>(
+    `/admin/deliveries/phased-release-queue/${query ? `?${query}` : ""}`
+  );
+}

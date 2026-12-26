@@ -405,11 +405,42 @@ def commit_batch_draw(*, batch: Batch, user=None) -> dict:
     }
 
 
+def _mask_customer_name(raw_name: str) -> str:
+    """Mask customer name for privacy-safe WhatsApp group sharing (e.g. 'Ra*** Ku***')."""
+    cleaned = " ".join((raw_name or "").strip().split())
+    if not cleaned:
+        return "Member"
+    parts = []
+    for part in cleaned.split(" "):
+        if len(part) <= 2:
+            parts.append(part[0] + "*" if len(part) == 2 else "*")
+        else:
+            parts.append(part[:2] + ("*" * min(3, len(part) - 2)))
+    return " ".join(parts)
+
+
 def build_control_center(batch: Batch) -> dict:
     """Read-only coordination state for admin UI."""
     snapshots = DrawEligibilitySnapshot.objects.filter(batch=batch)
     latest_ver = snapshots.order_by("-snapshot_version").values_list("snapshot_version", flat=True).first()
     snap_count = snapshots.filter(snapshot_version=latest_ver).count() if latest_ver else 0
+
+    snapshot_entries = []
+    if latest_ver:
+        for row in (
+            snapshots.filter(snapshot_version=latest_ver)
+            .select_related("customer", "lucky_id")
+            .order_by("lucky_id__lucky_number", "sort_order", "id")
+        ):
+            raw_name = (getattr(getattr(row, "customer", None), "name", "") or "").strip()
+            num = getattr(getattr(row, "lucky_id", None), "lucky_number", None)
+            snapshot_entries.append(
+                {
+                    "sfemi_id": f"{int(num):02d}" if num is not None else "—",
+                    "masked_name": _mask_customer_name(raw_name),
+                    "full_name": raw_name,
+                }
+            )
 
     dc = DrawCommit.objects.filter(batch_id=batch.pk).first()
     draw_m1 = LuckyDraw.objects.filter(batch=batch, draw_month=1).first()
@@ -472,8 +503,10 @@ def build_control_center(batch: Batch) -> dict:
         "snapshot_hash": (
             compute_snapshot_aggregate_hash(batch, latest_ver) if latest_ver else None
         ),
+        "snapshot_entries": snapshot_entries,
         "commit_status": "present" if dc else "absent",
         "public_commit_hash": dc.public_commit_hash if dc else None,
+        "draw_id": draw_m1.id if draw_m1 else None,
         "draw_status": (
             "revealed"
             if draw_m1 and draw_m1.is_revealed

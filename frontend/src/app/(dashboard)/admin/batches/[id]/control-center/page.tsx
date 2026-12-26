@@ -21,6 +21,14 @@ import {
 } from "@/components/ui/operations";
 import { apiFetch } from "@/lib/api";
 
+type SnapshotEntry = {
+  sfemi_id: string;
+  masked_name: string;
+  full_name: string;
+};
+
+type ShareLanguage = "en" | "hi" | "bn";
+
 type ControlCenterState = {
   batch_id: number;
   batch_code: string;
@@ -36,8 +44,10 @@ type ControlCenterState = {
   snapshot_version?: number | null;
   snapshot_row_count?: number | null;
   snapshot_hash?: string | null;
+  snapshot_entries?: SnapshotEntry[];
   commit_status?: string | null;
   public_commit_hash?: string | null;
+  draw_id?: number | null;
   draw_status?: string | null;
   winner_lucky_number?: number | null;
   product_demand_status?: string | null;
@@ -100,8 +110,21 @@ function normalizeControlCenter(payload: unknown): ControlCenterState {
     snapshot_version: toNullableNumber(row.snapshot_version),
     snapshot_row_count: toNullableNumber(row.snapshot_row_count),
     snapshot_hash: toStringOrNull(row.snapshot_hash),
+    snapshot_entries: Array.isArray(row.snapshot_entries)
+      ? row.snapshot_entries
+          .map((item) => {
+            const entry = toRecord(item);
+            return {
+              sfemi_id: String(entry.sfemi_id ?? "—"),
+              masked_name: String(entry.masked_name ?? "Member"),
+              full_name: String(entry.full_name ?? ""),
+            };
+          })
+          .filter((entry) => entry.sfemi_id)
+      : [],
     commit_status: toStringOrNull(row.commit_status),
     public_commit_hash: toStringOrNull(row.public_commit_hash),
+    draw_id: toNullableNumber(row.draw_id),
     draw_status: toStringOrNull(row.draw_status),
     winner_lucky_number: toNullableNumber(row.winner_lucky_number),
     product_demand_status: toStringOrNull(row.product_demand_status),
@@ -154,6 +177,9 @@ export default function AdminBatchControlCenterPage() {
   const [busyAction, setBusyAction] = useState<"lock" | "commit" | "execute" | null>(null);
   const [lockThreshold, setLockThreshold] = useState("");
   const [revealedSeed, setRevealedSeed] = useState("");
+  const [shareLang, setShareLang] = useState<ShareLanguage>("en");
+  const [showFullNames, setShowFullNames] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [lastCommitSeed, setLastCommitSeed] = useState<string | null>(null);
 
   const load = useCallback(
@@ -213,6 +239,78 @@ export default function AdminBatchControlCenterPage() {
     ],
     [state]
   );
+
+  const groupShareMessage = useMemo(() => {
+    if (!state) return "";
+    const entries = state.snapshot_entries ?? [];
+    const origin =
+      typeof window !== "undefined" ? window.location.origin : "https://subidhafurnitureasansol.com";
+    const verifyHash = state.public_commit_hash || state.snapshot_hash || "";
+    const verifyParams = new URLSearchParams();
+    if (state.draw_id) verifyParams.set("event", String(state.draw_id));
+    if (verifyHash) verifyParams.set("hash", verifyHash);
+    const verifyUrl = `${origin}/lucky-plan/verify${verifyParams.toString() ? `?${verifyParams.toString()}` : ""}`;
+
+    const listLines = entries
+      .map((entry) => {
+        const displayName = showFullNames ? entry.full_name || entry.masked_name : entry.masked_name;
+        return `${entry.sfemi_id} - ${displayName}`;
+      })
+      .join("\n");
+
+    const hashBlock = [
+      state.snapshot_hash ? `Snapshot Hash (00-99 Lock):\n${state.snapshot_hash}` : "",
+      state.public_commit_hash ? `Commit Hash (Before Selection):\n${state.public_commit_hash}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
+    if (shareLang === "bn") {
+      return [
+        `সুবিধা ফার্নিচার - SFEMI ব্যাচ লক ঘোষণা (${state.batch_code})`,
+        `মোট সদস্য: ${state.snapshot_row_count ?? entries.length}`,
+        hashBlock ? `\n${hashBlock}` : "",
+        listLines ? `\nSFEMI ID লিস্ট (00-99):\n${listLines}` : "",
+        `\nপ্রতি মাসে SFEMI Promotional Benefit চেক করতে এই লিংকে যান:\n${verifyUrl}`,
+        `\n(নিরাপত্তার জন্য ফোন নম্বর শেয়ার করা হয়নি। এই হ্যাশ দিয়ে যে কেউ স্বচ্ছতা যাচাই করতে পারবেন।)`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+    if (shareLang === "hi") {
+      return [
+        `सुविधा फर्नीचर - SFEMI बैच लॉक घोषणा (${state.batch_code})`,
+        `कुल सदस्य: ${state.snapshot_row_count ?? entries.length}`,
+        hashBlock ? `\n${hashBlock}` : "",
+        listLines ? `\nSFEMI ID लिस्ट (00-99):\n${listLines}` : "",
+        `\nहर महीने SFEMI Promotional Benefit वेरीफाई करने का लिंक:\n${verifyUrl}`,
+        `\n(सुरक्षा के लिए फोन नंबर शेयर नहीं किया गया है। इस हैश से कोई भी निष्पक्षता जांच सकता है।)`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+    return [
+      `Subidha Furniture - SFEMI Batch Lock Notice (${state.batch_code})`,
+      `Total Locked Members: ${state.snapshot_row_count ?? entries.length}`,
+      hashBlock ? `\n${hashBlock}` : "",
+      listLines ? `\nSFEMI ID List (00-99):\n${listLines}` : "",
+      `\nVerify monthly SFEMI Promotional Benefit here:\n${verifyUrl}`,
+      `\n(For privacy, phone numbers are excluded. Anyone can verify fairness with this hash.)`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }, [state, shareLang, showFullNames]);
+
+  async function handleCopyText(key: string, text: string) {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(null), 2200);
+    } catch {
+      setActionError("Clipboard copy failed. Please copy the text manually.");
+    }
+  }
 
   async function runLock() {
     if (!batchId) return;
@@ -476,10 +574,28 @@ export default function AdminBatchControlCenterPage() {
                   <div className="text-sm md:col-span-2">
                     <p className="text-xs text-muted-foreground">Snapshot Hash</p>
                     <p className="font-mono text-xs break-all">{state.snapshot_hash || "—"}</p>
+                    {state.snapshot_hash ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyText("snap", state.snapshot_hash || "")}
+                        className="mt-1.5 inline-flex items-center rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                      >
+                        {copiedKey === "snap" ? "Copied Snapshot Hash" : "Copy Snapshot Hash"}
+                      </button>
+                    ) : null}
                   </div>
                   <div className="text-sm md:col-span-2">
                     <p className="text-xs text-muted-foreground">Public Commit Hash</p>
                     <p className="font-mono text-xs break-all">{state.public_commit_hash || "—"}</p>
+                    {state.public_commit_hash ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyText("commit", state.public_commit_hash || "")}
+                        className="mt-1.5 inline-flex items-center rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                      >
+                        {copiedKey === "commit" ? "Copied Commit Hash" : "Copy Commit Hash"}
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               </DetailPanel>
@@ -492,6 +608,89 @@ export default function AdminBatchControlCenterPage() {
                 ))}
               </Timeline>
             </section>
+
+            {(state.snapshot_hash || state.public_commit_hash || (state.snapshot_entries?.length ?? 0) > 0) ? (
+              <DetailPanel
+                title="Share Locked 00-99 SFEMI ID List & Hash to WhatsApp Group"
+                description="Share the frozen hash and SFEMI ID roster in your batch WhatsApp group so members can verify every monthly SFEMI Promotional Benefit."
+              >
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="inline-flex rounded-xl border border-border bg-muted/40 p-1">
+                      {(
+                        [
+                          { code: "en", label: "English" },
+                          { code: "hi", label: "हिंदी" },
+                          { code: "bn", label: "বাংলা" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.code}
+                          type="button"
+                          onClick={() => setShareLang(opt.code)}
+                          className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                            shareLang === opt.code
+                              ? "bg-primary text-primary-foreground"
+                              : "text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={showFullNames}
+                        onChange={(e) => setShowFullNames(e.target.checked)}
+                        className="size-4 accent-primary"
+                      />
+                      <span>
+                        {showFullNames ? "Showing Full Names" : "Privacy Masked (Ra*** Ku***)"}
+                      </span>
+                    </label>
+                  </div>
+
+                  <textarea
+                    readOnly
+                    rows={10}
+                    value={groupShareMessage}
+                    className="w-full rounded-xl border border-border bg-background p-3 font-mono text-xs leading-relaxed text-foreground"
+                  />
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyText("wa-list", groupShareMessage)}
+                      className="inline-flex h-10 items-center justify-center rounded-xl border border-border bg-background px-4 text-xs font-semibold text-foreground hover:bg-muted"
+                    >
+                      {copiedKey === "wa-list" ? "Copied Full Message!" : "Copy 00-99 List & Hash"}
+                    </button>
+                    <a
+                      href={`https://wa.me/?text=${encodeURIComponent(groupShareMessage)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-10 items-center justify-center rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700"
+                    >
+                      Share to WhatsApp Group
+                    </a>
+                    <Link
+                      href={`/lucky-plan/verify?${new URLSearchParams({
+                        ...(state.draw_id ? { event: String(state.draw_id) } : {}),
+                        ...(state.public_commit_hash || state.snapshot_hash
+                          ? { hash: state.public_commit_hash || state.snapshot_hash || "" }
+                          : {}),
+                      }).toString()}`}
+                      target="_blank"
+                      className="inline-flex h-10 items-center justify-center rounded-xl border border-border bg-background px-4 text-xs font-semibold text-foreground hover:bg-muted"
+                    >
+                      Open Public Verify Page
+                    </Link>
+                  </div>
+                </div>
+              </DetailPanel>
+            ) : null}
 
             <DetailPanel title="Navigation" description="Move safely between register, detail, and control-center surfaces.">
               <div className="flex flex-wrap gap-2">

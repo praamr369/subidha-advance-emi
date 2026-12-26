@@ -839,7 +839,7 @@ Subidha Furniture delivers furniture products to customers within its service ar
 Delivery is initiated after satisfying plan-specific milestone gates:
 
 - **Direct Sale**: Full payment (100%) confirmed and receipted, or approved contract with title retention.
-- **SFEMI (Advance EMI) Subscriptions**: Delivery window unlocks ONLY upon: (1) Promotional benefit recipient (status=WON), (2) All scheduled EMIs completed (status=COMPLETED), or (3) Provisioned advance prepayment threshold (60% to 80% upfront) settled at enrollment for same-day delivery under Hire-Purchase title retention. Subscriptions not meeting these criteria require an explicit, audited Admin Override.
+- **SFEMI (Advance EMI) Subscriptions**: Delivery window unlocks upon: (1) Promotional benefit recipient (`status=WON`), or (2) All scheduled EMIs completed (`status=COMPLETED`). For active batches with 90+ members, management may also conduct **Phased Operational Release (typically Months 10 to 12)** for regular non-selected customers based on clean on-time payment posture, credit rules, and stock readiness, strictly via explicit audited Admin Approval (remaining scheduled EMIs continue until full settlement under Hire-Purchase title retention). Advance/same-day delivery is **not** bundled into SFEMI; customers needing immediate delivery are routed to the separate **Direct Sale / Hire-Purchase** lane (70% to 80% upfront, remaining balance on agreed schedule, without SFEMI promotional selection).
 - **Rent and Lease**: Product physically verified in warehouse Stock Ledger, customer KYC & premises tenancy proof verified, and 20% to 30% refundable security deposit cleared into deposit ledger.
 - **Verification & Scheduling**: KYC and address verification complete, and delivery date/time confirmed with the customer.
 
@@ -1939,10 +1939,10 @@ To enroll in SFEMI Advance EMI, you must:
 - Execute an SFEMI Subscription Contract (specifying product, tenure, EMI amount, SFEMI ID batch, and terms)
 
 
-- Pay the scheduled first advance EMI (or the provisioned 60%–80% advance prepayment threshold if opting for immediate same-day delivery under Hire-Purchase title retention)
+- Pay the scheduled monthly advance EMI (uniform across the batch; immediate/same-day delivery is routed separately via **Direct Sale / Hire-Purchase** at 70%–80% upfront, outside SFEMI promotional selection)
 
 
-- Qualify for delivery upon promotional benefit selection, tenure completion, or verified advance prepayment threshold clearance
+- Qualify for delivery upon promotional benefit selection (`WON`), tenure completion (`COMPLETED`), or management-approved phased operational release (typically Months 10 to 12 for 90+ member batches, subject to clean payment posture, credit rules, and Hire-Purchase title retention until full settlement)
 
 
 

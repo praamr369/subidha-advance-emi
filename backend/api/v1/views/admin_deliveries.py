@@ -960,6 +960,277 @@ class AdminDeliveryEligibilityCheckView(APIView):
         })
 
 
+class AdminPhasedReleaseQueueView(APIView):
+    """Read-only Admin queue for SFEMI Month 10-12 phased operational release.
+
+    Does NOT alter any EMI calculation, eligibility gate, payment ledger, or
+    promotional benefit logic. Separates SFEMI Beneficiaries (WON), Tenure
+    Completed (COMPLETED), and regular non-selected accounts inside the phased
+    release window filtered by payment posture and zero-arrears criteria.
+    """
+
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def get(self, request):
+        from django.db.models import Count
+        from django.utils import timezone
+        from lucky_plan.models import Batch
+        from subscriptions.enums import EmiStatus, PlanType, SubscriptionStatus
+
+        today = timezone.localdate()
+
+        raw_batch_id = (request.query_params.get("batch_id") or "").strip()
+        batch_id = int(raw_batch_id) if raw_batch_id.isdigit() else None
+
+        try:
+            min_paid_months = max(0, int(request.query_params.get("min_paid_months", 10)))
+        except (TypeError, ValueError):
+            min_paid_months = 10
+
+        raw_max = (request.query_params.get("max_paid_months") or "12").strip().lower()
+        if raw_max in {"", "all", "any", "none"}:
+            max_paid_months = None
+        else:
+            try:
+                max_paid_months = max(min_paid_months, int(raw_max))
+            except (TypeError, ValueError):
+                max_paid_months = 12
+
+        zero_arrears_only = (
+            str(request.query_params.get("zero_arrears_only", "true")).strip().lower()
+            not in {"false", "0", "no", "off"}
+        )
+        include_released = (
+            str(request.query_params.get("include_released", "false")).strip().lower()
+            in {"true", "1", "yes", "on"}
+        )
+        query = (request.query_params.get("q") or "").strip()
+        try:
+            limit = min(300, max(1, int(request.query_params.get("limit", 100))))
+        except (TypeError, ValueError):
+            limit = 100
+
+        excluded_statuses = [
+            SubscriptionStatus.DRAFT,
+            SubscriptionStatus.REQUESTED,
+            SubscriptionStatus.PENDING_APPROVAL,
+            SubscriptionStatus.CANCELLED,
+            SubscriptionStatus.RETURNED,
+            SubscriptionStatus.DEFAULTED,
+            SubscriptionStatus.CLOSED,
+        ]
+
+        qs = (
+            Subscription.objects.filter(plan_type=PlanType.EMI)
+            .exclude(status__in=excluded_statuses)
+            .select_related("customer", "product", "batch", "lucky_id")
+            .prefetch_related("deliveries")
+            .annotate(
+                total_emi_count=Count("emis", distinct=True),
+                paid_emi_count=Count(
+                    "emis",
+                    filter=Q(emis__status=EmiStatus.PAID),
+                    distinct=True,
+                ),
+                waived_emi_count=Count(
+                    "emis",
+                    filter=Q(emis__status=EmiStatus.WAIVED),
+                    distinct=True,
+                ),
+                overdue_emi_count=Count(
+                    "emis",
+                    filter=(
+                        Q(emis__status=EmiStatus.OVERDUE)
+                        | Q(emis__status=EmiStatus.PENDING, emis__due_date__lt=today)
+                    ),
+                    distinct=True,
+                ),
+                pending_future_count=Count(
+                    "emis",
+                    filter=Q(emis__status=EmiStatus.PENDING, emis__due_date__gte=today),
+                    distinct=True,
+                ),
+            )
+        )
+
+        if batch_id is not None:
+            qs = qs.filter(batch_id=batch_id)
+
+        if query:
+            q_filter = (
+                Q(customer__name__icontains=query)
+                | Q(customer__phone__icontains=query)
+                | Q(subscription_number__icontains=query)
+                | Q(contract_reference__icontains=query)
+                | Q(product__name__icontains=query)
+                | Q(batch__batch_code__icontains=query)
+            )
+            if query.isdigit():
+                q_filter |= Q(lucky_id__lucky_number=int(query)) | Q(id=int(query))
+            qs = qs.filter(q_filter)
+
+        open_delivery_statuses = {
+            DeliveryStatus.PENDING,
+            DeliveryStatus.SCHEDULED,
+            DeliveryStatus.BLOCKED_STOCK_UNAVAILABLE,
+            DeliveryStatus.DISPATCHED,
+            DeliveryStatus.OUT_FOR_DELIVERY,
+        }
+
+        summary = {
+            "total_active_sfemi": 0,
+            "beneficiary_ready_count": 0,
+            "completed_ready_count": 0,
+            "phased_candidate_count": 0,
+            "arrears_held_count": 0,
+            "already_delivered_count": 0,
+        }
+
+        lane_rank = {
+            "SFEMI_BENEFICIARY": 0,
+            "TENURE_COMPLETED": 1,
+            "PHASED_RELEASE_WINDOW": 2,
+            "ARREARS_HOLD": 3,
+            "TOO_EARLY": 4,
+            "ALREADY_RELEASED": 5,
+        }
+
+        rows = []
+        for sub in qs:
+            deliveries = sorted(sub.deliveries.all(), key=lambda d: d.id, reverse=True)
+            latest_delivery = deliveries[0] if deliveries else None
+            has_delivered = any(d.status == DeliveryStatus.DELIVERED for d in deliveries)
+            has_open_delivery = any(d.status in open_delivery_statuses for d in deliveries)
+            already_released = has_delivered or has_open_delivery
+
+            if has_delivered:
+                summary["already_delivered_count"] += 1
+            else:
+                summary["total_active_sfemi"] += 1
+
+            total_cnt = sub.total_emi_count or sub.tenure_months or 0
+            paid_cnt = sub.paid_emi_count or 0
+            waived_cnt = sub.waived_emi_count or 0
+            overdue_cnt = sub.overdue_emi_count or 0
+            settled_cnt = paid_cnt + waived_cnt
+            paid_ratio_pct = int(round((settled_cnt / total_cnt) * 100)) if total_cnt > 0 else 0
+
+            is_beneficiary = sub.status == SubscriptionStatus.WON
+            is_completed = sub.status == SubscriptionStatus.COMPLETED
+
+            if overdue_cnt == 0:
+                payment_posture = "CLEAN_ON_TIME"
+            elif overdue_cnt == 1:
+                payment_posture = "MINOR_DELAY"
+            else:
+                payment_posture = "ARREARS_HOLD"
+
+            in_window = paid_cnt >= min_paid_months and (
+                max_paid_months is None or paid_cnt <= max_paid_months
+            )
+
+            if not already_released:
+                if is_beneficiary:
+                    summary["beneficiary_ready_count"] += 1
+                    release_lane = "SFEMI_BENEFICIARY"
+                elif is_completed:
+                    summary["completed_ready_count"] += 1
+                    release_lane = "TENURE_COMPLETED"
+                elif in_window and overdue_cnt == 0:
+                    summary["phased_candidate_count"] += 1
+                    release_lane = "PHASED_RELEASE_WINDOW"
+                elif paid_cnt >= min_paid_months and overdue_cnt > 0:
+                    summary["arrears_held_count"] += 1
+                    release_lane = "ARREARS_HOLD"
+                else:
+                    release_lane = "TOO_EARLY"
+            else:
+                release_lane = "ALREADY_RELEASED"
+
+            if already_released and not include_released:
+                continue
+
+            if not is_beneficiary and not is_completed:
+                if paid_cnt < min_paid_months:
+                    continue
+                if max_paid_months is not None and paid_cnt > max_paid_months:
+                    continue
+                if zero_arrears_only and overdue_cnt > 0:
+                    continue
+
+            lucky_num = getattr(sub.lucky_id, "lucky_number", None)
+            sfemi_id_label = f"{int(lucky_num):02d}" if lucky_num is not None else None
+            customer = sub.customer
+            kyc_verified = bool(getattr(customer, "is_kyc_approved_profile", False)) if customer else False
+
+            rows.append({
+                "subscription_id": sub.id,
+                "subscription_number": sub.subscription_number,
+                "contract_reference": sub.contract_reference,
+                "status": sub.status,
+                "batch_id": sub.batch_id,
+                "batch_code": getattr(sub.batch, "batch_code", None),
+                "sfemi_id_number": sfemi_id_label,
+                "customer_id": sub.customer_id,
+                "customer_name": getattr(customer, "name", "") if customer else "",
+                "customer_phone": getattr(customer, "phone", "") if customer else "",
+                "kyc_verified": kyc_verified,
+                "product_id": sub.product_id,
+                "product_name": getattr(sub.product, "name", "") if sub.product else "",
+                "tenure_months": sub.tenure_months,
+                "total_emi_count": total_cnt,
+                "paid_emi_count": paid_cnt,
+                "waived_emi_count": waived_cnt,
+                "overdue_emi_count": overdue_cnt,
+                "pending_future_count": sub.pending_future_count or 0,
+                "paid_ratio_pct": paid_ratio_pct,
+                "payment_posture": payment_posture,
+                "release_lane": release_lane,
+                "has_delivered": has_delivered,
+                "has_open_delivery": has_open_delivery,
+                "latest_delivery_id": latest_delivery.id if latest_delivery else None,
+                "latest_delivery_status": latest_delivery.status if latest_delivery else None,
+            })
+
+        rows.sort(
+            key=lambda r: (
+                lane_rank.get(r["release_lane"], 9),
+                r["overdue_emi_count"],
+                -r["paid_emi_count"],
+                (r["customer_name"] or "").lower(),
+            )
+        )
+
+        batches = list(
+            Batch.objects.filter(
+                subscriptions__plan_type=PlanType.EMI,
+            )
+            .distinct()
+            .order_by("-id")
+            .values("id", "batch_code", "duration_months", "status")[:50]
+        )
+
+        return Response({
+            "filters": {
+                "batch_id": batch_id,
+                "min_paid_months": min_paid_months,
+                "max_paid_months": max_paid_months,
+                "zero_arrears_only": zero_arrears_only,
+                "include_released": include_released,
+                "q": query,
+                "limit": limit,
+            },
+            "summary": summary,
+            "batches": batches,
+            "total_matched": len(rows),
+            "results": rows[:limit],
+            "safety_contract": (
+                "Read-only phased release queue. No EMI math, payment, waiver, "
+                "or delivery records were mutated. Release requires explicit Admin approval."
+            ),
+        })
+
+
 class AdminDeliveryVerifyKittingView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
 

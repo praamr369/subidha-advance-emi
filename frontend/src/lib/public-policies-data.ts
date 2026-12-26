@@ -48,14 +48,15 @@ These Terms and Conditions constitute a legally binding agreement between the cu
 ## 4. SFEMI Advance EMI & Promotional Benefit Invariants
 
 1. **Subscription Structure**: SFEMI is a structured advance installment plan for furniture acquisition over an approved tenure (e.g., 10 to 15 months). The product base price constitutes the total contract value, and monthly EMI equals the total contract value divided by the tenure months.
-2. **SFEMI ID Assignment**: Customers are assigned a batch-specific SFEMI ID (00 to 99). Assignment of a SFEMI ID does not guarantee any prize, winning, or financial return.
+2. **SFEMI ID Assignment**: Customers are assigned a batch-specific SFEMI ID (00 to 99). Assignment of a SFEMI ID does not guarantee selection as an SFEMI Beneficiary or any financial return.
 3. **Promotional Selection Integrity (Commit-then-Reveal)**: Monthly benefit selections are conducted transparently using cryptographic SHA-256 commit-then-reveal procedures. A commitment hash is published prior to the selection, and the revealed beneficiary number must match the hash.
 4. **Beneficiary Benefit Scope (Strictly Future EMI Waiver)**:
    - If a customer's SFEMI ID is selected as the beneficiary, remaining unpaid future EMI obligations from the benefit month onward are waived 100%.
    - **Zero Cash Refund**: Under no circumstances is any previously settled EMI refunded in cash, bank transfer, or credit. The benefit is strictly future-facing.
-5. **Advance Delivery & Hire-Purchase Title Retention**:
-   - Customers paying an advance prepayment threshold (60% to 80% upfront) qualify for immediate same-day delivery.
-   - Legal title and ownership remain with Subidha Furniture under Hire-Purchase principles until 100% of the contract value is settled (either by completing remaining installments or via an audited promotional benefit waiver).
+5. **Immediate Delivery Lane vs SFEMI (No Mixed Pool)**:
+   - Advance/same-day delivery is **not** offered inside SFEMI batches, keeping every member on equal monthly terms.
+   - Customers requiring immediate possession are routed to a separate **Direct Sale / Hire-Purchase** contract (70% to 80% upfront, remaining balance scheduled, without SFEMI promotional selection).
+   - For any goods delivered prior to 100% settlement (either via Direct Sale / Hire-Purchase or via phased SFEMI operational release), legal title and ownership remain with Subidha Furniture until full settlement (or an audited SFEMI promotional benefit waiver).
    - In case of payment default exceeding thirty (30) days, Subidha Furniture reserves the enforceable legal right to repossess the goods.
 6. **Statutory Non-Gambling Declaration**: SFEMI is a purchase plan backed by physical goods. It is strictly compliant with the Prize Chits and Money Circulation Schemes (Banning) Act, 1978, and the Banning of Unregulated Deposit Schemes (BUDS) Act, 2019.
 
@@ -226,11 +227,11 @@ Subidha Furniture maintains fair, auditable, and transparent standards for order
 3. **Post-Delivery**: Return accepted only within 3 days for verifiable manufacturing defects. Product must be unused and in original packaging.
 
 ### B. SFEMI Advance EMI Subscriptions
-1. **Prior to Batch Draw Lock**: If a customer requests cancellation while the batch is in \`OPEN\` status, the subscription is marked \`CANCELLED\`.
+1. **Prior to Batch Lock**: If a customer requests cancellation while the batch is in \`OPEN\` status, the subscription is marked \`CANCELLED\`.
    - The assigned SFEMI ID is returned to \`AVAILABLE\` status.
    - Paid EMIs are credited to customer balance or refunded per contract cancellation clauses.
-2. **After Batch Draw Lock**: Once the batch transitions to \`LOCKED\`, \`DRAW_COMMITTED\`, or \`DRAW_COMPLETED\`:
-   - The SFEMI ID link is permanently frozen to preserve legal draw auditability.
+2. **After Batch Lock**: Once the batch transitions to \`LOCKED\`, \`DRAW_COMMITTED\`, or \`DRAW_COMPLETED\`:
+   - The SFEMI ID link is permanently frozen to preserve legal selection auditability.
    - The subscription may be cancelled, but the SFEMI ID cannot be reassigned.
 3. **Zero Cash Refund for SFEMI Benefit Recipients**:
    - Selection as a promotional benefit recipient waives remaining future EMI obligations 100%.
@@ -282,11 +283,13 @@ A customer enrolled in the SFEMI Advance EMI program becomes eligible for delive
 
 1. **Condition 1 (Promotional Benefit Beneficiary)**: The customer's subscription achieves \`WON\` status following an audited monthly promotional selection. Delivery eligibility unlocks immediately upon selection result publication.
 2. **Condition 2 (Tenure Completion)**: The customer settles 100% of scheduled monthly EMIs, achieving \`COMPLETED\` subscription status.
-3. **Condition 3 (Advance Prepayment Threshold - 60% to 80%)**:
-   - Customers paying the contractually provisioned advance prepayment threshold (60% to 80% of total contract value upfront at enrollment) qualify for **Same-Day Enrollment & Same-Day Delivery**.
-   - This provision provides immediate asset enjoyment while retaining hire-purchase protections.
+3. **Condition 3 (Phased Operational Release Window - Months 10 to 12, Admin Approval)**:
+   - To prevent dispatch bottlenecks when serving 90+ active customers in a batch, management may progressively release deliveries for regular, non-selected SFEMI subscribers between **Months 10 and 12** prior to final tenure completion.
+   - Release is strictly discretionary (not automatic) and requires: clean on-time payment posture (zero overdue arrears), credit/KYC clearance, stock readiness, and explicit audited **Admin Approval**. Remaining scheduled EMIs continue until 100% settlement under Hire-Purchase title retention.
 
-**Ineligible Subscriptions**: Customers who have not been selected for a promotional benefit, not completed their tenure, and not satisfied the 60%–80% prepayment threshold are strictly ineligible for delivery dispatch.
+**Immediate Delivery Lane (Outside SFEMI)**: Customers requiring same-day/immediate possession are routed to the separate **Direct Sale / Hire-Purchase** lane (70% to 80% upfront, remaining 20% to 30% on agreed schedule, without SFEMI promotional selection).
+
+**Ineligible Subscriptions**: Customers who have not been selected for a promotional benefit, not completed their tenure, and have not received audited Admin Approval for phased release (including any account with overdue arrears) are strictly ineligible for delivery dispatch.
 
 ## 3. Admin Override (Force-Release Delivery)
 
@@ -320,7 +323,7 @@ Physical handover requires complete execution of the Proof of Delivery protocol:
     version: "2.4",
     effectiveDate: "2026-08-20",
     summary:
-      "Operational framework, batch structure, SFEMI ID rules, promotional benefit mechanisms, advance delivery terms, and future EMI treatment invariants.",
+      "Operational framework, batch structure, SFEMI ID rules, promotional benefit mechanisms, phased delivery release (Months 10–12), separate Direct Sale / Hire-Purchase lane, and future EMI treatment invariants.",
     content: `# SFEMI Advance EMI Policy
 
 Subidha Furniture's **SFEMI** is a retail installment program enabling households to acquire high-quality furniture through transparent, disciplined monthly advance installments and documented promotional benefits.
@@ -340,16 +343,17 @@ Subidha Furniture's **SFEMI** is a retail installment program enabling household
 2. **SFEMI ID Assignment**:
    - Each enrolled customer is allocated a unique SFEMI ID within their chosen batch upon initial installment payment.
    - A customer may enroll in multiple subscriptions across the same or different batches, receiving an independent SFEMI ID for each contract.
-   - SFEMI ID allocation does not guarantee winning.
+   - SFEMI ID allocation does not guarantee selection as an SFEMI Beneficiary.
 
-## 3. Advance Delivery Facility (60% to 80% Prepayment)
+## 3. Separate Direct Sale / Hire-Purchase Lane & Phased SFEMI Release (Months 10–12)
 
-1. **Same-Day Delivery Privilege**: Customers opting for the Advance Delivery provision pay between 60% and 80% of the total contract value at enrollment. This unlocks immediate stock allocation and same-day delivery.
-2. **Hire-Purchase Title Retention**:
-   - Products delivered under advance prepayment remain under Hire-Purchase title retention.
-   - Legal ownership remains strictly with Subidha Furniture until 100% of the contract value is settled.
+1. **No Advance Delivery Inside SFEMI**: Immediate/same-day delivery is **not** combined with SFEMI batches, ensuring uniform monthly participation and fairness for all members. Customers needing immediate possession enroll in the separate **Direct Sale / Hire-Purchase** lane (70% to 80% upfront, remaining 20% to 30% scheduled balance, zero SFEMI promotional selection).
+2. **Phased Operational Release (Months 10 to 12)**: In batches serving 90+ customers, dispatching every non-selected order simultaneously in Month 15 creates fulfillment bottlenecks. Management may gradually release deliveries for non-selected regular customers between **Months 10 and 12** based on on-time payment posture, credit rules, stock availability, and explicit audited Admin Approval. Remaining EMIs continue as scheduled.
+3. **Hire-Purchase Title Retention**:
+   - Any furniture handed over before 100% payment settlement (Direct Sale / Hire-Purchase or phased SFEMI release) remains under Hire-Purchase title retention.
+   - Legal ownership remains strictly with Subidha Furniture until 100% of the contract value is settled (or waived under an audited SFEMI promotional benefit).
    - The customer maintains possessory custody as a bailee and must care for the asset.
-3. **30-Day Default Repossession**: In the event of payment default exceeding thirty (30) days on remaining installments, Subidha Furniture reserves the enforceable right to repossess the goods.
+4. **30-Day Default Repossession**: In the event of payment default exceeding thirty (30) days on remaining installments, Subidha Furniture reserves the enforceable right to repossess the goods.
 
 ## 4. Cryptographic Promotional Benefit Selection Procedure (Commit-then-Reveal)
 
@@ -710,8 +714,8 @@ Only specific, audited amendments are permitted through hardened service paths:
 
 The following amendments are **strictly blocked by the system** and cannot be executed via the standard workbench:
 1. Retroactive modification of past EMI amounts or payment dates;
-2. Swapping of assigned SFEMI IDs after batch draw locking;
-3. Conversion of non-winning subscriptions into winning subscriptions;
+2. Swapping of assigned SFEMI IDs after batch locking;
+3. Conversion of non-beneficiary subscriptions into SFEMI Beneficiary subscriptions;
 4. Alteration of customer identity to a third party without formal contract assignment;
 5. Unilateral changes to rent deposit terms or yield percentages.
 
@@ -728,7 +732,7 @@ The following amendments are **strictly blocked by the system** and cannot be ex
     version: "2.1",
     effectiveDate: "2026-08-20",
     summary:
-      "Arrears tracking, reminder schedules, draw eligibility holds, hire-purchase repossession rules, and SFEMI ID release governance.",
+      "Arrears tracking, reminder schedules, promotional selection eligibility holds, hire-purchase repossession rules, and SFEMI ID release governance.",
     content: `# EMI Subscription Arrears and Default Policy
 
 This policy outlines operational procedures, grace periods, reminder protocols, and legal remedies applied when a customer defaults on SFEMI advance installment obligations.
@@ -752,9 +756,9 @@ When an installment remains unpaid past the grace period, automated and staff re
 2. **Suspension**: A customer with overdue arrears at the time of batch locking is excluded from the active selection snapshot.
 3. **No Retroactive Benefits**: A customer cannot clear arrears retrospectively to claim a promotional benefit for a selection conducted while they were in default.
 
-## 4. Hire-Purchase Title Retention & Repossession (Advance Delivery)
+## 4. Hire-Purchase Title Retention & Repossession (Pre-Settlement Handover)
 
-For customers who received immediate furniture possession under the Advance Delivery facility (60% to 80% down payment):
+For customers who received furniture possession prior to 100% settlement (under the separate **Direct Sale / Hire-Purchase** lane at 70%–80% upfront, or via management-approved phased SFEMI release in Months 10–12):
 1. **Title Retention Clause**: Goods are held under bailment; ownership remains with Subidha Furniture until full settlement.
 2. **30-Day Default Repossession**: If payment default exceeds thirty (30) days following formal notice:
    - Subidha Furniture reserves the enforceable legal right to retrieve and repossess the furniture from the customer's premises.
@@ -763,8 +767,8 @@ For customers who received immediate furniture possession under the Advance Deli
 
 ## 5. SFEMI ID Release Governance Upon Cancellation
 
-1. **Cancellation Prior to Draw Lock**: If a defaulted subscription is cancelled while the batch is \`OPEN\`, the SFEMI ID is safely unlinked and returned to \`AVAILABLE\` status for reassignment.
-2. **Cancellation After Draw Lock**: If cancelled after batch locking or draw execution, the SFEMI ID remains permanently linked to the cancelled subscription record to maintain legal draw auditability.`,
+1. **Cancellation Prior to Batch Lock**: If a defaulted subscription is cancelled while the batch is \`OPEN\`, the SFEMI ID is safely unlinked and returned to \`AVAILABLE\` status for reassignment.
+2. **Cancellation After Batch Lock**: If cancelled after batch locking or selection execution, the SFEMI ID remains permanently linked to the cancelled subscription record to maintain legal selection auditability.`,
   },
 
   "lucky-draw-rules-fairness": {

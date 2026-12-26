@@ -93,9 +93,9 @@ export const WORKFLOW_FLOWS: WorkflowFlow[] = [
     id: "lucky-plan",
     name: "SFEMI Advance EMI",
     badge: "BUDS & Prize Chits Compliant",
-    tagline: "Deterministic Installments with Cryptographic Commit-then-Reveal Fair Draw",
+    tagline: "Deterministic Installments with Cryptographic Commit-then-Reveal SFEMI Promotional Selection",
     description:
-      "From showroom product selection through monthly installment discipline, 24-hour pre-draw commitment hashing, public reveal, and future EMI waivers.",
+      "From showroom product selection through monthly installment discipline, 24-hour pre-selection commitment hashing, public reveal, and future EMI waivers for the SFEMI Beneficiary.",
     nodes: [
       {
         step: 1,
@@ -117,38 +117,38 @@ export const WORKFLOW_FLOWS: WorkflowFlow[] = [
       },
       {
         step: 3,
-        icon: "⚡",
-        title: "Advance Delivery Option",
-        subtitle: "60%–80% Prepayment",
+        icon: "📦",
+        title: "Phased Release / Direct Lane",
+        subtitle: "Month 10–12 or Direct HP",
         description:
-          "Customer can prepay 60%–80% upfront to bypass waiting and get Same-Day Delivery under Hire-Purchase title retention.",
-        systemRule: "Same-Day Delivery Facility",
+          "Immediate delivery is handled via a separate Direct Sale / Hire-Purchase lane (70%–80% upfront). Inside SFEMI, non-selected regular payers may be gradually released in Months 10–12 per payment posture, credit rules, and Admin approval.",
+        systemRule: "Fair Uniform Batch Rules",
       },
       {
         step: 4,
         icon: "🔒",
         title: "Commitment Hash Publication",
-        subtitle: "24h Pre-Draw Freeze",
+        subtitle: "24h Pre-Selection Freeze",
         description:
-          "Eligibility is frozen. The system generates a cryptographic secret seed and publishes its SHA-256 hash on the website before the draw.",
+          "Eligibility is frozen. The system generates a cryptographic secret seed and publishes its SHA-256 hash on the website before the monthly selection.",
         systemRule: "Commit-then-Reveal Security",
       },
       {
         step: 5,
         icon: "🎉",
-        title: "Public Draw & Verification",
-        subtitle: "Showroom Open Draw",
+        title: "Public Selection & Verification",
+        subtitle: "Showroom Open Reveal",
         description:
-          "Winning number is drawn openly. The secret seed is revealed so anyone can verify SHA-256(seed + winner) == commitment hash.",
+          "The SFEMI Beneficiary ID is selected openly. The secret seed is revealed so anyone can verify SHA-256(seed + selected_sfemi_id) == commitment hash.",
         systemRule: "Zero Manipulation Guarantee",
       },
       {
         step: 6,
         icon: "🎁",
         title: "100% Future EMI Waiver",
-        subtitle: "Winner Benefit Execution",
+        subtitle: "SFEMI Beneficiary Execution",
         description:
-          "All remaining future EMIs (20%–40%) are 100% waived. Zero cash refund of already paid EMIs. Full furniture title transferred.",
+          "All remaining unpaid future EMIs are 100% waived. Zero cash refund of already paid EMIs. Full furniture title transferred.",
         systemRule: "Zero Cash Refund Invariant",
       },
     ],

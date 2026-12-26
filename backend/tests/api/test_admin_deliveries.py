@@ -514,3 +514,138 @@ class AdminDeliveryApiTests(APITestCase):
         self.assertEqual(batch3_resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("already delivered", str(batch3_resp.data))
 
+    def test_phased_release_queue_filters_and_posture(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from contracts.models import Subscription
+        from customers.models import Customer
+        from lucky_plan.models import Batch, LuckyId
+        from payments.models import Emi
+        from subscriptions.enums import EmiStatus, LuckyIdStatus, PlanType, SubscriptionStatus
+
+        today = timezone.localdate()
+        batch = Batch.objects.create(
+            batch_code="SFEMI-PRQ-01",
+            total_slots=100,
+            duration_months=15,
+            draw_day=5,
+            start_date=today - timedelta(days=330),
+            status="OPEN",
+        )
+
+        def _make_sfemi_sub(slot_no, name_suffix, sub_status=SubscriptionStatus.ACTIVE):
+            from django.contrib.auth import get_user_model
+
+            user_model = get_user_model()
+            u = user_model.objects.create_user(
+                username=f"prq_user_{slot_no}",
+                password="Password@123",
+                role="CUSTOMER",
+                phone=f"99001122{slot_no:02d}",
+            )
+            cust = Customer.objects.create(
+                user=u,
+                name=f"PRQ Member {name_suffix}",
+                phone=f"99001122{slot_no:02d}",
+            )
+            lucky = LuckyId.objects.get(batch=batch, lucky_number=slot_no)
+            sub = Subscription.objects.create(
+                customer=cust,
+                product=self.product,
+                batch=batch,
+                lucky_id=lucky,
+                plan_type=PlanType.EMI,
+                tenure_months=15,
+                monthly_amount=Decimal("1000.00"),
+                total_amount=Decimal("15000.00"),
+                status=sub_status,
+                start_date=today - timedelta(days=330),
+            )
+            lucky.status = LuckyIdStatus.ASSIGNED
+            lucky.save(update_fields=["status"])
+            return sub
+
+        clean_m10 = _make_sfemi_sub(11, "Clean10")
+        for m in range(1, 16):
+            Emi.objects.create(
+                subscription=clean_m10,
+                month_no=m,
+                due_date=today + timedelta(days=(m - 10) * 30),
+                amount=Decimal("1000.00"),
+                status=EmiStatus.PAID if m <= 10 else EmiStatus.PENDING,
+            )
+
+        arrears_m10 = _make_sfemi_sub(12, "Arrears10")
+        for m in range(1, 16):
+            if m <= 10:
+                st = EmiStatus.PAID
+            elif m == 11:
+                st = EmiStatus.OVERDUE
+            else:
+                st = EmiStatus.PENDING
+            Emi.objects.create(
+                subscription=arrears_m10,
+                month_no=m,
+                due_date=today - timedelta(days=10) if m == 11 else today + timedelta(days=(m - 10) * 30),
+                amount=Decimal("1000.00"),
+                status=st,
+            )
+
+        beneficiary_m3 = _make_sfemi_sub(13, "Beneficiary3", sub_status=SubscriptionStatus.WON)
+        for m in range(1, 16):
+            Emi.objects.create(
+                subscription=beneficiary_m3,
+                month_no=m,
+                due_date=today + timedelta(days=(m - 3) * 30),
+                amount=Decimal("1000.00"),
+                status=EmiStatus.PAID if m <= 3 else EmiStatus.WAIVED,
+            )
+
+        # Non-admin blocked
+        self.client.force_authenticate(user=clean_m10.customer.user)
+        unauth = self.client.get("/api/v1/admin/deliveries/phased-release-queue/")
+        self.assertEqual(unauth.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Admin default filter: min 10, max 12, zero arrears only
+        self.client.force_authenticate(user=self.admin)
+        resp = self.client.get(
+            f"/api/v1/admin/deliveries/phased-release-queue/?batch_id={batch.id}&min_paid_months=10&max_paid_months=12&zero_arrears_only=true"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.data)
+        lanes = {r["subscription_id"]: r["release_lane"] for r in resp.data["results"]}
+        self.assertEqual(lanes.get(beneficiary_m3.id), "SFEMI_BENEFICIARY")
+        self.assertEqual(lanes.get(clean_m10.id), "PHASED_RELEASE_WINDOW")
+        self.assertNotIn(arrears_m10.id, lanes)
+        self.assertEqual(resp.data["summary"]["beneficiary_ready_count"], 1)
+        self.assertEqual(resp.data["summary"]["phased_candidate_count"], 1)
+        self.assertEqual(resp.data["summary"]["arrears_held_count"], 1)
+
+        # With zero_arrears_only=false, arrears account appears as ARREARS_HOLD
+        resp_all = self.client.get(
+            f"/api/v1/admin/deliveries/phased-release-queue/?batch_id={batch.id}&min_paid_months=10&max_paid_months=12&zero_arrears_only=false"
+        )
+        self.assertEqual(resp_all.status_code, status.HTTP_200_OK)
+        lanes_all = {r["subscription_id"]: r["release_lane"] for r in resp_all.data["results"]}
+        self.assertEqual(lanes_all.get(arrears_m10.id), "ARREARS_HOLD")
+
+        # Mark clean_m10 delivered -> hidden by default, shown with include_released=true
+        SubscriptionDelivery.objects.create(
+            subscription=clean_m10,
+            status=DeliveryStatus.DELIVERED,
+            delivered_at=timezone.now(),
+            delivery_reference="DLV-PRQ-CLEAN-10",
+            delivery_address_snapshot="Asansol",
+        )
+        resp_after = self.client.get(
+            f"/api/v1/admin/deliveries/phased-release-queue/?batch_id={batch.id}&min_paid_months=10&max_paid_months=12&zero_arrears_only=true"
+        )
+        ids_after = {r["subscription_id"] for r in resp_after.data["results"]}
+        self.assertNotIn(clean_m10.id, ids_after)
+        self.assertEqual(resp_after.data["summary"]["already_delivered_count"], 1)
+
+        resp_incl = self.client.get(
+            f"/api/v1/admin/deliveries/phased-release-queue/?batch_id={batch.id}&min_paid_months=10&max_paid_months=12&zero_arrears_only=true&include_released=true"
+        )
+        ids_incl = {r["subscription_id"] for r in resp_incl.data["results"]}
+        self.assertIn(clean_m10.id, ids_incl)
+

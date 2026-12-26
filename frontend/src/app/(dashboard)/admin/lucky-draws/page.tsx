@@ -336,6 +336,8 @@ export default function AdminLuckyDrawsPage() {
   const [allRows, setAllRows] = useState<LuckyDrawRow[]>([]);
   const [batchOptions, setBatchOptions] = useState<BatchOption[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [shareLang, setShareLang] = useState<"en" | "hi" | "bn">("en");
+  const [copiedRowKey, setCopiedRowKey] = useState<string | null>(null);
 
   const [searchInput, setSearchInput] = useState("");
   const [batchInput, setBatchInput] = useState("");
@@ -605,6 +607,34 @@ export default function AdminLuckyDrawsPage() {
             </div>
 
             <div>
+              <span className="mb-2 block text-sm font-medium text-foreground">
+                Share Language
+              </span>
+              <div className="inline-flex h-10 items-center rounded-xl border border-border bg-muted/40 p-1">
+                {(
+                  [
+                    { code: "en", label: "EN" },
+                    { code: "hi", label: "HI" },
+                    { code: "bn", label: "BN" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    onClick={() => setShareLang(opt.code)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                      shareLang === opt.code
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
               <label
                 htmlFor="lucky-draw-reveal"
                 className="mb-2 block text-sm font-medium text-foreground"
@@ -737,6 +767,37 @@ export default function AdminLuckyDrawsPage() {
                               ? `Commit ${row.committed_hash.slice(0, 16)}…`
                               : "No committed hash visible"}
                           </div>
+                          {row.committed_hash ? (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(row.committed_hash || "");
+                                  setCopiedRowKey(`h-${row.id}`);
+                                  window.setTimeout(() => setCopiedRowKey(null), 1800);
+                                }}
+                                className="rounded border border-border bg-background px-2 py-0.5 text-xs font-medium text-foreground hover:bg-muted"
+                              >
+                                {copiedRowKey === `h-${row.id}` ? "Copied Hash" : "Copy Hash"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const origin =
+                                    typeof window !== "undefined"
+                                      ? window.location.origin
+                                      : "https://subidhafurnitureasansol.com";
+                                  const url = `${origin}/lucky-plan/verify?event=${row.id}&hash=${encodeURIComponent(row.committed_hash || "")}`;
+                                  void navigator.clipboard?.writeText(url);
+                                  setCopiedRowKey(`v-${row.id}`);
+                                  window.setTimeout(() => setCopiedRowKey(null), 1800);
+                                }}
+                                className="rounded border border-border bg-background px-2 py-0.5 text-xs font-medium text-foreground hover:bg-muted"
+                              >
+                                {copiedRowKey === `v-${row.id}` ? "Copied Link" : "Copy Verify Link"}
+                              </button>
+                            </div>
+                          ) : null}
                         </td>
 
                         <td className="border-b border-border px-4 py-3 text-sm text-foreground">
@@ -776,6 +837,33 @@ export default function AdminLuckyDrawsPage() {
                             >
                               Open Benefit Detail
                             </Link>
+                            {row.committed_hash ? (
+                              <a
+                                href={(() => {
+                                  const origin =
+                                    typeof window !== "undefined"
+                                      ? window.location.origin
+                                      : "https://subidhafurnitureasansol.com";
+                                  const verifyUrl = `${origin}/lucky-plan/verify?event=${row.id}&hash=${encodeURIComponent(row.committed_hash || "")}`;
+                                  const sfemiTxt =
+                                    row.winner_lucky_number != null
+                                      ? formatLuckyNumber(row.winner_lucky_number)
+                                      : "Pending";
+                                  const msg =
+                                    shareLang === "bn"
+                                      ? `সুবিধা ফার্নিচার - SFEMI মাসিক আপডেট (${row.batch_code}, ${formatDrawMonth(row.draw_month)})\nনির্বাচিত SFEMI ID: ${sfemiTxt}\nCommit Hash:\n${row.committed_hash}\n\nহ্যাশ দিয়ে যাচাই করুন:\n${verifyUrl}`
+                                      : shareLang === "hi"
+                                      ? `सुविधा फर्नीचर - SFEMI मासिक अपडेट (${row.batch_code}, ${formatDrawMonth(row.draw_month)})\nचयनित SFEMI ID: ${sfemiTxt}\nCommit Hash:\n${row.committed_hash}\n\nहैश से वेरीफाई करें:\n${verifyUrl}`
+                                      : `Subidha Furniture - SFEMI Monthly Update (${row.batch_code}, ${formatDrawMonth(row.draw_month)})\nSelected SFEMI ID: ${sfemiTxt}\nCommit Hash:\n${row.committed_hash}\n\nVerify with hash:\n${verifyUrl}`;
+                                  return `https://wa.me/?text=${encodeURIComponent(msg)}`;
+                                })()}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
+                              >
+                                WhatsApp Group ({shareLang.toUpperCase()})
+                              </a>
+                            ) : null}
 
                             {row.batch_id != null ? (
                               <Link

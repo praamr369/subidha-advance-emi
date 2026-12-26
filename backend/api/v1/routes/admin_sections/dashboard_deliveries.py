@@ -25,6 +25,7 @@ from api.v1.views.admin_deliveries import AdminDirectSaleDeliveryMetadataView
 from api.v1.views.admin_deliveries import AdminDirectSaleDeliveryNoteView
 from api.v1.views.admin_deliveries import AdminDirectSaleDeliveryScheduleView
 from api.v1.views.admin_deliveries import AdminDeliveryEligibilityCheckView
+from api.v1.views.admin_deliveries import AdminPhasedReleaseQueueView
 from api.v1.views.admin_deliveries import AdminDeliveryVerifyKittingView
 from api.v1.views.admin_deliveries import AdminDirectSaleDeliveryVerifyKittingView
 from api.v1.views.admin_navigation import AdminNavigationBadgesView
@@ -39,6 +40,10 @@ urlpatterns = [
     path(
         "deliveries/eligibility/<int:subscription_id>/",
         AdminDeliveryEligibilityCheckView.as_view(),
+    ),
+    path(
+        "deliveries/phased-release-queue/",
+        AdminPhasedReleaseQueueView.as_view(),
     ),
     path("deliveries/sources/subscriptions/", AdminDeliverySourceSubscriptionsView.as_view()),
     path(
