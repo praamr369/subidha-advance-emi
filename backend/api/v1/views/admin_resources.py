@@ -2303,120 +2303,33 @@ class LuckyIdAdminViewSet(AdminOnlyModelViewSet):
 
     @action(detail=False, methods=["post"], url_path="bulk-assign")
     def bulk_assign(self, request):
-        """Bulk assign lucky IDs to unassigned EMIs in a batch"""
-        batch_id = (request.data.get("batch_id") or "").strip()
-        lucky_ids = request.data.get("lucky_ids") or []
-
-        if not batch_id or not lucky_ids:
-            return Response(
-                {"detail": "batch_id and lucky_ids are required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            batch_id = int(batch_id)
-        except (ValueError, TypeError):
-            return Response(
-                {"detail": "batch_id must be a valid integer."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            emis = Emi.objects.filter(
-                batch_id=batch_id,
-                lucky_id__isnull=True
-            )[:len(lucky_ids)]
-
-            lucky_id_objects = LuckyId.objects.filter(id__in=lucky_ids)
-
-            if lucky_id_objects.count() != len(lucky_ids):
-                return Response(
-                    {"detail": "Some lucky IDs not found."},
-                    status=status.HTTP_404_NOT_FOUND,
-                )
-
-            assignments = []
-            for emi, lucky_id in zip(emis, lucky_id_objects):
-                emi.lucky_id = lucky_id
-                assignments.append(emi)
-
-            Emi.objects.bulk_update(assignments, ["lucky_id"])
-
-            AuditLog.objects.create(
-                action_type=AuditLog.ActionType.LUCKY_ID_BULK_ASSIGNED,
-                model_name="Batch",
-                object_id=batch_id,
-                performed_by=request.user,
-                metadata={
-                    "assigned_count": len(assignments),
-                    "lucky_ids": list(lucky_id_objects.values_list("id", flat=True)),
-                },
-            )
-
-            return Response({
-                "detail": f"Assigned {len(assignments)} lucky IDs successfully",
-                "assigned_count": len(assignments),
-                "batch_id": batch_id
-            }, status=status.HTTP_200_OK)
-
-        except Exception as exc:
-            return Response(
-                {"detail": f"Bulk assignment failed: {str(exc)}"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        """Deprecated: SFEMI IDs belong to Subscription contracts, not Emi rows."""
+        return Response(
+            {
+                "detail": (
+                    "Deprecated endpoint: SFEMI IDs are managed on Subscription "
+                    "contracts and locked per batch audit rules. Use the standard "
+                    "subscription enrollment workflow instead."
+                ),
+                "code": "ENDPOINT_DEPRECATED",
+            },
+            status=status.HTTP_410_GONE,
+        )
 
     @action(detail=True, methods=["post"], url_path="reassign")
     def reassign(self, request, pk=None):
-        """Reassign a lucky ID from one EMI to another"""
-        new_emi_id = request.data.get("emi_id")
-
-        if not new_emi_id:
-            return Response(
-                {"detail": "emi_id is required."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        try:
-            lucky_id = self.get_object()
-            old_emi = Emi.objects.filter(lucky_id=lucky_id).first()
-
-            new_emi = Emi.objects.get(id=new_emi_id)
-
-            if old_emi:
-                old_emi.lucky_id = None
-                old_emi.save()
-
-            new_emi.lucky_id = lucky_id
-            new_emi.save()
-
-            AuditLog.objects.create(
-                action_type=AuditLog.ActionType.LUCKY_ID_REASSIGNED,
-                model_name="LuckyId",
-                object_id=lucky_id.id,
-                performed_by=request.user,
-                metadata={
-                    "old_emi_id": old_emi.id if old_emi else None,
-                    "new_emi_id": new_emi.id,
-                },
-            )
-
-            return Response({
-                "detail": "Lucky ID reassigned successfully",
-                "lucky_id": lucky_id.id,
-                "old_emi_id": old_emi.id if old_emi else None,
-                "new_emi_id": new_emi.id
-            }, status=status.HTTP_200_OK)
-
-        except Emi.DoesNotExist:
-            return Response(
-                {"detail": "EMI not found."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-        except Exception as exc:
-            return Response(
-                {"detail": f"Reassignment failed: {str(exc)}"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        """Deprecated: arbitrary SFEMI ID reassignment violates batch lock audit rules."""
+        return Response(
+            {
+                "detail": (
+                    "Deprecated endpoint: SFEMI IDs belong to Subscription "
+                    "contracts and cannot be reassigned arbitrarily under batch "
+                    "audit lock rules."
+                ),
+                "code": "ENDPOINT_DEPRECATED",
+            },
+            status=status.HTTP_410_GONE,
+        )
 
 
 # =====================================================

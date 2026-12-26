@@ -8,7 +8,13 @@ from django.db.models import Model
 
 from accounting.models import AccountingBridgePosting
 from accounting.services import accounting_bridge_candidate_service as base
+from accounting.services import accounting_bridge_customer_advance_application_service as customer_advance_application_bridge
+from accounting.services import accounting_bridge_customer_advance_guard_service as customer_advance_guard_bridge
+from accounting.services import accounting_bridge_customer_advance_receipt_service as customer_advance_receipt_bridge
 from accounting.services import accounting_bridge_customer_advance_refund_service as extended
+from accounting.services import accounting_bridge_purchase_bill_service as purchase_bill_bridge
+from accounting.services import accounting_bridge_rent_lease_collection_service as rent_lease_collection_bridge
+from accounting.services import accounting_bridge_security_deposit_service as security_deposit_bridge
 from accounting.services import accounting_bridge_staff_advance_service as staff_advance_bridge
 from billing.models import BillingCreditNote, BillingDebitNote, BillingInvoice, DirectSaleReturn, ReceiptDocument
 from subscriptions.models import Commission, CommissionPayoutBatch, CommissionPayoutLine, Payment, RentLeaseBillingDemand
@@ -62,9 +68,42 @@ def _locked_base_candidate(candidate_id: str) -> tuple[dict[str, Any], Model]:
     return candidate, row
 
 
+# Flat O(1) dispatch registry (Option D Step 1 + Step 2): routes every
+# disjoint extended source_kind directly to its owning bridge module instead of
+# recursing through the 7-layer `previous.` wrapper chain. All original modules
+# stay intact for full backward compatibility; `extended` remains the safe
+# fallback. `customer_advance_guard_bridge` explicitly blocks advance-allocation
+# Payment rows from double-posting against CustomerAdvanceAllocation.
+EXTENDED_SOURCE_HANDLERS: dict[str, Any] = {
+    "customeradvancerefund": extended,
+    "customeradvanceallocation": customer_advance_application_bridge,
+    "customeradvance": customer_advance_receipt_bridge,
+    "rentleasedeposittransaction": security_deposit_bridge,
+    "rentleasecollection": rent_lease_collection_bridge,
+    "purchasebill": purchase_bill_bridge,
+    "salarysheet": purchase_bill_bridge,
+    "salarypayment": purchase_bill_bridge,
+    "stockledger": purchase_bill_bridge,
+    "vendorpayment": purchase_bill_bridge,
+}
+
+
+def _resolve_extended_handler(candidate_id: str):
+    try:
+        kind = _source_kind(candidate_id)
+    except ValueError:
+        return None
+    return EXTENDED_SOURCE_HANDLERS.get(kind)
+
+
 def preview_bridge_candidate(candidate_id: str) -> dict[str, Any]:
     if _is_staff_advance(candidate_id):
         return staff_advance_bridge.preview_bridge_candidate(candidate_id)
+    if customer_advance_guard_bridge._candidate_is_advance_allocation_payment(candidate_id):
+        raise ValueError(customer_advance_guard_bridge.ADVANCE_ALLOCATION_SKIP_REASON)
+    handler = _resolve_extended_handler(candidate_id)
+    if handler is not None:
+        return handler.preview_bridge_candidate(candidate_id)
     return extended.preview_bridge_candidate(candidate_id)
 
 
@@ -275,6 +314,8 @@ def post_bridge_candidate(*, candidate_id: str, idempotency_key: str, confirmed:
             posting_note=posting_note,
             actor=actor,
         )
+    if customer_advance_guard_bridge._candidate_is_advance_allocation_payment(candidate_id):
+        raise ValueError(customer_advance_guard_bridge.ADVANCE_ALLOCATION_SKIP_REASON)
     if _source_kind(candidate_id) in BASE_SOURCE_FACTORIES:
         return _post_base_candidate(
             candidate_id=candidate_id,
@@ -283,7 +324,9 @@ def post_bridge_candidate(*, candidate_id: str, idempotency_key: str, confirmed:
             posting_note=posting_note,
             actor=actor,
         )
-    return extended.post_bridge_candidate(
+    handler = _resolve_extended_handler(candidate_id)
+    target = handler if handler is not None else extended
+    return target.post_bridge_candidate(
         candidate_id=candidate_id,
         idempotency_key=idempotency_key,
         confirmed=confirmed,
