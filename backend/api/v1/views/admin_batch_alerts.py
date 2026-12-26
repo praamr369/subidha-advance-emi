@@ -172,7 +172,9 @@ def batch_performance_alert_notify_view(request):
     )
 
     if not dry_run:
-        send_mail(
+        from system_jobs.tasks import enqueue_email_async
+
+        enqueue_email_async(
             subject=f"[ALERT] {len(alert_batches)} Batch(es) Below Performance Threshold",
             message=body,
             from_email=settings.DEFAULT_FROM_EMAIL,

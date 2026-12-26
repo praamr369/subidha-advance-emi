@@ -96,7 +96,9 @@ def cashier_variance_escalate_view(request, close_id):
         body += f"\nAdditional Notes:\n{notes}\n"
     body += "\nPlease investigate and take corrective action."
 
-    send_mail(
+    from system_jobs.tasks import enqueue_email_async
+
+    enqueue_email_async(
         subject=f"[ESCALATION] Cashier Cash Variance ₹{abs_variance} on {dc.business_date}",
         message=body,
         from_email=settings.DEFAULT_FROM_EMAIL,

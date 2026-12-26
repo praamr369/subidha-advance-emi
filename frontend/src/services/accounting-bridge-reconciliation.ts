@@ -286,6 +286,10 @@ export type BridgeBatchPreviewResult = {
 };
 
 export type BridgeBatchPostResult = {
+  queued?: boolean;
+  job_id?: number;
+  status?: string;
+  status_url?: string;
   selected_count?: number;
   posted_count: number;
   already_posted_count?: number;
@@ -296,6 +300,17 @@ export type BridgeBatchPostResult = {
   posted: BridgePostResult[];
   already_posted: BridgePostResult[];
   errors: Record<string, string[]>;
+};
+
+export type BridgeBatchPostJobStatus = {
+  job_id: number;
+  idempotency_key: string;
+  status: "PENDING" | "RUNNING" | "SUCCESS" | "FAILED" | string;
+  retry_count: number;
+  started_at?: string | null;
+  finished_at?: string | null;
+  failure_reason?: string;
+  result_summary?: Partial<BridgeBatchPostResult>;
 };
 
 export type ReconciliationVerificationResult = { id: number; status: string; verified: boolean; verified_at?: string; detail?: string };
@@ -398,6 +413,10 @@ export async function postBridgeCandidateBatch(payload: { candidate_ids: string[
     method: "POST",
     body: JSON.stringify({ ...payload, idempotency_keys: idempotencyKeys }),
   });
+}
+
+export function getBridgeBatchPostStatus(jobId: number) {
+  return request<BridgeBatchPostJobStatus>(`/admin/accounting/bridge-reconciliation/batch-post/status/${jobId}/`);
 }
 
 export function verifyBridgeReconciliationItem(itemId: number, payload: { note?: string; run_id?: number | null }) {

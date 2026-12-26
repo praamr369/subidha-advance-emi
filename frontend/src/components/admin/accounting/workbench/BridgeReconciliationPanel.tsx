@@ -8,6 +8,7 @@ import { ROUTES } from "@/lib/routes";
 
 import {
   getAccountingBridgeReconciliation,
+  getBridgeBatchPostStatus,
   isBlockedOrExceptionRow,
   isConcreteSourceCandidate,
   isUnsupportedOrDeferredRow,
@@ -468,7 +469,25 @@ export function BridgeReconciliationPanel() {
     const idempotency_keys = Object.fromEntries(ids.map((id) => [id, `bridge-batch-${id}-${Date.now()}`]));
     try {
       const result = await postBridgeCandidateBatch({ candidate_ids: ids, idempotency_keys, confirm: true, posting_note: postingNote || undefined });
-      setOperationMessage(`Batch posted ${result.posted_count}; blocked ${result.blocked_count}.`);
+      if (result.queued && result.job_id) {
+        const jobId = result.job_id;
+        setOperationMessage(`Queued ${ids.length} items in background (Job #${jobId}). Checking progress…`);
+        let finalStatus = await getBridgeBatchPostStatus(jobId);
+        for (let attempt = 0; attempt < 30 && (finalStatus.status === "PENDING" || finalStatus.status === "RUNNING"); attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          finalStatus = await getBridgeBatchPostStatus(jobId);
+        }
+        if (finalStatus.status === "SUCCESS") {
+          const summary = finalStatus.result_summary || {};
+          setOperationMessage(`Background Job #${jobId} done: posted ${summary.posted_count ?? 0}; blocked ${summary.blocked_count ?? 0}.`);
+        } else if (finalStatus.status === "FAILED") {
+          setOperationMessage(`Background Job #${jobId} failed: ${finalStatus.failure_reason || "Check System Job Logs."}`);
+        } else {
+          setOperationMessage(`Background Job #${jobId} is still ${finalStatus.status}. Refresh shortly to see final status.`);
+        }
+      } else {
+        setOperationMessage(`Batch posted ${result.posted_count}; blocked ${result.blocked_count}.`);
+      }
       await load(filters);
     } catch (err) {
       setOperationMessage(err instanceof Error ? err.message : "Batch posting failed.");

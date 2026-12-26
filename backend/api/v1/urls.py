@@ -19,6 +19,7 @@ from api.v1.views.workbench_lead_workflow import urlpatterns as workbench_lead_u
 from api.v1.views.lead_conversion_workflow import urlpatterns as lead_conversion_urlpatterns
 from api.v1.views.lead_subscription_tracker import urlpatterns as lead_subscription_urlpatterns
 from api.v1.views.accounting_bridge_reconciliation import (
+    AccountingBridgeBatchPostStatusView,
     AccountingBridgeBatchPostView,
     AccountingBridgeBatchPreviewView,
     AccountingBridgeCandidatePostView,
@@ -207,6 +208,7 @@ urlpatterns = [
     path("admin/accounting/bridge-reconciliation/candidates/<str:candidate_id>/post/", AccountingBridgeCandidatePostView.as_view()),
     path("admin/accounting/bridge-reconciliation/batch-preview/", AccountingBridgeBatchPreviewView.as_view()),
     path("admin/accounting/bridge-reconciliation/batch-post/", AccountingBridgeBatchPostView.as_view()),
+    path("admin/accounting/bridge-reconciliation/batch-post/status/<int:job_id>/", AccountingBridgeBatchPostStatusView.as_view()),
     path("admin/accounting/bridge-reconciliation/items/<int:pk>/verify/", AccountingBridgeReconciliationItemVerifyView.as_view()),
     path("admin/accounting/year-end/readiness/", AccountingYearEndReadinessView.as_view()),
     path("admin/accounting/year-end/close/", AccountingYearEndCloseView.as_view()),

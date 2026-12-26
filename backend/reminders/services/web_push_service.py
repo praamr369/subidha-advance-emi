@@ -166,6 +166,7 @@ def _send_single(sub: PushSubscription, payload: str) -> tuple[bool, str]:
             vapid_private_key=private_key,
             vapid_claims={"sub": claims_sub},
             ttl=86400,
+            timeout=10,
         )
         PushSubscription.objects.filter(pk=sub.pk).update(
             last_sent_at=timezone.now(),

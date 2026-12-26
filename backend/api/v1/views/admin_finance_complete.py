@@ -96,43 +96,13 @@ def lease_generate_schedule_view(request, lease_id):
     Response: { "lease_id": 1, "schedule_lines": 48, "message": "Schedule generated." }
     """
     lease = get_object_or_404(LeaseContract, pk=lease_id)
-    start_posting = request.data.get('start_posting', False)
+    from accounting.services.depreciation_service import generate_lease_schedule
 
-    monthly_payment = lease.monthly_lease_payment
-    discount_rate_monthly = Decimal(lease.discount_rate) / Decimal("12") / Decimal("100")
-    initial_liability = lease.initial_lease_liability
-    rou_depreciation_monthly = _money(lease.rou_asset_amount / Decimal(lease.lease_term_months))
-
-    # Generate schedule
-    opening_liability = initial_liability
-    for month in range(1, lease.lease_term_months + 1):
-        interest_expense = _money(opening_liability * discount_rate_monthly)
-        principal_payment = _money(monthly_payment - interest_expense)
-        closing_liability = _money(opening_liability - principal_payment)
-        if month == lease.lease_term_months:
-            principal_payment = opening_liability
-            closing_liability = Decimal("0.00")
-
-        payment_date = lease.lease_start_date + relativedelta(months=month)
-
-        LeaseSchedule.objects.update_or_create(
-            lease=lease,
-            month_number=month,
-            defaults={
-                "payment_date": payment_date,
-                "opening_liability": opening_liability,
-                "interest_expense": interest_expense,
-                "payment_amount": monthly_payment,
-                "closing_liability": max(Decimal("0"), closing_liability),
-                "rou_depreciation": rou_depreciation_monthly,
-            }
-        )
-
-        opening_liability = closing_liability
+    schedule_lines = generate_lease_schedule(lease=lease)
 
     return Response({
         "lease_id": lease.id,
-        "schedule_lines": lease.lease_term_months,
+        "schedule_lines": schedule_lines,
         "message": "Lease schedule generated. Ready for GL posting.",
     })
 
@@ -151,88 +121,12 @@ def lease_post_to_gl_view(request, lease_id):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    unposted_schedules = LeaseSchedule.objects.filter(lease=lease, gl_posted=False).order_by("month_number")
+    from accounting.services.depreciation_service import post_lease_schedules_to_gl
 
-    if not unposted_schedules.exists():
+    if not LeaseSchedule.objects.filter(lease=lease, gl_posted=False).exists():
         return Response({"message": "No unposted schedules.", "posted_count": 0})
 
-    posted_count = 0
-    now = timezone.now()
-    with transaction.atomic():
-        for schedule in unposted_schedules:
-            principal = _money(schedule.opening_liability - schedule.closing_liability)
-            # Guard: skip if amounts are zero/negative (shouldn't happen but safe)
-            if principal <= Decimal("0") and schedule.interest_expense <= Decimal("0"):
-                continue
-
-            # Every other posting path routes through
-            # journal_posting_service.post_journal_entry, which calls
-            # assert_accounting_period_open first. This view builds and posts
-            # its journal directly, so without this guard an IFRS-16 lease
-            # schedule dated inside a closed period would be written as POSTED
-            # — backdating the books after close, which is exactly what the
-            # period lock exists to prevent.
-            assert_accounting_period_open(
-                reference_date=schedule.payment_date,
-                performed_by=request.user,
-                instance=lease,
-                event="ACCOUNTING_LEASE_POST_BLOCKED",
-            )
-
-            je = JournalEntry.objects.create(
-                entry_date=schedule.payment_date,
-                entry_type=JournalEntryType.MANUAL,
-                memo=f"IFRS-16 Lease — Month {schedule.month_number}",
-                status="POSTED",
-                posted_by=request.user,
-                posted_at=now,
-            )
-
-            # Debit: interest expense and ROU depreciation expense.
-            expense_amount = _money(schedule.interest_expense + schedule.rou_depreciation)
-            if expense_amount > Decimal("0.00"):
-                JournalEntryLine.objects.create(
-                    journal_entry=je,
-                    chart_account=lease.lease_expense_account,
-                    debit_amount=expense_amount,
-                    credit_amount=Decimal("0"),
-                    description="Lease interest and ROU depreciation expense",
-                )
-
-            # Debit: lease liability principal reduction.
-            if principal > Decimal("0.00"):
-                JournalEntryLine.objects.create(
-                    journal_entry=je,
-                    chart_account=lease.lease_liability_account,
-                    debit_amount=principal,
-                    credit_amount=Decimal("0"),
-                    description="Lease liability principal reduction",
-                )
-
-            # Credit: payment account for the lease payment.
-            if schedule.payment_amount > Decimal("0.00"):
-                JournalEntryLine.objects.create(
-                    journal_entry=je,
-                    chart_account=lease.lease_payment_account,
-                    debit_amount=Decimal("0"),
-                    credit_amount=schedule.payment_amount,
-                    description="Lease payment cash/bank clearing",
-                )
-
-            # Credit: ROU asset for straight-line depreciation.
-            if schedule.rou_depreciation > Decimal("0.00"):
-                JournalEntryLine.objects.create(
-                    journal_entry=je,
-                    chart_account=lease.rou_asset_account,
-                    debit_amount=Decimal("0"),
-                    credit_amount=schedule.rou_depreciation,
-                    description="ROU asset depreciation",
-                )
-
-            schedule.gl_posted = True
-            schedule.gl_entry = je
-            schedule.save()
-            posted_count += 1
+    posted_count = post_lease_schedules_to_gl(lease=lease, performed_by=request.user)
 
     return Response({
         "lease_id": lease.id,
@@ -266,30 +160,9 @@ def depreciation_generate_schedule_view(request, asset_id):
     start_date = date.fromisoformat(start_date)
     end_date = date.fromisoformat(end_date)
 
-    depreciation_annual = (asset.acquisition_cost - asset.salvage_value) / Decimal(asset.useful_life_years)
-    depreciation_monthly = depreciation_annual / Decimal("12")
+    from accounting.services.depreciation_service import generate_fixed_asset_depreciation_schedule
 
-    current_date = start_date
-    opening_nbv = asset.net_book_value or asset.acquisition_cost
-
-    while current_date <= end_date:
-        period_end = min(current_date + relativedelta(months=1) - timedelta(days=1), end_date)
-
-        closing_nbv = max(Decimal("0"), opening_nbv - depreciation_monthly)
-
-        DepreciationSchedule.objects.update_or_create(
-            asset=asset,
-            period_start=current_date,
-            period_end=period_end,
-            defaults={
-                "opening_net_book_value": opening_nbv,
-                "depreciation_expense": depreciation_monthly,
-                "closing_net_book_value": closing_nbv,
-            }
-        )
-
-        opening_nbv = closing_nbv
-        current_date = period_end + timedelta(days=1)
+    generate_fixed_asset_depreciation_schedule(asset=asset, start_date=start_date, end_date=end_date)
 
     return Response({
         "asset_id": asset.id,
@@ -554,18 +427,9 @@ def deferred_tax_list_view(request):
         if not code or DeferredTax.objects.filter(code=code).exists():
             return Response({"error": "Invalid or duplicate code."}, status=status.HTTP_400_BAD_REQUEST)
 
-        dt = DeferredTax.objects.create(
-            code=code,
-            description=request.data.get('description', ''),
-            tax_type=request.data.get('tax_type', 'ASSET'),
-            originating_date=date.fromisoformat(request.data.get('originating_date')),
-            book_amount=Decimal(request.data.get('book_amount', '0')),
-            tax_amount=Decimal(request.data.get('tax_amount', '0')),
-            tax_rate=Decimal(request.data.get('tax_rate', '30')),
-        )
-        dt.temporary_difference = dt.book_amount - dt.tax_amount
-        dt.dta_dtl_amount = dt.temporary_difference * (dt.tax_rate / Decimal('100'))
-        dt.save()
+        from accounting.services.depreciation_service import create_deferred_tax_record
+
+        dt = create_deferred_tax_record(data=request.data)
 
         return Response({"id": dt.id, "code": dt.code, "message": "Deferred tax record created."}, status=status.HTTP_201_CREATED)
 
@@ -603,41 +467,14 @@ def lease_contract_list_create_view(request):
     if LeaseContract.objects.filter(subscription_id=request.data["subscription_id"]).exists():
         return Response({"error": "Lease contract already exists for this subscription."}, status=status.HTTP_400_BAD_REQUEST)
 
-    monthly_payment = Decimal(str(request.data["monthly_lease_payment"]))
-    discount_rate = Decimal(str(request.data["discount_rate"]))
-    start_date = date.fromisoformat(request.data["lease_start_date"])
-    end_date = date.fromisoformat(request.data["lease_end_date"])
-    lease_term_months = ((end_date.year - start_date.year) * 12 + (end_date.month - start_date.month))
+    from accounting.services.depreciation_service import create_lease_contract
 
-    r = discount_rate / Decimal("12") / Decimal("100")
-    if r == 0:
-        pv = monthly_payment * Decimal(lease_term_months)
-    else:
-        pv_factor = (Decimal("1") - (Decimal("1") + r) ** (-lease_term_months)) / r
-        pv = monthly_payment * pv_factor
-    pv = _money(pv)
-
-    lease = LeaseContract.objects.create(
-        subscription_id=request.data["subscription_id"],
-        asset_description=request.data["asset_description"],
-        lease_type=request.data["lease_type"],
-        lease_start_date=start_date,
-        lease_end_date=end_date,
-        lease_term_months=lease_term_months,
-        monthly_lease_payment=monthly_payment,
-        discount_rate=discount_rate,
-        rou_asset_amount=pv,
-        initial_lease_liability=pv,
-        rou_asset_account_id=request.data.get("rou_asset_account_id") or None,
-        lease_liability_account_id=request.data.get("lease_liability_account_id") or None,
-        lease_expense_account_id=request.data.get("lease_expense_account_id") or None,
-        lease_payment_account_id=request.data.get("lease_payment_account_id") or None,
-    )
+    lease = create_lease_contract(data=request.data)
     return Response({
         "id": lease.id,
         "rou_asset_amount": str(lease.rou_asset_amount),
         "initial_lease_liability": str(lease.initial_lease_liability),
-        "lease_term_months": lease_term_months,
+        "lease_term_months": lease.lease_term_months,
         "message": "Lease contract created. Run generate-schedule next.",
     }, status=status.HTTP_201_CREATED)
 
@@ -670,23 +507,9 @@ def fixed_asset_list_create_view(request):
     if FixedAssetDepreciation.objects.filter(asset_code=request.data["asset_code"]).exists():
         return Response({"error": "Asset code already exists."}, status=status.HTTP_400_BAD_REQUEST)
 
-    cost = Decimal(str(request.data["acquisition_cost"]))
-    salvage = Decimal(str(request.data.get("salvage_value", "0")))
-    asset = FixedAssetDepreciation.objects.create(
-        asset_code=request.data["asset_code"],
-        asset_name=request.data["asset_name"],
-        asset_type=request.data["asset_type"],
-        acquisition_date=date.fromisoformat(request.data["acquisition_date"]),
-        acquisition_cost=cost,
-        useful_life_years=int(request.data["useful_life_years"]),
-        depreciation_rate=Decimal(str(request.data.get("depreciation_rate", "0"))),
-        depreciation_method=request.data.get("depreciation_method", "STRAIGHT_LINE"),
-        salvage_value=salvage,
-        net_book_value=cost - salvage,
-        asset_account_id=request.data["asset_account_id"],
-        accumulated_depreciation_account_id=request.data["accumulated_depreciation_account_id"],
-        depreciation_expense_account_id=request.data["depreciation_expense_account_id"],
-    )
+    from accounting.services.depreciation_service import register_fixed_asset
+
+    asset = register_fixed_asset(data=request.data)
     return Response({
         "id": asset.id,
         "asset_code": asset.asset_code,

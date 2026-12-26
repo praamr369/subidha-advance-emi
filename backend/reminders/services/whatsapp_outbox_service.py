@@ -1550,9 +1550,9 @@ def queue_whatsapp_message(
 
                 def _dispatch_push():
                     try:
-                        from reminders.services.web_push_service import send_push_for_whatsapp_event
+                        from system_jobs.tasks import enqueue_whatsapp_event_push_async
 
-                        send_push_for_whatsapp_event(
+                        enqueue_whatsapp_event_push_async(
                             event_type=event_type,
                             body=body,
                             customer=customer,

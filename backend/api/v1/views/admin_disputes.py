@@ -151,7 +151,9 @@ def dispute_notify_customer_view(request, dispute_id):
         return Response({"error": "Customer has no email address."}, status=status.HTTP_400_BAD_REQUEST)
 
     name = d.customer.user.get_full_name() if d.customer.user_id else "Customer"
-    send_mail(
+    from system_jobs.tasks import enqueue_email_async
+
+    enqueue_email_async(
         subject=f"Dispute Update: {d.dispute_ref}",
         message=f"Dear {name},\n\n{message}\n\nDispute Ref: {d.dispute_ref}\nStatus: {d.stage}\n\nRegards,\nSupport Team",
         from_email=settings.DEFAULT_FROM_EMAIL,

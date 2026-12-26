@@ -205,3 +205,162 @@ def build_manufacturing_cost_profile(*, inventory_item: InventoryItem) -> dict[s
         "bom_no": bom.bom_no if bom else None,
         "bom_lines": bom_lines,
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase 3.2: Finished-Good Accessory Linking & Quick-Create Service Layer
+# (Extracted verbatim from api/v1/views/inventory_fg.py — no behavior changed)
+# ---------------------------------------------------------------------------
+
+def sync_fg_accessory_links_from_relationships(*, fg: InventoryItem) -> None:
+    """Sync existing FinishedGoodAccessoryLink quantities and add missing PIM variant accessory links."""
+    from inventory.models import FinishedGoodAccessoryLink
+    from products_core.models import ProductRelationship
+
+    existing_links = FinishedGoodAccessoryLink.objects.filter(finished_good=fg).select_related("accessory")
+    for link in existing_links:
+        if link.accessory and link.accessory.product_id:
+            rel = None
+            if fg.sku:
+                rel = ProductRelationship.objects.filter(
+                    parent_variant_sku=fg.sku,
+                    related_product_id=link.accessory.product_id,
+                    relationship_type="ACCESSORY",
+                ).first()
+            if not rel and fg.product_id:
+                rel = ProductRelationship.objects.filter(
+                    product_id=fg.product_id,
+                    related_product_id=link.accessory.product_id,
+                    relationship_type="ACCESSORY",
+                ).first()
+            if rel and rel.quantity and link.quantity != rel.quantity:
+                link.quantity = rel.quantity
+                link.save(update_fields=["quantity"])
+
+    if fg.sku:
+        variant_rels = ProductRelationship.objects.filter(
+            parent_variant_sku=fg.sku,
+            relationship_type="ACCESSORY",
+        ).select_related("related_product")
+        for v_rel in variant_rels:
+            if v_rel.related_product_id:
+                acc_item = None
+                if v_rel.related_variant_sku:
+                    acc_item = InventoryItem.objects.filter(sku=v_rel.related_variant_sku).first()
+                if not acc_item:
+                    acc_item = InventoryItem.objects.filter(product_id=v_rel.related_product_id).first()
+                if acc_item and not FinishedGoodAccessoryLink.objects.filter(finished_good=fg, accessory=acc_item).exists():
+                    FinishedGoodAccessoryLink.objects.create(
+                        finished_good=fg,
+                        accessory=acc_item,
+                        charge_mode="FREE" if v_rel.is_price_included_in_parent else "CHARGEABLE",
+                        sale_price=MONEY_ZERO,
+                        is_default_included=True,
+                        quantity=v_rel.quantity if v_rel.quantity else Decimal("1.000"),
+                        notes=v_rel.notes or "",
+                    )
+
+
+@transaction.atomic
+def link_accessory_to_fg(
+    *,
+    fg: InventoryItem,
+    accessory: InventoryItem,
+    charge_mode: str,
+    sale_price: Decimal,
+    is_default_included: bool,
+    quantity: Decimal,
+    sort_order: int,
+    notes: str,
+):
+    """Link an existing accessory InventoryItem to a finished good."""
+    from inventory.models import FGAccessoryChargeMode, FinishedGoodAccessoryLink
+
+    return FinishedGoodAccessoryLink.objects.create(
+        finished_good=fg,
+        accessory=accessory,
+        charge_mode=charge_mode,
+        sale_price=sale_price if charge_mode != FGAccessoryChargeMode.FREE else MONEY_ZERO,
+        is_default_included=is_default_included,
+        quantity=quantity if quantity > Decimal("0.000") else Decimal("1.000"),
+        sort_order=sort_order,
+        notes=notes,
+    )
+
+
+@transaction.atomic
+def link_accessory_group_to_fg(
+    *,
+    fg: InventoryItem,
+    variant_group,
+    charge_mode: str,
+    sale_price: Decimal,
+    is_default_included: bool,
+    quantity: Decimal,
+    sort_order: int,
+    notes: str,
+):
+    """Link an AccessoryVariantGroup to a finished good."""
+    from inventory.models import FGAccessoryChargeMode, FinishedGoodAccessoryLink
+
+    return FinishedGoodAccessoryLink.objects.create(
+        finished_good=fg,
+        variant_group=variant_group,
+        charge_mode=charge_mode,
+        sale_price=sale_price if charge_mode != FGAccessoryChargeMode.FREE else MONEY_ZERO,
+        is_default_included=is_default_included,
+        quantity=quantity if quantity > Decimal("0.000") else Decimal("1.000"),
+        sort_order=sort_order,
+        notes=notes,
+    )
+
+
+@transaction.atomic
+def quick_create_and_link_accessory_to_fg(
+    *,
+    fg: InventoryItem,
+    product_name: str,
+    product_code: str,
+    base_price: Decimal,
+    uom: str,
+    charge_mode: str,
+    sale_price: Decimal,
+    quantity: Decimal,
+    is_default_included: bool,
+    sort_order: int,
+    notes: str,
+):
+    """Atomically create an accessory Product + InventoryItem and link it to a finished good."""
+    from inventory.models import FGAccessoryChargeMode, FinishedGoodAccessoryLink
+    from subscriptions.models import ProductItemType
+
+    product = Product.objects.create(
+        name=product_name,
+        product_code=product_code,
+        base_price=base_price,
+        unit_of_measure=uom,
+        item_type=ProductItemType.ACCESSORY,
+        is_emi_enabled=False,
+        is_rent_enabled=False,
+        is_lease_enabled=False,
+        is_direct_sale_enabled=True,
+        is_active=True,
+    )
+    acc_item = InventoryItem.objects.create(
+        product=product,
+        stock_item_type=InventoryItemType.ACCESSORY,
+        unit_of_measure=uom,
+        stock_tracking_enabled=True,
+        is_active=True,
+    )
+    link = FinishedGoodAccessoryLink.objects.create(
+        finished_good=fg,
+        accessory=acc_item,
+        charge_mode=charge_mode,
+        sale_price=sale_price if charge_mode != FGAccessoryChargeMode.FREE else MONEY_ZERO,
+        is_default_included=is_default_included,
+        quantity=quantity,
+        sort_order=sort_order,
+        notes=notes,
+    )
+    return product, acc_item, link

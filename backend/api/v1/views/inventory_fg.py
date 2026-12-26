@@ -288,13 +288,16 @@ class FGProfileDetailView(APIView):
                         if not acc_item:
                             acc_item = InventoryItem.objects.filter(product_id=v_rel.related_product_id).first()
                         if acc_item and not FinishedGoodAccessoryLink.objects.filter(finished_good=fg, accessory=acc_item).exists():
-                            FinishedGoodAccessoryLink.objects.create(
-                                finished_good=fg,
+                            from inventory.services.inventory_profile_service import link_accessory_to_fg
+
+                            link_accessory_to_fg(
+                                fg=fg,
                                 accessory=acc_item,
                                 charge_mode="FREE" if v_rel.is_price_included_in_parent else "CHARGEABLE",
                                 sale_price=MONEY_ZERO,
                                 is_default_included=True,
                                 quantity=v_rel.quantity if v_rel.quantity else Decimal("1.000"),
+                                sort_order=1,
                                 notes=v_rel.notes or "",
                             )
         except Exception:
@@ -337,17 +340,18 @@ class FGAccessoryLinkView(APIView):
         sale_price = _parse_decimal(data.get("sale_price", 0))
         quantity = _parse_decimal(data.get("quantity", 1))
 
-        with transaction.atomic():
-            link = FinishedGoodAccessoryLink.objects.create(
-                finished_good=fg,
-                accessory=accessory,
-                charge_mode=charge_mode,
-                sale_price=sale_price if charge_mode != FGAccessoryChargeMode.FREE else MONEY_ZERO,
-                is_default_included=bool(data.get("is_default_included", True)),
-                quantity=quantity if quantity > Decimal("0.000") else Decimal("1.000"),
-                sort_order=int(data.get("sort_order", 1)),
-                notes=(data.get("notes") or "").strip(),
-            )
+        from inventory.services.inventory_profile_service import link_accessory_to_fg
+
+        link = link_accessory_to_fg(
+            fg=fg,
+            accessory=accessory,
+            charge_mode=charge_mode,
+            sale_price=sale_price,
+            is_default_included=bool(data.get("is_default_included", True)),
+            quantity=quantity,
+            sort_order=int(data.get("sort_order", 1)),
+            notes=(data.get("notes") or "").strip(),
+        )
         return Response(_acc_link_dict(link), status=201)
 
 
@@ -365,17 +369,18 @@ class FGAccessoryGroupLinkView(APIView):
         sale_price = _parse_decimal(data.get("sale_price", 0))
         quantity = _parse_decimal(data.get("quantity", 1))
 
-        with transaction.atomic():
-            link = FinishedGoodAccessoryLink.objects.create(
-                finished_good=fg,
-                variant_group=group,
-                charge_mode=charge_mode,
-                sale_price=sale_price if charge_mode != FGAccessoryChargeMode.FREE else MONEY_ZERO,
-                is_default_included=bool(data.get("is_default_included", True)),
-                quantity=quantity if quantity > Decimal("0.000") else Decimal("1.000"),
-                sort_order=int(data.get("sort_order", 1)),
-                notes=(data.get("notes") or "").strip(),
-            )
+        from inventory.services.inventory_profile_service import link_accessory_group_to_fg
+
+        link = link_accessory_group_to_fg(
+            fg=fg,
+            variant_group=group,
+            charge_mode=charge_mode,
+            sale_price=sale_price,
+            is_default_included=bool(data.get("is_default_included", True)),
+            quantity=quantity,
+            sort_order=int(data.get("sort_order", 1)),
+            notes=(data.get("notes") or "").strip(),
+        )
         return Response(_acc_link_dict(link), status=201)
 
 
@@ -520,36 +525,21 @@ class FGQuickCreateAccessoryView(APIView):
         if Product.objects.filter(product_code=product_code).exists():
             return Response({"error": f"Product code '{product_code}' already exists."}, status=400)
 
-        with db_tx.atomic():
-            product = Product.objects.create(
-                name=product_name,
-                product_code=product_code,
-                base_price=base_price,
-                unit_of_measure=uom,
-                item_type=ProductItemType.ACCESSORY,
-                is_emi_enabled=False,
-                is_rent_enabled=False,
-                is_lease_enabled=False,
-                is_direct_sale_enabled=True,
-                is_active=True,
-            )
-            acc_item = InventoryItem.objects.create(
-                product=product,
-                stock_item_type=InventoryItemType.ACCESSORY,
-                unit_of_measure=uom,
-                stock_tracking_enabled=True,
-                is_active=True,
-            )
-            link = FinishedGoodAccessoryLink.objects.create(
-                finished_good=fg,
-                accessory=acc_item,
-                charge_mode=charge_mode,
-                sale_price=sale_price if charge_mode != FGAccessoryChargeMode.FREE else MONEY_ZERO,
-                is_default_included=is_default_included,
-                quantity=quantity,
-                sort_order=sort_order,
-                notes=notes,
-            )
+        from inventory.services.inventory_profile_service import quick_create_and_link_accessory_to_fg
+
+        _product, acc_item, link = quick_create_and_link_accessory_to_fg(
+            fg=fg,
+            product_name=product_name,
+            product_code=product_code,
+            base_price=base_price,
+            uom=uom,
+            charge_mode=charge_mode,
+            sale_price=sale_price,
+            quantity=quantity,
+            is_default_included=is_default_included,
+            sort_order=sort_order,
+            notes=notes,
+        )
 
         return Response({
             "accessory_item_id": acc_item.id,

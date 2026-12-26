@@ -204,3 +204,245 @@ def cancel_depreciation_run(*, run_id: int, performed_by, reason: str = ""):
         },
     )
     return depreciation_run, True
+
+
+# ---------------------------------------------------------------------------
+# Phase 3.1: Lease, Fixed Asset Depreciation & Deferred Tax Service Layer
+# (Extracted verbatim from api/v1/views/admin_finance_complete.py — no math changed)
+# ---------------------------------------------------------------------------
+
+def _round_money(value) -> Decimal:
+    return Decimal(str(value or "0")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+@transaction.atomic
+def create_lease_contract(*, data: dict):
+    """Create an IFRS-16 LeaseContract with present-value ROU & liability calculation."""
+    from datetime import date
+    from accounting.models import LeaseContract
+
+    monthly_payment = Decimal(str(data["monthly_lease_payment"]))
+    discount_rate = Decimal(str(data["discount_rate"]))
+    start_date = date.fromisoformat(data["lease_start_date"])
+    end_date = date.fromisoformat(data["lease_end_date"])
+    lease_term_months = (end_date.year - start_date.year) * 12 + (end_date.month - start_date.month)
+
+    r = discount_rate / Decimal("12") / Decimal("100")
+    if r == 0:
+        pv = monthly_payment * Decimal(lease_term_months)
+    else:
+        pv_factor = (Decimal("1") - (Decimal("1") + r) ** (-lease_term_months)) / r
+        pv = monthly_payment * pv_factor
+    pv = _round_money(pv)
+
+    lease = LeaseContract.objects.create(
+        subscription_id=data["subscription_id"],
+        asset_description=data["asset_description"],
+        lease_type=data["lease_type"],
+        lease_start_date=start_date,
+        lease_end_date=end_date,
+        lease_term_months=lease_term_months,
+        monthly_lease_payment=monthly_payment,
+        discount_rate=discount_rate,
+        rou_asset_amount=pv,
+        initial_lease_liability=pv,
+        rou_asset_account_id=data.get("rou_asset_account_id") or None,
+        lease_liability_account_id=data.get("lease_liability_account_id") or None,
+        lease_expense_account_id=data.get("lease_expense_account_id") or None,
+        lease_payment_account_id=data.get("lease_payment_account_id") or None,
+    )
+    return lease
+
+
+@transaction.atomic
+def generate_lease_schedule(*, lease):
+    """Generate monthly IFRS-16 LeaseSchedule rows for a LeaseContract."""
+    from dateutil.relativedelta import relativedelta
+    from accounting.models import LeaseSchedule
+
+    monthly_payment = lease.monthly_lease_payment
+    discount_rate_monthly = Decimal(lease.discount_rate) / Decimal("12") / Decimal("100")
+    initial_liability = lease.initial_lease_liability
+    rou_depreciation_monthly = _round_money(lease.rou_asset_amount / Decimal(lease.lease_term_months))
+
+    opening_liability = initial_liability
+    for month in range(1, lease.lease_term_months + 1):
+        interest_expense = _round_money(opening_liability * discount_rate_monthly)
+        principal_payment = _round_money(monthly_payment - interest_expense)
+        closing_liability = _round_money(opening_liability - principal_payment)
+        if month == lease.lease_term_months:
+            principal_payment = opening_liability
+            closing_liability = Decimal("0.00")
+
+        payment_date = lease.lease_start_date + relativedelta(months=month)
+
+        LeaseSchedule.objects.update_or_create(
+            lease=lease,
+            month_number=month,
+            defaults={
+                "payment_date": payment_date,
+                "opening_liability": opening_liability,
+                "interest_expense": interest_expense,
+                "payment_amount": monthly_payment,
+                "closing_liability": max(Decimal("0"), closing_liability),
+                "rou_depreciation": rou_depreciation_monthly,
+            },
+        )
+        opening_liability = closing_liability
+
+    return lease.lease_term_months
+
+
+@transaction.atomic
+def post_lease_schedules_to_gl(*, lease, performed_by) -> int:
+    """Post all unposted LeaseSchedule rows for a LeaseContract to the GL."""
+    from accounting.models import JournalEntry, JournalEntryLine, JournalEntryType, LeaseSchedule
+    from accounting.services.period_service import assert_accounting_period_open
+
+    unposted_schedules = LeaseSchedule.objects.filter(lease=lease, gl_posted=False).order_by("month_number")
+    if not unposted_schedules.exists():
+        return 0
+
+    posted_count = 0
+    now = timezone.now()
+    for schedule in unposted_schedules:
+        principal = _round_money(schedule.opening_liability - schedule.closing_liability)
+        if principal <= Decimal("0") and schedule.interest_expense <= Decimal("0"):
+            continue
+
+        assert_accounting_period_open(
+            reference_date=schedule.payment_date,
+            performed_by=performed_by,
+            instance=lease,
+            event="ACCOUNTING_LEASE_POST_BLOCKED",
+        )
+
+        je = JournalEntry.objects.create(
+            entry_date=schedule.payment_date,
+            entry_type=JournalEntryType.MANUAL,
+            memo=f"IFRS-16 Lease — Month {schedule.month_number}",
+            status="POSTED",
+            posted_by=performed_by,
+            posted_at=now,
+        )
+
+        expense_amount = _round_money(schedule.interest_expense + schedule.rou_depreciation)
+        if expense_amount > Decimal("0.00"):
+            JournalEntryLine.objects.create(
+                journal_entry=je,
+                chart_account=lease.lease_expense_account,
+                debit_amount=expense_amount,
+                credit_amount=Decimal("0"),
+                description="Lease interest and ROU depreciation expense",
+            )
+
+        if principal > Decimal("0.00"):
+            JournalEntryLine.objects.create(
+                journal_entry=je,
+                chart_account=lease.lease_liability_account,
+                debit_amount=principal,
+                credit_amount=Decimal("0"),
+                description="Lease liability principal reduction",
+            )
+
+        if schedule.payment_amount > Decimal("0.00"):
+            JournalEntryLine.objects.create(
+                journal_entry=je,
+                chart_account=lease.lease_payment_account,
+                debit_amount=Decimal("0"),
+                credit_amount=schedule.payment_amount,
+                description="Lease payment cash/bank clearing",
+            )
+
+        if schedule.rou_depreciation > Decimal("0.00"):
+            JournalEntryLine.objects.create(
+                journal_entry=je,
+                chart_account=lease.rou_asset_account,
+                debit_amount=Decimal("0"),
+                credit_amount=schedule.rou_depreciation,
+                description="ROU asset depreciation",
+            )
+
+        schedule.gl_posted = True
+        schedule.gl_entry = je
+        schedule.save()
+        posted_count += 1
+
+    return posted_count
+
+
+@transaction.atomic
+def register_fixed_asset(*, data: dict):
+    """Register a new FixedAssetDepreciation record."""
+    from datetime import date
+    from accounting.models import FixedAssetDepreciation
+
+    cost = Decimal(str(data["acquisition_cost"]))
+    salvage = Decimal(str(data.get("salvage_value", "0")))
+    return FixedAssetDepreciation.objects.create(
+        asset_code=data["asset_code"],
+        asset_name=data["asset_name"],
+        asset_type=data["asset_type"],
+        acquisition_date=date.fromisoformat(data["acquisition_date"]),
+        acquisition_cost=cost,
+        useful_life_years=int(data["useful_life_years"]),
+        depreciation_rate=Decimal(str(data.get("depreciation_rate", "0"))),
+        depreciation_method=data.get("depreciation_method", "STRAIGHT_LINE"),
+        salvage_value=salvage,
+        net_book_value=cost - salvage,
+        asset_account_id=data["asset_account_id"],
+        accumulated_depreciation_account_id=data["accumulated_depreciation_account_id"],
+        depreciation_expense_account_id=data["depreciation_expense_account_id"],
+    )
+
+
+@transaction.atomic
+def generate_fixed_asset_depreciation_schedule(*, asset, start_date, end_date):
+    """Generate monthly DepreciationSchedule rows for a FixedAssetDepreciation."""
+    from datetime import timedelta
+    from dateutil.relativedelta import relativedelta
+    from accounting.models import DepreciationSchedule
+
+    depreciation_annual = (asset.acquisition_cost - asset.salvage_value) / Decimal(asset.useful_life_years)
+    depreciation_monthly = depreciation_annual / Decimal("12")
+
+    current_date = start_date
+    opening_nbv = asset.net_book_value or asset.acquisition_cost
+
+    while current_date <= end_date:
+        period_end = min(current_date + relativedelta(months=1) - timedelta(days=1), end_date)
+        closing_nbv = max(Decimal("0"), opening_nbv - depreciation_monthly)
+
+        DepreciationSchedule.objects.update_or_create(
+            asset=asset,
+            period_start=current_date,
+            period_end=period_end,
+            defaults={
+                "opening_net_book_value": opening_nbv,
+                "depreciation_expense": depreciation_monthly,
+                "closing_net_book_value": closing_nbv,
+            },
+        )
+        opening_nbv = closing_nbv
+        current_date = period_end + timedelta(days=1)
+
+
+@transaction.atomic
+def create_deferred_tax_record(*, data: dict):
+    """Create a DeferredTax record with temporary difference and DTA/DTL amounts."""
+    from datetime import date
+    from accounting.models import DeferredTax
+
+    dt = DeferredTax.objects.create(
+        code=data["code"],
+        description=data.get("description", ""),
+        tax_type=data.get("tax_type", "ASSET"),
+        originating_date=date.fromisoformat(data["originating_date"]),
+        book_amount=Decimal(data.get("book_amount", "0")),
+        tax_amount=Decimal(data.get("tax_amount", "0")),
+        tax_rate=Decimal(data.get("tax_rate", "30")),
+    )
+    dt.temporary_difference = dt.book_amount - dt.tax_amount
+    dt.dta_dtl_amount = dt.temporary_difference * (dt.tax_rate / Decimal("100"))
+    dt.save()
+    return dt

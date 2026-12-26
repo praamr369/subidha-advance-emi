@@ -149,11 +149,13 @@ def kyc_expiry_notify_view(request):
 
         if not dry_run:
             try:
-                send_mail(
-                    subject,
-                    body,
-                    settings.DEFAULT_FROM_EMAIL,
-                    [info["email"]],
+                from system_jobs.tasks import enqueue_email_async
+
+                enqueue_email_async(
+                    subject=subject,
+                    message=body,
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[info["email"]],
                     fail_silently=True,
                 )
                 sent.append({"customer_id": cid, "email": info["email"]})

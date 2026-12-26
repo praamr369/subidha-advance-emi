@@ -708,7 +708,9 @@ class AdminRecoveryCaseSendLegalNoticeView(APIView):
             today=str(timezone.localdate()),
         )
         try:
-            send_mail(
+            from system_jobs.tasks import enqueue_email_async
+
+            enqueue_email_async(
                 subject=_LEGAL_NOTICE_SUBJECT,
                 message=body,
                 from_email=getattr(django_settings, "DEFAULT_FROM_EMAIL", None),
@@ -766,7 +768,9 @@ class AdminRecoveryCaseSendSettlementOfferView(APIView):
             company_name=company_name,
         )
         try:
-            send_mail(
+            from system_jobs.tasks import enqueue_email_async
+
+            enqueue_email_async(
                 subject=_SETTLEMENT_OFFER_SUBJECT,
                 message=body,
                 from_email=getattr(django_settings, "DEFAULT_FROM_EMAIL", None),

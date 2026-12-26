@@ -119,7 +119,8 @@ class WebPushApiAndServiceTests(TestCase):
             auth="authGone",
         )
 
-        def fake_webpush(subscription_info, data, vapid_private_key, vapid_claims, ttl):
+        def fake_webpush(subscription_info, data, vapid_private_key, vapid_claims, ttl, timeout=None):
+            self.assertEqual(timeout, 10)
             if "gone-1" in subscription_info["endpoint"]:
                 raise FakeWebPushException("Gone", status_code=410)
             return SimpleNamespace(status_code=201)
@@ -251,8 +252,9 @@ class WebPushApiAndServiceTests(TestCase):
         )
         captured = {}
 
-        def fake_webpush(subscription_info, data, vapid_private_key, vapid_claims, ttl):
+        def fake_webpush(subscription_info, data, vapid_private_key, vapid_claims, ttl, timeout=None):
             captured["key"] = vapid_private_key
+            captured["timeout"] = timeout
             return SimpleNamespace(status_code=201)
 
         with (
@@ -271,4 +273,46 @@ class WebPushApiAndServiceTests(TestCase):
             captured["key"],
             "-----BEGIN PRIVATE KEY-----\nABC123\n-----END PRIVATE KEY-----\n",
         )
+        self.assertEqual(captured["timeout"], 10)
+
+    def test_async_email_and_push_enqueue_with_fallback(self):
+        from system_jobs import tasks as sj_tasks
+
+        # When Celery is active (broker set, eager False), push calls .delay()
+        with (
+            patch.object(sj_tasks, "_should_enqueue_celery", return_value=True),
+            patch.object(sj_tasks.send_whatsapp_event_push_async, "delay") as mock_push_delay,
+        ):
+            sj_tasks.enqueue_whatsapp_event_push_async(
+                event_type="PAYMENT_RECEIPT",
+                body="Received ₹1000",
+                phone_e164="+919876543210",
+            )
+            mock_push_delay.assert_called_once()
+
+        # When Celery enqueue raises (broker blip), falls back to sync push without dropping
+        with (
+            patch.object(sj_tasks, "_should_enqueue_celery", return_value=True),
+            patch.object(sj_tasks.send_whatsapp_event_push_async, "delay", side_effect=RuntimeError("redis down")),
+            patch.object(web_push_service, "send_push_for_whatsapp_event") as mock_sync_push,
+        ):
+            sj_tasks.enqueue_whatsapp_event_push_async(
+                event_type="PAYMENT_RECEIPT",
+                body="Received ₹1000",
+                phone_e164="+919876543210",
+            )
+            mock_sync_push.assert_called_once()
+
+        # When Celery is off (local/test), email falls back cleanly to sync send_mail
+        with (
+            patch.object(sj_tasks, "_should_enqueue_celery", return_value=False),
+            patch("django.core.mail.send_mail", return_value=1) as mock_send_mail,
+        ):
+            ok = sj_tasks.enqueue_email_async(
+                subject="Batch Alert",
+                message="Test body",
+                recipient_list=["admin@example.com"],
+            )
+            self.assertTrue(ok)
+            mock_send_mail.assert_called_once()
 
