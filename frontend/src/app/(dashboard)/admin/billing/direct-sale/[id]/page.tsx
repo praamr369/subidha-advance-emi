@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -14,7 +15,7 @@ import {
   User,
 } from "lucide-react";
 
-import DirectSaleSignatureModal from "@/components/billing/DirectSaleSignatureModal";
+const DirectSaleSignatureModal = dynamic(() => import("@/components/billing/DirectSaleSignatureModal"), { ssr: false });
 import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import ERPPageShell from "@/components/erp/ERPPageShell";
@@ -26,9 +27,9 @@ import OutstandingSchedulePenaltyDrawer from "@/components/outstandings/Outstand
 import { CalendarClock, PackagePlus } from "lucide-react";
 import { ROUTES } from "@/lib/routes";
 import { formatRupee } from "@/lib/utils/currency";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import { getDirectSale, type DirectSale } from "@/services/billing";
-import DynamicUpiQrModal from "@/components/payments/DynamicUpiQrModal";
+const DynamicUpiQrModal = dynamic(() => import("@/components/payments/DynamicUpiQrModal"), { ssr: false });
 import ReviewRequestWhatsAppButton from "@/components/reviews/ReviewRequestWhatsAppButton";
 
 function formatDate(val: string | null | undefined): string {

@@ -14,7 +14,7 @@ import {
 import type { NavigationRole } from "@/config/navigation";
 import type { WorkflowId } from "@/config/workflows";
 import { ROUTES } from "@/lib/routes";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import { openAdminHelp } from "@/components/admin/help/AdminHelpDrawer";
 import { openEodReconciliationDrawer } from "@/components/admin/finance/EodReconciliationDrawer";
 import { useAdminWorkspaceDock } from "@/components/layout/AdminWorkspaceDockContext";

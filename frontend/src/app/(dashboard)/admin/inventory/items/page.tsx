@@ -21,8 +21,9 @@ import {
   listStockLocations,
   updateInventoryItem,
 } from "@/services/inventory";
-import QRLabelPrintModal from "@/components/inventory/QRLabelPrintModal";
+import dynamic from "next/dynamic";
 import type { QRLabelItem } from "@/components/inventory/QRLabelPrintModal";
+const QRLabelPrintModal = dynamic(() => import("@/components/inventory/QRLabelPrintModal"), { ssr: false });
 import ProductAttributeBadges, { ProductThumbnail } from "@/components/ui/ProductAttributeBadges";
 
 const FIELD_CLASS =

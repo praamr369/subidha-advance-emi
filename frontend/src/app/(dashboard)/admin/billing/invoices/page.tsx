@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { MessageCircle, QrCode } from "lucide-react";
 
-import { openDynamicUpiQrModal } from "@/components/payments/DynamicUpiQrModal";
+import { openDynamicUpiQrModal } from "@/components/payments/dynamic-upi-qr-events";
 
 import type { EnterpriseColumnDef } from "@/components/enterprise/columns";
 import EnterpriseDataTable from "@/components/enterprise/EnterpriseDataTable";
@@ -18,7 +18,8 @@ import AdminCancellationDialog from "@/components/ui/AdminCancellationDialog";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import BillingPrintDocument from "@/components/print/BillingPrintDocument";
 import { PrintActions } from "@/components/documents";
-import DirectSaleSignatureModal from "@/components/billing/DirectSaleSignatureModal";
+import dynamic from "next/dynamic";
+const DirectSaleSignatureModal = dynamic(() => import("@/components/billing/DirectSaleSignatureModal"), { ssr: false });
 import InvoiceDeliveryCell from "./InvoiceDeliveryCell";
 import { ROUTES } from "@/lib/routes";
 import { accountingDate, accountingErrorMessage, accountingMoney } from "@/components/accounting/shared";
@@ -32,7 +33,7 @@ import {
   postBillingInvoice,
 } from "@/services/billing";
 import { buildAdminBillingDocumentRoute, buildAdminDirectSalePrintRoute } from "@/lib/route-builders";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 
 export default function BillingInvoicesPage() {
   const searchParams = useSearchParams();

@@ -20,7 +20,7 @@ import {
   openWhatsAppUrl,
   skipWhatsAppMessage,
 } from "@/services/whatsapp";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 
 const STATUS_TABS = [
   { value: "PENDING", label: "To send" },

@@ -16,7 +16,8 @@ import { CheckCircle2, Download, Eye, FileText, ShieldCheck, Smartphone } from "
 
 import EmptyState from "@/components/feedback/EmptyState";
 import ErrorState from "@/components/feedback/ErrorState";
-import MobileHandoverModal from "@/components/handover/MobileHandoverModal";
+import dynamic from "next/dynamic";
+const MobileHandoverModal = dynamic(() => import("@/components/handover/MobileHandoverModal"), { ssr: false });
 import AdminKycPersonalVerificationPanel from "@/components/kyc/AdminKycPersonalVerificationPanel";
 import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
 import { uploadPartyMediaRequest } from "@/components/profile/PartyMediaPanel";

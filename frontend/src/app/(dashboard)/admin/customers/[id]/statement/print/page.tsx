@@ -27,7 +27,7 @@ import {
   safeDocumentText,
 } from "@/lib/documents/formatters";
 import { buildAdminCustomerRoute } from "@/lib/route-builders";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 
 type CustomerRecord = {
   id: number;

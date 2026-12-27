@@ -14,7 +14,7 @@ import {
 } from "react";
 import { Download, MessageCircle, QrCode, RefreshCw, Search, ShieldCheck, UserPlus, Users } from "lucide-react";
 
-import { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
+import { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/dynamic-upi-qr-events";
 
 import { ControlLaneGrid } from "@/components/admin/control-center/ControlLanes";
 import ERPEmptyState from "@/components/erp/ERPEmptyState";
@@ -43,7 +43,7 @@ import PaginationControls from "@/components/ui/PaginationControls";
 import { downloadCsv } from "@/lib/export/csv";
 import { ROUTES } from "@/lib/routes";
 import { formatRupee } from "@/lib/utils/currency";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 
 type CustomerStatus = "ACTIVE" | "INACTIVE" | "UNKNOWN";
 type KycStatus =

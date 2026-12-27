@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { Filter, QrCode, Search } from "lucide-react";
 
-import { openDynamicUpiQrModal } from "@/components/payments/DynamicUpiQrModal";
+import { openDynamicUpiQrModal } from "@/components/payments/dynamic-upi-qr-events";
 
 import EmptyState from "@/components/feedback/EmptyState";
 import ErrorState from "@/components/feedback/ErrorState";

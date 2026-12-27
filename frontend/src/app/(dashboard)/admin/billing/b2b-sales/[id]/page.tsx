@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Printer, QrCode, Wallet, XCircle } from "lucide-react";
 
-import { openDynamicUpiQrModal } from "@/components/payments/DynamicUpiQrModal";
+import { openDynamicUpiQrModal } from "@/components/payments/dynamic-upi-qr-events";
 
 import ERPDetailGrid from "@/components/erp/ERPDetailGrid";
 import ERPErrorState from "@/components/erp/ERPErrorState";

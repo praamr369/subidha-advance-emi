@@ -6,8 +6,9 @@ import { MessageCircle, Edit3, QrCode } from "lucide-react";
 import { useWorkflowLauncher } from "@/components/workflows/WorkflowProvider";
 
 import { prepareProductInventoryProfile, updateProduct } from "@/services/products";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
-import QRLabelPrintModal from "@/components/inventory/QRLabelPrintModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
+import dynamic from "next/dynamic";
+const QRLabelPrintModal = dynamic(() => import("@/components/inventory/QRLabelPrintModal"), { ssr: false });
 import { createPortal } from "react-dom";
 
 type QuickProduct = {

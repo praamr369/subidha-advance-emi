@@ -1,5 +1,2 @@
-/**
- * Canonical empty state: re-exported from feedback for a single import path
- * @see @/components/feedback/EmptyState
- */
-export { default } from "@/components/feedback/EmptyState";
+// Zero-breakage shim — canonical file moved to ./molecules/EmptyState.tsx
+export { default } from "./molecules/EmptyState";

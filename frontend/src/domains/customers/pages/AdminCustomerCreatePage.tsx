@@ -1,6 +1,7 @@
 // frontend/src/domains/customers/pages/AdminCustomerCreatePage.tsx
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -35,8 +36,8 @@ import PassportPhotoStudio from "@/components/kyc/PassportPhotoStudio";
 import AdminKycPersonalVerificationPanel, {
   type LocalKycChecklistState,
 } from "@/components/kyc/AdminKycPersonalVerificationPanel";
-import MobileHandoverModal from "@/components/handover/MobileHandoverModal";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+const MobileHandoverModal = dynamic(() => import("@/components/handover/MobileHandoverModal"), { ssr: false });
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import { dataUrlToFile, type HandoverSessionType } from "@/services/mobile-handover";
 import { approveCustomerKycProfile } from "@/services/kyc";
 import {

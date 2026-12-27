@@ -23,7 +23,7 @@ import type { ReceiptDocument } from "@/services/billing";
 import { listReceiptDocuments, voidReceiptDocument } from "@/services/billing";
 import { apiFetch } from "@/lib/api";
 import CustomerPostureToggle from "@/components/customers/CustomerPostureToggle";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 
 // Rent/lease money never becomes a ReceiptDocument (those are retail / Advance
 // EMI only), so it is listed from its own source rows: monthly collections and

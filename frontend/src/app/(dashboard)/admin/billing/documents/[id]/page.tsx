@@ -13,7 +13,8 @@ import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import BillingPrintDocument from "@/components/print/BillingPrintDocument";
 import { PrintActions } from "@/components/documents";
-import DirectSaleSignatureModal from "@/components/billing/DirectSaleSignatureModal";
+import dynamic from "next/dynamic";
+const DirectSaleSignatureModal = dynamic(() => import("@/components/billing/DirectSaleSignatureModal"), { ssr: false });
 import InvoiceDeliveryPanel from "./InvoiceDeliveryPanel";
 import ProductPostureCard, {
   normalizeProductPosture,

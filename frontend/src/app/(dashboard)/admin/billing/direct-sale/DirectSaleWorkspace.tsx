@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { AlertCircle, Barcode, Calculator, CheckCircle2, PackagePlus, Plus, QrCode, ReceiptText, Search, ShieldAlert, ShieldCheck, Smartphone, Trash2, Zap } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -53,10 +54,10 @@ import {
 import { recheckStockNeed, requestSelectionStockRefill } from "@/services/inventory-ops";
 import AccessorySelectionPanel, { type AccessorySelectionResult } from "@/components/inventory/AccessorySelectionPanel";
 import type { ParentVariantOption } from "@/services/inventory";
-import DirectSaleSignatureModal from "@/components/billing/DirectSaleSignatureModal";
-import DynamicUpiQrModal from "@/components/payments/DynamicUpiQrModal";
+const DirectSaleSignatureModal = dynamic(() => import("@/components/billing/DirectSaleSignatureModal"), { ssr: false });
+const DynamicUpiQrModal = dynamic(() => import("@/components/payments/DynamicUpiQrModal"), { ssr: false });
 import SearchCombobox, { SearchComboboxRow, CodeBadge } from "@/components/ui/SearchCombobox";
-import MobileHandoverModal from "@/components/handover/MobileHandoverModal";
+const MobileHandoverModal = dynamic(() => import("@/components/handover/MobileHandoverModal"), { ssr: false });
 import { extractCustomerQuery } from "@/services/mobile-handover";
 import { getAdminDirectSaleReturnEligibility, type DirectSaleReturnEligibility } from "@/services/reversals";
 import {

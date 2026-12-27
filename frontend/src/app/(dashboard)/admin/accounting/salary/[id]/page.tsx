@@ -15,7 +15,7 @@ import {
 } from "@/components/accounting/shared";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import { DetailItem, WorkspaceSection } from "@/components/ui/workspace";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import { downloadHrSalarySheetPayslipPdf } from "@/services/admin-hr";
 import { ROUTES } from "@/lib/routes";
 import {

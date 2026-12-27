@@ -14,7 +14,9 @@ import { type AttributeValues, templateValuesFor } from "./DynamicAttributeForm"
 import AttributeValuePicker from "./AttributeValuePicker";
 import { formatRupee } from "@/lib/utils/currency";
 import { cn } from "@/lib/utils";
-import QRLabelPrintModal, { type QRLabelItem } from "@/components/inventory/QRLabelPrintModal";
+import dynamic from "next/dynamic";
+import type { QRLabelItem } from "@/components/inventory/QRLabelPrintModal";
+const QRLabelPrintModal = dynamic(() => import("@/components/inventory/QRLabelPrintModal"), { ssr: false });
 import RelatedProductsSection from "../products/RelatedProductsSection";
 
 export interface ParentWarrantyInfo {

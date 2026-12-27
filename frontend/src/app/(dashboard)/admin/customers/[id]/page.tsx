@@ -2,6 +2,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -46,9 +47,10 @@ import ProductPostureCard, {
   type ProductPosture,
 } from "@/components/customers/ProductPostureCard";
 import type { CollectionPrimaryAction } from "@/services/receivables";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import ReviewRequestWhatsAppButton from "@/components/reviews/ReviewRequestWhatsAppButton";
-import DynamicUpiQrModal, { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
+import { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/dynamic-upi-qr-events";
+const DynamicUpiQrModal = dynamic(() => import("@/components/payments/DynamicUpiQrModal"), { ssr: false });
 
 // =====================================================
 // TYPES
@@ -3211,7 +3213,7 @@ export default function AdminCustomerDetailPage() {
         ) : null}
       </div>
 
-      {customer ? (
+      {customer && customerUpiQrOpen ? (
         <DynamicUpiQrModal
           isOpen={customerUpiQrOpen}
           onClose={() => setCustomerUpiQrOpen(false)}

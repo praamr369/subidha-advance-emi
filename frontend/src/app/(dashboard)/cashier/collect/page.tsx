@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { QrCode } from "lucide-react";
 
-import { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
+import { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/dynamic-upi-qr-events";
 import EmptyState from "@/components/feedback/EmptyState";
 import ErrorState from "@/components/feedback/ErrorState";
 import LoadingBlock from "@/components/feedback/LoadingBlock";

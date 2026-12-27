@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
@@ -28,10 +29,10 @@ import {
   safeDocumentText,
 } from "@/lib/documents/formatters";
 import { getDirectSale, type DirectSale } from "@/services/billing";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
-import DirectSaleSignatureModal from "@/components/billing/DirectSaleSignatureModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
+const DirectSaleSignatureModal = dynamic(() => import("@/components/billing/DirectSaleSignatureModal"), { ssr: false });
 import QRCode from "react-qr-code";
-import DynamicUpiQrModal from "@/components/payments/DynamicUpiQrModal";
+const DynamicUpiQrModal = dynamic(() => import("@/components/payments/DynamicUpiQrModal"), { ssr: false });
 
 function lineTaxTotal(line: DirectSale["lines"][number]): string {
   const total =

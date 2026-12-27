@@ -1,3 +1,4 @@
+@layer components {
 .public-app {
   min-height: 100vh;
   overflow-x: clip;
@@ -606,5 +607,6 @@ textarea::placeholder {
 
 .group\/slides:hover .photo-sheen-beam {
   animation: photo-sheen-sweep 1.2s cubic-bezier(0.2, 0.8, 0.4, 1);
+}
 }
 

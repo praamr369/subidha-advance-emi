@@ -7,8 +7,9 @@ import { Camera, ExternalLink, Eye, Package, ShieldCheck, Tag, X, Box } from "lu
 
 import { getCatalogProduct, type CatalogProduct } from "@/services/catalog";
 import { resolveApiMediaUrl } from "@/lib/media";
+import dynamic from "next/dynamic";
 import ProductMediaGallery, { buildCatalogProductMediaItems } from "@/components/public/ProductMediaGallery";
-import ProductARViewer from "@/components/public/ProductARViewer";
+const ProductARViewer = dynamic(() => import("@/components/public/ProductARViewer"), { ssr: false });
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import { cn } from "@/lib/utils";
 

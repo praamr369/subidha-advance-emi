@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Star } from "lucide-react";
 
 import { getPublicReviews } from "@/services/reviews";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 
 export interface ReviewRequestWhatsAppButtonProps {
   customerName?: string | null;

@@ -27,7 +27,7 @@ import {
 } from "@/lib/documents/formatters";
 import { apiFetch } from "@/lib/api";
 import type { ReceiptDocument } from "@/services/billing";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 
 type ReceiptPrintPayload = ReceiptDocument & {
   payment_method?: string | null;

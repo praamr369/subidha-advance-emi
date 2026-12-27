@@ -4,7 +4,7 @@ import Link from "next/link";
 import { QrCode, Search } from "lucide-react";
 import { type FormEvent } from "react";
 
-import { openDynamicUpiQrModal, type DynamicUpiQrSourceType, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
+import { openDynamicUpiQrModal, type DynamicUpiQrSourceType, type UpiQrPreset } from "@/components/payments/dynamic-upi-qr-events";
 import { TableSkeleton } from "@/components/feedback/Skeleton";
 import { WorkspaceSection as SectionCard } from "@/components/ui/workspace";
 import { EmptyState, ErrorState } from "@/components/admin-workbench";

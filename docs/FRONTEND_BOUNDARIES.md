@@ -60,3 +60,31 @@ Applied first to:
 
 All newly written frontend copy, labels, and documentation must use **SFEMI** terminology (**SFEMI**, **SFEMI ID**, **SFEMI Beneficiary**, **SFEMI Promotional Benefit**), never legacy lottery wording.
 
+---
+
+## 6. Atomic Design Layers (`src/components/ui/`)
+
+All 57 UI primitives are organized into zero-breakage Atomic Design layers with original flat paths preserved as re-export shims:
+
+| Layer | Path | Import Rule |
+| --- | --- | --- |
+| **Atoms** | `src/components/ui/atoms/` | May import only `@/lib/utils`, icons, Radix primitives, `@/config/*`, `@/providers/ThemeProvider` |
+| **Molecules** | `src/components/ui/molecules/` | May import `atoms/` + shared helpers |
+| **Organisms** | `src/components/ui/organisms/` | May import `atoms/`, `molecules/`, `hooks/` |
+| **Templates** | `src/components/ui/templates/` | Layout/shell wrappers (`PortalPage`, `public-nav*`, `public-footer`, `workspace`, etc.) |
+| **Hooks** | `src/components/ui/hooks/` | UI-only behavior hooks (`usePopupShell`) |
+
+- **Root barrel:** `import { ActionButton, StatusBadge, FormField, DataTable, ModalShell } from "@/components/ui";`
+- **Legacy paths:** `@/components/ui/<File>` shims re-export both `default` and named exports for 100% backward compatibility.
+- **Canonical Modal:** Prefer **`ModalShell`** (portal + `usePopupShell` escape/focus trap) for new enterprise dialogs. `Modal` (`organisms/modal.tsx`) is now a thin wrapper over `ModalShell` preserving legacy props (`title`, `open`, `onClose`, `children`, `size`).
+
+### Naming Convention Standard (New & Modified Files)
+
+| File Kind | Convention | Examples |
+| --- | --- | --- |
+| React Components | `PascalCase.tsx` | `StatCard.tsx`, `RiskBadge.tsx`, `ModalShell.tsx` |
+| Hooks | `useCamelCase.ts` | `usePopupShell.ts` |
+| Helpers / Services / Barrels | `kebab-case.ts` or `index.ts` | `workspace-prefs.ts`, `stock-monitoring.ts`, `index.ts` |
+
+Existing `kebab-case` UI component files (`status-badge.tsx`, `module-card.tsx`, etc.) remain in place with zero-breakage shims; rename only incrementally with a 1-line legacy re-export shim.
+

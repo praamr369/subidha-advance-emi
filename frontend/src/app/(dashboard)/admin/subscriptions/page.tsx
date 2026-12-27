@@ -1,6 +1,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -20,7 +21,8 @@ import { RegistryPageShell } from "@/components/layout/page-shells";
 import { InfoIcon, CalendarClock, CheckCircle2, AlertCircle, Calendar, QrCode } from "lucide-react";
 import ProductAttributeBadges from "@/components/ui/ProductAttributeBadges";
 import { useWorkflowLauncher } from "@/components/workflows/WorkflowProvider";
-import DynamicUpiQrModal, { type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
+import type { UpiQrPreset } from "@/components/payments/dynamic-upi-qr-events";
+const DynamicUpiQrModal = dynamic(() => import("@/components/payments/DynamicUpiQrModal"), { ssr: false });
 import { apiFetch } from "@/lib/api";
 import { downloadCsv } from "@/lib/export/csv";
 import { ROUTES } from "@/lib/routes";

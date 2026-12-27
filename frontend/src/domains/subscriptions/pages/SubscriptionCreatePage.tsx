@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -19,9 +20,12 @@ import type { CustomerRecord } from "@/services/customers";
 import KycReadinessPanel from "@/domains/subscriptions/components/KycReadinessPanel";
 import type { ContractKycReadiness } from "@/services/kyc-readiness";
 import SignatureCanvas from "@/components/forms/SignatureCanvas";
-import { CustomerSignatureLinkModal } from "@/components/contracts/CustomerSignatureLinkModal";
+const CustomerSignatureLinkModal = dynamic(
+  () => import("@/components/contracts/CustomerSignatureLinkModal").then((m) => ({ default: m.CustomerSignatureLinkModal })),
+  { ssr: false }
+);
 import { Barcode, BellRing, CheckCircle2, CreditCard, PackagePlus, ShieldCheck, Smartphone, Zap } from "lucide-react";
-import MobileHandoverModal from "@/components/handover/MobileHandoverModal";
+const MobileHandoverModal = dynamic(() => import("@/components/handover/MobileHandoverModal"), { ssr: false });
 import { dataUrlToFile, type HandoverSessionType } from "@/services/mobile-handover";
 import PassportPhotoStudio from "@/components/kyc/PassportPhotoStudio";
 import AdminKycPersonalVerificationPanel from "@/components/kyc/AdminKycPersonalVerificationPanel";

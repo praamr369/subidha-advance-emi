@@ -20,7 +20,7 @@ import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
 import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import { Party360Embed, UniversalQuickWidgetsEmbed } from "@/components/profile/Profile360";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import { WorkbenchFilterChips } from "@/components/workbench/WorkbenchFilterChips";
 import {
   DetailItem as DetailValue,

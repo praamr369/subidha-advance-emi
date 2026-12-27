@@ -5,7 +5,8 @@ import { Camera, CheckCircle2, FileSignature, Smartphone, Upload } from "lucide-
 
 import SignatureCanvas from "@/components/forms/SignatureCanvas";
 import PassportPhotoStudio from "@/components/kyc/PassportPhotoStudio";
-import MobileHandoverModal from "@/components/handover/MobileHandoverModal";
+import dynamic from "next/dynamic";
+const MobileHandoverModal = dynamic(() => import("@/components/handover/MobileHandoverModal"), { ssr: false });
 import { apiFetch } from "@/lib/api";
 import { dataUrlToFile, type HandoverSessionType } from "@/services/mobile-handover";
 

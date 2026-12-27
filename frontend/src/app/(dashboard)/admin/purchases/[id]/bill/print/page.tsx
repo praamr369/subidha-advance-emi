@@ -18,7 +18,7 @@ import {
   type DocumentLineItem,
 } from "@/components/documents/document-shell";
 import { PrintToolbar } from "@/components/documents/print-toolbar";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import { apiFetch } from "@/lib/api";

@@ -12,8 +12,8 @@ import DataTable, { type Column } from "@/components/ui/DataTable";
 import { DataTableShell, DetailPanel } from "@/components/ui/operations";
 import StatusBadge from "@/components/ui/status-badge";
 import OutstandingSchedulePenaltyDrawer from "@/components/outstandings/OutstandingSchedulePenaltyDrawer";
-import { openDynamicUpiQrModal, type DynamicUpiQrSourceType, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openDynamicUpiQrModal, type DynamicUpiQrSourceType, type UpiQrPreset } from "@/components/payments/dynamic-upi-qr-events";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import { ROUTES } from "@/lib/routes";
 import { formatRupee } from "@/lib/utils/currency";
 import {

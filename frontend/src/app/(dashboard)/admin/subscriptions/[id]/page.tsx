@@ -1,6 +1,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -35,9 +36,12 @@ import { formatPlanTypeLabel } from "@/lib/plan-labels";
 import { cn } from "@/lib/utils";
 import GuarantorSection from "@/components/subscriptions/GuarantorSection";
 import { SubscriptionDocumentUploadPanel } from "@/components/subscriptions/SubscriptionDocumentUploadPanel";
-import { CustomerSignatureLinkModal } from "@/components/contracts/CustomerSignatureLinkModal";
-import DynamicUpiQrModal from "@/components/payments/DynamicUpiQrModal";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+const CustomerSignatureLinkModal = dynamic(
+  () => import("@/components/contracts/CustomerSignatureLinkModal").then((m) => ({ default: m.CustomerSignatureLinkModal })),
+  { ssr: false }
+);
+const DynamicUpiQrModal = dynamic(() => import("@/components/payments/DynamicUpiQrModal"), { ssr: false });
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import ReviewRequestWhatsAppButton from "@/components/reviews/ReviewRequestWhatsAppButton";
 import { GenerateRentLeaseLedgerModal } from "./GenerateRentLeaseLedgerModal";
 import { SettleRentLeaseContractModal } from "./SettleRentLeaseContractModal";

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Clock3, QrCode, RefreshCw, Wallet } from "lucide-react";
 
-import { openDynamicUpiQrModal } from "@/components/payments/DynamicUpiQrModal";
+import { openDynamicUpiQrModal } from "@/components/payments/dynamic-upi-qr-events";
 
 import EmptyState from "@/components/feedback/EmptyState";
 import ErrorState from "@/components/feedback/ErrorState";

@@ -12,7 +12,7 @@ import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
 import KycDocumentPanel from "@/components/kyc/KycDocumentPanel";
 import PartyMediaPanel from "@/components/profile/PartyMediaPanel";
 import { Party360Embed, UniversalQuickWidgetsEmbed } from "@/components/profile/Profile360";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import ActionButton from "@/components/ui/ActionButton";
 import {
   DataTableShell,

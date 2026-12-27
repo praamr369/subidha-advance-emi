@@ -2,7 +2,7 @@
 
 import { QrCode } from "lucide-react";
 
-import { openDynamicUpiQrModal, type DynamicUpiQrSourceType, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
+import { openDynamicUpiQrModal, type DynamicUpiQrSourceType, type UpiQrPreset } from "@/components/payments/dynamic-upi-qr-events";
 import { formatCurrency } from "@/lib/format";
 import type { UnifiedReceivableResult } from "@/services/receivables";
 

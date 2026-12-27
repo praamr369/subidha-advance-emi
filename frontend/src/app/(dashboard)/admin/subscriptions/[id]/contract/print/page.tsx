@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -36,9 +37,9 @@ import {
   safeDocumentText,
 } from "@/lib/documents/formatters";
 import { buildAdminSubscriptionRoute } from "@/lib/route-builders";
-import { openWhatsAppDirectModal } from "@/components/whatsapp/WhatsAppDirectSenderModal";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import QRCode from "react-qr-code";
-import DynamicUpiQrModal from "@/components/payments/DynamicUpiQrModal";
+const DynamicUpiQrModal = dynamic(() => import("@/components/payments/DynamicUpiQrModal"), { ssr: false });
 
 type FinancialSummary = {
   total_amount?: string;

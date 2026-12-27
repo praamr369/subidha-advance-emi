@@ -41,7 +41,8 @@ import {
 } from "@/services/customers";
 import StatusBadge from "@/components/ui/status-badge";
 import PincodeField from "@/components/forms/PincodeField";
-import MobileHandoverModal from "@/components/handover/MobileHandoverModal";
+import dynamic from "next/dynamic";
+const MobileHandoverModal = dynamic(() => import("@/components/handover/MobileHandoverModal"), { ssr: false });
 import { extractCustomerQuery } from "@/services/mobile-handover";
 
 // ---------------------------------------------------------------------------

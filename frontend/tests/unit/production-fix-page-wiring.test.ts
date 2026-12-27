@@ -61,6 +61,10 @@ test("DynamicUpiQrModal supports all outstanding source types, masked-phone fall
     join(rootDir, "src/components/payments/DynamicUpiQrModal.tsx"),
     "utf8"
   );
+  const eventsSource = readFileSync(
+    join(rootDir, "src/components/payments/dynamic-upi-qr-events.ts"),
+    "utf8"
+  );
   for (const kind of [
     "DIRECT_SALE",
     "SUBSCRIPTION",
@@ -72,9 +76,10 @@ test("DynamicUpiQrModal supports all outstanding source types, masked-phone fall
     "OUTSTANDING",
     "CUSTOM",
   ]) {
-    assert.ok(modalSource.includes(`"${kind}"`), `Missing source type ${kind}`);
+    assert.ok(eventsSource.includes(`"${kind}"`), `Missing source type ${kind}`);
   }
-  assert.ok(modalSource.includes("export function openDynamicUpiQrModal"));
+  assert.ok(eventsSource.includes("export function openDynamicUpiQrModal"));
+  assert.ok(modalSource.includes("openDynamicUpiQrModal"));
   assert.ok(modalSource.includes("export function DynamicUpiQrModalHost"));
   assert.ok(modalSource.includes('rawPhone.includes("*")'));
   assert.ok(modalSource.includes("function escapeHtml"));

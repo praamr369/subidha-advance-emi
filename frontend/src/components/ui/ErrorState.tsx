@@ -1,5 +1,2 @@
-/**
- * Canonical error state: re-exported from feedback for a single import path
- * @see @/components/feedback/ErrorState
- */
-export { default } from "@/components/feedback/ErrorState";
+// Zero-breakage shim — canonical file moved to ./molecules/ErrorState.tsx
+export { default } from "./molecules/ErrorState";

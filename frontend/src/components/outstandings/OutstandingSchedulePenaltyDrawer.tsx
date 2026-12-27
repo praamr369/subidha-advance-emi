@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BellRing, CalendarClock, CheckCircle2, Gavel, QrCode, ShieldAlert, X } from "lucide-react";
 
-import { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/DynamicUpiQrModal";
+import { openDynamicUpiQrModal, type UpiQrPreset } from "@/components/payments/dynamic-upi-qr-events";
 import { formatRupee } from "@/lib/utils/currency";
 import { lookupSettlementFinanceAccounts } from "@/services/settlement-lookups";
 type FinanceAccountLookupOption = Awaited<ReturnType<typeof lookupSettlementFinanceAccounts>>[number];

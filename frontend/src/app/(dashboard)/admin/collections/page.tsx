@@ -15,7 +15,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 
-import { openDynamicUpiQrModal } from "@/components/payments/DynamicUpiQrModal";
+import { openDynamicUpiQrModal } from "@/components/payments/dynamic-upi-qr-events";
 
 import ERPEmptyState from "@/components/erp/ERPEmptyState";
 import ERPErrorState from "@/components/erp/ERPErrorState";

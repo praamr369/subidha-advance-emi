@@ -40,6 +40,54 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-focus-ring: var(--focus-ring-color);
+
+  /* Semantic surface tokens (already defined on :root / .dark) */
+  --color-surface-shell: var(--surface-shell);
+  --color-surface-content: var(--surface-content);
+  --color-surface-card: var(--surface-card);
+  --color-surface-card-elevated: var(--surface-card-elevated);
+  --color-surface-card-soft: var(--surface-card-soft);
+  --color-surface-inset: var(--surface-inset);
+  --color-surface-muted: var(--surface-muted);
+  --color-surface-strong: var(--surface-strong);
+  --color-surface-border-strong: var(--surface-border-strong);
+  --color-surface-panel-outline: var(--surface-panel-outline);
+  --color-surface-accent-soft: var(--surface-accent-soft);
+
+  /* Semantic posture / badge / alert surface tokens */
+  --color-semantic-success-bg: var(--semantic-success-bg);
+  --color-semantic-success-border: var(--semantic-success-border);
+  --color-semantic-success-fg: var(--semantic-success-fg);
+  --color-semantic-warning-bg: var(--semantic-warning-bg);
+  --color-semantic-warning-border: var(--semantic-warning-border);
+  --color-semantic-warning-fg: var(--semantic-warning-fg);
+  --color-semantic-info-bg: var(--semantic-info-bg);
+  --color-semantic-info-border: var(--semantic-info-border);
+  --color-semantic-info-fg: var(--semantic-info-fg);
+  --color-semantic-danger-bg: var(--semantic-danger-bg);
+  --color-semantic-danger-border: var(--semantic-danger-border);
+  --color-semantic-danger-fg: var(--semantic-danger-fg);
+
+  /* Sidebar semantic tokens */
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Radius & shadow tokens */
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+  --shadow-surface: var(--surface-shadow);
+  --shadow-surface-lg: var(--surface-shadow-lg);
+  --shadow-popup-xl: var(--popup-shadow-xl);
+  --shadow-popup-drawer: var(--popup-shadow-drawer);
 }
 
 :root {

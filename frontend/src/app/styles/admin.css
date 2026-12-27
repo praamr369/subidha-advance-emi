@@ -165,6 +165,7 @@
  * Operational layout utilities (dashboard): responsive-first, no zoom hacks.
  * Compose with Tailwind; do not shrink base typography.
  * --------------------------------------------------------------------------- */
+@layer components {
 .ops-page {
   width: 100%;
   max-width: min(100%, var(--workspace-max-width, 1480px));
@@ -250,6 +251,7 @@
   width: 100%;
   max-width: min(100%, var(--workspace-max-width, 1480px));
   margin-inline: auto;
+}
 }
 
 body {

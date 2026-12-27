@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatRupee } from "@/lib/utils/currency";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -9,11 +10,15 @@ import { Download, RefreshCw, Search, SlidersHorizontal, X, Layers, ExternalLink
 import PimHelpGuideTab from "@/components/admin/help/PimHelpGuideTab";
 import PimPurchaseStockPanel from "@/components/admin/pim/PimPurchaseStockPanel";
 import { pimService, type PimProduct, type PimCategory, type PimTreeSummary } from "@/services/pim";
-import QRLabelPrintModal, { type QRLabelItem } from "@/components/inventory/QRLabelPrintModal";
-import PimQuickEditModal from "@/components/admin/pim/PimQuickEditModal";
-import PimVariantPublishControlModal from "@/components/admin/pim/PimVariantPublishControlModal";
+import type { QRLabelItem } from "@/components/inventory/QRLabelPrintModal";
+const QRLabelPrintModal = dynamic(() => import("@/components/inventory/QRLabelPrintModal"), { ssr: false });
+const PimQuickEditModal = dynamic(() => import("@/components/admin/pim/PimQuickEditModal"), { ssr: false });
+const PimVariantPublishControlModal = dynamic(() => import("@/components/admin/pim/PimVariantPublishControlModal"), { ssr: false });
 import { ProductRowMediaCell } from "@/components/admin/pim/ProductMediaGallery";
-import ProductCatalogShareModal from "@/components/admin/products/ProductCatalogShareModal";
+const ProductCatalogShareModal = dynamic(
+  () => import("@/components/admin/products/ProductCatalogShareModal"),
+  { ssr: false }
+);
 
 import ProductQuickActions from "@/components/admin/products/ProductQuickActions";
 import { useWorkflowLauncher } from "@/components/workflows/WorkflowProvider";
