@@ -122,7 +122,18 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listBranches } from "@/services/branch-control";
 import { setActiveBranchId, useActiveBranchId } from "@/lib/branch-store";
-import { pushRecent, readFavorites, readRecents, toggleFavorite } from "@/lib/workspace-prefs";
+import {
+  bumpVisitCount,
+  clearSearchHistory,
+  pushRecent,
+  pushSearchHistory,
+  readFavorites,
+  readRecents,
+  readSearchHistory,
+  readVisitCounts,
+  subscribeWorkspacePrefs,
+  toggleFavorite,
+} from "@/lib/workspace-prefs";
 import { cn } from "@/lib/utils";
 import { subscribeRealtime } from "@/lib/realtime";
 import { getAdminNavigationBadges, refreshAdminNavigationBadges } from "@/services/navigation-badges";
@@ -748,26 +759,58 @@ function SidebarContent({
   const [navQuery, setNavQuery] = useState("");
   const normalizedNavQuery = navQuery.trim().toLowerCase();
   const [favorites, setFavorites] = useState<string[]>(() => (sessionId ? readFavorites(sessionId, role) : []));
+  const [prefsTick, setPrefsTick] = useState(0);
   const [queueBadges, setQueueBadges] = useState<Record<string, number>>({});
+  useEffect(() => {
+    return subscribeWorkspacePrefs(() => {
+      setPrefsTick((tick) => tick + 1);
+      if (sessionId) {
+        setFavorites(readFavorites(sessionId, role));
+      }
+    });
+  }, [role, sessionId]);
+  const allFlattenedNavItems = useMemo(
+    () => navGroups.flatMap((group) => flattenShellItems(group.items)),
+    [navGroups]
+  );
   const favoriteLinks = useMemo(() => {
     if (favorites.length === 0) return [];
-    const allItems = navGroups.flatMap((group) => flattenShellItems(group.items));
     return favorites
-      .map((href) => allItems.find((item) => item.href === href))
+      .map((href) => allFlattenedNavItems.find((item) => item.href === href))
       .filter((item): item is ShellNavItem => Boolean(item))
       .slice(0, 6);
-  }, [favorites, navGroups]);
+  }, [favorites, allFlattenedNavItems]);
   const recentLinks = useMemo(() => {
     if (!sessionId) return [];
-    const recentHrefs = readRecents(sessionId, role).slice(0, 4);
-    const allItems = navGroups.flatMap((group) => flattenShellItems(group.items));
+    void prefsTick;
+    const recentHrefs = readRecents(sessionId, role).slice(0, 8);
     return recentHrefs
       .map((href) => {
-        const match = allItems.find((item) => item.href === href);
+        const match = allFlattenedNavItems.find((item) => item.href === href);
         return match ? { href, label: match.label } : null;
       })
-      .filter((item): item is { href: string; label: string } => Boolean(item));
-  }, [navGroups, role, sessionId]);
+      .filter((item): item is { href: string; label: string } => Boolean(item))
+      .slice(0, 5);
+  }, [allFlattenedNavItems, prefsTick, role, sessionId]);
+  const frequentLinks = useMemo(() => {
+    if (!sessionId) return [];
+    void prefsTick;
+    const counts = readVisitCounts(sessionId, role);
+    return Object.entries(counts)
+      .filter(([, count]) => count >= 2)
+      .sort((a, b) => b[1] - a[1])
+      .map(([href, count]) => {
+        const match = allFlattenedNavItems.find((item) => item.href === href);
+        return match ? { href, label: match.label, count } : null;
+      })
+      .filter((item): item is { href: string; label: string; count: number } => Boolean(item))
+      .slice(0, 5);
+  }, [allFlattenedNavItems, prefsTick, role, sessionId]);
+  const searchHistory = useMemo(() => {
+    if (!sessionId) return [];
+    void prefsTick;
+    return readSearchHistory(sessionId, role).slice(0, 6);
+  }, [prefsTick, role, sessionId]);
 
   const visibleGroups = useMemo(() => {
     if (!normalizedNavQuery) return navGroups;
@@ -1067,6 +1110,16 @@ function SidebarContent({
           badges={queueBadges}
           favoriteLinks={favoriteLinks}
           recentLinks={recentLinks}
+          frequentLinks={frequentLinks}
+          searchHistory={searchHistory}
+          onRecordSearch={(query) => {
+            if (!sessionId) return;
+            pushSearchHistory(sessionId, role, query);
+          }}
+          onClearSearchHistory={() => {
+            if (!sessionId) return;
+            clearSearchHistory(sessionId, role);
+          }}
           countsForGroup={(groupTitle) => countsForGroup(groupTitle, queueBadges)}
           brandSlot={<WorkspaceBrandMark size={30} variant="onSidebar" />}
           footerSlot={adminFooter}
@@ -1884,6 +1937,7 @@ export default function DashboardShell({ children }: DashboardShellProps) {
     if (nested) return;
     if (!sessionId) return;
     pushRecent(sessionId, role, pathname);
+    bumpVisitCount(sessionId, role, pathname);
   }, [nested, pathname, role, sessionId]);
 
   useEffect(() => {

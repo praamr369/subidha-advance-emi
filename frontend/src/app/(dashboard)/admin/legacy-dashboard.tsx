@@ -38,6 +38,7 @@ import {
 import { listAdminLeads } from "@/services/admin-leads";
 import { listAdminSupportRequests } from "@/services/admin-support-requests";
 import DashboardTimeWindowSelector from "@/components/dashboard/DashboardTimeWindowSelector";
+import { subscribeWorkspacePrefs } from "@/lib/workspace-prefs";
 import DashboardSurfaceExportActions from "@/components/dashboard/DashboardSurfaceExportActions";
 import EmptyState from "@/components/feedback/EmptyState";
 import ErrorState from "@/components/feedback/ErrorState";
@@ -470,6 +471,99 @@ function AttentionRow({
         {value}
       </span>
     </Link>
+  );
+}
+
+function formatQuickJumpLabel(href: string): string {
+  const cleaned = (href || "").replace(/^\/admin\/?/, "").replace(/\/$/, "");
+  if (!cleaned) return "Dashboard";
+  const last = cleaned.split("/").filter(Boolean).pop() || cleaned;
+  return last
+    .replace(/[-_]+/g, " ")
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .replace(/\bSfemi\b/gi, "SFEMI")
+    .replace(/\bEmi\b/gi, "EMI")
+    .replace(/\bGst\b/gi, "GST")
+    .replace(/\bPim\b/gi, "PIM")
+    .replace(/\bQr\b/gi, "QR");
+}
+
+function QuickJumpWorkspaceStrip() {
+  const [items, setItems] = useState<Array<{ href: string; label: string; count?: number }>>([]);
+
+  useEffect(() => {
+    function loadQuickJump() {
+      if (typeof window === "undefined") return;
+      try {
+        const freqMap = new Map<string, number>();
+        const recents: string[] = [];
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const key = window.localStorage.key(i);
+          if (!key) continue;
+          if (key.startsWith("subidha:freq:v1:") && key.endsWith(":ADMIN")) {
+            const parsed = JSON.parse(window.localStorage.getItem(key) || "{}");
+            if (parsed && typeof parsed === "object") {
+              for (const [href, val] of Object.entries(parsed)) {
+                if (typeof val === "number" && val > 0 && href.startsWith("/admin") && href !== "/admin") {
+                  freqMap.set(href, Math.max(freqMap.get(href) ?? 0, Math.floor(val)));
+                }
+              }
+            }
+          } else if (key.startsWith("subidha:recents:v1:") && key.endsWith(":ADMIN")) {
+            const parsed = JSON.parse(window.localStorage.getItem(key) || "[]");
+            if (Array.isArray(parsed)) {
+              for (const href of parsed) {
+                if (typeof href === "string" && href.startsWith("/admin") && href !== "/admin" && !recents.includes(href)) {
+                  recents.push(href);
+                }
+              }
+            }
+          }
+        }
+        const topFreq = Array.from(freqMap.entries())
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 4)
+          .map(([href, count]) => ({ href, label: formatQuickJumpLabel(href), count }));
+        const seen = new Set(topFreq.map((x) => x.href));
+        const extraRecents = recents
+          .filter((href) => !seen.has(href))
+          .slice(0, 4)
+          .map((href) => ({ href, label: formatQuickJumpLabel(href) }));
+        setItems([...topFreq, ...extraRecents].slice(0, 6));
+      } catch {
+        setItems([]);
+      }
+    }
+
+    loadQuickJump();
+    return subscribeWorkspacePrefs(loadQuickJump);
+  }, []);
+
+  if (items.length === 0) return null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card/80 px-3.5 py-2 shadow-sm">
+      <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+        Continue working
+      </span>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {items.map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            title={item.href}
+            className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground transition hover:border-primary/50 hover:bg-primary/10"
+          >
+            <span>{item.label}</span>
+            {item.count && item.count >= 2 ? (
+              <span className="rounded bg-muted px-1 py-0.5 text-[10px] font-semibold tabular-nums text-muted-foreground">
+                {item.count}×
+              </span>
+            ) : null}
+          </Link>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -1048,10 +1142,11 @@ export default function AdminDashboardPage() {
         tone: summary?.has_payment_adjustments ? "warning" : "info",
       }}
     >
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-        <div className="lg:col-span-3 space-y-6">
-        <div className="flex flex-col gap-6 md:flex-row">
-          <div className="flex-1 surface-panel-elevated flex flex-wrap items-end justify-between gap-3 rounded-[1.5rem] border border-border bg-card p-4 shadow-sm">
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-5">
+        <div className="lg:col-span-3 space-y-4">
+        <QuickJumpWorkspaceStrip />
+        <div className="flex flex-col gap-4 md:flex-row">
+          <div className="flex-1 surface-panel-elevated flex flex-wrap items-end justify-between gap-3 rounded-[1.25rem] border border-border bg-card p-3 shadow-sm">
           <label htmlFor="dashboard-branch-scope" className="min-w-0 w-full flex-1 text-sm text-muted-foreground sm:min-w-[220px] md:max-w-sm">
             <span className="enterprise-eyebrow mb-2 block">
               Branch scope

@@ -56,6 +56,10 @@ type AdminSidebarNavProps = {
   badges: Record<string, number>;
   favoriteLinks: AdminNavItem[];
   recentLinks?: Array<{ label: string; href: string }>;
+  frequentLinks?: Array<{ label: string; href: string; count: number }>;
+  searchHistory?: string[];
+  onRecordSearch?: (query: string) => void;
+  onClearSearchHistory?: () => void;
   countsForGroup?: (groupTitle: string) => Array<{ label: string; value: number }>;
   brandSlot: ReactNode;
   footerSlot: ReactNode;
@@ -99,6 +103,10 @@ export default function AdminSidebarNav({
   badges,
   favoriteLinks,
   recentLinks = [],
+  frequentLinks = [],
+  searchHistory = [],
+  onRecordSearch,
+  onClearSearchHistory,
   countsForGroup,
   brandSlot,
   footerSlot,
@@ -109,6 +117,7 @@ export default function AdminSidebarNav({
 }: AdminSidebarNavProps) {
   const searchId = useId();
   const searching = navQuery.trim().length > 0;
+  const [searchFocused, setSearchFocused] = useState(false);
   const [expandedNested, setExpandedNested] = useState<Record<string, boolean>>({});
   const [flyout, setFlyout] = useState<FlyoutState | null>(null);
   const closeTimerRef = useRef<number | null>(null);
@@ -219,7 +228,12 @@ export default function AdminSidebarNav({
           ) : null}
           <Link
             href={item.href}
-            onClick={isMobile ? onClose : undefined}
+            onClick={() => {
+              if (searching && onRecordSearch) {
+                onRecordSearch(navQuery);
+              }
+              if (isMobile && onClose) onClose();
+            }}
             aria-current={active ? "page" : undefined}
             title={item.label}
             className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--sidebar-ring)]/45"
@@ -589,11 +603,11 @@ export default function AdminSidebarNav({
         </div>
       </div>
 
-      {/* Command bar / search */}
+      {/* Command bar / sidebar filter */}
       <div className="shrink-0 px-3 pb-2.5">
         <div className="relative">
           <label htmlFor={searchId} className="sr-only">
-            Search modules
+            Filter menu modules
           </label>
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--sidebar-item-muted)]" />
           <input
@@ -601,38 +615,69 @@ export default function AdminSidebarNav({
             name="sidebarSearch"
             type="search"
             value={navQuery}
+            onFocus={() => setSearchFocused(true)}
+            onBlur={() => {
+              window.setTimeout(() => setSearchFocused(false), 160);
+            }}
             onChange={(event) => onNavQueryChange(event.target.value)}
-            placeholder="Search modules"
-            aria-label="Search modules"
-            className="h-10 sm:h-9 w-full rounded-xl border border-white/[0.1] !bg-white/[0.06] pl-8.5 pr-14 text-base md:text-[12.5px] !text-[var(--sidebar-foreground)] !shadow-none ring-0 placeholder:!text-[var(--sidebar-item-muted)]/75 focus:outline-none focus:border-[var(--sidebar-ring)]/60 focus:!bg-white/[0.09] focus:ring-2 focus:ring-[var(--sidebar-ring)]/35"
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && navQuery.trim().length >= 2 && onRecordSearch) {
+                onRecordSearch(navQuery);
+              }
+            }}
+            placeholder="Filter menu..."
+            aria-label="Filter menu modules"
+            className="h-10 sm:h-9 w-full rounded-xl border border-white/[0.18] !bg-white/[0.07] pl-8.5 pr-9 text-base md:text-[12.5px] !text-[var(--sidebar-foreground)] !shadow-none ring-0 placeholder:!text-[var(--sidebar-item-muted)]/85 focus:outline-none focus:border-[var(--sidebar-ring)]/75 focus:!bg-white/[0.1] focus:ring-2 focus:ring-[var(--sidebar-ring)]/35"
           />
           {searching ? (
             <button
               type="button"
               onClick={() => onNavQueryChange("")}
               className="absolute right-2 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-md text-[var(--sidebar-item-muted)] hover:bg-white/[0.08] hover:text-[var(--sidebar-foreground)]"
-              aria-label="Clear search"
-              title="Clear search"
+              aria-label="Clear filter"
+              title="Clear filter"
             >
               <X className="h-3.5 w-3.5" />
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onOpenCommandPalette}
-              disabled={!onOpenCommandPalette}
-              title="Open Command Palette (Ctrl+K)"
-              className={cn(
-                "absolute right-2 top-1/2 inline-flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-white/[0.07] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--sidebar-item-muted)] ring-1 ring-inset ring-white/[0.08]",
-                onOpenCommandPalette
-                  ? "cursor-pointer transition hover:bg-white/[0.13] hover:text-[var(--sidebar-foreground)]"
-                  : "pointer-events-none"
-              )}
-            >
-              <Command className="h-2.5 w-2.5" />K
-            </button>
-          )}
+          ) : null}
         </div>
+
+        {/* Previous search history chips when input is focused and empty */}
+        {!searching && searchFocused && searchHistory.length > 0 ? (
+          <div className="mt-2 rounded-xl border border-white/[0.1] bg-white/[0.04] p-2">
+            <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--sidebar-section-label)]">
+              <span>Previous searches</span>
+              {onClearSearchHistory ? (
+                <button
+                  type="button"
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    onClearSearchHistory();
+                  }}
+                  className="text-[10px] font-medium normal-case tracking-normal text-[var(--sidebar-item-muted)] hover:text-[var(--sidebar-foreground)] cursor-pointer"
+                >
+                  Clear
+                </button>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {searchHistory.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    onNavQueryChange(term);
+                  }}
+                  className="inline-flex max-w-full items-center truncate rounded-full border border-white/[0.14] bg-white/[0.06] px-2 py-0.5 text-[11px] font-medium text-[var(--sidebar-foreground)] transition hover:border-[var(--sidebar-primary)]/50 hover:bg-[var(--sidebar-primary)]/15 cursor-pointer"
+                  title={`Filter menu by "${term}"`}
+                >
+                  {term}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         {onOpenCustomizer ? (
           <button
@@ -666,6 +711,114 @@ export default function AdminSidebarNav({
             </div>
             <div className="space-y-0.5">
               {favoriteLinks.map((item) => renderItem(item, 0, "pinned"))}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Recent (deduplicated against Pinned) */}
+        {!searching && recentLinks.filter((r) => !favorites.includes(r.href)).length > 0 ? (
+          <div className="mb-3">
+            <div className="flex items-center justify-between px-1.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[var(--sidebar-section-label)]">
+              <span>Recent</span>
+              <span className="tabular-nums opacity-75">
+                {recentLinks.filter((r) => !favorites.includes(r.href)).slice(0, 4).length}
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              {recentLinks
+                .filter((r) => !favorites.includes(r.href))
+                .slice(0, 4)
+                .map((item) => (
+                  <div
+                    key={`recent:${item.href}`}
+                    className="group/navrow relative flex min-h-[2rem] items-center rounded-xl transition-colors hover:bg-white/[0.055]"
+                  >
+                    <Link
+                      href={item.href}
+                      onClick={isMobile ? onClose : undefined}
+                      title={item.label}
+                      className={cn(
+                        "flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-1 text-[12px]",
+                        activeHref === item.href
+                          ? "font-semibold text-[var(--sidebar-foreground)]"
+                          : "font-medium text-[var(--sidebar-item-muted)] group-hover/navrow:text-[var(--sidebar-foreground)]"
+                      )}
+                    >
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--sidebar-primary)]/60" aria-hidden />
+                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    </Link>
+                    {canFavorite ? (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onToggleFavorite(item.href);
+                        }}
+                        className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-item-muted)] opacity-0 transition hover:bg-white/[0.08] hover:text-[var(--sidebar-primary)] group-hover/navrow:opacity-100 focus-visible:opacity-100 cursor-pointer"
+                        aria-label={`Pin ${item.label}`}
+                        title={`Pin ${item.label}`}
+                      >
+                        <Star className="h-3 w-3" />
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Most Used (deduplicated against Pinned) */}
+        {!searching && frequentLinks.filter((f) => !favorites.includes(f.href)).length > 0 ? (
+          <div className="mb-3">
+            <div className="flex items-center justify-between px-1.5 pb-1 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[var(--sidebar-section-label)]">
+              <span>Most Used</span>
+              <span className="tabular-nums opacity-75">
+                {frequentLinks.filter((f) => !favorites.includes(f.href)).slice(0, 4).length}
+              </span>
+            </div>
+            <div className="space-y-0.5">
+              {frequentLinks
+                .filter((f) => !favorites.includes(f.href))
+                .slice(0, 4)
+                .map((item) => (
+                  <div
+                    key={`freq:${item.href}`}
+                    className="group/navrow relative flex min-h-[2rem] items-center rounded-xl transition-colors hover:bg-white/[0.055]"
+                  >
+                    <Link
+                      href={item.href}
+                      onClick={isMobile ? onClose : undefined}
+                      title={`${item.label} (${item.count} visits)`}
+                      className={cn(
+                        "flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-1 text-[12px]",
+                        activeHref === item.href
+                          ? "font-semibold text-[var(--sidebar-foreground)]"
+                          : "font-medium text-[var(--sidebar-item-muted)] group-hover/navrow:text-[var(--sidebar-foreground)]"
+                      )}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      <span className="shrink-0 rounded bg-white/[0.07] px-1 py-0.5 text-[9.5px] font-semibold tabular-nums text-[var(--sidebar-section-label)]">
+                        {item.count}×
+                      </span>
+                    </Link>
+                    {canFavorite ? (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          onToggleFavorite(item.href);
+                        }}
+                        className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--sidebar-item-muted)] opacity-0 transition hover:bg-white/[0.08] hover:text-[var(--sidebar-primary)] group-hover/navrow:opacity-100 focus-visible:opacity-100 cursor-pointer"
+                        aria-label={`Pin ${item.label}`}
+                        title={`Pin ${item.label}`}
+                      >
+                        <Star className="h-3 w-3" />
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
             </div>
           </div>
         ) : null}

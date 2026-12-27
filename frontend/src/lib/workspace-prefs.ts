@@ -13,7 +13,12 @@ export function subscribeWorkspacePrefs(listener: () => void) {
 
   if (typeof window !== "undefined") {
     const handleStorage = (event: StorageEvent) => {
-      if (event.key?.startsWith("subidha:favorites") || event.key?.startsWith("subidha:recents")) {
+      if (
+        event.key?.startsWith("subidha:favorites") ||
+        event.key?.startsWith("subidha:recents") ||
+        event.key?.startsWith("subidha:freq") ||
+        event.key?.startsWith("subidha:searches")
+      ) {
         listener();
       }
     };
@@ -84,4 +89,81 @@ export function pushRecent(sessionId: number, role: string, href: string): strin
   writeStringArray(recentsKey(sessionId, role), next);
   emitChange();
   return next;
+}
+
+const FREQ_VERSION = 1;
+const SEARCHES_VERSION = 1;
+
+export function visitCountsKey(sessionId: number, role: string) {
+  return `subidha:freq:v${FREQ_VERSION}:${sessionId}:${role}`;
+}
+
+export function searchHistoryKey(sessionId: number, role: string) {
+  return `subidha:searches:v${SEARCHES_VERSION}:${sessionId}:${role}`;
+}
+
+export function readVisitCounts(sessionId: number, role: string): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(visitCountsKey(sessionId, role));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const clean: Record<string, number> = {};
+    for (const [key, val] of Object.entries(parsed)) {
+      if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+        clean[key] = Math.floor(val);
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function bumpVisitCount(sessionId: number, role: string, href: string): Record<string, number> {
+  const trimmed = href.trim();
+  if (!trimmed || typeof window === "undefined") return readVisitCounts(sessionId, role);
+
+  const current = readVisitCounts(sessionId, role);
+  const next: Record<string, number> = {
+    ...current,
+    [trimmed]: (current[trimmed] ?? 0) + 1,
+  };
+  // Keep storage bounded to top 60 visited routes.
+  const entries = Object.entries(next)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 60);
+  const bounded = Object.fromEntries(entries);
+  try {
+    window.localStorage.setItem(visitCountsKey(sessionId, role), JSON.stringify(bounded));
+  } catch {
+    // Non-critical preference persistence.
+  }
+  emitChange();
+  return bounded;
+}
+
+export function readSearchHistory(sessionId: number, role: string): string[] {
+  return readStringArray(searchHistoryKey(sessionId, role));
+}
+
+export function pushSearchHistory(sessionId: number, role: string, query: string): string[] {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return readSearchHistory(sessionId, role);
+
+  const current = readSearchHistory(sessionId, role);
+  const normalized = trimmed.toLowerCase();
+  const next = [
+    trimmed,
+    ...current.filter((value) => value.toLowerCase() !== normalized),
+  ].slice(0, 6);
+  writeStringArray(searchHistoryKey(sessionId, role), next);
+  emitChange();
+  return next;
+}
+
+export function clearSearchHistory(sessionId: number, role: string): void {
+  writeStringArray(searchHistoryKey(sessionId, role), []);
+  emitChange();
 }
