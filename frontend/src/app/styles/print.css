@@ -1,0 +1,130 @@
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 9mm;
+  }
+
+  body {
+    background: white;
+    color: black;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-footer-group;
+  }
+
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .dashboard-shell-chrome,
+  .receipt-print-hide,
+  .receipt-print-page .portal-page-breadcrumbs,
+  .receipt-print-page .portal-page-actions,
+  .receipt-print-page .portal-page-stats,
+  .receipt-print-page .portal-page-header {
+    display: none !important;
+  }
+
+  .receipt-print-page {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+
+  .receipt-print-page .portal-page-content {
+    gap: 0 !important;
+  }
+
+  .receipt-print-page .document-workspace {
+    border: 0 !important;
+    background: white !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+  }
+
+  .receipt-print-page .document-workspace-inner {
+    max-width: 190mm !important;
+  }
+
+  .receipt-document {
+    border: 1px solid #94a3b8 !important;
+    box-shadow: none !important;
+    background: white !important;
+    break-inside: avoid-page;
+    page-break-inside: avoid;
+    margin: 0 auto !important;
+    max-width: 190mm !important;
+  }
+
+  .receipt-document * {
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  .receipt-document .print-doc-shell,
+  .receipt-document .print-doc-meta,
+  .receipt-document .print-doc-card,
+  .receipt-document .print-doc-note,
+  .receipt-document .print-doc-accent {
+    background: white !important;
+  }
+
+  .receipt-document .print-doc-status {
+    background: white !important;
+    color: #0f172a !important;
+    border-color: #94a3b8 !important;
+  }
+
+  .receipt-document [class*="text-slate-"],
+  .receipt-document [class*="text-muted"] {
+    color: #0f172a !important;
+  }
+
+  .receipt-document .print-doc-section {
+    break-inside: avoid-page;
+    page-break-inside: avoid;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid-page !important;
+    page-break-inside: avoid !important;
+  }
+
+  .print-page-break {
+    break-before: page !important;
+    page-break-before: always !important;
+  }
+
+  .receipt-document table th {
+    background: #f1f5f9 !important;
+  }
+
+  .receipt-document table td,
+  .receipt-document table th {
+    border-color: #cbd5e1 !important;
+  }
+
+  .receipt-document-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+
+/* Print-mode protection: never force dark backgrounds on physical paper printouts */
+@media print {
+  .dark .dashboard-app,
+  .dark .dashboard-app * {
+    background-color: transparent;
+    color: #18120e !important;
+  }
+}
+
+
+

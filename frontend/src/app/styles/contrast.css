@@ -1,0 +1,204 @@
+/* Light-mode readability boost for dashboard body, labels, hints, and inputs */
+:root:not(.dark) .dashboard-app :is(input, textarea, select)::placeholder {
+  color: color-mix(in oklab, var(--muted-foreground) 78%, transparent);
+}
+
+:root:not(.dark) .dashboard-app :is(.text-slate-400, .text-gray-400, .text-stone-400, .text-zinc-400) {
+  color: color-mix(in oklab, var(--muted-foreground) 92%, var(--foreground) 8%);
+}
+
+:root:not(.dark) .dashboard-app :is(.text-slate-500, .text-gray-500, .text-stone-500, .text-zinc-500) {
+  color: var(--muted-foreground);
+}
+
+:root:not(.dark) .dashboard-app :is(.text-slate-600, .text-gray-600, .text-stone-600, .text-zinc-600) {
+  color: color-mix(in oklab, var(--muted-foreground) 70%, var(--foreground) 30%);
+}
+
+/* Dark-mode global contrast & pastel-gradient safety net across all dashboard pages & KPIs */
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .text-slate-800,
+    .text-gray-800,
+    .text-gray-900,
+    .text-gray-950,
+    .text-stone-800,
+    .text-stone-900,
+    .text-stone-950,
+    .text-zinc-800,
+    .text-zinc-900,
+    .text-zinc-950,
+    .text-neutral-800,
+    .text-neutral-900,
+    .text-neutral-950
+  ) {
+  color: var(--foreground) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .text-gray-400,
+    .text-gray-500,
+    .text-gray-600,
+    .text-gray-700,
+    .text-stone-400,
+    .text-stone-500,
+    .text-stone-600,
+    .text-stone-700,
+    .text-zinc-400,
+    .text-zinc-500,
+    .text-zinc-600,
+    .text-zinc-700,
+    .text-neutral-400,
+    .text-neutral-500,
+    .text-neutral-600,
+    .text-neutral-700,
+    .text-slate-400
+  ) {
+  color: var(--muted-foreground) !important;
+}
+
+/* Missing Tailwind semantic families in dark mode (indigo, purple, violet, rose, pink, orange, yellow, teal, cyan, green) */
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-indigo-50, .bg-indigo-100, .bg-indigo-50\/30, .bg-indigo-50\/40, .bg-indigo-50\/50, .bg-indigo-50\/60, .bg-indigo-50\/80,
+    .bg-purple-50, .bg-purple-100, .bg-purple-50\/50,
+    .bg-violet-50, .bg-violet-100, .bg-violet-50\/50,
+    .bg-fuchsia-50, .bg-fuchsia-100
+  ) {
+  background-color: color-mix(in oklab, oklch(0.30 0.06 285) 82%, var(--card) 18%) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-indigo-200, .border-indigo-300,
+    .border-purple-200, .border-purple-300,
+    .border-violet-200, .border-violet-300,
+    .border-fuchsia-200, .border-fuchsia-300
+  ) {
+  border-color: color-mix(in oklab, oklch(0.56 0.11 285) 48%, var(--border) 52%) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .text-indigo-600, .text-indigo-700, .text-indigo-800, .text-indigo-900,
+    .text-purple-600, .text-purple-700, .text-purple-800, .text-purple-900,
+    .text-violet-600, .text-violet-700, .text-violet-800, .text-violet-900,
+    .text-fuchsia-600, .text-fuchsia-700, .text-fuchsia-800, .text-fuchsia-900
+  ) {
+  color: oklch(0.88 0.08 285) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-rose-50, .bg-rose-100, .bg-rose-50\/40, .bg-rose-50\/50, .bg-rose-50\/60, .bg-rose-50\/80,
+    .bg-pink-50, .bg-pink-100
+  ) {
+  background-color: var(--semantic-danger-bg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-rose-200, .border-rose-300,
+    .border-pink-200, .border-pink-300
+  ) {
+  border-color: var(--semantic-danger-border) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .text-rose-600, .text-rose-700, .text-rose-800, .text-rose-900,
+    .text-pink-600, .text-pink-700, .text-pink-800, .text-pink-900
+  ) {
+  color: var(--semantic-danger-fg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-orange-50, .bg-orange-100, .bg-orange-50\/50,
+    .bg-yellow-50, .bg-yellow-100, .bg-yellow-50\/50
+  ) {
+  background-color: var(--semantic-warning-bg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-orange-200, .border-orange-300,
+    .border-yellow-200, .border-yellow-300
+  ) {
+  border-color: var(--semantic-warning-border) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .text-orange-600, .text-orange-700, .text-orange-800, .text-orange-900,
+    .text-yellow-600, .text-yellow-700, .text-yellow-800, .text-yellow-900
+  ) {
+  color: var(--semantic-warning-fg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-green-50, .bg-green-100, .bg-green-50\/50,
+    .bg-teal-50, .bg-teal-100, .bg-teal-50\/50,
+    .bg-cyan-50, .bg-cyan-100, .bg-cyan-50\/50
+  ) {
+  background-color: var(--semantic-success-bg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-green-200, .border-green-300,
+    .border-teal-200, .border-teal-300,
+    .border-cyan-200, .border-cyan-300
+  ) {
+  border-color: var(--semantic-success-border) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .text-green-600, .text-green-700, .text-green-800, .text-green-900,
+    .text-teal-600, .text-teal-700, .text-teal-800, .text-teal-900,
+    .text-cyan-600, .text-cyan-700, .text-cyan-800, .text-cyan-900
+  ) {
+  color: var(--semantic-success-fg) !important;
+}
+
+/* Neutralize washed-out light/pastel Tailwind gradients on KPIs, banners & cards in dark mode */
+.dark :is(.dashboard-app, .auth-stage) :is(
+    [class*="from-white"],
+    [class*="from-slate-50"],
+    [class*="from-gray-50"],
+    [class*="from-stone-50"],
+    [class*="from-zinc-50"],
+    [class*="from-amber-50"],
+    [class*="from-amber-100"],
+    [class*="from-emerald-50"],
+    [class*="from-emerald-100"],
+    [class*="from-green-50"],
+    [class*="from-green-100"],
+    [class*="from-blue-50"],
+    [class*="from-blue-100"],
+    [class*="from-sky-50"],
+    [class*="from-indigo-50"],
+    [class*="from-indigo-100"],
+    [class*="from-purple-50"],
+    [class*="from-violet-50"],
+    [class*="from-rose-50"],
+    [class*="from-red-50"],
+    [class*="from-orange-50"],
+    [class*="from-yellow-50"],
+    [class*="from-teal-50"],
+    [class*="from-cyan-50"],
+    [class*="from-pink-50"]
+  ) {
+  background-image: none !important;
+  background-color: var(--surface-card-elevated) !important;
+  border-color: var(--border) !important;
+}
+
+/* Warm hardcoded brand-cream preview cards inside dashboard dark mode (does NOT touch print PDFs) */
+.dark .dashboard-app :is(.bg-\[\#fffaf0\], .bg-\[\#f5ead8\], .bg-\[\#f0dfbd\]) {
+  background-color: var(--surface-card-elevated) !important;
+  border-color: var(--border) !important;
+}
+
+.dark .dashboard-app :is(.text-\[\#2f2418\], .text-\[\#5e3818\]) {
+  color: var(--foreground) !important;
+}
+
+.dark .dashboard-app :is(.text-\[\#6f5c46\], .text-\[\#6f4e27\], .text-\[\#8a5a22\]) {
+  color: var(--muted-foreground) !important;
+}
+
+/* Readable dark-mode input placeholders and disabled fields */
+.dark .dashboard-app :is(input, textarea, select)::placeholder {
+  color: color-mix(in oklab, var(--muted-foreground) 72%, transparent);
+}
+

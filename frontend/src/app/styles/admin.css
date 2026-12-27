@@ -1,0 +1,1302 @@
+/* ---------------------------------------------------------------------------
+ * Desktop Application Scaling for Admin ERP routes (80% default resolution)
+ * Delivers clean, compact ERP control-room layout on desktop/laptop displays
+ * --------------------------------------------------------------------------- */
+@media (min-width: 768px) {
+  /* Sleek custom 6px desktop scrollbars (WebKit & Gecko / Firefox standard) */
+  html.admin-desktop-view * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 26%, transparent) transparent;
+  }
+
+  html.admin-desktop-view ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  html.admin-desktop-view ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  html.admin-desktop-view ::-webkit-scrollbar-thumb {
+    background: color-mix(in oklab, var(--muted-foreground) 26%, transparent);
+    border-radius: 9999px;
+  }
+
+  html.admin-desktop-view ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in oklab, var(--muted-foreground) 48%, transparent);
+  }
+
+  /* Desktop high-density data tables */
+  html.admin-desktop-view table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  html.admin-desktop-view table thead th {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    padding: 0.5rem 0.75rem;
+    background: color-mix(in oklab, var(--surface-muted) 65%, var(--card) 35%);
+    border-bottom: 1.5px solid var(--border);
+    white-space: nowrap;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  html.admin-desktop-view table tbody td {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.82rem;
+    border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  }
+
+  html.admin-desktop-view table tbody tr:hover td {
+    background: color-mix(in oklab, var(--accent) 22%, var(--card) 78%);
+  }
+
+  /* Desktop tactile button feel */
+  html.admin-desktop-view button:active:not(:disabled),
+  html.admin-desktop-view [role="button"]:active:not([aria-disabled="true"]) {
+    transform: translateY(0.5px) scale(0.988);
+  }
+
+  /* Desktop Top Route Progress Sweep */
+  .desktop-progress-indicator {
+    animation: desktop-progress-sweep 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    transform-origin: 0% 50%;
+  }
+
+  @keyframes desktop-progress-sweep {
+    0% {
+      transform: scaleX(0);
+      opacity: 1;
+    }
+    60% {
+      transform: scaleX(0.85);
+      opacity: 1;
+    }
+    90% {
+      transform: scaleX(1);
+      opacity: 1;
+    }
+    100% {
+      transform: scaleX(1);
+      opacity: 0;
+    }
+  }
+
+  /* Desktop ERP Panels & Cards: Crisp 1px border with subtle bevel highlight */
+  html.admin-desktop-view .surface-card,
+  html.admin-desktop-view .surface-panel-elevated,
+  html.admin-desktop-view .workspace-header-panel,
+  html.admin-desktop-view [class*="rounded-[1.7rem]"],
+  html.admin-desktop-view [class*="rounded-[1.5rem]"] {
+    border-radius: 0.875rem !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  }
+
+  .dark html.admin-desktop-view .surface-card,
+  .dark html.admin-desktop-view .surface-panel-elevated,
+  .dark html.admin-desktop-view .workspace-header-panel,
+  .dark html.admin-desktop-view [class*="rounded-[1.7rem]"],
+  .dark html.admin-desktop-view [class*="rounded-[1.5rem]"] {
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
+  /* Desktop Action Buttons: Bevel, crisp border & hover elevation */
+  html.admin-desktop-view .workspace-action-bar a,
+  html.admin-desktop-view .workspace-action-bar button,
+  html.admin-desktop-view button.btn-primary,
+  html.admin-desktop-view .portal-page-actions a,
+  html.admin-desktop-view .portal-page-actions button {
+    border-radius: 0.625rem;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    transition: all 0.1s ease-in-out;
+  }
+
+  html.admin-desktop-view .workspace-action-bar a:hover,
+  html.admin-desktop-view .workspace-action-bar button:hover,
+  html.admin-desktop-view .portal-page-actions a:hover,
+  html.admin-desktop-view .portal-page-actions button:hover {
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  }
+
+  /* Desktop Input Fields: Inset feel and crisp focus ring */
+  html.admin-desktop-view input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  html.admin-desktop-view select,
+  html.admin-desktop-view textarea {
+    border-radius: 0.625rem !important;
+    border-color: var(--input);
+    box-shadow: inset 0 1px 1.5px rgba(0, 0, 0, 0.05);
+    transition: border-color 0.12s ease, box-shadow 0.12s ease;
+  }
+
+  html.admin-desktop-view input:focus,
+  html.admin-desktop-view select:focus,
+  html.admin-desktop-view textarea:focus {
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 35%, transparent), inset 0 1px 1.5px rgba(0, 0, 0, 0.04);
+  }
+
+  /* Desktop Modal Window Animations */
+  html.admin-desktop-view .workflow-modal-panel,
+  html.admin-desktop-view [role="dialog"] {
+    animation: desktop-dialog-pop 0.14s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    box-shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.28), 0 0 0 1px var(--border);
+  }
+
+  @keyframes desktop-dialog-pop {
+    from {
+      opacity: 0;
+      transform: scale(0.97) translateY(-3px);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+    }
+  }
+}
+
+* {
+  border-color: var(--border);
+}
+
+/* ---------------------------------------------------------------------------
+ * Operational layout utilities (dashboard): responsive-first, no zoom hacks.
+ * Compose with Tailwind; do not shrink base typography.
+ * --------------------------------------------------------------------------- */
+.ops-page {
+  width: 100%;
+  max-width: min(100%, var(--workspace-max-width, 1480px));
+  margin-inline: auto;
+}
+
+.ops-page-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+@media (min-width: 640px) {
+  .ops-page-header {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+}
+
+.ops-actionbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.ops-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1rem;
+}
+
+.ops-grid-dense {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.75rem;
+}
+
+.ops-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.ops-readable {
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+
+.ops-panel {
+  min-width: 0;
+}
+
+.ops-form-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1rem;
+}
+
+@media (min-width: 768px) {
+  .ops-form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1280px) {
+  .ops-form-grid.ops-form-grid-wide {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.ops-modal-body {
+  min-height: 0;
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.workspace-content-cap {
+  width: 100%;
+  max-width: min(100%, var(--workspace-max-width, 1480px));
+  margin-inline: auto;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(
+      circle at 12% 0%,
+      color-mix(in oklab, var(--primary) 10%, transparent),
+      transparent 34%
+    ),
+    radial-gradient(
+      circle at 92% 4%,
+      color-mix(in oklab, var(--accent) 14%, transparent),
+      transparent 42%
+    ),
+    repeating-linear-gradient(
+      90deg,
+      var(--workspace-shell-grid) 0,
+      var(--workspace-shell-grid) 1px,
+      transparent 1px,
+      transparent 88px
+    ),
+    linear-gradient(180deg, color-mix(in oklab, var(--background) 86%, white 14%), var(--background));
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
+}
+
+.dark body {
+  background:
+    radial-gradient(
+      circle at 12% 0%,
+      color-mix(in oklab, var(--primary) 12%, transparent),
+      transparent 34%
+    ),
+    radial-gradient(
+      circle at 92% 4%,
+      color-mix(in oklab, var(--accent) 10%, transparent),
+      transparent 42%
+    ),
+    repeating-linear-gradient(
+      90deg,
+      var(--workspace-shell-grid) 0,
+      var(--workspace-shell-grid) 1px,
+      transparent 1px,
+      transparent 88px
+    ),
+    linear-gradient(180deg, color-mix(in oklab, var(--background) 94%, black 6%), var(--background));
+}
+
+
+.dashboard-app {
+  min-height: 100vh;
+  /* Solid grey-cream body so white cards are clearly visible — no gradient noise bleeding through */
+  background: var(--surface-shell);
+}
+
+.dark .dashboard-app {
+  background:
+    radial-gradient(
+      circle at 8% 2%,
+      color-mix(in oklab, var(--primary) 8%, transparent),
+      transparent 40%
+    ),
+    radial-gradient(
+      circle at 86% -2%,
+      color-mix(in oklab, var(--accent) 8%, transparent),
+      transparent 38%
+    ),
+    repeating-linear-gradient(
+      90deg,
+      var(--workspace-shell-grid) 0,
+      var(--workspace-shell-grid) 1px,
+      transparent 1px,
+      transparent 96px
+    ),
+    linear-gradient(180deg, var(--surface-shell), var(--surface-content));
+}
+
+/* Dark dashboard: flat token surfaces — no bright white/mint gradients on large chrome */
+.dark .dashboard-app .surface-panel,
+.dark .dashboard-app .surface-inset,
+.dark .dashboard-app .surface-subtle {
+  background: var(--surface-card);
+  border-color: var(--border);
+  box-shadow: var(--surface-shadow);
+}
+
+.dark .dashboard-app .surface-panel-elevated {
+  background: var(--surface-card-elevated);
+  border-color: var(--border);
+  box-shadow: var(--surface-shadow-lg);
+}
+
+.dark .dashboard-app .surface-glass {
+  background: color-mix(in oklab, var(--surface-card) 94%, var(--muted) 6%);
+  border-color: var(--border);
+  box-shadow: var(--surface-shadow);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+.dark .dashboard-app .surface-accent {
+  background: color-mix(in oklab, var(--accent) 18%, var(--surface-card) 82%);
+  border-color: var(--border);
+}
+
+.dark .workspace-kpi-band,
+.dark .workspace-header-panel,
+.dark .workspace-pill,
+.dark .workspace-action-bar,
+.dark .workspace-filter-bar,
+.dark .table-surface-frame,
+.dark .surface-panel-elevated,
+.dark :is(.dashboard-app, [class*="workspace"]) .workspace-header-panel {
+  background: var(--surface-card) !important;
+  border-color: var(--border) !important;
+  box-shadow: var(--surface-shadow) !important;
+}
+
+.dark .workspace-shell-stage::before,
+.dark .workspace-shell-stage::after {
+  opacity: 0.18;
+}
+
+.dark .workspace-header-panel::after {
+  opacity: 0 !important;
+}
+
+.dark .dashboard-app .popup-control {
+  background: var(--surface-card-elevated);
+  border-color: var(--border);
+  box-shadow: none;
+}
+
+.dark .dashboard-app .popup-control:hover {
+  background: var(--surface-muted);
+}
+
+.dark .dashboard-app .popup-action-bar {
+  background: var(--surface-card);
+  border-color: var(--border);
+}
+
+.dark .dashboard-app .workflow-panel-header,
+.dark .dashboard-app .workflow-panel-footer {
+  background: var(--surface-muted);
+  border-color: var(--border);
+}
+
+.dark .dashboard-app .workflow-panel-body {
+  background: var(--surface-card);
+}
+
+.dark .dashboard-app .workflow-modal-panel,
+.dark .dashboard-app .workflow-drawer-panel {
+  background: var(--surface-card-elevated);
+  border-color: var(--border);
+}
+
+.dark .dashboard-app .portal-stat-tile {
+  border-color: var(--border);
+  background: var(--surface-card-elevated);
+  box-shadow: var(--surface-shadow);
+}
+
+/*
+ * Legacy Tailwind palette remaps (dark only): admin pages historically used emerald/amber/sky/red
+ * 50/100 surfaces that read as neon mint or washed pastels on charcoal. Map them to semantic tokens
+ * inside dashboard + auth shells only (not public marketing).
+ */
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-emerald-50,
+    .bg-emerald-50\/70,
+    .bg-emerald-50\/80,
+    .bg-emerald-50\/90,
+    .bg-emerald-100
+  ) {
+  background-color: var(--semantic-success-bg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(.bg-emerald-500\/10, .bg-emerald-600\/10) {
+  background-color: color-mix(in oklab, var(--semantic-success-border) 18%, var(--card) 82%) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-emerald-200,
+    .border-emerald-200\/80,
+    .border-emerald-200\/90,
+    .border-emerald-300,
+    .border-emerald-600\/40
+  ) {
+  border-color: var(--semantic-success-border) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(.text-emerald-600, .text-emerald-700, .text-emerald-800, .text-emerald-900) {
+  color: var(--semantic-success-fg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) .hover\:bg-emerald-100:hover {
+  background-color: color-mix(in oklab, var(--semantic-success-bg) 58%, var(--surface-muted) 42%) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-amber-50,
+    .bg-amber-50\/70,
+    .bg-amber-50\/80,
+    .bg-amber-50\/90,
+    .bg-amber-100
+  ) {
+  background-color: var(--semantic-warning-bg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-amber-200,
+    .border-amber-200\/80,
+    .border-amber-200\/90,
+    .border-amber-300
+  ) {
+  border-color: var(--semantic-warning-border) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(.text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900) {
+  color: var(--semantic-warning-fg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) .hover\:bg-amber-100:hover {
+  background-color: color-mix(in oklab, var(--semantic-warning-bg) 58%, var(--surface-muted) 42%) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-sky-50,
+    .bg-sky-50\/70,
+    .bg-sky-50\/80,
+    .bg-sky-50\/90,
+    .bg-sky-100
+  ) {
+  background-color: var(--semantic-info-bg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-sky-200,
+    .border-sky-200\/80,
+    .border-sky-200\/90,
+    .border-sky-300
+  ) {
+  border-color: var(--semantic-info-border) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(.text-sky-600, .text-sky-700, .text-sky-800, .text-sky-900) {
+  color: var(--semantic-info-fg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) .hover\:bg-sky-100:hover {
+  background-color: color-mix(in oklab, var(--semantic-info-bg) 58%, var(--surface-muted) 42%) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-blue-50,
+    .bg-blue-50\/70,
+    .bg-blue-50\/80,
+    .bg-blue-50\/90,
+    .bg-blue-100
+  ) {
+  background-color: var(--semantic-info-bg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-blue-200,
+    .border-blue-200\/80,
+    .border-blue-200\/90,
+    .border-blue-300
+  ) {
+  border-color: var(--semantic-info-border) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(.text-blue-600, .text-blue-700, .text-blue-800, .text-blue-900) {
+  color: var(--semantic-info-fg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) .hover\:bg-blue-100:hover {
+  background-color: color-mix(in oklab, var(--semantic-info-bg) 58%, var(--surface-muted) 42%) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-red-50,
+    .bg-red-50\/60,
+    .bg-red-50\/70,
+    .bg-red-50\/80,
+    .bg-red-50\/90,
+    .bg-red-100
+  ) {
+  background-color: var(--semantic-danger-bg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-red-200,
+    .border-red-200\/80,
+    .border-red-200\/90,
+    .border-red-300
+  ) {
+  border-color: var(--semantic-danger-border) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(.text-red-600, .text-red-700, .text-red-800, .text-red-900) {
+  color: var(--semantic-danger-fg) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) .hover\:bg-red-100:hover {
+  background-color: color-mix(in oklab, var(--semantic-danger-bg) 58%, var(--surface-muted) 42%) !important;
+}
+
+/* Cold slate copy + paper-white panels from legacy layouts */
+.dark :is(.dashboard-app, .auth-stage) :is(.text-slate-950, .text-slate-900) {
+  color: var(--foreground) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(.text-slate-500, .text-slate-600, .text-slate-700) {
+  color: var(--muted-foreground) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-slate-200,
+    .border-slate-200\/80,
+    .border-slate-300,
+    .border-stone-200,
+    .border-stone-300,
+    .border-zinc-200,
+    .border-zinc-300,
+    .border-gray-200,
+    .border-gray-300
+  ) {
+  border-color: var(--border) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .bg-white,
+    .bg-white\/5,
+    .bg-white\/10,
+    .bg-white\/20,
+    .bg-white\/30,
+    .bg-white\/40,
+    .bg-white\/50,
+    .bg-white\/60,
+    .bg-white\/70,
+    .bg-white\/75,
+    .bg-white\/80,
+    .bg-white\/85,
+    .bg-white\/90,
+    .bg-white\/95,
+    .bg-white\/98,
+    .bg-slate-50,
+    .bg-slate-100,
+    .bg-stone-50,
+    .bg-stone-100,
+    .bg-zinc-50,
+    .bg-zinc-100,
+    .bg-gray-50,
+    .bg-gray-100
+  ) {
+  background-color: color-mix(in oklab, var(--card) 90%, var(--surface-muted) 10%) !important;
+}
+
+.dark :is(.dashboard-app, .auth-stage) :is(
+    .border-white,
+    .border-white\/10,
+    .border-white\/12,
+    .border-white\/15,
+    .border-white\/75,
+    .border-white\/80
+  ) {
+  border-color: color-mix(in oklab, var(--border) 82%, var(--surface-muted) 18%) !important;
+}
+
+/* All modal backdrop overlays in the dashboard get a solid dark scrim — no transparent wash */
+.dashboard-app .bg-black\/30,
+.dashboard-app .bg-black\/40,
+.dashboard-app .bg-black\/45,
+.dashboard-app .bg-black\/50,
+.dashboard-app .bg-black\/55,
+.dashboard-app .bg-black\/60 {
+  background-color: rgba(10, 14, 28, 0.74) !important;
+}
+
+.subidha-popup-root {
+  position: relative;
+  z-index: 260;
+  isolation: isolate;
+  pointer-events: none;
+}
+
+.dashboard-app input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.dashboard-app select,
+.dashboard-app textarea {
+  color: var(--foreground);
+  border-color: var(--input);
+  background: var(--control-bg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.84);
+}
+
+.dark .dashboard-app input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.dark .dashboard-app select,
+.dark .dashboard-app textarea {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.dashboard-app input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):focus,
+.dashboard-app select:focus,
+.dashboard-app textarea:focus {
+  border-color: color-mix(in oklab, var(--primary) 72%, white);
+  box-shadow: var(--focus-glow), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.dark .dashboard-app input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):focus,
+.dark .dashboard-app select:focus,
+.dark .dashboard-app textarea:focus {
+  border-color: color-mix(in oklab, var(--primary) 55%, var(--border) 45%);
+  box-shadow: var(--focus-glow), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.dashboard-app .surface-panel {
+  border: 1px solid color-mix(in oklab, var(--surface-panel-outline) 88%, white 12%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--surface-card) 94%, white 6%),
+    color-mix(in oklab, var(--surface-card) 82%, var(--surface-muted) 18%)
+  );
+  box-shadow: var(--surface-shadow);
+}
+
+.dashboard-app .surface-glass {
+  border: 1px solid color-mix(in oklab, var(--surface-border-strong) 82%, white 18%);
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.28), transparent 44%),
+    color-mix(in oklab, var(--surface-card-glass) 92%, var(--surface-muted) 8%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.74),
+    0 24px 58px -44px rgba(15, 23, 42, 0.5);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+.dashboard-app .surface-inset {
+  border: 1px solid color-mix(in oklab, var(--border) 82%, white 18%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--surface-inset) 84%, white 16%),
+    color-mix(in oklab, var(--surface-inset) 70%, var(--surface-muted) 30%)
+  );
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.dashboard-app .surface-accent {
+  border: 1px solid color-mix(in oklab, var(--accent) 30%, var(--surface-border-strong) 70%);
+  background:
+    radial-gradient(circle at top right, color-mix(in oklab, var(--accent) 22%, transparent), transparent 42%),
+    linear-gradient(180deg, var(--surface-accent-soft), color-mix(in oklab, var(--surface-card-soft) 80%, var(--surface-muted) 20%));
+}
+
+.dashboard-app .surface-panel-elevated {
+  border: 1px solid color-mix(in oklab, var(--surface-border-strong) 90%, white 10%);
+  background: linear-gradient(
+    180deg,
+    var(--surface-card-elevated),
+    color-mix(in oklab, var(--surface-card-soft) 78%, var(--surface-muted) 22%)
+  );
+  box-shadow: var(--surface-shadow-lg);
+}
+
+.dashboard-app .surface-subtle {
+  border: 1px solid color-mix(in oklab, var(--border) 84%, white 16%);
+  background: color-mix(in oklab, var(--surface-muted) 76%, white 24%);
+}
+
+.dashboard-app .workflow-overlay {
+  /* Solid dark scrim — no backdrop blur bleeding through the modal */
+  background: rgba(10, 14, 28, 0.74);
+}
+
+.dashboard-app .workflow-modal-panel,
+.dashboard-app .workflow-drawer-panel {
+  isolation: isolate;
+  border: 1px solid color-mix(in oklab, var(--surface-border-strong) 88%, white 12%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--surface-card-elevated) 98%, white 2%),
+    color-mix(in oklab, var(--surface-card) 90%, var(--surface-muted) 10%)
+  );
+  box-shadow: var(--popup-shadow-xl);
+}
+
+.dashboard-app .workflow-drawer-panel {
+  box-shadow: var(--popup-shadow-drawer);
+}
+
+.dashboard-app .workflow-panel-header {
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 92%, white 8%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, white 97%, var(--surface-muted) 3%),
+    color-mix(in oklab, white 92%, var(--surface-muted) 8%)
+  );
+}
+
+.dashboard-app .workflow-panel-body {
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--surface-card-elevated) 96%, white 4%),
+    color-mix(in oklab, var(--surface-card) 88%, var(--surface-muted) 12%)
+  );
+}
+
+.dashboard-app .workflow-panel-footer {
+  border-top: 1px solid color-mix(in oklab, var(--border) 92%, white 8%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, white 97%, var(--surface-muted) 3%),
+    color-mix(in oklab, white 92%, var(--surface-muted) 8%)
+  );
+}
+
+.dashboard-app .workflow-scroll-area {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.dashboard-app .popup-control {
+  border: 1px solid color-mix(in oklab, var(--border) 94%, white 6%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--surface-card-elevated) 98%, white 2%),
+    color-mix(in oklab, var(--surface-strong) 92%, white 8%)
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+.dashboard-app .popup-control:hover {
+  border-color: var(--surface-border-strong);
+  background: color-mix(in oklab, var(--surface-muted) 84%, white 16%);
+}
+
+.dashboard-app .popup-action-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 15;
+  margin-top: 1.5rem;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  border: 1px solid color-mix(in oklab, var(--surface-border-strong) 84%, white 16%);
+  border-radius: 1.15rem;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--surface-card-elevated) 98%, white 2%),
+    color-mix(in oklab, var(--surface-card) 92%, var(--surface-muted) 8%)
+  );
+  padding: 0.95rem 1rem;
+  box-shadow: 0 -20px 42px -34px rgba(15, 23, 42, 0.4);
+}
+
+.dashboard-app .enterprise-eyebrow {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: color-mix(in oklab, var(--muted-foreground) 90%, var(--foreground) 10%);
+}
+
+.dashboard-app .enterprise-title {
+  font-size: clamp(1.55rem, 2.2vw, 2.1rem);
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  font-weight: 700;
+  color: color-mix(in oklab, var(--foreground) 96%, black 4%);
+}
+
+.dashboard-app .enterprise-section-title {
+  font-size: 0.95rem;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  font-weight: 700;
+  color: color-mix(in oklab, var(--foreground) 96%, black 4%);
+}
+
+.dashboard-app .enterprise-metric {
+  font-size: clamp(1.25rem, 1.6vw + 0.6rem, 2.15rem);
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  font-weight: 700;
+}
+
+.dashboard-app .enterprise-meta {
+  font-size: 0.74rem;
+  line-height: 1.35;
+  font-weight: 500;
+  color: color-mix(in oklab, var(--muted-foreground) 92%, var(--foreground) 8%);
+}
+
+.dashboard-app .dashboard-shell-chrome {
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.dashboard-app .workspace-shell-stage {
+  position: relative;
+}
+
+.dashboard-app .workspace-shell-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at top left, rgba(255, 255, 255, 0.34), transparent 28%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.36), transparent 24%);
+  opacity: 0.7;
+}
+
+.dashboard-app .workspace-shell-stage::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 18rem;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 0%, color-mix(in oklab, var(--surface-card-elevated) 62%, transparent), transparent 64%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16), transparent);
+  opacity: 0.78;
+}
+
+.workspace-header-panel {
+  position: relative;
+  /* Allow wrapped action bars / long titles to paint; avoid clipping portal quick links at 100% zoom. */
+  overflow: visible;
+  border: 1px solid color-mix(in oklab, var(--surface-border-strong) 88%, white 12%);
+  border-radius: 1.7rem;
+  background:
+    radial-gradient(circle at top right, rgba(255, 255, 255, 0.72), transparent 28%),
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, white 97%, var(--surface-muted) 3%),
+      color-mix(in oklab, var(--surface-card-soft) 82%, var(--surface-muted) 18%)
+    );
+  box-shadow: var(--surface-shadow-lg);
+}
+
+.workspace-header-panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.3), transparent 42%);
+}
+
+.workspace-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in oklab, var(--surface-border-strong) 82%, white 18%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--workspace-pill) 94%, white 6%),
+    color-mix(in oklab, var(--workspace-pill) 74%, var(--surface-muted) 26%)
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+}
+
+.workspace-action-bar {
+  border: 1px solid color-mix(in oklab, var(--surface-border-strong) 84%, white 16%);
+  border-radius: 1.35rem;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, white 96%, var(--surface-muted) 4%),
+    color-mix(in oklab, white 90%, var(--surface-muted) 10%)
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+.workspace-kpi-band {
+  border: 1px solid color-mix(in oklab, var(--surface-border-strong) 84%, white 16%);
+  border-radius: 1.45rem;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, white 96%, var(--surface-muted) 4%),
+    color-mix(in oklab, var(--surface-card-soft) 84%, var(--surface-muted) 16%)
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    0 18px 42px -34px rgba(15, 23, 42, 0.42);
+}
+
+.workspace-section-shell {
+  position: relative;
+  overflow: hidden;
+}
+
+.workspace-filter-bar {
+  border: 1px solid color-mix(in oklab, var(--surface-border-strong) 82%, white 18%);
+  border-radius: 1.2rem;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, white 96%, var(--surface-muted) 4%),
+    color-mix(in oklab, var(--surface-card-soft) 80%, var(--surface-muted) 20%)
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.table-surface-frame {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  border-radius: 1.3rem;
+  border: 1px solid color-mix(in oklab, var(--surface-border-strong) 84%, white 16%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, white 97%, var(--surface-muted) 3%),
+    color-mix(in oklab, var(--surface-card-soft) 84%, var(--surface-muted) 16%)
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    0 18px 45px -38px rgba(15, 23, 42, 0.42);
+}
+
+.table-surface-frame > .overflow-x-auto {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+
+.dashboard-app .portal-scroll-area {
+  scrollbar-gutter: stable;
+}
+
+.dashboard-app .route-content-fade {
+  animation: route-fade-in 0.2s ease-out;
+}
+
+@keyframes route-fade-in {
+  from {
+    opacity: 0.88;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dashboard-app .portal-page > .portal-page-content {
+  gap: var(--workspace-gap);
+}
+
+.dashboard-app .portal-page-actions {
+  max-width: 100%;
+}
+
+.dashboard-app .portal-page-actions > * {
+  flex-shrink: 0;
+}
+
+.dashboard-app .popup-workflow-page {
+  gap: 1rem;
+  padding-inline: 0;
+  padding-top: 0.2rem;
+  padding-bottom: 0.4rem;
+}
+
+.dashboard-app .popup-workflow-page > .portal-page-header {
+  border-radius: 1.45rem;
+  box-shadow: 0 24px 68px -52px rgba(15, 23, 42, 0.58);
+}
+
+.dashboard-app .popup-workflow-page > .portal-page-header .enterprise-title {
+  font-size: clamp(1.32rem, 1.6vw, 1.7rem);
+}
+
+.dashboard-app .popup-workflow-page > .portal-page-header .portal-page-actions {
+  width: 100%;
+  justify-content: flex-start;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.dashboard-app .popup-workflow-page > .portal-page-content {
+  gap: 1rem;
+}
+
+.dashboard-app .popup-workflow-page input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+.dashboard-app .popup-workflow-page select,
+.dashboard-app .popup-workflow-page textarea {
+  background: color-mix(in oklab, var(--surface-card-elevated) 97%, white 3%);
+  border-color: color-mix(in oklab, var(--input) 90%, white 10%);
+}
+
+.dashboard-app .popup-workflow-page input:disabled,
+.dashboard-app .popup-workflow-page select:disabled,
+.dashboard-app .popup-workflow-page textarea:disabled {
+  background: color-mix(in oklab, var(--surface-muted) 86%, white 14%);
+}
+
+.dashboard-app table thead th {
+  letter-spacing: 0.12em;
+}
+
+.dashboard-app table tbody td {
+  vertical-align: top;
+}
+
+.dashboard-app .portal-page-content > * {
+  min-width: 0;
+}
+
+.dashboard-app .portal-page-content .overflow-x-auto {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border-radius: 1.1rem;
+  border: 1px solid color-mix(in oklab, var(--surface-border-strong) 82%, white 18%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, white 96%, var(--surface-muted) 4%),
+    color-mix(in oklab, var(--surface-card-soft) 84%, var(--surface-muted) 16%)
+  );
+}
+
+/* ---------------------------------------------------------------------------
+ * Global Dark Mode Tables, Containers, and Metric Cards Enforcement
+ * Ensures all data grids, card strips, and overflow containers stay dark
+ * --------------------------------------------------------------------------- */
+.dark .dashboard-app .portal-page-content .overflow-x-auto,
+.dark .portal-page-content .overflow-x-auto,
+.dark .portal-page-content > .overflow-x-auto,
+.dark .dashboard-app .overflow-x-auto,
+.dark .table-surface-frame,
+.dark div.rounded-xl.border.overflow-x-auto,
+.dark .rounded-xl:has(table) {
+  background: var(--surface-card) !important;
+  background-image: none !important;
+  border-color: var(--border) !important;
+  box-shadow: var(--surface-shadow) !important;
+}
+
+.dark table {
+  background-color: transparent !important;
+  color: var(--foreground) !important;
+}
+
+.dark table thead th {
+  background: color-mix(in oklab, var(--surface-muted) 70%, var(--card) 30%) !important;
+  color: var(--foreground) !important;
+  border-color: var(--border) !important;
+}
+
+.dark table tbody td {
+  border-color: color-mix(in oklab, var(--border) 60%, transparent) !important;
+  color: var(--foreground);
+}
+
+.dark table tbody tr:hover td {
+  background: color-mix(in oklab, var(--accent) 24%, var(--card) 76%) !important;
+}
+
+.dark article:has(.enterprise-metric),
+.dark .portal-stat-tile,
+.dark .enterprise-metric-card,
+.dark .workspace-kpi-band,
+.dark .workspace-header-panel,
+.dark .workspace-pill,
+.dark .workspace-action-bar,
+.dark .workspace-filter-bar,
+.dark .surface-panel-elevated {
+  background: var(--surface-card) !important;
+  background-image: none !important;
+  border-color: var(--border) !important;
+  box-shadow: none !important;
+}
+
+.dark .enterprise-eyebrow {
+  color: var(--muted-foreground) !important;
+}
+
+.dark .enterprise-metric {
+  color: var(--foreground) !important;
+}
+
+.public-app .auth-stage {
+  position: relative;
+  width: 100%;
+}
+
+.public-app .auth-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at top left, rgba(255, 255, 255, 0.48), transparent 30%),
+    radial-gradient(circle at bottom right, rgba(148, 163, 184, 0.14), transparent 36%);
+}
+
+.public-app .auth-shell {
+  position: relative;
+  overflow: hidden;
+  border-radius: 2rem;
+  border: 1px solid var(--auth-shell-border);
+  background: linear-gradient(180deg, var(--auth-shell), rgba(255, 255, 255, 0.9));
+  box-shadow: 0 30px 90px -58px rgba(15, 23, 42, 0.58);
+}
+
+@media (max-width: 640px) {
+  .public-app .auth-shell {
+    border-radius: 1.25rem;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+  }
+}
+
+.public-app .auth-shell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.26), transparent 36%);
+}
+
+.public-app .auth-mini-stat {
+  border-radius: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05));
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+@media (max-width: 768px) {
+  .dashboard-app,
+  .dashboard-app .portal-scroll-area,
+  .dashboard-app .workspace-shell-stage,
+  .dashboard-app .portal-page,
+  .dashboard-app .portal-page-content {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  .dashboard-app .portal-scroll-area,
+  .dashboard-app .workflow-scroll-area,
+  .dashboard-app .ops-modal-body {
+    overscroll-behavior-y: contain;
+  }
+
+  .dashboard-app .overflow-x-auto,
+  .dashboard-app .ops-table-scroll,
+  .dashboard-app .table-surface-frame > div {
+    max-width: 100%;
+    overscroll-behavior-x: contain;
+  }
+
+  .dashboard-app .enterprise-title {
+    font-size: clamp(1.3rem, 6vw, 1.75rem);
+  }
+
+  .dashboard-app .portal-page {
+    padding-inline: 0.125rem;
+  }
+
+  .dashboard-app .workspace-header-panel {
+    padding: 0.9375rem;
+    border-radius: 1.125rem;
+  }
+
+  .dashboard-app .portal-stat-tile {
+    padding: 0.875rem;
+  }
+
+  .dashboard-app .popup-action-bar {
+    position: sticky;
+    bottom: 0;
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .dashboard-app .popup-action-bar > * {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .dashboard-app table thead th {
+    white-space: nowrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .skip-nav-link {
+    transition: none;
+  }
+}
+
+.dashboard-app .enterprise-note {
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+  background: color-mix(in oklab, var(--surface-muted) 82%, white 18%);
+  padding: 0.55rem 0.8rem;
+  font-size: 0.78rem;
+  line-height: 1.6;
+  color: color-mix(in oklab, var(--muted-foreground) 88%, var(--foreground) 12%);
+}
+
+.dashboard-app .document-workspace {
+  border-radius: 1.2rem;
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--surface-muted) 72%, white 28%),
+    color-mix(in oklab, var(--surface-muted) 58%, white 42%)
+  );
+  border: 1px solid color-mix(in oklab, var(--border) 86%, white 14%);
+  padding: 0.85rem;
+}
+
+.dashboard-app .print-doc-shell {
+  background: white;
+  box-shadow: 0 20px 42px -34px rgba(15, 23, 42, 0.52);
+}
+
+.dashboard-app .print-doc-meta,
+.dashboard-app .print-doc-card,
+.dashboard-app .print-doc-note,
+.dashboard-app .print-doc-accent {
+  background: white;
+}
+
+.dashboard-app .print-doc-amount {
+  letter-spacing: -0.01em;
+}
+
