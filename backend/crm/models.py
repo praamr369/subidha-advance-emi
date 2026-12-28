@@ -2813,3 +2813,50 @@ class PartnerOutreachLead(CrmTimeStampedModel):
 
     def __str__(self):
         return f"{self.name} ({self.category or 'Uncategorized'}) - {self.status}"
+
+
+class ShopDailyChecklist(CrmTimeStampedModel):
+    """
+    Additive 5-tick daily shop opening/closing checklist submitted by Staff.
+    One row per (user, checklist_date) so progress persists safely on mobile reloads.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="daily_shop_checklists",
+    )
+    checklist_date = models.DateField(db_index=True)
+    cash_tallied = models.BooleanField(default=False)
+    pod_uploaded = models.BooleanField(default=False)
+    free_accessories_checked = models.BooleanField(default=False)
+    follow_ups_done = models.BooleanField(default=False)
+    shutter_locked = models.BooleanField(default=False)
+    notes = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        db_table = "crm_shop_daily_checklists"
+        ordering = ["-checklist_date", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "checklist_date"],
+                name="unique_staff_daily_checklist",
+            ),
+        ]
+
+    @property
+    def completed_count(self) -> int:
+        return sum(
+            1
+            for flag in (
+                self.cash_tallied,
+                self.pod_uploaded,
+                self.free_accessories_checked,
+                self.follow_ups_done,
+                self.shutter_locked,
+            )
+            if flag
+        )
+
+    def __str__(self):
+        return f"{self.user_id} @ {self.checklist_date} ({self.completed_count}/5)"

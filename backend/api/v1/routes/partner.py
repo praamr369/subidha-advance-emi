@@ -65,10 +65,16 @@ from api.v1.views.partner_customer_kyc_requests import (
     PartnerCustomerKycRequestListCreateView,
     PartnerCustomerSearchView,
 )
+from api.v1.views.portal_enhancements import (
+    PartnerDashboardExtrasView,
+    PartnerMissingItemRequestView,
+)
 
 urlpatterns = [
     path("dashboard/", PartnerDashboardView.as_view()),
     path("dashboard/summary/", PartnerDashboardView.as_view()),
+    path("dashboard-extras/", PartnerDashboardExtrasView.as_view()),
+    path("missing-item-request/", PartnerMissingItemRequestView.as_view()),
     path("notifications/", PartnerNotificationListView.as_view()),
     path("notifications/summary/", PartnerNotificationSummaryView.as_view()),
     path("profile-info/", partner_profile_info_view),

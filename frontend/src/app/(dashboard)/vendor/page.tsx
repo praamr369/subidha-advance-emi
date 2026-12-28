@@ -24,6 +24,7 @@ import {
 
 import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
+import VendorDashboardExtras from "@/components/vendor/VendorDashboardExtras";
 import { WorkspaceBrandMark } from "@/components/brand/WorkspaceBrandMark";
 import { brandConfig } from "@/config/brand";
 import { ROUTES } from "@/lib/routes";
@@ -398,6 +399,37 @@ export default function VendorDashboardPage() {
                 tone="default"
               />
             </div>
+
+            {/* ── Mobile-First Quick Jump Pill Bar ── */}
+            <div className="flex flex-nowrap gap-2 overflow-x-auto pb-1">
+              {[
+                { href: ROUTES.vendor.orders, label: `Open POs (${openPOs.length})` },
+                { href: ROUTES.vendor.quotes, label: `Quotes (${fmt(dashboard?.pending_quote_requests)})` },
+                { href: ROUTES.vendor.outstanding, label: "Outstanding" },
+                { href: ROUTES.vendor.purchaseReturns, label: `Returns (${fmt(dashboard?.purchase_returns)})` },
+                { href: ROUTES.vendor.ledger, label: "Ledger" },
+                { href: ROUTES.vendor.documents, label: "Documents" },
+              ].map((pill) => (
+                <Link
+                  key={pill.href}
+                  href={pill.href}
+                  className="inline-flex min-h-[40px] shrink-0 items-center rounded-full border border-border bg-card px-4 text-xs font-semibold text-foreground shadow-xs transition hover:bg-muted active:scale-95"
+                >
+                  {pill.label}
+                </Link>
+              ))}
+            </div>
+
+            {/* ── Dispatch Packing Reminder (links to Free Accessory Short-Receipt check) ── */}
+            <div className="flex flex-wrap items-start gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-xs text-foreground">
+              <PackageCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
+              <span>
+                <strong>Dispatch Checklist:</strong> Please pack all bundled complimentary accessories listed on the PO (pillows, handles, bolt kits, remotes, chimney pipes) with every dispatch to avoid short-receipt follow-up holds.
+              </span>
+            </div>
+
+            {/* ── Performance Rating, Short Free Accessories, Warranty Recovery & Dispatch Update ── */}
+            <VendorDashboardExtras openPOs={openPOs} />
 
             {/* ── Outstanding summary strip ── */}
             {outstanding ? (

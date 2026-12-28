@@ -27,10 +27,16 @@ from api.v1.views.vendor_kyc import (
     VendorSelfKycDocumentDownloadView,
     VendorSelfKycDocumentListUploadView,
 )
+from api.v1.views.portal_enhancements import (
+    VendorDashboardExtrasView,
+    VendorPurchaseOrderDispatchView,
+)
 
 urlpatterns = [
     path("dashboard/", VendorSelfDashboardView.as_view()),
     path("dashboard/summary/", VendorSelfDashboardView.as_view()),
+    path("dashboard-extras/", VendorDashboardExtrasView.as_view()),
+    path("purchase-orders/<int:pk>/dispatch-update/", VendorPurchaseOrderDispatchView.as_view()),
     path("notifications/", VendorNotificationListView.as_view()),
     path("notifications/summary/", VendorNotificationSummaryView.as_view()),
     path("profile/", VendorSelfProfileView.as_view()),

@@ -11,8 +11,10 @@ import {
   CircleDollarSign,
   ClipboardList,
   FileSearch,
+  MessageCircle,
   Package,
   RefreshCw,
+  Share2,
   ShieldCheck,
   Tag,
   TrendingUp,
@@ -35,6 +37,7 @@ import {
 } from "@/services/dashboards";
 import { listPublicProducts, type PublicProduct } from "@/services/public";
 import { WorkspaceBrandMark } from "@/components/brand/WorkspaceBrandMark";
+import PartnerDashboardExtras from "@/components/partner/PartnerDashboardExtras";
 import { brandConfig } from "@/config/brand";
 import { ROUTES } from "@/lib/routes";
 
@@ -194,21 +197,52 @@ export default function PartnerDashboardPage() {
   return (
     <div className="w-full px-3.5 py-4 sm:px-5 sm:py-5 max-w-full">
       {/* ── Header ── */}
-      <div className="mb-4 flex items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-foreground">Partner Home</h1>
           <p className="text-xs font-medium text-muted-foreground">Collections, customers, and earnings overview</p>
         </div>
-        <button
-          type="button"
-          onClick={refetchAll}
-          disabled={loading || refreshing}
-          className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground shadow-xs transition hover:bg-muted active:scale-95 disabled:opacity-60"
-          title="Refresh dashboard"
-        >
-          <RefreshCw className={`size-4.5 ${refreshing ? "animate-spin" : ""}`} />
-        </button>
+        <div className="flex items-center gap-2">
+          <a
+            href={`https://wa.me/?text=${encodeURIComponent(
+              "নমস্কার! Subidha Furniture (Asansol) — Furniture, Home Appliances ও Kitchen Appliances এখন সহজ মাসিক SFEMI প্ল্যানে।\nঅফিসিয়াল রসিদ QR দিয়ে অনলাইনে যাচাই করা যায়: https://subidhafurnitureasansol.com/lucky-plan/verify\nContact: +91 94764 90946"
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 text-xs font-bold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+          >
+            <Share2 className="size-3.5" />
+            Share SFEMI
+          </a>
+          <Link
+            href="/lucky-plan/verify?receipt="
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-xs font-bold text-foreground shadow-xs transition hover:bg-muted"
+          >
+            <ShieldCheck className="size-3.5 text-primary" />
+            Verify Receipt
+          </Link>
+          <button
+            type="button"
+            onClick={refetchAll}
+            disabled={loading || refreshing}
+            className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground shadow-xs transition hover:bg-muted active:scale-95 disabled:opacity-60"
+            title="Refresh dashboard"
+          >
+            <RefreshCw className={`size-4.5 ${refreshing ? "animate-spin" : ""}`} />
+          </button>
+        </div>
       </div>
+
+      {/* ── Official No-Cash & Commission Rule Reminder ── */}
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-primary/20 bg-primary/5 px-3.5 py-2.5 text-xs text-foreground">
+        <ShieldCheck className="size-4 shrink-0 text-primary" />
+        <span>
+          <strong>Official Policy:</strong> Customers pay only via official Subidha UPI / Bank / Showroom Counter. Commission applies to verified <strong>SFEMI</strong> referrals only (no commission on Rent/Lease).
+        </span>
+      </div>
+
+      {/* ── Language Switcher, Target Bar, Referral QR & Missing Item Request ── */}
+      <PartnerDashboardExtras />
 
       {/* ── KPI grid ── */}
       {loading ? (
@@ -362,13 +396,26 @@ export default function PartnerDashboardPage() {
                       </div>
                       <div className="mt-1 text-base font-bold text-foreground">{money(item.pending_amount)}</div>
                     </div>
-                    <Link
-                      href={`/partner/collections/create?subscription=${subId}`}
-                      className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-primary px-4.5 text-sm font-bold text-primary-foreground shadow-xs transition hover:bg-primary/90 active:scale-[0.98]"
-                    >
-                      Collect
-                      <ArrowRight className="size-4" />
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href={`https://wa.me/?text=${encodeURIComponent(
+                          `নমস্কার ${item.customer_name || "Customer"}, Subidha Furniture (Asansol)-এ আপনার ${item.subscription_number || `SUB-${subId}`} কিস্তি ${money(item.pending_amount)} (Due: ${fmtDate(item.due_date)}) বাকি আছে। অনুগ্রহ করে অফিসিয়াল UPI/Bank/কাউন্টারে জমা দিয়ে রসিদ নিন।`
+                        )}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-500/20 dark:text-emerald-300"
+                      >
+                        <MessageCircle className="size-4" />
+                        Remind
+                      </a>
+                      <Link
+                        href={`/partner/collections/create?subscription=${subId}`}
+                        className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-primary px-4.5 text-sm font-bold text-primary-foreground shadow-xs transition hover:bg-primary/90 active:scale-[0.98]"
+                      >
+                        Collect
+                        <ArrowRight className="size-4" />
+                      </Link>
+                    </div>
                   </div>
                 </div>
               );

@@ -35,9 +35,15 @@ from api.v1.views.notifications import (
     StaffNotificationListView,
     StaffNotificationSummaryView,
 )
+from api.v1.views.portal_enhancements import (
+    StaffDailyChecklistSaveView,
+    StaffDashboardExtrasView,
+)
 
 urlpatterns = [
     path("dashboard/", StaffDashboardView.as_view(), name="staff-dashboard"),
+    path("dashboard-extras/", StaffDashboardExtrasView.as_view(), name="staff-dashboard-extras"),
+    path("daily-checklist/", StaffDailyChecklistSaveView.as_view(), name="staff-daily-checklist"),
     path("profile/", StaffProfileView.as_view(), name="staff-profile"),
     path("profile/photo/", StaffSelfPhotoUploadView.as_view(), name="staff-profile-photo"),
     path("profile/signature/", StaffSelfSignatureUploadView.as_view(), name="staff-profile-signature"),
