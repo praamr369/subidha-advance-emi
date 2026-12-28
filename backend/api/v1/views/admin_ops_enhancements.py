@@ -414,7 +414,28 @@ class WarrantyVendorRecoveryView(APIView):
 
     permission_classes = [IsAdmin]
 
-    def get(self, request):
+    def get(self, request, pk: int | None = None):
+        if pk is not None:
+            try:
+                c = WarrantyClaim.objects.select_related("product", "vendor", "service_case").get(pk=pk)
+            except WarrantyClaim.DoesNotExist:
+                return Response({"detail": "Warranty claim not found."}, status=status.HTTP_404_NOT_FOUND)
+            exp = Decimal(str(c.vendor_recovery_expected or 0))
+            rec = Decimal(str(c.vendor_recovery_received or 0))
+            bal = max(exp - rec, Decimal("0"))
+            return Response({
+                "id": c.id,
+                "product_name": c.product.name if c.product else "",
+                "claim_status": c.claim_status,
+                "vendor_id": c.vendor_id,
+                "vendor_name": c.vendor.name if c.vendor else "",
+                "vendor_recovery_expected": f"{exp:.2f}",
+                "vendor_recovery_received": f"{rec:.2f}",
+                "pending_recovery": f"{bal:.2f}",
+                "vendor_credit_note_ref": c.vendor_credit_note_ref,
+                "vendor_recovery_status": c.vendor_recovery_status,
+            })
+
         status_filter = (request.query_params.get("vendor_recovery_status") or "").strip().upper()
         qs = WarrantyClaim.objects.select_related("product", "vendor", "service_case").order_by("-id")
         if status_filter:
@@ -548,7 +569,22 @@ class MarketReferenceRateView(APIView):
 
     permission_classes = [IsAdmin]
 
-    def get(self, request):
+    def get(self, request, pk: int | None = None):
+        if pk is not None:
+            try:
+                p = Product.objects.get(pk=pk)
+            except Product.DoesNotExist:
+                return Response({"detail": "Product not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({
+                "id": p.id,
+                "product_code": p.product_code,
+                "name": p.name,
+                "base_price": f"{Decimal(str(p.base_price or 0)):.2f}",
+                "wholesale_price": f"{p.wholesale_price:.2f}" if p.wholesale_price is not None else None,
+                "market_reference_price": f"{p.market_reference_price:.2f}" if p.market_reference_price is not None else None,
+                "market_reference_note": p.market_reference_note,
+            })
+
         search = (request.query_params.get("search") or "").strip()
         qs = Product.objects.filter(is_active=True).order_by("name")
         if search:
