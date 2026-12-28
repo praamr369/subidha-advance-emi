@@ -579,6 +579,22 @@ Rules:
 
 ## 30. Testing and release rules
 
+### Global Engineering Standard: Unit Testing + Integration Testing + TDD
+
+All backend and frontend changes MUST permanently maintain three testing disciplines:
+
+1. **Test-Driven Development (TDD: Red -> Green -> Refactor):**
+   - For every new feature or bug fix, write a failing test first defining the expected contract or reproducing the bug (**Red**).
+   - Implement the minimal safe change to make it pass (**Green**).
+   - Refactor cleanly while keeping tests green (**Refactor**).
+2. **Unit Testing:**
+   - Backend: isolated service, validator, normalizer, serializer, and domain-math tests under `core.settings.test`.
+   - Frontend: deterministic unit tests under `frontend/tests/unit/*.test.ts` executed via `npm run test:unit`.
+3. **Integration Testing:**
+   - Backend: full API -> serializer -> service -> DB -> response tests verifying ORM field integrity, cross-module flows, idempotency, and role/tenant isolation (`401`/`403`/`404`), plus the blocking Layer-A suite (`tests.verification`).
+   - Frontend: Playwright E2E/smoke tests under `frontend/tests/e2e/*.spec.ts` covering loading, empty, error, success states, and role-gated workflows.
+4. **No Silent Regressions:** Every bug caught in review, CI, or production must gain a regression test so it cannot recur. Any exception must be explicitly justified with residual risk.
+
 Backend checks should include:
 
 - `manage.py check`

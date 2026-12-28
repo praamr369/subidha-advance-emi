@@ -1,0 +1,25 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": ".tmp-extra-unit-tests",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "ES2022",
+    "lib": ["es2022", "dom", "dom.iterable"],
+    "types": ["node"],
+    "jsx": "react-jsx",
+    "declaration": false,
+    "sourceMap": false,
+    "incremental": false
+  },
+  "include": [
+    "tests/unit/brochure-generator.test.ts",
+    "tests/unit/contract-activation-readiness-9d.test.ts",
+    "tests/unit/contract-activation-readiness-9e.test.ts",
+    "tests/unit/kyc-contract-gating.test.ts",
+    "tests/unit/phase-9f-production-release-gate.test.ts",
+    "tests/unit/vendor-navigation.test.ts"
+  ],
+  "exclude": ["node_modules"]
+}

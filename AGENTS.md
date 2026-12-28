@@ -257,13 +257,33 @@ For every completed change, include this summary:
 
 ---
 
-## Testing Expectations
+## Testing Expectations (Global Unit + Integration + TDD Standard)
 
+All future backend and frontend features, bug fixes, and refactors MUST follow **Test-Driven Development (TDD)** alongside both **Unit Testing** and **Integration Testing**:
+
+### 1. Test-Driven Development (TDD) Cycle — Mandatory
+1. **Red:** Write a failing test first that defines the expected behavior, invariant, edge case, or bug reproduction.
+2. **Green:** Write the minimal production code required to make the test pass (no speculative extras).
+3. **Refactor:** Clean up structure/duplication while keeping all unit, integration, and verification checks green.
+
+### 2. Unit Testing (Fast, Isolated Business & UI Logic)
+- **Backend:** Test pure service functions, calculators, validators, normalizers, serializers, and state transitions in isolation using `core.settings.test` (in-memory SQLite). Cover happy paths, null/partial payloads, boundary values, and idempotency.
+- **Frontend:** Add unit tests under `frontend/tests/unit/*.test.ts` (run via `npm run test:unit`) for utility helpers, formatters, route/navigation contracts, state reducers, and payload mappers.
+
+### 3. Integration Testing (End-to-End API, DB, Permissions & Flows)
+- **Backend API & DB:** Test full request → serializer → service → database → response flows using DRF `APIClient` against `core.settings.test`:
+  - Role & tenant isolation (`401` anonymous, `403` cross-role, `404` cross-vendor/cross-customer).
+  - Exact model field alignment & real persistence (never rely only on mocks for ORM queries).
+  - Cross-module boundaries (e.g., CRM → PurchaseNeed, PO → GRN → PurchaseBill, Payment → EMI → Ledger).
+  - Zero regressions in Layer-A verification (`manage.py test tests.verification --settings=core.settings.test`).
+- **Frontend E2E / Smoke:** Maintain Playwright specs under `frontend/tests/e2e/*.spec.ts` covering loading, empty, error, success states, role-gated navigation, and critical shop workflows.
+
+### 4. Mandatory Coverage Areas
 For backend changes, include:
 - serializer/schema validation coverage
-- service-layer tests
-- reconciliation/business rule tests
-- permission tests where relevant
+- service-layer unit tests
+- API/DB integration & reconciliation/business rule tests
+- permission & cross-role isolation tests
 
 For frontend changes, include:
 - loading state
@@ -271,8 +291,12 @@ For frontend changes, include:
 - error state
 - success state
 - defensive handling of partial API payloads
+- unit tests for new helpers/contracts (`npm run test:unit`)
 
-When feasible, add tests. If tests are not added, explain the risk.
+### 5. Pre-Done Verification Gates
+- **Backend:** `manage.py check`, `makemigrations --check --dry-run`, `check_model_field_drift`, scoped domain tests, and `tests.verification` (Layer-A) whenever routes/views/permissions change.
+- **Frontend:** `npm run check:routes`, `npm run lint -- --quiet`, `npm run typecheck`, and `npm run test:unit` (plus `build:smoke` / Playwright smoke for release-level changes).
+- Never claim a change is done without reporting the exact tests executed and their pass/fail status. Never skip tests for bugs: add a regression test first. If tests cannot be run or added, explicitly document the reason and residual risk.
 
 ---
 
