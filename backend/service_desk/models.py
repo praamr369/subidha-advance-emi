@@ -595,6 +595,33 @@ class WarrantyClaim(ServiceDeskTimeStampedModel):
     authorized_service_center = models.CharField(max_length=160, blank=True, default="")
     service_center_contact = models.CharField(max_length=20, blank=True, default="")
 
+    # P1.6 — Vendor Recovery / Credit Note tracking (protects shop owner margin!)
+    vendor = models.ForeignKey(
+        "accounting.Vendor",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="warranty_recovery_claims",
+    )
+    vendor_recovery_expected = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO
+    )
+    vendor_recovery_received = models.DecimalField(
+        max_digits=12, decimal_places=2, default=MONEY_ZERO
+    )
+    vendor_credit_note_ref = models.CharField(max_length=100, blank=True, default="")
+    vendor_recovery_status = models.CharField(
+        max_length=20,
+        choices=[
+            ("NOT_APPLICABLE", "Not Applicable"),
+            ("PENDING", "Pending from Vendor"),
+            ("PARTIAL", "Partially Recovered"),
+            ("RECOVERED", "Recovered / Credit Note Received"),
+        ],
+        default="NOT_APPLICABLE",
+        db_index=True,
+    )
+
     # Service visit scheduling.
     #
     # These live on the claim rather than on WarrantyServiceCall because the

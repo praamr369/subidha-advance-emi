@@ -208,10 +208,28 @@ export type PurchaseNeedsRow = {
   required_quantity: string;
   available_quantity: string;
   shortage_quantity: string;
+  unit_cost?: string | null;
+  estimated_cost?: string | null;
   customer_name?: string | null;
   priority: string;
   status: string;
   created_at: string;
+};
+
+export type PurchaseNeedsGroupedRow = {
+  product_id: number | null;
+  product_code: string;
+  product_name: string;
+  request_count: number;
+  total_required_qty: string;
+  total_shortage_qty: string;
+  available_quantity: string;
+  highest_priority: string;
+  unit_cost?: string | null;
+  estimated_cost?: string | null;
+  customers: string[];
+  need_ids: number[];
+  sources: string[];
 };
 
 export type PurchaseNeedsPayload = {
@@ -222,8 +240,13 @@ export type PurchaseNeedsPayload = {
   summary: {
     total_open: number;
     total_all: number;
+    total_open_shortage_qty?: string;
+    total_open_estimated_cost?: string;
+    missing_cost_count?: number;
+    grouped_product_count?: number;
     by_source: Record<string, number>;
   };
+  grouped_by_product?: PurchaseNeedsGroupedRow[];
   results: PurchaseNeedsRow[];
 };
 

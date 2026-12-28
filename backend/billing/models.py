@@ -2060,3 +2060,76 @@ class B2BVendorSalePayment(BillingTimeStampedModel):
 
     def __str__(self):
         return f"{self.receipt_no} ({self.amount})"
+
+
+class ExchangeBuybackStatus(models.TextChoices):
+    RECEIVED = "RECEIVED", "Received"
+    UNDER_REPAIR = "UNDER_REPAIR", "Under Repair / Refurbish"
+    SOLD = "SOLD", "Resold"
+    SCRAPPED = "SCRAPPED", "Scrapped"
+
+
+class ExchangeBuyback(BillingTimeStampedModel):
+    """
+    P1.5 — Old furniture / appliance exchange & buyback tracker.
+    Keeps exchange valuation, refurbish cost, and resale P&L cleanly auditable
+    without altering posted Direct Sale / GST ledgers.
+    """
+
+    exchange_no = models.CharField(max_length=40, unique=True, db_index=True)
+    customer_name = models.CharField(max_length=160)
+    customer_phone = models.CharField(max_length=40, blank=True, default="", db_index=True)
+    direct_sale = models.ForeignKey(
+        DirectSale,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="exchange_buybacks",
+    )
+    item_description = models.CharField(max_length=255)
+    category = models.CharField(max_length=80, blank=True, default="")
+    agreed_exchange_value = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    refurbish_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    resale_value = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=ExchangeBuybackStatus.choices,
+        default=ExchangeBuybackStatus.RECEIVED,
+        db_index=True,
+    )
+    received_date = models.DateField(null=True, blank=True, db_index=True)
+    sold_date = models.DateField(null=True, blank=True)
+    notes = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_exchange_buybacks",
+    )
+
+    class Meta:
+        db_table = "billing_exchange_buybacks"
+        ordering = ["-created_at", "-id"]
+
+    @property
+    def net_profit_or_loss(self) -> Decimal:
+        return (self.resale_value or MONEY_ZERO) - (self.agreed_exchange_value or MONEY_ZERO) - (self.refurbish_cost or MONEY_ZERO)
+
+    def __str__(self):
+        return f"{self.exchange_no} - {self.item_description} ({self.status})"

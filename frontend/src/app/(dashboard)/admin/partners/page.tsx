@@ -8,6 +8,7 @@ import DataTable from "@/components/ui/DataTable";
 import LoadingBlock from "@/components/feedback/LoadingBlock";
 import ErrorState from "@/components/feedback/ErrorState";
 import EmptyState from "@/components/feedback/EmptyState";
+import PartnerOutreachTab from "@/components/partners/PartnerOutreachTab";
 import { apiFetch, toArray } from "@/lib/api";
 
 type Partner = {
@@ -79,6 +80,7 @@ function normalizePartner(item: unknown): Partner {
 }
 
 export default function AdminPartnersPage() {
+  const [activeTab, setActiveTab] = useState<"partners" | "outreach">("partners");
   const [partners, setPartners] = useState<Partner[]>([]);
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState("");
@@ -248,20 +250,49 @@ export default function AdminPartnersPage() {
       ]}
       statusBadge={{ label: "Admin Only", tone: "info" as const }}
     >
-      <div className="mb-4 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => void loadAll("refresh")}
-          disabled={refreshing}
-          className="inline-flex items-center rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {refreshing ? "Refreshing…" : "Refresh"}
-        </button>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex rounded-lg border border-border bg-muted/40 p-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab("partners")}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
+              activeTab === "partners"
+                ? "bg-card text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Active Partners ({kpis.totalPartners})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("outreach")}
+            className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
+              activeTab === "outreach"
+                ? "bg-card text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            Outreach Leads (Local CRM)
+          </button>
+        </div>
+
+        {activeTab === "partners" ? (
+          <button
+            type="button"
+            onClick={() => void loadAll("refresh")}
+            disabled={refreshing}
+            className="inline-flex items-center rounded-lg border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {refreshing ? "Refreshing…" : "Refresh"}
+          </button>
+        ) : null}
       </div>
 
-      {loading ? <LoadingBlock label="Loading partners..." /> : null}
+      {activeTab === "outreach" ? <PartnerOutreachTab /> : null}
 
-      {!loading && error ? (
+      {activeTab === "partners" && loading ? <LoadingBlock label="Loading partners..." /> : null}
+
+      {activeTab === "partners" && !loading && error ? (
         <ErrorState
           title="Unable to load partners"
           description={error}
@@ -269,7 +300,7 @@ export default function AdminPartnersPage() {
         />
       ) : null}
 
-      {!loading && !error ? (
+      {activeTab === "partners" && !loading && !error ? (
         <>
           <section className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             <div className="rounded-xl border border-border bg-card p-4 shadow-sm">

@@ -2709,3 +2709,107 @@ class ProductReaction(CrmTimeStampedModel):
 
 # --- Folded from subscriptions (Phase E of the split): CRM workbench items. ---
 from crm.models_workbench import *  # noqa: E402,F401,F403
+
+
+class PartnerOutreachSource(models.TextChoices):
+    MANUAL = "MANUAL", "Manual"
+    CSV_IMPORT = "CSV_IMPORT", "CSV Import"
+    GOOGLE_PLACES = "GOOGLE_PLACES", "Google Places API"
+    SOCIAL_MEDIA = "SOCIAL_MEDIA", "Social Media"
+
+
+class PartnerOutreachFit(models.TextChoices):
+    HIGH = "HIGH", "High Fit (Mass/Middle Class)"
+    MEDIUM = "MEDIUM", "Medium Fit (Verify Crowd)"
+    SKIP = "SKIP", "Skip (Big Showroom / Direct Cash)"
+
+
+class PartnerOutreachStatus(models.TextChoices):
+    NEW = "NEW", "New"
+    CALLED = "CALLED", "Called"
+    WHATSAPP_SENT = "WHATSAPP_SENT", "WhatsApp Sent"
+    VISIT_DONE = "VISIT_DONE", "Showroom Visit"
+    ACTIVE_PARTNER = "ACTIVE_PARTNER", "Active SFEMI Partner"
+    NOT_INTERESTED = "NOT_INTERESTED", "Not Interested"
+
+
+class PartnerOutreachPriority(models.TextChoices):
+    P1 = "P1", "P1 - Hot"
+    P2 = "P2", "P2 - Warm"
+    P3 = "P3", "P3 - Expansion"
+
+
+class PartnerOutreachLead(CrmTimeStampedModel):
+    """
+    Additive outreach CRM table for local shopkeepers, influencers, and
+    freelancers being recruited as SFEMI referral partners.
+    Kept strictly separate from Customer Leads (crm.Lead) and financial ledgers.
+    """
+
+    name = models.CharField(max_length=200, db_index=True)
+    category = models.CharField(max_length=100, blank=True, default="", db_index=True)
+    zone = models.CharField(max_length=100, blank=True, default="", db_index=True)
+    ward_or_gp = models.CharField(max_length=100, blank=True, default="")
+    address = models.CharField(max_length=300, blank=True, default="")
+    phone = models.CharField(max_length=60, blank=True, default="", db_index=True)
+    email = models.CharField(max_length=120, blank=True, default="")
+    source = models.CharField(
+        max_length=24,
+        choices=PartnerOutreachSource.choices,
+        default=PartnerOutreachSource.MANUAL,
+        db_index=True,
+    )
+    sfemi_fit = models.CharField(
+        max_length=16,
+        choices=PartnerOutreachFit.choices,
+        default=PartnerOutreachFit.HIGH,
+        db_index=True,
+    )
+    priority = models.CharField(
+        max_length=8,
+        choices=PartnerOutreachPriority.choices,
+        default=PartnerOutreachPriority.P1,
+        db_index=True,
+    )
+    status = models.CharField(
+        max_length=24,
+        choices=PartnerOutreachStatus.choices,
+        default=PartnerOutreachStatus.NEW,
+        db_index=True,
+    )
+    handle_or_url = models.CharField(max_length=255, blank=True, default="")
+    google_maps_url = models.URLField(max_length=500, blank=True, default="")
+    google_place_id = models.CharField(
+        max_length=160,
+        null=True,
+        blank=True,
+        unique=True,
+    )
+    last_called_at = models.DateTimeField(null=True, blank=True)
+    next_follow_up_date = models.DateField(null=True, blank=True, db_index=True)
+    linked_partner_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="partner_outreach_leads",
+    )
+    notes = models.TextField(blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_partner_outreach_leads",
+    )
+
+    class Meta:
+        db_table = "crm_partner_outreach_leads"
+        ordering = ["priority", "-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["status", "sfemi_fit"], name="crm_po_status_fit_idx"),
+            models.Index(fields=["zone", "category"], name="crm_po_zone_cat_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.category or 'Uncategorized'}) - {self.status}"

@@ -738,10 +738,16 @@ class PurchaseBillLineSerializer(serializers.ModelSerializer):
             "taxable_value",
             "tax_amount",
             "line_total",
+            "expected_free_qty",
+            "received_free_qty",
+            "free_item_description",
+            "free_item_status",
+            "free_item_note",
+            "short_free_qty",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "short_free_qty", "created_at", "updated_at"]
 
     def get_inventory_item_product_name(self, obj):
         item = getattr(obj, "inventory_item", None)
@@ -1118,6 +1124,8 @@ class PurchaseOrderLineSerializer(serializers.ModelSerializer):
             "quantity",
             "unit_cost",
             "tax_amount",
+            "expected_free_qty",
+            "free_item_description",
             "created_at",
             "updated_at",
         ]
@@ -1214,10 +1222,16 @@ class GoodsReceiptLineSerializer(serializers.ModelSerializer):
             "quantity_received",
             "unit_cost",
             "notes",
+            "expected_free_qty",
+            "received_free_qty",
+            "free_item_description",
+            "free_item_status",
+            "free_item_note",
+            "short_free_qty",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "short_free_qty", "created_at", "updated_at"]
 
 
 class GoodsReceiptSerializer(serializers.ModelSerializer):

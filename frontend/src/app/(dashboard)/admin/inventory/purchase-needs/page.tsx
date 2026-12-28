@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { useCallback, useEffect, useState } from "react";
 import { useDebounce } from "@/hooks/useDebounce";
-import { Download, Search } from "lucide-react";
+import { Copy, Download, MessageCircle, Search } from "lucide-react";
 
 import type { EnterpriseColumnDef } from "@/components/enterprise/columns";
 import EnterpriseDataTable from "@/components/enterprise/EnterpriseDataTable";
@@ -11,8 +11,36 @@ import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import ERPSectionShell from "@/components/erp/ERPSectionShell";
+import OpsEnhancementsPanel from "@/components/admin/OpsEnhancementsPanel";
 import { ROUTES } from "@/lib/routes";
-import { getBulkPurchaseNeeds, updatePurchaseNeedStatus, type PurchaseNeedsRow, type PurchaseNeedsPayload } from "@/services/direct-sale-workspace";
+import {
+  getBulkPurchaseNeeds,
+  updatePurchaseNeedStatus,
+  type PurchaseNeedsGroupedRow,
+  type PurchaseNeedsPayload,
+  type PurchaseNeedsRow,
+} from "@/services/direct-sale-workspace";
+
+function buildVendorWhatsAppPO(grouped: PurchaseNeedsGroupedRow[]): string {
+  const today = new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  const lines = [
+    `*SUBIDHA FURNITURE (Asansol) — Stock Requirement PO*`,
+    `Date: ${today}`,
+    `Total Items: ${grouped.length}`,
+    `----------------------------`,
+    ...grouped.map((g, i) => {
+      const qty = parseFloat(g.total_shortage_qty || "0");
+      const qtyStr = Number.isFinite(qty) ? qty.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : g.total_shortage_qty;
+      const code = g.product_code ? ` [${g.product_code}]` : "";
+      const est = g.estimated_cost ? ` | Est. ₹${Number(g.estimated_cost).toLocaleString("en-IN")}` : "";
+      return `${i + 1}. ${g.product_name}${code} — Qty: *${qtyStr}* (${g.highest_priority})${est}`;
+    }),
+    `----------------------------`,
+    `Please confirm latest wholesale rate & dispatch timeline.`,
+    `South Dhadka, Asansol • +91 94764 90946`,
+  ];
+  return lines.join("\n");
+}
 
 // Export to CSV helper
 function exportPurchaseNeedsToCSV(rows: PurchaseNeedsRow[], filename: string = "purchase-needs.csv") {
@@ -56,7 +84,18 @@ export default function AdminInventoryPurchaseNeedsPage() {
   const [pagination, setPagination] = useState({ page: 1, page_size: 50, total_count: 0, num_pages: 0 });
   const [searchQuery, setSearchQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState<string>("");
-  const [summary, setSummary] = useState({ total_open: 0, total_all: 0, by_source: {} as Record<string, number> });
+  const [viewMode, setViewMode] = useState<"all" | "grouped" | "ops">("grouped");
+  const [groupedRows, setGroupedRows] = useState<PurchaseNeedsGroupedRow[]>([]);
+  const [copyNotice, setCopyNotice] = useState<string | null>(null);
+  const [summary, setSummary] = useState<{
+    total_open: number;
+    total_all: number;
+    total_open_shortage_qty?: string;
+    total_open_estimated_cost?: string;
+    missing_cost_count?: number;
+    grouped_product_count?: number;
+    by_source: Record<string, number>;
+  }>({ total_open: 0, total_all: 0, by_source: {} });
   const debouncedSearch = useDebounce(searchQuery, 350);
 
   const query = useQuery({
@@ -77,6 +116,7 @@ export default function AdminInventoryPurchaseNeedsPage() {
   useEffect(() => {
     if (query.data) {
       setRows(query.data.results ?? []);
+      setGroupedRows(query.data.grouped_by_product ?? []);
       setSummary(query.data.summary ?? { total_open: 0, total_all: 0, by_source: {} });
       setPagination(prev => ({
         ...prev,
@@ -86,6 +126,7 @@ export default function AdminInventoryPurchaseNeedsPage() {
       setError(null);
     } else if (query.isError) {
       setRows([]);
+      setGroupedRows([]);
       setError(query.error instanceof Error ? query.error.message : "Failed to load purchase needs.");
     }
   }, [query.data, query.isError, query.error]);
@@ -107,6 +148,78 @@ export default function AdminInventoryPurchaseNeedsPage() {
     }
   };
 
+  const handleCopyVendorPO = async () => {
+    const text = buildVendorWhatsAppPO(groupedRows);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyNotice(`Vendor WhatsApp PO copied (${groupedRows.length} product(s)).`);
+      setTimeout(() => setCopyNotice(null), 3500);
+    } catch {
+      setCopyNotice("Clipboard blocked — click 'WhatsApp PO' to open directly.");
+    }
+  };
+
+  const handleOpenWhatsAppPO = () => {
+    const text = buildVendorWhatsAppPO(groupedRows);
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener,noreferrer");
+  };
+
+  const groupedColumns: EnterpriseColumnDef<PurchaseNeedsGroupedRow>[] = [
+    { key: "product_code", header: "Code", width: "110px" },
+    { key: "product_name", header: "Product", width: "220px" },
+    {
+      key: "request_count",
+      header: "Requests",
+      width: "90px",
+      render: (g) => `${g.request_count} alert(s)`,
+    },
+    {
+      key: "total_shortage_qty",
+      header: "Total Order Qty",
+      width: "120px",
+      render: (g) => (
+        <span className="font-semibold text-foreground">
+          {parseFloat(g.total_shortage_qty).toLocaleString("en-IN", { maximumFractionDigits: 3 })}
+        </span>
+      ),
+    },
+    {
+      key: "available_quantity",
+      header: "In Stock",
+      width: "90px",
+      render: (g) => parseFloat(g.available_quantity).toLocaleString("en-IN", { maximumFractionDigits: 3 }),
+    },
+    {
+      key: "unit_cost",
+      header: "Unit Cost",
+      width: "100px",
+      render: (g) => (g.unit_cost ? `₹${Number(g.unit_cost).toLocaleString("en-IN")}` : "Add cost"),
+    },
+    {
+      key: "estimated_cost",
+      header: "Est. Budget",
+      width: "120px",
+      render: (g) =>
+        g.estimated_cost ? (
+          <span className="font-semibold">₹{Number(g.estimated_cost).toLocaleString("en-IN")}</span>
+        ) : (
+          <span className="text-xs text-muted-foreground">—</span>
+        ),
+    },
+    {
+      key: "highest_priority",
+      header: "Priority",
+      width: "90px",
+      render: (g) => g.highest_priority,
+    },
+    {
+      key: "customers",
+      header: "Requested By",
+      width: "180px",
+      render: (g) => (g.customers.length > 0 ? g.customers.join(", ") : "—"),
+    },
+  ];
+
   const columns: EnterpriseColumnDef<PurchaseNeedsRow>[] = [
     { key: "need_no", header: "Need No", width: "100px" },
     { key: "product_name", header: "Product", width: "200px" },
@@ -117,8 +230,8 @@ export default function AdminInventoryPurchaseNeedsPage() {
       render: (row) => {
         const sourceMap: Record<string, string> = {
           DIRECT_SALE: "Direct Sale",
-          WINNER_DELIVERY: "Winner",
-          SUBSCRIPTION_DEMAND: "Subscription",
+          WINNER_DELIVERY: "SFEMI Delivery",
+          SUBSCRIPTION_DEMAND: "SFEMI Demand",
           GENERAL: "General",
         };
         return sourceMap[row.source_module] || row.source_module;
@@ -240,6 +353,16 @@ export default function AdminInventoryPurchaseNeedsPage() {
       ]}
       stats={[
         { label: "Open Alerts", value: String(summary.total_open), tone: summary.total_open > 0 ? "warning" : "success" },
+        {
+          label: "Open Shortage Qty",
+          value: Number(summary.total_open_shortage_qty || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 }),
+          tone: Number(summary.total_open_shortage_qty || 0) > 0 ? "warning" : "default",
+        },
+        {
+          label: "Est. Order Budget",
+          value: `₹${Number(summary.total_open_estimated_cost || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`,
+          tone: "default",
+        },
         { label: "Total Needs", value: String(summary.total_all), tone: "default" },
       ]}
       statusBadge={{ label: "Admin Only", tone: "info" as const }}
@@ -267,8 +390,44 @@ export default function AdminInventoryPurchaseNeedsPage() {
             </div>
           </div>
 
-          {/* Row 2: Source Filter & Export */}
+          {/* Row 2: View Toggle, Source Filter, WhatsApp PO & Export */}
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:flex-wrap">
+            <div className="inline-flex rounded-lg border border-border bg-background p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode("grouped")}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                  viewMode === "grouped"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Grouped by Product ({groupedRows.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("all")}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                  viewMode === "all"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                All Requests ({pagination.total_count})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("ops")}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                  viewMode === "ops"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Free Accessories &amp; Ops (P1/P2)
+              </button>
+            </div>
+
             {/* Source Filter */}
             <select
               value={sourceFilter}
@@ -280,28 +439,65 @@ export default function AdminInventoryPurchaseNeedsPage() {
             >
               <option value="">All Sources</option>
               <option value="DIRECT_SALE">Direct Sales</option>
-              <option value="WINNER_DELIVERY">Winner Deliveries</option>
-              <option value="SUBSCRIPTION_DEMAND">Subscriptions/EMI</option>
+              <option value="WINNER_DELIVERY">SFEMI Deliveries</option>
+              <option value="SUBSCRIPTION_DEMAND">SFEMI / Advance EMI</option>
               <option value="GENERAL">General</option>
             </select>
 
-            {/* Export Button */}
-            <button
-              onClick={() => exportPurchaseNeedsToCSV(rows, `purchase-needs-${new Date().toISOString().slice(0, 10)}.csv`)}
-              disabled={loading || rows.length === 0}
-              className="flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50 ml-auto"
-            >
-              <Download className="h-4 w-4" />
-              Export
-            </button>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopyVendorPO()}
+                disabled={loading || groupedRows.length === 0}
+                className="flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground transition hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copy Vendor PO
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenWhatsAppPO}
+                disabled={loading || groupedRows.length === 0}
+                className="flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:text-emerald-300"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                WhatsApp PO
+              </button>
+              <button
+                onClick={() => exportPurchaseNeedsToCSV(rows, `purchase-needs-${new Date().toISOString().slice(0, 10)}.csv`)}
+                disabled={loading || rows.length === 0}
+                className="flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Export CSV
+              </button>
+            </div>
           </div>
+
+          {copyNotice ? (
+            <div className="text-xs font-medium text-emerald-700 dark:text-emerald-300">{copyNotice}</div>
+          ) : null}
+          {(summary.missing_cost_count ?? 0) > 0 ? (
+            <div className="text-xs text-amber-700 dark:text-amber-300">
+              Note: {summary.missing_cost_count} open product(s) do not have a purchase/standard unit cost in Inventory yet — estimated budget only sums products with recorded cost.
+            </div>
+          ) : null}
         </div>
 
         {/* Table with Pagination */}
         <div className="space-y-4">
-          {loading ? <ERPLoadingState label="Loading purchase needs..." /> : null}
-          {!loading && error ? <ERPErrorState title="Unable to load purchase needs" description={error} /> : null}
-          {!loading && !error ? (
+          {viewMode === "ops" ? <OpsEnhancementsPanel initialTab="free-accessories" /> : null}
+          {viewMode !== "ops" && loading ? <ERPLoadingState label="Loading purchase needs..." /> : null}
+          {viewMode !== "ops" && !loading && error ? <ERPErrorState title="Unable to load purchase needs" description={error} /> : null}
+          {!loading && !error && viewMode === "grouped" ? (
+            <EnterpriseDataTable
+              data={groupedRows}
+              columns={groupedColumns}
+              emptyTitle="No open grouped demand"
+              emptyDescription="All inventory requirements are currently fulfilled or dismissed."
+            />
+          ) : null}
+          {!loading && !error && viewMode === "all" ? (
             <>
               <EnterpriseDataTable
                 data={rows}

@@ -1209,6 +1209,104 @@ export default function AdminDashboardPage() {
 
         {!loading && !error && legacy && summary ? (
           <>
+            {/* Solopreneur Money Strip — 4 Owner Cash/Profit Truths (Zero extra API calls) */}
+            {legacy.modules ? (
+              <section
+                aria-label="Solopreneur Money Strip"
+                className="rounded-2xl border border-border bg-card p-3.5 shadow-sm"
+              >
+                <div className="mb-2.5 flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Solopreneur Money Snapshot (Live Backend Truth)
+                  </span>
+                  <Link
+                    href="/admin/bi/profitability"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                  >
+                    Open P&amp;L Profitability
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  <Link
+                    href={ROUTES.admin.finance}
+                    className="rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-3.5 py-2.5 transition hover:border-emerald-500/50"
+                  >
+                    <div className="text-[11px] font-medium text-muted-foreground">
+                      Total Liquid Cash + Bank
+                    </div>
+                    <div className="mt-0.5 text-lg font-bold text-emerald-700 dark:text-emerald-300">
+                      {money(
+                        (Number(legacy.modules.treasury.cash_in_hand) || 0) +
+                          (Number(legacy.modules.treasury.bank_balance) || 0)
+                      )}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Cash {money(legacy.modules.treasury.cash_in_hand)} · Bank {money(legacy.modules.treasury.bank_balance)}
+                    </div>
+                  </Link>
+
+                  <Link
+                    href="/admin/accounting/purchase-bills"
+                    className="rounded-xl border border-amber-500/25 bg-amber-500/5 px-3.5 py-2.5 transition hover:border-amber-500/50"
+                  >
+                    <div className="text-[11px] font-medium text-muted-foreground">
+                      Vendor Bills Payable
+                    </div>
+                    <div className="mt-0.5 text-lg font-bold text-amber-700 dark:text-amber-300">
+                      {money(legacy.analytics?.inventory?.purchasing?.unpaid_bills_amount ?? 0)}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {legacy.analytics?.inventory?.purchasing?.unpaid_bills_count ?? 0} unpaid bill(s)
+                    </div>
+                  </Link>
+
+                  <Link
+                    href={overdueFollowUpHref}
+                    className={`rounded-xl border px-3.5 py-2.5 transition ${
+                      overdueEmiCount > 0
+                        ? "border-rose-500/30 bg-rose-500/5 hover:border-rose-500/55"
+                        : "border-emerald-500/25 bg-emerald-500/5 hover:border-emerald-500/50"
+                    }`}
+                  >
+                    <div className="text-[11px] font-medium text-muted-foreground">
+                      SFEMI Overdue Receivable
+                    </div>
+                    <div
+                      className={`mt-0.5 text-lg font-bold ${
+                        overdueEmiCount > 0
+                          ? "text-rose-700 dark:text-rose-300"
+                          : "text-emerald-700 dark:text-emerald-300"
+                      }`}
+                    >
+                      {money(branchOverview?.subscriptions.overdue_emi_amount ?? summary.overdue_amount)}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {overdueEmiCount} overdue EMI(s)
+                    </div>
+                  </Link>
+
+                  <Link
+                    href="/admin/bi/profitability"
+                    className="rounded-xl border border-sky-500/25 bg-sky-500/5 px-3.5 py-2.5 transition hover:border-sky-500/50"
+                  >
+                    <div className="text-[11px] font-medium text-muted-foreground">
+                      Month Net Revenue
+                    </div>
+                    <div className="mt-0.5 text-lg font-bold text-sky-700 dark:text-sky-300">
+                      {money(legacy.analytics?.sales?.current_month_net ?? legacy.modules.sales.month_amount)}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Today {money(legacy.analytics?.sales?.today_net ?? legacy.modules.sales.today_amount)}
+                      {typeof legacy.analytics?.sales?.growth_rate_pct === "number"
+                        ? ` · ${legacy.analytics.sales.growth_rate_pct >= 0 ? "+" : ""}${legacy.analytics.sales.growth_rate_pct}% MoM`
+                        : ""}
+                    </div>
+                  </Link>
+                </div>
+              </section>
+            ) : null}
+
             {legacy.modules ? (
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                 <DashboardKpiCard

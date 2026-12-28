@@ -516,6 +516,10 @@ class Delivery(models.Model):
     driver_name = models.CharField(max_length=100, blank=True, default="")
     driver_phone = models.CharField(max_length=20, blank=True, default="")
     delivery_address = models.TextField(blank=True, default="")
+    # P1.4 + P2.7 additive logistics & review-loop fields
+    delivery_zone = models.CharField(max_length=100, blank=True, default="", db_index=True)
+    van_fare = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    review_requested_at = models.DateTimeField(null=True, blank=True)
     notes = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)

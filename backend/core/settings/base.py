@@ -429,6 +429,9 @@ FIELD_ENCRYPTION_KEYS = [
     k.strip() for k in (os.getenv("FIELD_ENCRYPTION_KEYS") or "").split(",") if k.strip()
 ]
 GOOGLE_CLIENT_ID = (os.getenv("GOOGLE_CLIENT_ID") or "").strip()
+# Optional official Google Places API (New) key for importing business listings
+# into Partner Outreach Leads (never scrapes Google Maps).
+GOOGLE_PLACES_API_KEY = (os.getenv("GOOGLE_PLACES_API_KEY") or "").strip()
 ALLOWED_HOSTS = _get_allowed_hosts()
 CORS_ALLOWED_ORIGINS = _get_cors_allowed_origins()
 CSRF_TRUSTED_ORIGINS = _get_csrf_trusted_origins(CORS_ALLOWED_ORIGINS)

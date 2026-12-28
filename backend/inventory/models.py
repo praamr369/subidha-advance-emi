@@ -188,6 +188,13 @@ class PurchaseBillLineType(models.TextChoices):
     SERVICE = "SERVICE", "Service / Van Fare"
 
 
+class FreeItemStatus(models.TextChoices):
+    NONE = "NONE", "No Free Item"
+    COMPLETE = "COMPLETE", "Received Complete"
+    SHORT_PENDING = "SHORT_PENDING", "Short - Vendor Follow-up Pending"
+    CLAIM_SETTLED = "CLAIM_SETTLED", "Settled / Received Later"
+
+
 class PurchaseTaxMode(models.TextChoices):
     GST = "GST", "GST"
     NON_GST = "NON_GST", "Non-GST"
@@ -1077,6 +1084,23 @@ class PurchaseBillLine(InventoryTimeStampedModel):
     taxable_value = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     line_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    # Complimentary / bundled free accessories tracking (zero financial/GST impact).
+    expected_free_qty = models.DecimalField(max_digits=12, decimal_places=3, default=MONEY_ZERO)
+    received_free_qty = models.DecimalField(max_digits=12, decimal_places=3, default=MONEY_ZERO)
+    free_item_description = models.CharField(max_length=255, blank=True, default="")
+    free_item_status = models.CharField(
+        max_length=20,
+        choices=FreeItemStatus.choices,
+        default=FreeItemStatus.NONE,
+        db_index=True,
+    )
+    free_item_note = models.CharField(max_length=255, blank=True, default="")
+
+    @property
+    def short_free_qty(self) -> Decimal:
+        exp = self.expected_free_qty or MONEY_ZERO
+        rec = self.received_free_qty or MONEY_ZERO
+        return max(exp - rec, MONEY_ZERO)
 
     class Meta:
         db_table = "inventory_purchase_bill_lines"
@@ -1191,6 +1215,8 @@ class PurchaseOrderLine(InventoryTimeStampedModel):
     quantity = models.DecimalField(max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))])
     unit_cost = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(MONEY_ZERO)])
     tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    expected_free_qty = models.DecimalField(max_digits=12, decimal_places=3, default=MONEY_ZERO)
+    free_item_description = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         db_table = "inventory_purchase_order_lines"
@@ -1236,6 +1262,23 @@ class GoodsReceiptLine(InventoryTimeStampedModel):
     quantity_received = models.DecimalField(max_digits=12, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))])
     unit_cost = models.DecimalField(max_digits=12, decimal_places=2, validators=[MinValueValidator(MONEY_ZERO)])
     notes = models.CharField(max_length=255, blank=True, default="")
+    # Track forgotten complimentary accessories (e.g. bed pillow/handles/bolt kit).
+    expected_free_qty = models.DecimalField(max_digits=12, decimal_places=3, default=MONEY_ZERO)
+    received_free_qty = models.DecimalField(max_digits=12, decimal_places=3, default=MONEY_ZERO)
+    free_item_description = models.CharField(max_length=255, blank=True, default="")
+    free_item_status = models.CharField(
+        max_length=20,
+        choices=FreeItemStatus.choices,
+        default=FreeItemStatus.NONE,
+        db_index=True,
+    )
+    free_item_note = models.CharField(max_length=255, blank=True, default="")
+
+    @property
+    def short_free_qty(self) -> Decimal:
+        exp = self.expected_free_qty or MONEY_ZERO
+        rec = self.received_free_qty or MONEY_ZERO
+        return max(exp - rec, MONEY_ZERO)
 
     class Meta:
         db_table = "inventory_goods_receipt_lines"

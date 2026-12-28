@@ -46,6 +46,90 @@ def _get_client_ip(request):
     return request.META.get("REMOTE_ADDR", "")
 
 
+def _mask_customer_name(name: str) -> str:
+    parts = (name or "").strip().split()
+    if not parts:
+        return "Verified Customer"
+    masked = []
+    for p in parts[:3]:
+        if len(p) <= 2:
+            masked.append(p[0] + "*")
+        else:
+            masked.append(p[:2] + "*" * min(4, len(p) - 2))
+    return " ".join(masked)
+
+
+class PublicVerifyReceiptView(APIView):
+    """
+    GET /api/v1/public/verify-receipt/?no=<receipt_or_sale_no>
+    Privacy-safe public QR receipt verifier (stops fake receipt / partner cash fraud).
+    NEVER exposes phone, email, address, or internal notes.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [PublicLeadThrottle]
+
+    def get(self, request):
+        ref = (request.query_params.get("no") or "").strip()
+        if not ref:
+            return Response(
+                {"verified": False, "detail": "Please provide a receipt or invoice number (?no=...)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        from billing.models import DirectSale
+        from payments.models import Payment
+
+        # 1. Check Direct Sale invoice/sale number
+        sale = DirectSale.objects.filter(sale_no__iexact=ref).first()
+        if sale:
+            return Response(
+                {
+                    "verified": True,
+                    "doc_type": "DIRECT_SALE_INVOICE",
+                    "reference_no": sale.sale_no,
+                    "masked_customer": _mask_customer_name(sale.customer_name_snapshot),
+                    "amount": f"{sale.grand_total:.2f}",
+                    "received_amount": f"{sale.received_total:.2f}",
+                    "date": sale.sale_date.isoformat() if sale.sale_date else None,
+                    "status": sale.status,
+                    "business_name": "Subidha Furniture (Asansol)",
+                }
+            )
+
+        # 2. Check Payment by reference_no or RCP-<id>
+        pmt = Payment.objects.select_related("customer").filter(reference_no__iexact=ref).first()
+        if not pmt and ref.upper().startswith("RCP-"):
+            raw_id = ref[4:].strip()
+            if raw_id.isdigit():
+                pmt = Payment.objects.select_related("customer").filter(pk=int(raw_id)).first()
+        if pmt:
+            pdate = pmt.payment_date.isoformat() if pmt.payment_date else None
+            return Response(
+                {
+                    "verified": True,
+                    "doc_type": "PAYMENT_RECEIPT",
+                    "reference_no": pmt.reference_no or f"RCP-{pmt.id}",
+                    "masked_customer": _mask_customer_name(pmt.customer.name if pmt.customer else ""),
+                    "amount": f"{pmt.amount:.2f}",
+                    "received_amount": f"{pmt.amount:.2f}",
+                    "date": pdate,
+                    "status": pmt.method or "VERIFIED",
+                    "business_name": "Subidha Furniture (Asansol)",
+                }
+            )
+
+        return Response(
+            {
+                "verified": False,
+                "reference_no": ref,
+                "detail": "No official Subidha Furniture payment or invoice matched this number. Please contact +91 94764 90946.",
+            },
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+
 class PublicLeadSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=100)
     phone = serializers.RegexField(regex=r"^\d{10}$")
@@ -1444,6 +1528,11 @@ urlpatterns = [
         "lucky-plan/verify-seed/",
         public_verify_seed_view,
         name="public-lucky-plan-verify-seed",
+    ),
+    path(
+        "verify-receipt/",
+        PublicVerifyReceiptView.as_view(),
+        name="public-verify-receipt",
     ),
     path("latest-winner/", LatestWinnerView.as_view(), name="latest-winner"),
     path("winners/", PublicWinnersView.as_view(), name="public-winners"),

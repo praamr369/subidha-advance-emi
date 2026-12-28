@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { useSearchParams } from "next/navigation";
-import { ShieldCheck, ShieldAlert, Search, Hash } from "lucide-react";
+import { ShieldCheck, ShieldAlert, Search, Hash, ReceiptText } from "lucide-react";
 
 import PublicPageShell from "@/components/public/PublicPageShell";
 import { apiFetch } from "@/lib/api";
@@ -21,6 +21,19 @@ type SeedVerifyResult = {
   committed_at?: string | null;
   algorithm?: string;
   verifies?: string;
+};
+
+type ReceiptVerifyResult = {
+  verified: boolean;
+  doc_type?: string;
+  reference_no?: string;
+  masked_customer?: string;
+  amount?: string;
+  received_amount?: string;
+  date?: string | null;
+  status?: string;
+  business_name?: string;
+  detail?: string;
 };
 
 function Row({ label, value, mono }: { label: string; value: React.ReactNode; mono?: boolean }) {
@@ -42,9 +55,10 @@ function VerifyPageContent() {
   const searchParams = useSearchParams();
   const initialEvent = searchParams.get("event") ?? "";
   const initialHash = searchParams.get("hash") ?? "";
+  const initialReceipt = searchParams.get("receipt") ?? "";
 
-  const [mode, setMode] = useState<"event" | "hash">(
-    initialHash && !initialEvent ? "hash" : "event"
+  const [mode, setMode] = useState<"event" | "hash" | "receipt">(
+    initialReceipt ? "receipt" : initialHash && !initialEvent ? "hash" : "event"
   );
 
   // Event ID lookup state
@@ -62,6 +76,44 @@ function VerifyPageContent() {
   const [hashLoading, setHashLoading] = useState(false);
   const [hashError, setHashError] = useState<string | null>(null);
   const [seedResult, setSeedResult] = useState<SeedVerifyResult | null>(null);
+
+  // Public receipt QR verification state (privacy-safe: masked customer name only)
+  const [receiptInput, setReceiptInput] = useState(initialReceipt);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+  const [receiptResult, setReceiptResult] = useState<ReceiptVerifyResult | null>(null);
+
+  async function runReceiptLookup(rawNo: string) {
+    const clean = rawNo.trim();
+    if (!clean) {
+      setReceiptError("Enter a receipt or invoice number from your bill/QR.");
+      return;
+    }
+    setReceiptLoading(true);
+    setReceiptError(null);
+    setReceiptResult(null);
+    try {
+      const res = await apiFetch<ReceiptVerifyResult>(
+        `/api/v1/public/verify-receipt/?no=${encodeURIComponent(clean)}`
+      );
+      setReceiptResult(res);
+    } catch (err) {
+      setReceiptError(
+        err instanceof Error
+          ? err.message
+          : "No official Subidha Furniture payment or invoice matched this number."
+      );
+    } finally {
+      setReceiptLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (initialReceipt && !receiptResult) {
+      void runReceiptLookup(initialReceipt);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialReceipt]);
 
   useEffect(() => {
     if (initialEvent && !searched && !verification) {
@@ -148,7 +200,7 @@ function VerifyPageContent() {
     >
       <div className="mx-auto w-full max-w-2xl space-y-6">
         {/* Mode Switcher */}
-        <div className="grid grid-cols-2 gap-2 rounded-2xl border border-border bg-card p-1.5 shadow-sm">
+        <div className="grid grid-cols-1 gap-2 rounded-2xl border border-border bg-card p-1.5 shadow-sm sm:grid-cols-3">
           <button
             type="button"
             onClick={() => setMode("event")}
@@ -172,6 +224,18 @@ function VerifyPageContent() {
           >
             <Hash className="h-4 w-4" />
             By Hash &amp; Seed
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("receipt")}
+            className={`inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition ${
+              mode === "receipt"
+                ? "bg-primary text-primary-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <ReceiptText className="h-4 w-4" />
+            Receipt Verify (QR)
           </button>
         </div>
 
@@ -317,7 +381,7 @@ function VerifyPageContent() {
               </p>
             )}
           </>
-        ) : (
+        ) : mode === "hash" ? (
           <div className="space-y-5">
             <form
               onSubmit={handleHashVerify}
@@ -407,7 +471,72 @@ function VerifyPageContent() {
               </div>
             )}
           </div>
-        )}
+        ) : null}
+
+        {mode === "receipt" ? (
+          <div className="space-y-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void runReceiptLookup(receiptInput);
+              }}
+              className="flex flex-col gap-3 rounded-2xl border border-border bg-card p-5 shadow-sm sm:flex-row sm:items-end"
+            >
+              <div className="flex-1 space-y-1">
+                <label htmlFor="receipt-no" className="text-sm font-medium text-foreground">
+                  Official Receipt or Direct Sale Invoice No.
+                </label>
+                <input
+                  id="receipt-no"
+                  type="text"
+                  value={receiptInput}
+                  onChange={(e) => setReceiptInput(e.target.value)}
+                  placeholder="e.g. RCP-104 or DS-2026-0001"
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={receiptLoading}
+                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg bg-primary px-5 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                <ReceiptText className="h-4 w-4" />
+                {receiptLoading ? "Checking…" : "Verify Receipt"}
+              </button>
+            </form>
+
+            {receiptError && (
+              <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
+                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" />
+                <span>{receiptError}</span>
+              </div>
+            )}
+
+            {receiptResult?.verified && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-5 dark:border-emerald-900/50 dark:bg-emerald-950/30">
+                  <ShieldCheck className="h-8 w-8 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <div>
+                    <p className="text-lg font-semibold text-emerald-800 dark:text-emerald-200">
+                      Verified Official {receiptResult.business_name || "Subidha Furniture"} Record
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Customer details are masked for privacy. Call +91 94764 90946 for any discrepancy.
+                    </p>
+                  </div>
+                </div>
+                <section className="rounded-2xl border border-border bg-card p-5 shadow-sm">
+                  <Row label="Document Type" value={receiptResult.doc_type} />
+                  <Row label="Reference No." value={receiptResult.reference_no} mono />
+                  <Row label="Customer (Masked)" value={receiptResult.masked_customer} />
+                  <Row label="Amount" value={receiptResult.amount ? `₹${Number(receiptResult.amount).toLocaleString("en-IN")}` : "—"} />
+                  <Row label="Date" value={receiptResult.date} />
+                  <Row label="Status / Method" value={receiptResult.status} />
+                </section>
+              </div>
+            )}
+          </div>
+        ) : null}
       </div>
     </PublicPageShell>
   );
