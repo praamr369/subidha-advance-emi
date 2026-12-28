@@ -993,3 +993,259 @@ class AdminCustomerCrmProfileView(APIView):
             "risk_flags": risk_flags,
             "audit_timeline": audits,
         })
+
+
+class AdminCrmNonStockDemandView(APIView):
+    """
+    GET  /api/v1/admin/crm/internal/leads/non-stock-demand/
+    POST /api/v1/admin/crm/internal/leads/non-stock-demand/
+
+    Additive walk-in / non-registered customer enquiry register for out-of-stock
+    or non-catalog products (price asks & orders).
+    Persists straight into inventory.PurchaseNeed (source_module='GENERAL') with
+    zero schema migrations so Procurement (/admin/inventory/purchase-needs) sees
+    exact customer demand immediately.
+    """
+
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    def get(self, request):
+        import re
+        from decimal import Decimal
+        from inventory.models import PurchaseNeed
+
+        def _parse_budgets(raw: str) -> list[float]:
+            txt = (raw or "").strip().lower().replace(",", "")
+            if not txt:
+                return []
+            vals: list[float] = []
+            for num_s, suffix in re.findall(r"(\d+(?:\.\d+)?)\s*(k)?", txt):
+                try:
+                    v = float(num_s) * (1000.0 if suffix == "k" else 1.0)
+                    if v > 0:
+                        vals.append(v)
+                except ValueError:
+                    continue
+            return vals
+
+        q = (request.query_params.get("q") or "").strip().lower()
+        qs = PurchaseNeed.objects.filter(source_module="GENERAL").select_related("product", "customer").order_by("-created_at", "-id")[:500]
+
+        grouped: dict[str, dict] = {}
+        entries = []
+        for n in qs:
+            snap = n.demand_snapshot if isinstance(n.demand_snapshot, dict) else {}
+            item_name = (n.product_name_snapshot or (n.product.name if n.product else "") or "Unnamed Item").strip()
+            cust_name = str(snap.get("customer_name") or (n.customer.name if n.customer else "") or "").strip()
+            cust_phone = str(snap.get("customer_phone") or (n.customer.phone if n.customer else "") or "").strip()
+            asked_price = str(snap.get("asked_price_or_budget") or "").strip()
+            enquiry_type = str(snap.get("enquiry_type") or "PRICE_ASK").upper()
+            lead_id = snap.get("crm_lead_id")
+            if q and q not in f"{item_name} {cust_name} {cust_phone} {n.note or ''}".lower():
+                continue
+
+            entry = {
+                "id": n.id,
+                "need_no": n.need_no,
+                "item_name": item_name,
+                "quantity": f"{n.required_quantity:.2f}",
+                "shortage_quantity": f"{n.shortage_quantity:.2f}",
+                "status": n.status,
+                "priority": n.priority,
+                "customer_name": cust_name,
+                "customer_phone": cust_phone,
+                "asked_price_or_budget": asked_price,
+                "crm_lead_id": lead_id,
+                "enquiry_type": enquiry_type,
+                "note": n.note or "",
+                "created_at": n.created_at.isoformat() if n.created_at else None,
+            }
+            entries.append(entry)
+
+            key = item_name.lower()
+            grp = grouped.get(key)
+            if grp is None:
+                grp = {
+                    "item_name": item_name,
+                    "enquiry_count": 0,
+                    "ready_to_order_count": 0,
+                    "price_ask_count": 0,
+                    "total_qty": Decimal("0"),
+                    "open_count": 0,
+                    "customers": [],
+                    "customer_contacts": [],
+                    "contact_keys": set(),
+                    "budgets": [],
+                    "latest_budget": asked_price,
+                    "latest_note": n.note or "",
+                    "last_requested_at": entry["created_at"],
+                }
+                grouped[key] = grp
+            grp["enquiry_count"] += 1
+            if enquiry_type == "WANT_TO_ORDER":
+                grp["ready_to_order_count"] += 1
+            else:
+                grp["price_ask_count"] += 1
+            grp["total_qty"] += Decimal(str(n.required_quantity or 0))
+            if n.status == "OPEN":
+                grp["open_count"] += 1
+            if cust_name and cust_name not in grp["customers"]:
+                grp["customers"].append(cust_name)
+            contact_key = re.sub(r"\D", "", cust_phone)[-10:] if cust_phone else cust_name.lower()
+            if (cust_phone or cust_name) and contact_key and contact_key not in grp["contact_keys"]:
+                grp["contact_keys"].add(contact_key)
+                grp["customer_contacts"].append({
+                    "name": cust_name or "Customer",
+                    "phone": cust_phone,
+                })
+            grp["budgets"].extend(_parse_budgets(asked_price))
+            if not grp["latest_budget"] and asked_price:
+                grp["latest_budget"] = asked_price
+
+        grouped_list = []
+        signal_counts = {"STOCK_NOW": 0, "TRIAL_1_PC": 0, "WATCH_PREORDER": 0}
+        for g in sorted(grouped.values(), key=lambda x: (x["ready_to_order_count"], x["open_count"], x["enquiry_count"], x["total_qty"]), reverse=True):
+            if g["open_count"] >= 3 or (g["enquiry_count"] >= 3 and (g["ready_to_order_count"] >= 1 or g["total_qty"] >= Decimal("3"))):
+                signal = "STOCK_NOW"
+                reason = "High repeat demand — stock 1–2 trial pcs & display"
+            elif g["enquiry_count"] >= 2 or g["ready_to_order_count"] >= 1:
+                signal = "TRIAL_1_PC"
+                reason = "Active interest — bring 1 trial pc or confirm vendor rate"
+            else:
+                signal = "WATCH_PREORDER"
+                reason = "Early signal — keep as Pre-Order (3-day delivery)"
+            signal_counts[signal] += 1
+
+            budgets = g["budgets"]
+            avg_budget = f"{(sum(budgets) / len(budgets)):.0f}" if budgets else None
+            min_budget = f"{min(budgets):.0f}" if budgets else None
+            max_budget = f"{max(budgets):.0f}" if budgets else None
+
+            grouped_list.append({
+                "item_name": g["item_name"],
+                "enquiry_count": g["enquiry_count"],
+                "ready_to_order_count": g["ready_to_order_count"],
+                "price_ask_count": g["price_ask_count"],
+                "open_count": g["open_count"],
+                "total_qty": f"{g['total_qty']:.2f}",
+                "customers": g["customers"][:8],
+                "customer_contacts": g["customer_contacts"][:10],
+                "latest_budget": g["latest_budget"],
+                "avg_budget": avg_budget,
+                "min_budget": min_budget,
+                "max_budget": max_budget,
+                "buying_signal": signal,
+                "buying_signal_reason": reason,
+                "latest_note": g["latest_note"],
+                "last_requested_at": g["last_requested_at"],
+            })
+
+        return Response({
+            "total_entries": len(entries),
+            "unique_items": len(grouped_list),
+            "open_entries": sum(1 for e in entries if e["status"] == "OPEN"),
+            "signal_counts": signal_counts,
+            "grouped_by_item": grouped_list,
+            "results": entries[:150],
+        })
+
+    def post(self, request):
+        import uuid
+        from decimal import Decimal, InvalidOperation
+        from django.utils import timezone
+        from inventory.models import PurchaseNeed, Warehouse
+        from products_core.models import Product
+
+        data = request.data or {}
+        item_name = str(data.get("item_name") or "").strip()
+        if not item_name:
+            return Response({"detail": "Requested item name is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            qty = max(Decimal("1"), Decimal(str(data.get("quantity") or "1").strip()))
+        except (InvalidOperation, ValueError, TypeError):
+            qty = Decimal("1")
+
+        product = None
+        product_id = data.get("product_id")
+        if product_id:
+            product = Product.objects.filter(pk=product_id).first()
+        if product is None:
+            product = Product.objects.filter(is_active=True).order_by("id").first()
+        if product is None:
+            return Response({"detail": "No catalog product available to link this demand entry."}, status=status.HTTP_400_BAD_REQUEST)
+
+        wh = Warehouse.objects.order_by("id").first()
+        if wh is None:
+            return Response({"detail": "No warehouse configured yet."}, status=status.HTTP_400_BAD_REQUEST)
+
+        customer_name = str(data.get("customer_name") or "").strip()[:120]
+        customer_phone = str(data.get("customer_phone") or "").strip()[:20]
+        asked_price = str(data.get("asked_price_or_budget") or "").strip()[:80]
+        enquiry_type = str(data.get("enquiry_type") or "NON_STOCK_ENQUIRY").strip().upper()[:40]
+        priority = str(data.get("priority") or "MEDIUM").strip().upper()
+        if priority not in ("LOW", "MEDIUM", "HIGH", "URGENT"):
+            priority = "MEDIUM"
+        crm_lead_id = data.get("crm_lead_id")
+        extra_note = str(data.get("note") or "").strip()
+
+        note_parts = [f"Walk-in / Non-stock ({enquiry_type})"]
+        if customer_name:
+            note_parts.append(f"Customer: {customer_name}")
+        if customer_phone:
+            note_parts.append(f"Phone: {customer_phone}")
+        if asked_price:
+            note_parts.append(f"Budget/Asked: {asked_price}")
+        if extra_note:
+            note_parts.append(extra_note)
+
+        # Link registered customer by phone if already exists (read-only lookup)
+        matched_customer = None
+        if customer_phone:
+            matched_customer = Customer.objects.filter(phone__endswith=customer_phone[-10:]).first() if len(customer_phone) >= 10 else Customer.objects.filter(phone=customer_phone).first()
+
+        need = PurchaseNeed.objects.create(
+            need_no=f"PN-W-{timezone.now().strftime('%y%m%d')}-{uuid.uuid4().hex[:5].upper()}",
+            product=product,
+            product_name_snapshot=item_name[:255],
+            warehouse=wh,
+            customer=matched_customer,
+            required_quantity=qty,
+            available_quantity=Decimal("0"),
+            shortage_quantity=qty,
+            status="OPEN",
+            source_module="GENERAL",
+            source_object_id=f"CRM_LEAD:{crm_lead_id}" if crm_lead_id else "",
+            priority=priority,
+            created_by=request.user if request.user.is_authenticated else None,
+            demand_snapshot={
+                "source": "CRM_NON_STOCK_ENQUIRY",
+                "enquiry_type": enquiry_type,
+                "customer_name": customer_name,
+                "customer_phone": customer_phone,
+                "asked_price_or_budget": asked_price,
+                "crm_lead_id": crm_lead_id,
+            },
+            note=" | ".join(note_parts)[:500],
+        )
+
+        # Append note onto linked CRM Lead if provided
+        if crm_lead_id:
+            lead = Lead.objects.filter(pk=crm_lead_id).first()
+            if lead is not None:
+                stamp = f"[Non-stock demand: {item_name} x{qty:g}{f' | Budget: {asked_price}' if asked_price else ''}]"
+                lead.notes = f"{lead.notes}\n{stamp}".strip() if lead.notes else stamp
+                lead.save(update_fields=["notes", "updated_at"])
+
+        return Response(
+            {
+                "id": need.id,
+                "need_no": need.need_no,
+                "item_name": need.product_name_snapshot,
+                "quantity": f"{need.required_quantity:.2f}",
+                "status": need.status,
+                "customer_name": customer_name,
+                "customer_phone": customer_phone,
+            },
+            status=status.HTTP_201_CREATED,
+        )

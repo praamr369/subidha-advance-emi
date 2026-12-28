@@ -2,10 +2,22 @@
 
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { Search, Plus, ArrowRight, Clock, CheckCircle, AlertCircle, ChevronRight, UserCheck } from "lucide-react";
+import {
+  Search,
+  Plus,
+  ArrowRight,
+  Clock,
+  CheckCircle,
+  AlertCircle,
+  ChevronRight,
+  UserCheck,
+  Phone,
+  MessageCircle,
+  PackageSearch,
+} from "lucide-react";
 
 import ERPPageShell from "@/components/erp/ERPPageShell";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, toArray } from "@/lib/api";
 import { ROUTES } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import EmptyState from "@/components/feedback/EmptyState";
@@ -49,13 +61,133 @@ const STAGE_BADGE: Record<string, string> = {
 const SOURCES = Object.entries(LEAD_SOURCE_LABELS).map(([value, label]) => ({ value, label }));
 
 type AddLeadForm = {
-  name: string; phone: string; email: string; source: string;
-  interested_plan_type: LeadPlanType; next_follow_up_at: string;
+  name: string;
+  phone: string;
+  email: string;
+  source: string;
+  interested_plan_type: LeadPlanType;
+  interested_product: string;
+  notes: string;
+  next_follow_up_at: string;
+  log_non_stock: boolean;
+  non_stock_item_name: string;
+  non_stock_qty: string;
+  non_stock_budget: string;
+  non_stock_type: "PRICE_ASK" | "WANT_TO_ORDER";
 };
 const EMPTY_FORM: AddLeadForm = {
-  name: "", phone: "", email: "", source: "WALK_IN",
-  interested_plan_type: "LUCKY_PLAN", next_follow_up_at: "",
+  name: "",
+  phone: "",
+  email: "",
+  source: "WALK_IN",
+  interested_plan_type: "LUCKY_PLAN",
+  interested_product: "",
+  notes: "",
+  next_follow_up_at: "",
+  log_non_stock: false,
+  non_stock_item_name: "",
+  non_stock_qty: "1",
+  non_stock_budget: "",
+  non_stock_type: "PRICE_ASK",
 };
+
+type CatalogProductOption = {
+  id: number;
+  name: string;
+  product_code?: string;
+};
+
+type BuyingSignal = "STOCK_NOW" | "TRIAL_1_PC" | "WATCH_PREORDER";
+type NotifyLang = "bn" | "hi" | "en";
+
+type NonStockGroupedRow = {
+  item_name: string;
+  enquiry_count: number;
+  ready_to_order_count?: number;
+  price_ask_count?: number;
+  open_count: number;
+  total_qty: string;
+  customers: string[];
+  customer_contacts?: Array<{ name: string; phone: string }>;
+  latest_budget: string;
+  avg_budget?: string | null;
+  min_budget?: string | null;
+  max_budget?: string | null;
+  buying_signal?: BuyingSignal;
+  buying_signal_reason?: string;
+  latest_note: string;
+  last_requested_at: string | null;
+};
+
+const BUYING_SIGNAL_META: Record<BuyingSignal, { label: string; badge: string }> = {
+  STOCK_NOW: {
+    label: "STOCK NOW",
+    badge: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
+  },
+  TRIAL_1_PC: {
+    label: "TRIAL 1 PC",
+    badge: "bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-500/30",
+  },
+  WATCH_PREORDER: {
+    label: "WATCH / PRE-ORDER",
+    badge: "bg-muted text-muted-foreground border-border",
+  },
+};
+
+function buildBackInStockWaUrl(itemName: string, customerName: string, phone: string, lang: NotifyLang): string {
+  const digits = (phone || "").replace(/\D/g, "");
+  const waNum = digits.length === 10 ? `91${digits}` : digits.length >= 11 ? digits : "";
+  const greeting = customerName && customerName !== "Walk-in" ? customerName : "";
+  const text =
+    lang === "bn"
+      ? `নমস্কার ${greeting}! Subidha Furniture (South Dhadka, Asansol) থেকে বলছি। আপনি যে "${itemName}" খুঁজেছিলেন, তা এখন পাওয়া যাচ্ছে (Direct Sale ও সহজ মাসিক SFEMI অপশনে)। আজই শোরুমে দেখে যান বা রিপ্লাই করুন! WhatsApp: +91 94764 90946`
+      : lang === "hi"
+        ? `नमस्ते ${greeting}! Subidha Furniture (South Dhadka, Asansol) से। आपने जिस "${itemName}" के बारे में पूछा था, वह अब उपलब्ध है (Direct Sale और आसान मासिक SFEMI प्लान में)। आज ही शोरूम आएँ या रिप्लाई करें! WhatsApp: +91 94764 90946`
+        : `Hello ${greeting}! Update from Subidha Furniture (South Dhadka, Asansol): "${itemName}" that you enquired about is now available (Direct Sale & easy monthly SFEMI). Reply here or visit our showroom today! WhatsApp: +91 94764 90946`;
+  return waNum
+    ? `https://wa.me/${waNum}?text=${encodeURIComponent(text)}`
+    : `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+type NonStockEntryRow = {
+  id: number;
+  need_no: string;
+  item_name: string;
+  quantity: string;
+  shortage_quantity: string;
+  status: string;
+  priority: string;
+  customer_name: string;
+  customer_phone: string;
+  asked_price_or_budget: string;
+  crm_lead_id: number | null;
+  enquiry_type: string;
+  note: string;
+  created_at: string | null;
+};
+
+type NonStockDemandPayload = {
+  total_entries: number;
+  unique_items: number;
+  open_entries: number;
+  signal_counts?: Record<BuyingSignal, number>;
+  grouped_by_item: NonStockGroupedRow[];
+  results: NonStockEntryRow[];
+};
+
+function buildLeadWhatsAppUrl(row: InternalLeadRow): string {
+  const digits = (row.phone || "").replace(/\D/g, "");
+  const waNum = digits.length === 10 ? `91${digits}` : digits.length >= 11 ? digits : "";
+  const planLbl =
+    row.interested_plan_type === "LUCKY_PLAN"
+      ? "SFEMI"
+      : row.interested_plan_type.replace("_", " ");
+  const itemPart = row.product_name ? ` (${row.product_name})` : "";
+  const text = `নমস্কার ${row.name}, Subidha Furniture (Asansol) থেকে বলছি। আপনার ${planLbl} enquiry${itemPart} নিয়ে ফলো-আপ করছি — কোনো সাহায্য বা দামের ডিটেইলস লাগলে জানান! WhatsApp: +91 94764 90946`;
+  return waNum
+    ? `https://wa.me/${waNum}?text=${encodeURIComponent(text)}`
+    : `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
 
 type PublicLeadRow = {
   id: number;
@@ -77,7 +209,7 @@ const ENQUIRY_INTENT_LABELS: Record<string, string> = {
   QUOTATION: "Quotation",
 };
 
-type ActiveTab = "pipeline" | "enquiries";
+type ActiveTab = "pipeline" | "enquiries" | "demand";
 
 export default function AdminCrmLeadRegisterPage() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("pipeline");
@@ -103,6 +235,27 @@ export default function AdminCrmLeadRegisterPage() {
   const [publicLeads, setPublicLeads] = useState<PublicLeadRow[]>([]);
   const [publicLoading, setPublicLoading] = useState(false);
   const [promotingId, setPromotingId] = useState<number | null>(null);
+
+  // Catalog product options for quick suggestion on walk-in leads
+  const [catalogProducts, setCatalogProducts] = useState<CatalogProductOption[]>([]);
+
+  // Non-stock customer demand DB state
+  const [demandData, setDemandData] = useState<NonStockDemandPayload | null>(null);
+  const [demandLoading, setDemandLoading] = useState(false);
+  const [demandSearch, setDemandSearch] = useState("");
+  const [signalFilter, setSignalFilter] = useState<"" | BuyingSignal>("");
+  const [notifyLang, setNotifyLang] = useState<NotifyLang>("bn");
+  const [quickDemandForm, setQuickDemandForm] = useState({
+    item_name: "",
+    quantity: "1",
+    customer_name: "",
+    customer_phone: "",
+    asked_price_or_budget: "",
+    enquiry_type: "PRICE_ASK",
+    note: "",
+  });
+  const [quickDemandBusy, setQuickDemandBusy] = useState(false);
+  const [demandNotice, setDemandNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -173,19 +326,110 @@ export default function AdminCrmLeadRegisterPage() {
     if (activeTab === "enquiries") void loadPublicLeads();
   }, [activeTab, loadPublicLeads]);
 
+  const loadDemand = useCallback(async (q?: string) => {
+    setDemandLoading(true);
+    try {
+      const qs = q?.trim() ? `?q=${encodeURIComponent(q.trim())}` : "";
+      const res = await apiFetch<NonStockDemandPayload>(`/admin/crm/internal/leads/non-stock-demand/${qs}`);
+      setDemandData(res);
+    } catch (err) {
+      console.error("Unable to load non-stock item demand DB.", err);
+    } finally {
+      setDemandLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDemand(activeTab === "demand" ? demandSearch : undefined);
+  }, [activeTab, demandSearch, loadDemand]);
+
+  useEffect(() => {
+    if (!showAddForm || catalogProducts.length > 0) return;
+    void (async () => {
+      try {
+        const res = await apiFetch("/public/products/?page_size=100");
+        const arr = toArray<{ id?: number; name?: string; product_code?: string }>(res);
+        setCatalogProducts(
+          arr
+            .filter((p) => typeof p.id === "number" && Boolean(p.name))
+            .map((p) => ({
+              id: p.id as number,
+              name: String(p.name),
+              product_code: p.product_code ? String(p.product_code) : undefined,
+            }))
+        );
+      } catch {
+        /* optional helper dropdown */
+      }
+    })();
+  }, [showAddForm, catalogProducts.length]);
+
+  const handleQuickDemandSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickDemandForm.item_name.trim()) return;
+    setQuickDemandBusy(true);
+    setDemandNotice(null);
+    try {
+      const res = await apiFetch<{ need_no: string; item_name: string }>(
+        "/admin/crm/internal/leads/non-stock-demand/",
+        {
+          method: "POST",
+          body: JSON.stringify(quickDemandForm),
+        }
+      );
+      setDemandNotice(`Saved to Demand DB & Purchase Needs: ${res.need_no} (${res.item_name})`);
+      setQuickDemandForm({
+        item_name: "",
+        quantity: "1",
+        customer_name: "",
+        customer_phone: "",
+        asked_price_or_budget: "",
+        enquiry_type: "PRICE_ASK",
+        note: "",
+      });
+      await loadDemand(demandSearch);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not log non-stock enquiry.");
+    } finally {
+      setQuickDemandBusy(false);
+    }
+  };
+
   const handleAdd = async () => {
     if (!form.name.trim() || !form.phone.trim()) { setAddError("Name and phone are required."); return; }
+    if (form.log_non_stock && !form.non_stock_item_name.trim()) {
+      setAddError("Enter the missing / non-stock item name or uncheck the box.");
+      return;
+    }
     setAddBusy(true);
     setAddError(null);
     try {
-      await createInternalLead({
+      const created = await createInternalLead({
         name: form.name.trim(),
         phone: form.phone.trim(),
         email: form.email.trim() || undefined,
         source: form.source,
+        interested_product: form.interested_product ? Number(form.interested_product) : null,
         interested_plan_type: form.interested_plan_type,
+        notes: form.notes.trim() || undefined,
         next_follow_up_at: form.next_follow_up_at ? new Date(form.next_follow_up_at).toISOString() : undefined,
       });
+      if (form.log_non_stock && form.non_stock_item_name.trim()) {
+        await apiFetch("/admin/crm/internal/leads/non-stock-demand/", {
+          method: "POST",
+          body: JSON.stringify({
+            item_name: form.non_stock_item_name.trim(),
+            quantity: form.non_stock_qty || "1",
+            customer_name: form.name.trim(),
+            customer_phone: form.phone.trim(),
+            asked_price_or_budget: form.non_stock_budget.trim(),
+            enquiry_type: form.non_stock_type,
+            crm_lead_id: created.id,
+            note: form.notes.trim(),
+          }),
+        });
+        await loadDemand();
+      }
       setShowAddForm(false);
       setForm(EMPTY_FORM);
       setPage(1);
@@ -225,53 +469,73 @@ export default function AdminCrmLeadRegisterPage() {
 
   const unreviewedPublicLeads = publicLeads.filter((pl) => !pl.crm_pipeline_lead?.length);
 
+  const overdueFollowUps = rows.filter(
+    (r) =>
+      r.stage !== "CONVERTED" &&
+      r.stage !== "LOST" &&
+      r.next_follow_up_at &&
+      new Date(r.next_follow_up_at) <= new Date()
+  ).length;
+
   return (
     <ERPPageShell
       eyebrow="CRM"
-      title="Leads & Enquiries"
-      subtitle="Manage your pipeline and promote incoming public enquiries to active leads."
+      title="Leads, Walk-In Enquiries & Missing Item Demand"
+      subtitle="Track walk-in & online visitors, suggest in-stock items, follow up on WhatsApp, and record non-stock product enquiries into the Purchase Needs demand database."
       breadcrumbs={[
         { label: "Admin", href: "/admin" },
         { label: "CRM", href: ROUTES.admin.crm },
         { label: "Leads" },
       ]}
       actions={[
+        { href: "/admin/inventory/purchase-needs", label: "Purchase Needs (PO)", variant: "secondary" },
         { href: ROUTES.admin.crmAnalytics, label: "Pipeline Board", variant: "secondary" },
       ]}
     >
       {/* Modern KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-        <div className="bg-card border border-border rounded-xl p-5 flex flex-col justify-between shadow-sm">
-          <p className="text-sm font-medium text-muted-foreground">Total Leads</p>
-          <div className="flex items-center gap-3 mt-2">
-            <span className="text-3xl font-bold text-foreground">{totalCount}</span>
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-6">
+        <div className="bg-card border border-border rounded-xl p-4 flex flex-col justify-between shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Total Leads</p>
+          <span className="text-2xl font-bold text-foreground mt-1.5">{totalCount}</span>
+        </div>
+        <div className="bg-blue-500/5 border border-blue-500/20 rounded-xl p-4 flex flex-col justify-between shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">Active Pipeline</p>
+          <div className="flex items-center gap-2 mt-1.5">
+            <span className="text-2xl font-bold text-blue-800 dark:text-blue-200">{totalActive}</span>
+            <Activity className="w-4 h-4 text-blue-500 ml-auto opacity-60" />
           </div>
         </div>
-        <div className="bg-blue-50/50 border border-blue-100 rounded-xl p-5 flex flex-col justify-between shadow-sm">
-          <p className="text-sm font-medium text-blue-800">Active Pipeline</p>
-          <div className="flex items-center gap-3 mt-2">
-            <span className="text-3xl font-bold text-blue-900">{totalActive}</span>
-            <Activity className="w-5 h-5 text-blue-500 ml-auto opacity-50" />
+        <div className="bg-rose-500/5 border border-rose-500/20 rounded-xl p-4 flex flex-col justify-between shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-300">Due / Overdue</p>
+          <div className="flex items-center gap-2 mt-1.5">
+            <span className="text-2xl font-bold text-rose-800 dark:text-rose-200">{overdueFollowUps}</span>
+            <Clock className="w-4 h-4 text-rose-500 ml-auto opacity-60" />
           </div>
         </div>
-        <div className="bg-green-50/50 border border-green-100 rounded-xl p-5 flex flex-col justify-between shadow-sm">
-          <p className="text-sm font-medium text-green-800">Converted</p>
-          <div className="flex items-center gap-3 mt-2">
-            <span className="text-3xl font-bold text-green-900">{stageCounts["CONVERTED"] || 0}</span>
-            <CheckCircle className="w-5 h-5 text-green-500 ml-auto opacity-50" />
+        <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-xl p-4 flex flex-col justify-between shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Converted</p>
+          <div className="flex items-center gap-2 mt-1.5">
+            <span className="text-2xl font-bold text-emerald-800 dark:text-emerald-200">{stageCounts["CONVERTED"] || 0}</span>
+            <CheckCircle className="w-4 h-4 text-emerald-500 ml-auto opacity-60" />
           </div>
         </div>
-        <div className="bg-orange-50/50 border border-orange-100 rounded-xl p-5 flex flex-col justify-between shadow-sm">
-          <p className="text-sm font-medium text-orange-800">Unreviewed Enquiries</p>
-          <div className="flex items-center gap-3 mt-2">
-            <span className="text-3xl font-bold text-orange-900">{unreviewedPublicLeads.length}</span>
-            <AlertCircle className="w-5 h-5 text-orange-500 ml-auto opacity-50" />
+        <button
+          type="button"
+          onClick={() => setActiveTab("demand")}
+          className="text-left bg-amber-500/5 border border-amber-500/30 rounded-xl p-4 flex flex-col justify-between shadow-sm hover:bg-amber-500/10 transition-colors"
+        >
+          <p className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">Non-Stock Demand</p>
+          <div className="flex items-center gap-2 mt-1.5 w-full">
+            <span className="text-2xl font-bold text-amber-800 dark:text-amber-200">{demandData?.open_entries ?? 0}</span>
+            <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 ml-auto">
+              {demandData?.unique_items ?? 0} items →
+            </span>
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-4 border-b border-border mb-6">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border mb-6">
         <button
           className={cn("px-4 py-3 text-sm font-medium border-b-2 transition-colors flex items-center gap-2", activeTab === "pipeline" ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}
           onClick={() => setActiveTab("pipeline")}
@@ -286,6 +550,18 @@ export default function AdminCrmLeadRegisterPage() {
           {unreviewedPublicLeads.length > 0 && (
             <span className="bg-orange-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
               {unreviewedPublicLeads.length}
+            </span>
+          )}
+        </button>
+        <button
+          className={cn("px-4 py-3 text-sm font-medium border-b-2 transition-colors flex items-center gap-2", activeTab === "demand" ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground")}
+          onClick={() => setActiveTab("demand")}
+        >
+          <PackageSearch className="w-4 h-4 text-amber-600" />
+          Non-Stock Item Demand (DB)
+          {(demandData?.open_entries ?? 0) > 0 && (
+            <span className="bg-amber-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
+              {demandData?.open_entries}
             </span>
           )}
         </button>
@@ -371,6 +647,57 @@ export default function AdminCrmLeadRegisterPage() {
                   <label htmlFor="f-first-follow-up-date" className="text-xs font-medium text-muted-foreground">First Follow-up Date</label>
                   <input id="f-first-follow-up-date" type="datetime-local" value={form.next_follow_up_at} onChange={(e) => setForm({ ...form, next_follow_up_at: e.target.value })} className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm focus:ring-1 focus:ring-primary" />
                 </div>
+                <div className="space-y-1.5 md:col-span-2">
+                  <label htmlFor="f-suggested-product" className="text-xs font-medium text-muted-foreground">Interested / Suggested In-Stock Product (optional)</label>
+                  <select id="f-suggested-product" value={form.interested_product} onChange={(e) => setForm({ ...form, interested_product: e.target.value })} className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm focus:ring-1 focus:ring-primary">
+                    <option value="">Select catalog product to suggest...</option>
+                    {catalogProducts.map((p) => (
+                      <option key={p.id} value={p.id}>{p.name}{p.product_code ? ` (${p.product_code})` : ""}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="f-notes" className="text-xs font-medium text-muted-foreground">Enquiry Notes</label>
+                  <input id="f-notes" type="text" placeholder="Color, size, budget, area..." value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm focus:ring-1 focus:ring-primary" />
+                </div>
+              </div>
+
+              <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4 space-y-3">
+                <label className="flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.log_non_stock}
+                    onChange={(e) => setForm({ ...form, log_non_stock: e.target.checked })}
+                    className="rounded border-amber-500"
+                  />
+                  Requested item is NOT in stock (also save to Non-Stock Demand DB &amp; Purchase Needs)
+                </label>
+                {form.log_non_stock ? (
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                    <input
+                      type="text"
+                      placeholder="Missing item name / brand *"
+                      value={form.non_stock_item_name}
+                      onChange={(e) => setForm({ ...form, non_stock_item_name: e.target.value })}
+                      className="md:col-span-2 h-9 rounded-md border border-input bg-background px-3 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Qty"
+                      value={form.non_stock_qty}
+                      onChange={(e) => setForm({ ...form, non_stock_qty: e.target.value })}
+                      className="h-9 rounded-md border border-input bg-background px-3 text-xs"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Budget / Asked ₹"
+                      value={form.non_stock_budget}
+                      onChange={(e) => setForm({ ...form, non_stock_budget: e.target.value })}
+                      className="h-9 rounded-md border border-input bg-background px-3 text-xs"
+                    />
+                  </div>
+                ) : null}
               </div>
               
               <div className="mt-6 flex justify-end gap-3 border-t border-border pt-4">
@@ -400,10 +727,10 @@ export default function AdminCrmLeadRegisterPage() {
                   <thead className="bg-muted/50 text-muted-foreground text-xs uppercase tracking-wider text-left border-b border-border">
                     <tr>
                       <th className="px-6 py-4 font-medium">Lead Info</th>
-                      <th className="px-6 py-4 font-medium">Interest</th>
+                      <th className="px-6 py-4 font-medium">Interest &amp; Product</th>
                       <th className="px-6 py-4 font-medium">Stage</th>
                       <th className="px-6 py-4 font-medium">Assigned To</th>
-                      <th className="px-6 py-4 font-medium">Follow-up</th>
+                      <th className="px-6 py-4 font-medium">Follow-up / Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -452,8 +779,16 @@ export default function AdminCrmLeadRegisterPage() {
                           </td>
                           <td className="px-6 py-4">
                             <span className="inline-flex items-center px-2 py-1 rounded text-xs font-medium bg-muted">
-                              {row.interested_plan_type?.replace("_", " ") || "Not specified"}
+                              {row.interested_plan_type === "LUCKY_PLAN"
+                                ? "SFEMI"
+                                : row.interested_plan_type?.replace("_", " ") || "Not specified"}
                             </span>
+                            {row.product_name ? (
+                              <div className="mt-1 text-xs font-medium text-foreground">{row.product_name}</div>
+                            ) : null}
+                            {row.notes ? (
+                              <div className="mt-0.5 line-clamp-1 max-w-[220px] text-[11px] text-muted-foreground">{row.notes}</div>
+                            ) : null}
                           </td>
                           <td className="px-6 py-4">
                             <span className={cn("inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border", STAGE_BADGE[row.stage] || "bg-gray-100 text-muted-foreground border-gray-200")}>
@@ -471,13 +806,31 @@ export default function AdminCrmLeadRegisterPage() {
                           </td>
                           <td className="px-6 py-4">
                             {row.next_follow_up_at ? (
-                              <div className={cn("flex items-center gap-1.5 text-xs font-medium", overdue ? "text-orange-600" : "text-muted-foreground")}>
+                              <div className={cn("flex items-center gap-1.5 text-xs font-medium", overdue ? "text-rose-600" : "text-muted-foreground")}>
                                 <Clock className="w-3.5 h-3.5" />
                                 {formatDt(row.next_follow_up_at)}
                               </div>
                             ) : (
-                              <span className="text-muted-foreground text-xs">—</span>
+                              <span className="text-muted-foreground text-xs">No follow-up set</span>
                             )}
+                            <div className="mt-2 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                              {row.phone ? (
+                                <a
+                                  href={`tel:${row.phone}`}
+                                  className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium hover:bg-muted"
+                                >
+                                  <Phone className="w-3 h-3" /> Call
+                                </a>
+                              ) : null}
+                              <a
+                                href={buildLeadWhatsAppUrl(row)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                              >
+                                <MessageCircle className="w-3 h-3" /> WhatsApp
+                              </a>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -602,6 +955,316 @@ export default function AdminCrmLeadRegisterPage() {
               </div>
             )}
           </div>
+        </div>
+      )}
+      {/* -- Non-Stock Item Demand (Customer Database) Tab ----- */}
+      {activeTab === "demand" && (
+        <div className="space-y-5">
+          {demandNotice ? (
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm font-medium text-emerald-800 dark:text-emerald-200">
+              {demandNotice}
+            </div>
+          ) : null}
+
+          <form
+            onSubmit={(e) => void handleQuickDemandSubmit(e)}
+            className="rounded-xl border border-amber-500/30 bg-card p-5 shadow-sm space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-foreground">Quick Log Non-Stock Item Enquiry / Price Ask</h3>
+                <p className="text-xs text-muted-foreground">
+                  Walk-in বা ফোন কাস্টমার যে জিনিসটা স্টোরে নেই বা দাম জানতে চেয়েছে, ১০ সেকেন্ডে এখানে সেভ করুন — সরাসরি Purchase Needs-এ চলে যাবে।
+                </p>
+              </div>
+              <Link
+                href="/admin/inventory/purchase-needs"
+                className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+              >
+                Open Purchase Needs (PO) <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-6 gap-2.5">
+              <input
+                type="text"
+                required
+                placeholder="Missing item name / size / brand *"
+                value={quickDemandForm.item_name}
+                onChange={(e) => setQuickDemandForm({ ...quickDemandForm, item_name: e.target.value })}
+                className="md:col-span-2 h-9 rounded-md border border-input bg-background px-3 text-xs"
+              />
+              <input
+                type="number"
+                min="1"
+                placeholder="Qty"
+                value={quickDemandForm.quantity}
+                onChange={(e) => setQuickDemandForm({ ...quickDemandForm, quantity: e.target.value })}
+                className="h-9 rounded-md border border-input bg-background px-3 text-xs"
+              />
+              <input
+                type="text"
+                placeholder="Customer name"
+                value={quickDemandForm.customer_name}
+                onChange={(e) => setQuickDemandForm({ ...quickDemandForm, customer_name: e.target.value })}
+                className="h-9 rounded-md border border-input bg-background px-3 text-xs"
+              />
+              <input
+                type="tel"
+                placeholder="Phone (optional)"
+                value={quickDemandForm.customer_phone}
+                onChange={(e) => setQuickDemandForm({ ...quickDemandForm, customer_phone: e.target.value })}
+                className="h-9 rounded-md border border-input bg-background px-3 text-xs"
+              />
+              <input
+                type="text"
+                placeholder="Budget / Asked ₹"
+                value={quickDemandForm.asked_price_or_budget}
+                onChange={(e) => setQuickDemandForm({ ...quickDemandForm, asked_price_or_budget: e.target.value })}
+                className="h-9 rounded-md border border-input bg-background px-3 text-xs"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                value={quickDemandForm.enquiry_type}
+                onChange={(e) => setQuickDemandForm({ ...quickDemandForm, enquiry_type: e.target.value })}
+                className="h-9 rounded-md border border-input bg-background px-3 text-xs"
+              >
+                <option value="PRICE_ASK">Price Ask Only</option>
+                <option value="WANT_TO_ORDER">Ready to Order (Bring Stock)</option>
+              </select>
+              <input
+                type="text"
+                placeholder="Color / brand / area / note..."
+                value={quickDemandForm.note}
+                onChange={(e) => setQuickDemandForm({ ...quickDemandForm, note: e.target.value })}
+                className="flex-1 min-w-[200px] h-9 rounded-md border border-input bg-background px-3 text-xs"
+              />
+              <button
+                type="submit"
+                disabled={quickDemandBusy}
+                className="h-9 rounded-md bg-amber-600 px-4 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {quickDemandBusy ? "Saving..." : "+ Log Missing Item"}
+              </button>
+            </div>
+          </form>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative w-full max-w-sm">
+              <Search className="w-4 h-4 absolute left-3 top-2.5 text-muted-foreground" />
+              <input
+                type="text"
+                placeholder="Search missing item, customer or phone..."
+                value={demandSearch}
+                onChange={(e) => setDemandSearch(e.target.value)}
+                className="w-full h-9 pl-9 pr-3 rounded-lg border border-border bg-background text-sm"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5 text-[11px] font-bold">
+                {([
+                  ["bn", "বাংলা WA"],
+                  ["hi", "हिन्दी WA"],
+                  ["en", "EN WA"],
+                ] as Array<[NotifyLang, string]>).map(([code, lbl]) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => setNotifyLang(code)}
+                    className={`rounded-md px-2.5 py-1 transition ${
+                      notifyLang === code
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs text-muted-foreground">
+                {demandData?.unique_items ?? 0} unique item(s) · {demandData?.total_entries ?? 0} enquiries
+              </span>
+            </div>
+          </div>
+
+          {/* Buying Signal Filter Pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSignalFilter("")}
+              className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                signalFilter === ""
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-card text-muted-foreground hover:bg-muted"
+              }`}
+            >
+              All ({demandData?.unique_items ?? 0})
+            </button>
+            {(["STOCK_NOW", "TRIAL_1_PC", "WATCH_PREORDER"] as BuyingSignal[]).map((sig) => (
+              <button
+                key={sig}
+                type="button"
+                onClick={() => setSignalFilter(signalFilter === sig ? "" : sig)}
+                className={`rounded-full border px-3 py-1 text-xs font-bold transition ${
+                  signalFilter === sig
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : BUYING_SIGNAL_META[sig].badge
+                }`}
+              >
+                {BUYING_SIGNAL_META[sig].label} ({demandData?.signal_counts?.[sig] ?? 0})
+              </button>
+            ))}
+          </div>
+
+          <div className="bg-card border border-border rounded-xl overflow-hidden">
+            <div className="px-5 py-3 border-b border-border bg-muted/40 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+              Most Requested Non-Stock Products (Stock Intelligence &amp; Back-in-Stock Recall)
+            </div>
+            {demandLoading ? (
+              <div className="p-10 text-center text-sm text-muted-foreground animate-pulse">Loading demand database...</div>
+            ) : !demandData || demandData.grouped_by_item.length === 0 ? (
+              <div className="p-10">
+                <EmptyState
+                  title="No non-stock enquiries logged yet"
+                  description="Use the quick form above whenever a walk-in or phone visitor asks for a product you do not carry in stock."
+                  tone="info"
+                />
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-sm">
+                  <thead className="bg-muted/30 text-muted-foreground text-xs uppercase tracking-wider text-left border-b border-border">
+                    <tr>
+                      <th className="px-5 py-3 font-medium">Requested Product</th>
+                      <th className="px-5 py-3 font-medium">Buying Signal</th>
+                      <th className="px-5 py-3 font-medium">Demand</th>
+                      <th className="px-5 py-3 font-medium">Price Band (Asked ₹)</th>
+                      <th className="px-5 py-3 font-medium">Back-in-Stock Recall (WhatsApp)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {demandData.grouped_by_item
+                      .filter((g) => !signalFilter || (g.buying_signal ?? "WATCH_PREORDER") === signalFilter)
+                      .map((g) => {
+                        const sig = g.buying_signal ?? "WATCH_PREORDER";
+                        const meta = BUYING_SIGNAL_META[sig];
+                        const contacts = g.customer_contacts ?? [];
+                        const priceBand = g.avg_budget
+                          ? g.min_budget && g.max_budget && g.min_budget !== g.max_budget
+                            ? `Avg ₹${Number(g.avg_budget).toLocaleString("en-IN")} (₹${Number(g.min_budget).toLocaleString("en-IN")}–₹${Number(g.max_budget).toLocaleString("en-IN")})`
+                            : `Avg ₹${Number(g.avg_budget).toLocaleString("en-IN")}`
+                          : g.latest_budget || "—";
+                        return (
+                          <tr key={g.item_name} className="hover:bg-muted/20 align-top">
+                            <td className="px-5 py-3">
+                              <div className="font-semibold text-foreground">{g.item_name}</div>
+                              {g.buying_signal_reason ? (
+                                <div className="mt-0.5 text-[11px] text-muted-foreground">{g.buying_signal_reason}</div>
+                              ) : null}
+                            </td>
+                            <td className="px-5 py-3">
+                              <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${meta.badge}`}>
+                                {meta.label}
+                              </span>
+                            </td>
+                            <td className="px-5 py-3 text-xs">
+                              <div className="font-bold text-foreground">
+                                {g.enquiry_count} ask(s) · Qty {parseFloat(g.total_qty).toLocaleString("en-IN")}
+                              </div>
+                              <div className="text-muted-foreground">
+                                {g.ready_to_order_count ?? 0} order · {g.price_ask_count ?? 0} price ask
+                              </div>
+                            </td>
+                            <td className="px-5 py-3 text-xs font-medium text-foreground">{priceBand}</td>
+                            <td className="px-5 py-3">
+                              {contacts.length > 0 ? (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {contacts.slice(0, 4).map((c, idx) =>
+                                    c.phone ? (
+                                      <a
+                                        key={`${c.phone}-${idx}`}
+                                        href={buildBackInStockWaUrl(g.item_name, c.name, c.phone, notifyLang)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                                      >
+                                        <MessageCircle className="w-3 h-3" /> {c.name}
+                                      </a>
+                                    ) : (
+                                      <span key={`${c.name}-${idx}`} className="rounded bg-muted px-2 py-1 text-[11px] text-muted-foreground">
+                                        {c.name}
+                                      </span>
+                                    )
+                                  )}
+                                  {contacts.length > 4 ? (
+                                    <span className="self-center text-[11px] text-muted-foreground">+{contacts.length - 4} more</span>
+                                  ) : null}
+                                </div>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">Walk-in (no phone)</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {demandData && demandData.results.length > 0 ? (
+            <div className="bg-card border border-border rounded-xl overflow-hidden">
+              <div className="px-5 py-3 border-b border-border bg-muted/40 text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Individual Customer Enquiry Log
+              </div>
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-xs">
+                  <thead className="bg-muted/20 text-muted-foreground uppercase text-left border-b border-border">
+                    <tr>
+                      <th className="px-4 py-2.5">Need No</th>
+                      <th className="px-4 py-2.5">Item</th>
+                      <th className="px-4 py-2.5">Qty</th>
+                      <th className="px-4 py-2.5">Customer / Phone</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5">Note</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {demandData.results.map((r) => (
+                      <tr key={r.id} className="hover:bg-muted/20">
+                        <td className="px-4 py-2.5 font-mono">{r.need_no}</td>
+                        <td className="px-4 py-2.5 font-semibold text-foreground">{r.item_name}</td>
+                        <td className="px-4 py-2.5">{parseFloat(r.quantity)}</td>
+                        <td className="px-4 py-2.5">
+                          <div>{r.customer_name || "Walk-in"}</div>
+                          {r.customer_phone ? (
+                            <div className="mt-0.5 flex items-center gap-2">
+                              <a href={`tel:${r.customer_phone}`} className="text-primary hover:underline">{r.customer_phone}</a>
+                              <a
+                                href={buildBackInStockWaUrl(r.item_name, r.customer_name, r.customer_phone, notifyLang)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-0.5 text-emerald-700 hover:underline dark:text-emerald-300"
+                              >
+                                <MessageCircle className="w-3 h-3" /> Notify
+                              </a>
+                            </div>
+                          ) : null}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span className="rounded bg-muted px-2 py-0.5 font-semibold">{r.status}</span>
+                        </td>
+                        <td className="px-4 py-2.5 max-w-[260px] truncate text-muted-foreground" title={r.note}>
+                          {r.asked_price_or_budget ? `[₹${r.asked_price_or_budget}] ` : ""}{r.note}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
         </div>
       )}
     </ERPPageShell>

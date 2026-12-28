@@ -11,6 +11,7 @@ from api.v1.views.admin_crm_module import AdminCrmLeadAssignView
 from api.v1.views.admin_crm_module import AdminCrmLeadConvertView
 from api.v1.views.admin_crm_module import AdminCrmLeadDetailView
 from api.v1.views.admin_crm_module import AdminCrmLeadListCreateView
+from api.v1.views.admin_crm_module import AdminCrmNonStockDemandView
 from api.v1.views.admin_crm_module import AdminCrmLeadOpportunityListCreateView
 from api.v1.views.admin_crm_module import AdminCrmLeadReconcileAllView
 from api.v1.views.admin_crm_module import AdminCrmLeadReconcileView
@@ -72,6 +73,7 @@ urlpatterns = [
     path("erp/today-work/", AdminErpTodayWorkView.as_view()),
     path("crm/workspace/", AdminCrmWorkspaceView.as_view()),
     path("crm/internal/leads/", AdminCrmLeadListCreateView.as_view()),
+    path("crm/internal/leads/non-stock-demand/", AdminCrmNonStockDemandView.as_view()),
     path("crm/internal/leads/<int:pk>/", AdminCrmLeadDetailView.as_view()),
     path("crm/internal/leads/<int:pk>/stage/", AdminCrmLeadStageUpdateView.as_view()),
     path("crm/internal/leads/<int:pk>/assign/", AdminCrmLeadAssignView.as_view()),

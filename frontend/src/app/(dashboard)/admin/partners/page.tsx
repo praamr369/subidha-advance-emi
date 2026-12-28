@@ -288,7 +288,9 @@ export default function AdminPartnersPage() {
         ) : null}
       </div>
 
-      {activeTab === "outreach" ? <PartnerOutreachTab /> : null}
+      {activeTab === "outreach" ? (
+        <PartnerOutreachTab onViewActivePartners={() => setActiveTab("partners")} />
+      ) : null}
 
       {activeTab === "partners" && loading ? <LoadingBlock label="Loading partners..." /> : null}
 

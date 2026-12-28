@@ -134,7 +134,11 @@ function buildPartnerInviteUrl(lead: PartnerOutreachLeadRow): string {
     : `https://wa.me/?text=${encoded}`;
 }
 
-export default function PartnerOutreachTab() {
+export default function PartnerOutreachTab({
+  onViewActivePartners,
+}: {
+  onViewActivePartners?: () => void;
+}) {
   const [data, setData] = useState<OutreachListPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -266,7 +270,11 @@ export default function PartnerOutreachTab() {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const res = await apiFetch<{ created: number; skipped_duplicates_or_blank: number }>(
+      const res = await apiFetch<{
+        created: number;
+        merged_updated?: number;
+        skipped_duplicates_or_blank: number;
+      }>(
         "/admin/partner-outreach/import-csv/",
         {
           method: "POST",
@@ -274,7 +282,7 @@ export default function PartnerOutreachTab() {
         }
       );
       setNotice(
-        `CSV imported: ${res.created} added, ${res.skipped_duplicates_or_blank} duplicate/blank skipped.`
+        `CSV imported: ${res.created} added, ${res.merged_updated ?? 0} existing enriched, ${res.skipped_duplicates_or_blank} duplicate/blank skipped.`
       );
       setPage(1);
       await load();
@@ -291,7 +299,12 @@ export default function PartnerOutreachTab() {
     setNotice(null);
     setError(null);
     try {
-      const res = await apiFetch<{ fetched: number; created: number; skipped_existing: number }>(
+      const res = await apiFetch<{
+        fetched: number;
+        created: number;
+        merged_updated?: number;
+        skipped_existing: number;
+      }>(
         "/admin/partner-outreach/google-places-import/",
         {
           method: "POST",
@@ -299,7 +312,7 @@ export default function PartnerOutreachTab() {
         }
       );
       setNotice(
-        `Google Places API imported ${res.created} new lead(s) (${res.skipped_existing} already saved, ${res.fetched} fetched).`
+        `Google Places API imported ${res.created} new lead(s), enriched ${res.merged_updated ?? 0} existing (${res.skipped_existing} duplicates skipped, ${res.fetched} fetched).`
       );
       setShowPlacesModal(false);
       setPage(1);
@@ -339,10 +352,20 @@ export default function PartnerOutreachTab() {
           <div className="text-xs uppercase tracking-wide text-muted-foreground">In Outreach</div>
           <div className="mt-1 text-xl font-semibold text-card-foreground">{summary.contacted}</div>
         </div>
-        <div className="rounded-xl border border-border bg-card p-3.5 shadow-sm">
+        <button
+          type="button"
+          onClick={() => onViewActivePartners?.()}
+          className="rounded-xl border border-border bg-card p-3.5 text-left shadow-sm transition hover:border-primary/50 hover:bg-muted/30"
+          title="View Registered Partners list"
+        >
           <div className="text-xs uppercase tracking-wide text-muted-foreground">Active SFEMI Partners</div>
-          <div className="mt-1 text-xl font-semibold text-card-foreground">{summary.active_partners}</div>
-        </div>
+          <div className="mt-1 flex items-center justify-between text-xl font-semibold text-card-foreground">
+            <span>{summary.active_partners}</span>
+            {onViewActivePartners ? (
+              <span className="text-[11px] font-medium text-primary">View list →</span>
+            ) : null}
+          </div>
+        </button>
         <div className="rounded-xl border border-border bg-card p-3.5 shadow-sm">
           <div className="text-xs uppercase tracking-wide text-muted-foreground">Skip (Direct Cash)</div>
           <div className="mt-1 text-xl font-semibold text-muted-foreground">{summary.skip_count}</div>
@@ -401,6 +424,16 @@ export default function PartnerOutreachTab() {
               {data?.google_places_configured ? "Ready" : "Key Needed"}
             </span>
           </button>
+
+          {onViewActivePartners ? (
+            <button
+              type="button"
+              onClick={onViewActivePartners}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-xs font-semibold text-primary transition hover:bg-primary/20"
+            >
+              View Registered Partners →
+            </button>
+          ) : null}
 
           <button
             type="button"

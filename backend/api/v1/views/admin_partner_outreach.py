@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import urllib.parse
 
 import requests
@@ -39,6 +40,70 @@ from crm.models import (
 def _maps_search_url(name: str, zone: str = "", address: str = "") -> str:
     q = " ".join(part for part in [name, zone or address, "Asansol"] if part).strip()
     return f"https://www.google.com/maps/search/{urllib.parse.quote(q)}"
+
+
+def _normalize_phone_10(raw: str) -> str:
+    txt = (raw or "").strip()
+    if not txt or txt.lower().startswith("verify"):
+        return ""
+    digits = re.sub(r"\D", "", txt)
+    if len(digits) >= 10:
+        return digits[-10:]
+    return ""
+
+
+def _normalize_name_key(raw: str) -> str:
+    txt = (raw or "").strip().lower()
+    txt = re.sub(r"[^a-z0-9\s]+", " ", txt)
+    return re.sub(r"\s+", " ", txt).strip()
+
+
+def _normalize_zone_key(raw: str) -> str:
+    return _normalize_name_key(raw)
+
+
+def _match_existing_lead(
+    place_id: str | None,
+    phone10: str,
+    name_key: str,
+    zone_key: str,
+    by_place_id: dict[str, PartnerOutreachLead],
+    by_phone10: dict[str, PartnerOutreachLead],
+    by_name: dict[str, list[PartnerOutreachLead]],
+) -> PartnerOutreachLead | None:
+    """
+    3-tier cross-source duplicate matching (Google Places API <-> CSV <-> manual):
+      1. Exact Google Place ID
+      2. Last-10-digit normalized phone number
+      3. Normalized business name + matching zone (or either zone blank/substring)
+    """
+    if place_id and place_id in by_place_id:
+        return by_place_id[place_id]
+    if phone10 and phone10 in by_phone10:
+        return by_phone10[phone10]
+    if name_key and name_key in by_name:
+        for cand in by_name[name_key]:
+            cand_zone = _normalize_zone_key(cand.zone)
+            if not zone_key or not cand_zone or zone_key == cand_zone or zone_key in cand_zone or cand_zone in zone_key:
+                return cand
+    return None
+
+
+def _backfill_blank_fields(existing: PartnerOutreachLead, incoming: dict) -> bool:
+    """
+    Non-destructive enrichment: fills ONLY empty fields on an existing matched lead.
+    Never overwrites populated phone numbers, notes, statuses, or names.
+    """
+    changed = False
+    for field in ("google_place_id", "phone", "email", "address", "ward_or_gp", "category", "zone", "handle_or_url", "google_maps_url"):
+        new_val = incoming.get(field)
+        if not new_val:
+            continue
+        cur_val = getattr(existing, field, None)
+        if not cur_val or (field == "google_maps_url" and "/maps/search/" in str(cur_val) and "/maps/search/" not in str(new_val)):
+            setattr(existing, field, new_val)
+            changed = True
+    return changed
 
 
 def _serialize_lead(lead: PartnerOutreachLead) -> dict:
@@ -279,7 +344,11 @@ class AdminPartnerOutreachImportCsvView(APIView):
     """
     POST /api/v1/admin/partner-outreach/import-csv/
     Accepts multipart 'file' CSV exported from Excel/Sheets/Google Maps.
-    Deduplicates safely on case-insensitive (name + zone).
+    3-tier cross-source deduplication:
+      1) google_place_id (if present in CSV)
+      2) last-10-digit normalized phone
+      3) normalized name + zone (or either zone blank/substring)
+    Non-destructively enriches blank fields on existing matched leads.
     """
 
     permission_classes = [IsAdmin]
@@ -307,14 +376,29 @@ class AdminPartnerOutreachImportCsvView(APIView):
                     return str(lower_map[k.lower()]).strip()
             return ""
 
-        existing_keys = {
-            (n.strip().lower(), z.strip().lower())
-            for n, z in PartnerOutreachLead.objects.values_list("name", "zone")
-        }
+        existing_leads = list(PartnerOutreachLead.objects.all())
+        by_place_id: dict[str, PartnerOutreachLead] = {}
+        by_phone10: dict[str, PartnerOutreachLead] = {}
+        by_name: dict[str, list[PartnerOutreachLead]] = {}
+        for lead in existing_leads:
+            if lead.google_place_id:
+                by_place_id[lead.google_place_id] = lead
+            p10 = _normalize_phone_10(lead.phone)
+            if p10:
+                by_phone10.setdefault(p10, lead)
+            nk = _normalize_name_key(lead.name)
+            if nk:
+                by_name.setdefault(nk, []).append(lead)
+
+        seen_in_file_places: set[str] = set()
+        seen_in_file_phones: set[str] = set()
+        seen_in_file_name_zones: set[tuple[str, str]] = set()
 
         created_count = 0
+        merged_updated = 0
         skipped_count = 0
-        batch: list[PartnerOutreachLead] = []
+        to_create: list[PartnerOutreachLead] = []
+        to_update_map: dict[int, PartnerOutreachLead] = {}
         user = request.user if request.user.is_authenticated else None
 
         for row in reader:
@@ -323,48 +407,93 @@ class AdminPartnerOutreachImportCsvView(APIView):
                 skipped_count += 1
                 continue
             zone = pick(row, "zone", "Zone / Micro-Area", "area", "city")
-            dedup_key = (name.lower(), zone.lower())
-            if dedup_key in existing_keys:
-                skipped_count += 1
-                continue
-            existing_keys.add(dedup_key)
-
             phone_raw = pick(row, "phone", "Phone / WhatsApp", "Public Contact / Email", "mobile")
             if phone_raw.lower().startswith("verify"):
                 phone_raw = ""
+            place_id = pick(row, "google_place_id", "place_id", "Place ID")[:160] or None
+            phone10 = _normalize_phone_10(phone_raw)
+            name_key = _normalize_name_key(name)
+            zone_key = _normalize_zone_key(zone)
+
             address = pick(row, "address", "Address / Landmark", "location")
             maps_url = pick(row, "google_maps_url", "Google Maps Link", "url")
             if not maps_url.startswith("http"):
                 maps_url = _maps_search_url(name, zone, address)
 
-            batch.append(
-                PartnerOutreachLead(
-                    name=name[:200],
-                    category=pick(row, "category", "Category", "Type")[:100],
-                    zone=zone[:100],
-                    ward_or_gp=pick(row, "ward_or_gp", "AMC Ward / GP", "ward")[:100],
-                    address=address[:300],
-                    phone=phone_raw[:60],
-                    email=pick(row, "email", "Email")[:120],
-                    source=PartnerOutreachSource.CSV_IMPORT,
-                    sfemi_fit=_normalize_fit(pick(row, "sfemi_fit", "SFEMI Target Fit (Tier 2/3)", "SFEMI Fit")),
-                    priority=_normalize_priority(pick(row, "priority", "Priority")),
-                    status=_normalize_status(pick(row, "status", "Status")),
-                    handle_or_url=pick(row, "handle_or_url", "Handle / Website / Area")[:255],
-                    google_maps_url=maps_url[:500],
-                    notes=pick(row, "notes", "Notes", "Notes / Verification"),
-                    created_by=user,
-                )
+            incoming_fields = {
+                "google_place_id": place_id,
+                "phone": phone_raw[:60],
+                "email": pick(row, "email", "Email")[:120],
+                "address": address[:300],
+                "ward_or_gp": pick(row, "ward_or_gp", "AMC Ward / GP", "ward")[:100],
+                "category": pick(row, "category", "Category", "Type")[:100],
+                "zone": zone[:100],
+                "handle_or_url": pick(row, "handle_or_url", "Handle / Website / Area")[:255],
+                "google_maps_url": maps_url[:500],
+            }
+
+            existing = _match_existing_lead(place_id, phone10, name_key, zone_key, by_place_id, by_phone10, by_name)
+            if existing is not None:
+                if existing.id is not None and _backfill_blank_fields(existing, incoming_fields):
+                    to_update_map[existing.id] = existing
+                    merged_updated += 1
+                    if existing.google_place_id:
+                        by_place_id[existing.google_place_id] = existing
+                    if phone10:
+                        by_phone10.setdefault(phone10, existing)
+                else:
+                    skipped_count += 1
+                continue
+
+            if (
+                (place_id and place_id in seen_in_file_places)
+                or (phone10 and phone10 in seen_in_file_phones)
+                or ((name_key, zone_key) in seen_in_file_name_zones)
+            ):
+                skipped_count += 1
+                continue
+
+            if place_id:
+                seen_in_file_places.add(place_id)
+            if phone10:
+                seen_in_file_phones.add(phone10)
+            seen_in_file_name_zones.add((name_key, zone_key))
+
+            new_lead = PartnerOutreachLead(
+                name=name[:200],
+                category=incoming_fields["category"],
+                zone=incoming_fields["zone"],
+                ward_or_gp=incoming_fields["ward_or_gp"],
+                address=incoming_fields["address"],
+                phone=incoming_fields["phone"],
+                email=incoming_fields["email"],
+                source=PartnerOutreachSource.CSV_IMPORT,
+                sfemi_fit=_normalize_fit(pick(row, "sfemi_fit", "SFEMI Target Fit (Tier 2/3)", "SFEMI Fit")),
+                priority=_normalize_priority(pick(row, "priority", "Priority")),
+                status=_normalize_status(pick(row, "status", "Status")),
+                handle_or_url=incoming_fields["handle_or_url"],
+                google_maps_url=incoming_fields["google_maps_url"],
+                google_place_id=place_id,
+                notes=pick(row, "notes", "Notes", "Notes / Verification"),
+                created_by=user,
             )
+            to_create.append(new_lead)
             created_count += 1
 
-        if batch:
-            with transaction.atomic():
-                PartnerOutreachLead.objects.bulk_create(batch, batch_size=200)
+        with transaction.atomic():
+            if to_update_map:
+                PartnerOutreachLead.objects.bulk_update(
+                    list(to_update_map.values()),
+                    ["google_place_id", "phone", "email", "address", "ward_or_gp", "category", "zone", "handle_or_url", "google_maps_url", "updated_at"],
+                    batch_size=200,
+                )
+            if to_create:
+                PartnerOutreachLead.objects.bulk_create(to_create, batch_size=200)
 
         return Response(
             {
                 "created": created_count,
+                "merged_updated": merged_updated,
                 "skipped_duplicates_or_blank": skipped_count,
             },
             status=status.HTTP_201_CREATED,
@@ -434,17 +563,29 @@ class AdminPartnerOutreachGooglePlacesImportView(APIView):
             )
 
         places = (resp.json() or {}).get("places") or []
+        existing_leads = list(PartnerOutreachLead.objects.all())
+        by_place_id: dict[str, PartnerOutreachLead] = {}
+        by_phone10: dict[str, PartnerOutreachLead] = {}
+        by_name: dict[str, list[PartnerOutreachLead]] = {}
+        for lead in existing_leads:
+            if lead.google_place_id:
+                by_place_id[lead.google_place_id] = lead
+            p10 = _normalize_phone_10(lead.phone)
+            if p10:
+                by_phone10.setdefault(p10, lead)
+            nk = _normalize_name_key(lead.name)
+            if nk:
+                by_name.setdefault(nk, []).append(lead)
+
         created = 0
+        merged_updated = 0
         skipped = 0
         user = request.user if request.user.is_authenticated else None
 
         for place in places:
-            place_id = str(place.get("id") or "").strip() or None
+            place_id = str(place.get("id") or "").strip()[:160] or None
             display_name = ((place.get("displayName") or {}).get("text") or "").strip()
             if not display_name:
-                skipped += 1
-                continue
-            if place_id and PartnerOutreachLead.objects.filter(google_place_id=place_id).exists():
                 skipped += 1
                 continue
 
@@ -452,8 +593,37 @@ class AdminPartnerOutreachGooglePlacesImportView(APIView):
             phone = str(place.get("nationalPhoneNumber") or place.get("internationalPhoneNumber") or "").strip()
             maps_uri = str(place.get("googleMapsUri") or "").strip() or _maps_search_url(display_name, zone, addr)
             website = str(place.get("websiteUri") or "").strip()
+            phone10 = _normalize_phone_10(phone)
+            name_key = _normalize_name_key(display_name)
+            zone_key = _normalize_zone_key(zone)
 
-            PartnerOutreachLead.objects.create(
+            existing = _match_existing_lead(place_id, phone10, name_key, zone_key, by_place_id, by_phone10, by_name)
+            if existing is not None:
+                incoming_fields = {
+                    "google_place_id": place_id,
+                    "phone": phone[:60],
+                    "address": addr[:300],
+                    "ward_or_gp": ward_or_gp,
+                    "category": category,
+                    "zone": zone,
+                    "handle_or_url": website[:255],
+                    "google_maps_url": maps_uri[:500],
+                }
+                if _backfill_blank_fields(existing, incoming_fields):
+                    existing.save(update_fields=[
+                        "google_place_id", "phone", "address", "ward_or_gp",
+                        "category", "zone", "handle_or_url", "google_maps_url", "updated_at",
+                    ])
+                    merged_updated += 1
+                    if existing.google_place_id:
+                        by_place_id[existing.google_place_id] = existing
+                    if phone10:
+                        by_phone10.setdefault(phone10, existing)
+                else:
+                    skipped += 1
+                continue
+
+            new_lead = PartnerOutreachLead.objects.create(
                 name=display_name[:200],
                 category=category,
                 zone=zone,
@@ -470,6 +640,12 @@ class AdminPartnerOutreachGooglePlacesImportView(APIView):
                 notes=f"Imported via Google Places API query: {query}",
                 created_by=user,
             )
+            if place_id:
+                by_place_id[place_id] = new_lead
+            if phone10:
+                by_phone10.setdefault(phone10, new_lead)
+            if name_key:
+                by_name.setdefault(name_key, []).append(new_lead)
             created += 1
 
         return Response(
@@ -477,6 +653,7 @@ class AdminPartnerOutreachGooglePlacesImportView(APIView):
                 "configured": True,
                 "fetched": len(places),
                 "created": created,
+                "merged_updated": merged_updated,
                 "skipped_existing": skipped,
             },
             status=status.HTTP_201_CREATED,
