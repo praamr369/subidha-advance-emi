@@ -565,6 +565,12 @@ def get_resolved_document_print_payload(
     if not logo_url and identity.get("public_logo_url"):
         logo_url = str(identity["public_logo_url"])
     signature_url = _build_media_url(getattr(resolved_settings, "authorized_signature", None), request=request) if resolved_settings else ""
+    from subscriptions.services.pdf_branding_service import (
+        list_pdf_theme_catalog,
+        resolve_pdf_theme_palette,
+    )
+    theme_key = str(getattr(resolved_settings, "theme_key", "HERITAGE_IVORY") or "HERITAGE_IVORY").upper() if resolved_settings else "HERITAGE_IVORY"
+    custom_colors = (getattr(resolved_settings, "custom_theme_colors", None) or {}) if resolved_settings else {}
 
     payload = {
         **identity,
@@ -577,6 +583,20 @@ def get_resolved_document_print_payload(
         "authorized_signatory_label": (getattr(resolved_settings, "authorized_signatory_label", "") or "Authorized Signature").strip() if resolved_settings else "Authorized Signature",
         "customer_signature_label": (getattr(resolved_settings, "customer_signature_label", "") or "Customer Signature").strip() if resolved_settings else "Customer Signature",
         "document_layout_density": getattr(resolved_settings, "document_layout_density", "COMFORTABLE") if resolved_settings else "COMFORTABLE",
+        "theme_key": theme_key,
+        "custom_theme_colors": custom_colors,
+        "resolved_theme_palette": resolve_pdf_theme_palette(theme_key, custom_colors),
+        "theme_catalog": list_pdf_theme_catalog(),
+        "paper_size": getattr(resolved_settings, "paper_size", "A4") if resolved_settings else "A4",
+        "header_style": getattr(resolved_settings, "header_style", "STANDARD") if resolved_settings else "STANDARD",
+        "page_margin": getattr(resolved_settings, "page_margin", "NORMAL") if resolved_settings else "NORMAL",
+        "font_scale": getattr(resolved_settings, "font_scale", "NORMAL") if resolved_settings else "NORMAL",
+        "copy_label": (getattr(resolved_settings, "copy_label", "") or "ORIGINAL FOR RECIPIENT").strip() if resolved_settings else "ORIGINAL FOR RECIPIENT",
+        "show_bank_details": bool(getattr(resolved_settings, "show_bank_details", True)) if resolved_settings else True,
+        "show_receiver_signature": bool(getattr(resolved_settings, "show_receiver_signature", True)) if resolved_settings else True,
+        "show_tax_column": bool(getattr(resolved_settings, "show_tax_column", True)) if resolved_settings else True,
+        "show_discount_column": bool(getattr(resolved_settings, "show_discount_column", True)) if resolved_settings else True,
+        "show_amount_in_words": bool(getattr(resolved_settings, "show_amount_in_words", True)) if resolved_settings else True,
         "show_watermark": bool(getattr(resolved_settings, "show_watermark", True)) if resolved_settings else True,
         "show_logo": bool(getattr(resolved_settings, "show_logo", True)) if resolved_settings else True,
         "show_upi_qr": bool(getattr(resolved_settings, "show_upi_qr", True)) if resolved_settings else True,

@@ -48,6 +48,11 @@ from api.v1.views.admin_finance_gaps import AdminPaymentReversalActionView
 from api.v1.views.admin_finance_gaps import AdminPaymentReversalsView
 from api.v1.views.admin_finance_gaps import AdminReconciliationSignOffActionView
 from api.v1.views.admin_finance_gaps import AdminReconciliationSignOffListView
+from api.v1.views.admin_ca_sharing import (
+    AdminCaSharingDownloadView,
+    AdminCaSharingSendView,
+    AdminCaSharingSettingsView,
+)
 from api.v1.views.admin_gstr import AdminGstr2bReconcileView
 from api.v1.views.admin_gstr import AdminGstrReportView
 from api.v1.views.admin_kyc_notifications import kyc_expiry_notify_view
@@ -131,9 +136,12 @@ from api.v1.views.maintenance_views import (
 )
 urlpatterns = [
 
-    # ── GSTR Report + 2B Reconciliation ─────────────────────────────────────
+    # ── GSTR Report + 2B Reconciliation + CA Reports Sharing ────────────────
     path("reports/gstr/", AdminGstrReportView.as_view()),
     path("gstr/2b-reconcile/", AdminGstr2bReconcileView.as_view()),
+    path("compliance/ca-sharing/", AdminCaSharingSettingsView.as_view()),
+    path("compliance/ca-sharing/send/", AdminCaSharingSendView.as_view()),
+    path("compliance/ca-sharing/download/", AdminCaSharingDownloadView.as_view()),
 
     # ── Defaulter Recovery ────────────────────────────────────────────────────
     path("defaulters/", AdminDefaulterListView.as_view()),

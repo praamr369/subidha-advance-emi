@@ -1,5 +1,28 @@
 import { ApiError, apiFetch } from "@/lib/api";
 
+export type PdfThemePalette = {
+  ink: string;
+  muted: string;
+  brown: string;
+  header_bg: string;
+  gold: string;
+  border: string;
+  border_soft: string;
+  ivory: string;
+  cream: string;
+  table_head: string;
+  watermark: string;
+};
+
+export type PdfThemeCatalogItem = {
+  key: string;
+  name: string;
+  category: string;
+  badge?: string;
+  description: string;
+  palette: PdfThemePalette;
+};
+
 export type DocumentPrintSettings = {
   id?: number;
   business_profile?: number | null;
@@ -27,6 +50,20 @@ export type DocumentPrintSettings = {
   authorized_signatory_label?: string;
   customer_signature_label?: string;
   document_layout_density?: "COMFORTABLE" | "COMPACT" | string;
+  theme_key?: string;
+  custom_theme_colors?: Partial<PdfThemePalette>;
+  resolved_theme_palette?: PdfThemePalette;
+  theme_catalog?: PdfThemeCatalogItem[];
+  paper_size?: "A4" | "A5" | "THERMAL_80" | "THERMAL_58" | string;
+  header_style?: "STANDARD" | "CENTERED" | "MINIMAL_LINE" | "SPLIT_BANNER" | string;
+  page_margin?: "NORMAL" | "NARROW" | "WIDE" | string;
+  font_scale?: "SMALL" | "NORMAL" | "LARGE" | string;
+  copy_label?: string;
+  show_bank_details?: boolean;
+  show_receiver_signature?: boolean;
+  show_tax_column?: boolean;
+  show_discount_column?: boolean;
+  show_amount_in_words?: boolean;
   show_watermark?: boolean;
   show_logo?: boolean;
   show_upi_qr?: boolean;

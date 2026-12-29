@@ -6,6 +6,7 @@ import ERPEmptyState from "@/components/erp/ERPEmptyState";
 import ERPErrorState from "@/components/erp/ERPErrorState";
 import ERPLoadingState from "@/components/erp/ERPLoadingState";
 import ERPPageShell from "@/components/erp/ERPPageShell";
+import CaReportsSharingPanel from "@/components/compliance/CaReportsSharingPanel";
 import { ROUTES } from "@/lib/routes";
 import ERPSectionShell from "@/components/erp/ERPSectionShell";
 import {
@@ -222,6 +223,7 @@ export default function GstrReportPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<"b2b" | "b2cs" | "hsn">("b2b");
+  const [sectionTab, setSectionTab] = useState<"reports" | "ca-sharing">("reports");
   const [recon2bJson, setRecon2bJson] = useState("");
   const [recon2bLoading, setRecon2bLoading] = useState(false);
   const [recon2bError, setRecon2bError] = useState<string | null>(null);
@@ -240,7 +242,13 @@ export default function GstrReportPage() {
     }
   }
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      if (sp.get("tab") === "ca-sharing") setSectionTab("ca-sharing");
+    }
+    void load();
+  }, []);
 
   const s = report?.summary;
 
@@ -256,6 +264,35 @@ export default function GstrReportPage() {
       ]}
       statusBadge={{ label: "Admin Only", tone: "info" as const }}
     >
+      <div className="mb-4 flex flex-wrap gap-2 border-b border-border pb-3">
+        <button
+          type="button"
+          onClick={() => setSectionTab("reports")}
+          className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
+            sectionTab === "reports"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "border border-border bg-card text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          GSTR Reports &amp; 2B Reconciliation
+        </button>
+        <button
+          type="button"
+          onClick={() => setSectionTab("ca-sharing")}
+          className={`rounded-xl px-4 py-2 text-sm font-semibold transition ${
+            sectionTab === "ca-sharing"
+              ? "bg-primary text-primary-foreground shadow-sm"
+              : "border border-border bg-card text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          CA Reports Sharing
+        </button>
+      </div>
+
+      {sectionTab === "ca-sharing" ? (
+        <CaReportsSharingPanel />
+      ) : (
+        <>
       {/* Period picker */}
       <ERPSectionShell title="Report Period">
         <div className="flex flex-wrap gap-4 items-end">
@@ -486,6 +523,8 @@ export default function GstrReportPage() {
           }}
         />
       </ERPSectionShell>
+        </>
+      )}
     </ERPPageShell>
   );
 }

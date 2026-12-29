@@ -155,9 +155,34 @@ class DocumentPrintSettingsSerializer(BusinessSetupModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         from contracts.services.document_print_settings_service import resolve_document_print_identity
+        from subscriptions.services.pdf_branding_service import (
+            list_pdf_theme_catalog,
+            resolve_pdf_theme_palette,
+        )
 
         data.update(resolve_document_print_identity(instance))
+        theme_key = str(getattr(instance, "theme_key", "HERITAGE_IVORY") or "HERITAGE_IVORY").upper()
+        custom_colors = getattr(instance, "custom_theme_colors", None) or {}
+        data["resolved_theme_palette"] = resolve_pdf_theme_palette(theme_key, custom_colors)
+        data["theme_catalog"] = list_pdf_theme_catalog()
         return data
+
+    def validate_custom_theme_colors(self, value):
+        import json
+
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return {}
+            try:
+                value = json.loads(raw)
+            except Exception as exc:
+                raise serializers.ValidationError("custom_theme_colors must be valid JSON object.") from exc
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("custom_theme_colors must be a JSON object.")
+        return value
 
     def _validate_image(self, value, max_bytes, label):
         if not value:

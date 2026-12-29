@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import ErrorState from "@/components/feedback/ErrorState";
@@ -87,6 +88,17 @@ export default function AdminComplianceTaxReadinessPage() {
         ) : (
           <p className="text-sm text-muted-foreground">Turnover summary is unavailable.</p>
         )}
+      </WorkspaceSection>
+      <WorkspaceSection
+        title="CA Reports Sharing"
+        description="Configure your Chartered Accountant details, enable monthly auto-sharing, or download GST/Non-GST report packs."
+      >
+        <Link
+          href="/admin/reports/gstr?tab=ca-sharing"
+          className="inline-flex items-center rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-95"
+        >
+          Open CA Reports Sharing →
+        </Link>
       </WorkspaceSection>
     </ERPPageShell>
   );

@@ -33,6 +33,44 @@ class DocumentPrintLayoutDensity(models.TextChoices):
     COMPACT = "COMPACT", "Compact"
 
 
+class DocumentPrintThemeKey(models.TextChoices):
+    HERITAGE_IVORY = "HERITAGE_IVORY", "Subidha Heritage"
+    MODERN_MINIMAL = "MODERN_MINIMAL", "Modern Clean"
+    LUXURY_GOLD = "LUXURY_GOLD", "Luxury Boutique"
+    STYLISH_EMERALD = "STYLISH_EMERALD", "Stylish Showroom"
+    ADVANCED_GST_TALLY = "ADVANCED_GST_TALLY", "Advanced GST (Tally)"
+    ROYAL_BLUE = "ROYAL_BLUE", "Corporate Blue"
+    FESTIVE_CRIMSON = "FESTIVE_CRIMSON", "Festive Special"
+    SIMPLE_MONO = "SIMPLE_MONO", "Simple Ink-Saver"
+    CUSTOM = "CUSTOM", "Custom Theme"
+
+
+class DocumentPrintPaperSize(models.TextChoices):
+    A4 = "A4", "A4 (210 × 297 mm)"
+    A5 = "A5", "A5 (148 × 210 mm)"
+    THERMAL_80 = "THERMAL_80", "Thermal 80mm Roll"
+    THERMAL_58 = "THERMAL_58", "Thermal 58mm Roll"
+
+
+class DocumentPrintHeaderStyle(models.TextChoices):
+    STANDARD = "STANDARD", "Standard Card"
+    CENTERED = "CENTERED", "Centered Classic"
+    MINIMAL_LINE = "MINIMAL_LINE", "Minimal Clean"
+    SPLIT_BANNER = "SPLIT_BANNER", "Split Accent Banner"
+
+
+class DocumentPrintPageMargin(models.TextChoices):
+    NORMAL = "NORMAL", "Normal"
+    NARROW = "NARROW", "Narrow"
+    WIDE = "WIDE", "Wide"
+
+
+class DocumentPrintFontScale(models.TextChoices):
+    SMALL = "SMALL", "Small"
+    NORMAL = "NORMAL", "Normal"
+    LARGE = "LARGE", "Large"
+
+
 class DocumentPrintSettings(BusinessSetupTimeStampedModel):
     """
     Presentation-only settings for branded print/PDF documents.
@@ -77,6 +115,38 @@ class DocumentPrintSettings(BusinessSetupTimeStampedModel):
         choices=DocumentPrintLayoutDensity.choices,
         default=DocumentPrintLayoutDensity.COMFORTABLE,
     )
+    theme_key = models.CharField(
+        max_length=40,
+        choices=DocumentPrintThemeKey.choices,
+        default=DocumentPrintThemeKey.HERITAGE_IVORY,
+    )
+    custom_theme_colors = models.JSONField(default=dict, blank=True)
+    paper_size = models.CharField(
+        max_length=20,
+        choices=DocumentPrintPaperSize.choices,
+        default=DocumentPrintPaperSize.A4,
+    )
+    header_style = models.CharField(
+        max_length=20,
+        choices=DocumentPrintHeaderStyle.choices,
+        default=DocumentPrintHeaderStyle.STANDARD,
+    )
+    page_margin = models.CharField(
+        max_length=16,
+        choices=DocumentPrintPageMargin.choices,
+        default=DocumentPrintPageMargin.NORMAL,
+    )
+    font_scale = models.CharField(
+        max_length=16,
+        choices=DocumentPrintFontScale.choices,
+        default=DocumentPrintFontScale.NORMAL,
+    )
+    copy_label = models.CharField(max_length=40, blank=True, default="ORIGINAL FOR RECIPIENT")
+    show_bank_details = models.BooleanField(default=True)
+    show_receiver_signature = models.BooleanField(default=True)
+    show_tax_column = models.BooleanField(default=True)
+    show_discount_column = models.BooleanField(default=True)
+    show_amount_in_words = models.BooleanField(default=True)
     show_watermark = models.BooleanField(default=True)
     show_logo = models.BooleanField(default=True)
     show_upi_qr = models.BooleanField(default=True)
@@ -133,6 +203,7 @@ class DocumentPrintSettings(BusinessSetupTimeStampedModel):
             "report_footer_note",
             "authorized_signatory_label",
             "customer_signature_label",
+            "copy_label",
         ):
             setattr(self, field, (getattr(self, field, "") or "").strip())
         self.full_clean()

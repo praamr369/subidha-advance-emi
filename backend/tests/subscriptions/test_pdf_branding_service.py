@@ -493,3 +493,165 @@ class AllPdfsComprehensiveBusinessIdentityTests(TestCase):
             text = _extract_pdf_text(raw)
             for token in expected_tokens:
                 self.assertIn(token, text, msg=f"{name} missing business detail token: {token}")
+
+
+class PdfThemeStoreAndPrintSettingsTests(TestCase):
+    """TDD suite for global PDF Theme Store, Custom Theme, Invoice Settings, and Print Settings."""
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from tests.helpers import create_customer_user
+
+        self.client = APIClient()
+        self.admin = create_admin_user(username="theme_admin", phone="9800000001")
+        self.customer_user = create_customer_user(username="theme_cust", phone="9800000002")
+        BusinessProfile.objects.all().delete()
+        from subscriptions.models_document_print_settings import DocumentPrintSettings
+
+        DocumentPrintSettings.objects.all().delete()
+        self.profile = BusinessProfile.objects.create(
+            legal_name="Subidha Furniture",
+            trade_name="Subidha Furniture",
+            primary_phone="9476490946",
+            primary_email="subidhafurnitureofficial@gmail.com",
+            is_active=True,
+        )
+
+    def test_theme_catalog_and_custom_hex_resolution(self):
+        from subscriptions.services.pdf_branding_service import (
+            PDF_THEME_CATALOG,
+            resolve_pdf_theme_palette,
+        )
+
+        self.assertGreaterEqual(len(PDF_THEME_CATALOG), 8)
+        for key in (
+            "HERITAGE_IVORY",
+            "MODERN_MINIMAL",
+            "LUXURY_GOLD",
+            "STYLISH_EMERALD",
+            "ADVANCED_GST_TALLY",
+            "ROYAL_BLUE",
+            "FESTIVE_CRIMSON",
+            "SIMPLE_MONO",
+        ):
+            self.assertIn(key, PDF_THEME_CATALOG)
+
+        luxury = resolve_pdf_theme_palette("LUXURY_GOLD")
+        self.assertNotEqual(luxury["header_bg"], resolve_pdf_theme_palette("MODERN_MINIMAL")["header_bg"])
+
+        custom = resolve_pdf_theme_palette(
+            "CUSTOM",
+            {"header_bg": "#123456", "gold": "NOT-A-HEX", "ink": "#111827"},
+        )
+        self.assertEqual(custom["header_bg"], "#123456")
+        self.assertEqual(custom["ink"], "#111827")
+        # Invalid hex must safely fall back to Heritage default
+        self.assertTrue(custom["gold"].startswith("#"))
+        self.assertEqual(len(custom["gold"]), 7)
+
+    def test_save_and_propagate_theme_and_print_settings_globally(self):
+        import json
+
+        self.client.force_authenticate(user=self.admin)
+        url = "/api/v1/admin/business-profile/?section=document-print-settings"
+
+        patch_resp = self.client.patch(
+            url,
+            {
+                "theme_key": "LUXURY_GOLD",
+                "paper_size": "A5",
+                "header_style": "CENTERED",
+                "page_margin": "NARROW",
+                "font_scale": "COMPACT" if False else "SMALL",
+                "copy_label": "CUSTOMER COPY",
+                "show_bank_details": False,
+                "show_receiver_signature": False,
+                "show_tax_column": True,
+                "show_discount_column": False,
+                "show_amount_in_words": True,
+                "custom_theme_colors": json.dumps({"accent": "#d4af37"}),
+            },
+            format="json",
+        )
+        self.assertEqual(patch_resp.status_code, 200, patch_resp.content)
+        self.assertEqual(patch_resp.data["theme_key"], "LUXURY_GOLD")
+        self.assertEqual(patch_resp.data["paper_size"], "A5")
+        self.assertEqual(patch_resp.data["header_style"], "CENTERED")
+        self.assertEqual(patch_resp.data["page_margin"], "NARROW")
+        self.assertEqual(patch_resp.data["font_scale"], "SMALL")
+        self.assertEqual(patch_resp.data["copy_label"], "CUSTOMER COPY")
+        self.assertFalse(patch_resp.data["show_bank_details"])
+        self.assertFalse(patch_resp.data["show_receiver_signature"])
+        self.assertFalse(patch_resp.data["show_discount_column"])
+        self.assertIn("theme_catalog", patch_resp.data)
+        self.assertIn("resolved_theme_palette", patch_resp.data)
+
+        branding = get_branding_context()
+        self.assertEqual(branding.theme_key, "LUXURY_GOLD")
+        self.assertEqual(branding.paper_size, "A5")
+        self.assertEqual(branding.header_style, "CENTERED")
+        self.assertEqual(branding.copy_label, "CUSTOMER COPY")
+        self.assertFalse(branding.show_bank_details)
+        self.assertFalse(branding.show_receiver_signature)
+        self.assertFalse(branding.show_discount_column)
+        self.assertEqual(branding.palette["header_bg"], patch_resp.data["resolved_theme_palette"]["header_bg"])
+
+    def test_themed_pdf_rendering_succeeds_for_all_header_styles(self):
+        if importlib.util.find_spec("reportlab") is None:
+            self.skipTest("reportlab is not installed in this environment.")
+        from io import BytesIO
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfgen import canvas as rl_canvas
+        from subscriptions.models_document_print_settings import DocumentPrintSettings
+        from subscriptions.services.pdf_branding_service import (
+            draw_brand_header_footer,
+            draw_modern_signature_block,
+            draw_modern_table,
+            draw_modern_title_strip,
+        )
+
+        settings_obj = DocumentPrintSettings.objects.create(
+            business_profile=self.profile,
+            business_name="Subidha Furniture",
+            theme_key="STYLISH_EMERALD",
+            header_style="CENTERED",
+            copy_label="CUSTOMER COPY",
+            show_receiver_signature=False,
+        )
+        for style in ("STANDARD", "CENTERED", "MINIMAL_LINE", "SPLIT_BANNER"):
+            settings_obj.header_style = style
+            settings_obj.save()
+            branding = get_branding_context()
+            buf = BytesIO()
+            c = rl_canvas.Canvas(buf, pagesize=A4)
+            w, h = A4
+            draw_brand_header_footer(
+                canvas=c,
+                width=w,
+                height=h,
+                margin_x=28,
+                branding=branding,
+                document_no="INV-THEME-01",
+                generated_at="29 Dec 2026 14:30",
+                doc_badge="TAX INVOICE",
+            )
+            y = draw_modern_title_strip(c, x=28, y=h - 130, width=w - 56, title="Tax Invoice", status_badge="PAID")
+            y = draw_modern_table(
+                c,
+                x=28,
+                y=y,
+                width=w - 56,
+                headers=["Item", "Qty", "Total"],
+                rows=[["Teak Sofa", "1", "Rs 24,000"]],
+                col_widths=[260, 80, w - 56 - 340],
+                alignments=["L", "R", "R"],
+            )
+            draw_modern_signature_block(c, x=28, y=y, width=w - 56, branding=branding)
+            c.save()
+            self.assertTrue(buf.getvalue().startswith(b"%PDF"))
+
+    def test_role_isolation_on_theme_settings(self):
+        url = "/api/v1/admin/business-profile/?section=document-print-settings"
+        self.assertEqual(self.client.patch(url, {"theme_key": "ROYAL_BLUE"}, format="json").status_code, 401)
+        self.client.force_authenticate(user=self.customer_user)
+        self.assertEqual(self.client.patch(url, {"theme_key": "ROYAL_BLUE"}, format="json").status_code, 403)
