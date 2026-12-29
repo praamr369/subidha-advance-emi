@@ -898,6 +898,7 @@ class RentLeaseDepositTransactionType(models.TextChoices):
     REFUND_APPROVED = 'REFUND_APPROVED', 'Refund Approved'
     REFUNDED = 'REFUNDED', 'Refunded'
     DEDUCTION = 'DEDUCTION', 'Deduction'
+    RENT_OFFSET = 'RENT_OFFSET', 'Unpaid Rent Offset'
     DEPOSIT_RECEIPT = 'DEPOSIT_RECEIPT', 'Deposit Receipt'
     DEPOSIT_REFUND = 'DEPOSIT_REFUND', 'Deposit Refund'
     DEPOSIT_ADJUSTMENT = 'DEPOSIT_ADJUSTMENT', 'Deposit Adjustment'

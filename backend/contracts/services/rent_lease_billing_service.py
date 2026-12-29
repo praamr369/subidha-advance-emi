@@ -93,7 +93,16 @@ def _normal_method(value: str | None) -> str:
 
 
 def _payment_date(value):
-    return value or timezone.localdate()
+    if not value:
+        return timezone.localdate()
+    if isinstance(value, str):
+        from datetime import date as _date
+
+        try:
+            return _date.fromisoformat(value.strip())
+        except ValueError as exc:
+            raise ValidationError({"payment_date": "Invalid payment date. Use YYYY-MM-DD format."}) from exc
+    return value
 
 
 def _find_existing_deposit_source(
@@ -654,6 +663,103 @@ def record_damage_deduction(
 
     post_security_deposit_damage_deduction(deduction_tx, performed_by=performed_by)
     return demand
+
+
+@transaction.atomic
+def record_rent_offset_deduction(
+    *,
+    subscription: Subscription,
+    amount: Decimal,
+    reason: str = "Unpaid rent offset from security deposit",
+    performed_by=None,
+    inspection=None,
+) -> RentLeaseDepositTransaction:
+    """Deduct unpaid monthly rent/lease dues from the held security deposit.
+
+    Strictly separate from Damage Recovery Income:
+    - Creates append-only RentLeaseDepositTransaction(type=RENT_OFFSET).
+    - Settles oldest unpaid RENT_MONTHLY / LEASE_MONTHLY demands FIFO.
+    - Posts through post_security_deposit_rent_offset (Dr Liability / Cr Rent Income).
+    """
+    amount_q = q2(Decimal(str(amount or MONEY_ZERO)))
+    if amount_q <= MONEY_ZERO:
+        raise ValidationError({"unpaid_rent_deduction_amount": "Rent offset amount must be greater than zero."})
+
+    demand = ensure_security_deposit_demand(subscription=subscription, performed_by=performed_by)
+    refundable_before = q2(max(demand.collected_amount - demand.deducted_amount, MONEY_ZERO))
+    if amount_q > refundable_before:
+        raise ValidationError({"unpaid_rent_deduction_amount": "Rent offset cannot exceed refundable deposit amount."})
+
+    profile = _require_rent_lease_profile(subscription)
+    demand.deducted_amount = q2(demand.deducted_amount + amount_q)
+    demand.refundable_amount = q2(max(demand.collected_amount - demand.deducted_amount, MONEY_ZERO))
+    demand.held_amount = demand.refundable_amount
+    demand.save(update_fields=["deducted_amount", "refundable_amount", "held_amount", "updated_at"])
+
+    profile.deduction_amount = q2(Decimal(str(profile.deduction_amount or MONEY_ZERO)) + amount_q)
+    profile.refundable_security_deposit = demand.refundable_amount
+    profile.refund_status = ContractRefundStatus.PARTIAL
+    profile.save(update_fields=["deduction_amount", "refundable_security_deposit", "refund_status", "updated_at"])
+
+    # Allocate FIFO against oldest unpaid monthly rent/lease demands
+    remaining = amount_q
+    settled_refs: list[str] = []
+    unpaid_qs = (
+        RentLeaseBillingDemand.objects.select_for_update(of=("self",))
+        .filter(
+            subscription=subscription,
+            demand_type__in=[RentLeaseDemandType.RENT_MONTHLY, RentLeaseDemandType.LEASE_MONTHLY],
+        )
+        .exclude(status__in=[RentLeaseDemandStatus.PAID, RentLeaseDemandStatus.CANCELLED, RentLeaseDemandStatus.WAIVED])
+        .order_by("billing_period_start", "due_date", "id")
+    )
+    for m_demand in unpaid_qs:
+        if remaining <= MONEY_ZERO:
+            break
+        bal = q2(max(Decimal(str(m_demand.amount or MONEY_ZERO)) - Decimal(str(m_demand.collected_amount or MONEY_ZERO)), MONEY_ZERO))
+        if bal <= MONEY_ZERO:
+            continue
+        apply_amt = min(remaining, bal)
+        m_demand.collected_amount = q2(Decimal(str(m_demand.collected_amount or MONEY_ZERO)) + apply_amt)
+        if m_demand.collected_amount >= Decimal(str(m_demand.amount or MONEY_ZERO)):
+            m_demand.status = RentLeaseDemandStatus.PAID
+        else:
+            m_demand.status = RentLeaseDemandStatus.PARTIAL
+        m_demand.metadata = {
+            **(m_demand.metadata or {}),
+            "settled_via_deposit_offset": True,
+            "offset_amount_applied": str(apply_amt),
+        }
+        m_demand.save(update_fields=["collected_amount", "status", "metadata", "updated_at"])
+        settled_refs.append(m_demand.reference_key or f"DEM-{m_demand.id}")
+        remaining = q2(remaining - apply_amt)
+
+    offset_tx = RentLeaseDepositTransaction.objects.create(
+        subscription=subscription,
+        demand=demand,
+        inspection=inspection,
+        transaction_type=RentLeaseDepositTransactionType.RENT_OFFSET,
+        amount=amount_q,
+        reason=(reason or "Unpaid rent offset from security deposit").strip()
+        + (f" [Settled: {', '.join(settled_refs)}]" if settled_refs else ""),
+        performed_by=performed_by,
+    )
+    log_audit(
+        action_type=AuditLog.ActionType.PAYMENT_FLAGGED,
+        instance=subscription,
+        performed_by=performed_by,
+        metadata={
+            "event": "RENT_LEASE_DEPOSIT_RENT_OFFSET_RECORDED",
+            "amount": str(amount_q),
+            "settled_demands": settled_refs,
+        },
+    )
+    from contracts.services.rent_lease_accounting_bridge_service import (
+        post_security_deposit_rent_offset,
+    )
+
+    post_security_deposit_rent_offset(offset_tx, performed_by=performed_by)
+    return offset_tx
 
 
 def approvable_deposit_refund_amount(*, subscription: Subscription) -> Decimal:

@@ -65,9 +65,15 @@ def record_inspection(
     outcome: str,
     damage_notes: str = "",
     damage_deduction_amount: Decimal = MONEY_ZERO,
+    unpaid_rent_deduction_amount: Decimal = MONEY_ZERO,
+    late_fee_deduction_amount: Decimal = MONEY_ZERO,
+    transport_deduction_amount: Decimal = MONEY_ZERO,
     deposit_refund_amount: Decimal = MONEY_ZERO,
     inspection_date=None,
     stock_routing_notes: str = "",
+    target_stock_location_id=None,
+    repair_vendor_id=None,
+    item_inspections=None,
 ) -> RentLeaseReturnInspection:
     if inspection.status not in (InspectionStatus.PENDING, InspectionStatus.IN_PROGRESS):
         raise ValidationError(
@@ -77,10 +83,15 @@ def record_inspection(
         raise ValidationError({"condition": f"Unknown condition: {condition!r}"})
     if outcome not in InspectionOutcome.values:
         raise ValidationError({"outcome": f"Unknown outcome: {outcome!r}"})
-    if damage_deduction_amount < MONEY_ZERO:
-        raise ValidationError({"damage_deduction_amount": "Damage deduction cannot be negative."})
-    if deposit_refund_amount < MONEY_ZERO:
-        raise ValidationError({"deposit_refund_amount": "Deposit refund cannot be negative."})
+    for fld_name, val in (
+        ("damage_deduction_amount", damage_deduction_amount),
+        ("unpaid_rent_deduction_amount", unpaid_rent_deduction_amount),
+        ("late_fee_deduction_amount", late_fee_deduction_amount),
+        ("transport_deduction_amount", transport_deduction_amount),
+        ("deposit_refund_amount", deposit_refund_amount),
+    ):
+        if val < MONEY_ZERO:
+            raise ValidationError({fld_name: f"{fld_name} cannot be negative."})
 
     inspection.status = InspectionStatus.COMPLETED
     inspection.inspected_by = inspected_by
@@ -88,9 +99,18 @@ def record_inspection(
     inspection.outcome = outcome
     inspection.damage_notes = (damage_notes or "").strip()
     inspection.damage_deduction_amount = damage_deduction_amount
+    inspection.unpaid_rent_deduction_amount = unpaid_rent_deduction_amount
+    inspection.late_fee_deduction_amount = late_fee_deduction_amount
+    inspection.transport_deduction_amount = transport_deduction_amount
     inspection.deposit_refund_amount = deposit_refund_amount
     inspection.inspection_date = inspection_date or timezone.localdate()
     inspection.stock_routing_notes = (stock_routing_notes or "").strip()
+    if target_stock_location_id not in (None, ""):
+        inspection.target_stock_location_id = int(target_stock_location_id)
+    if repair_vendor_id not in (None, ""):
+        inspection.repair_vendor_id = int(repair_vendor_id)
+    if isinstance(item_inspections, list):
+        inspection.item_inspections = item_inspections
     inspection.save()
     return inspection
 
@@ -107,6 +127,29 @@ def approve_inspection(
     if not inspection.outcome:
         raise ValidationError("Inspection outcome must be set before approval.")
 
+    from contracts.services.rent_lease_billing_service import (
+        approvable_deposit_refund_amount,
+        approve_deposit_refund,
+        ensure_security_deposit_demand,
+        record_damage_deduction,
+        record_rent_offset_deduction,
+    )
+
+    damage_amt = Decimal(str(inspection.damage_deduction_amount or MONEY_ZERO))
+    rent_offset_amt = Decimal(str(inspection.unpaid_rent_deduction_amount or MONEY_ZERO))
+    late_fee_amt = Decimal(str(inspection.late_fee_deduction_amount or MONEY_ZERO))
+    transport_amt = Decimal(str(inspection.transport_deduction_amount or MONEY_ZERO))
+    other_recovery_amt = (damage_amt + late_fee_amt + transport_amt).quantize(Decimal("0.01"))
+    total_deduction = (rent_offset_amt + other_recovery_amt).quantize(Decimal("0.01"))
+
+    if total_deduction > MONEY_ZERO:
+        dep_demand = ensure_security_deposit_demand(subscription=inspection.subscription, performed_by=approved_by)
+        refundable_before = max(dep_demand.collected_amount - dep_demand.deducted_amount, MONEY_ZERO)
+        if total_deduction > refundable_before:
+            raise ValidationError(
+                f"Total deduction (₹{total_deduction:.2f}) exceeds refundable security deposit (₹{refundable_before:.2f})."
+            )
+
     inspection.status = InspectionStatus.APPROVED
     inspection.approved_by = approved_by
     inspection.approved_at = timezone.now()
@@ -115,22 +158,36 @@ def approve_inspection(
         "status", "approved_by", "approved_at", "deposit_refund_approved", "updated_at"
     ])
 
-    # Keep deposit deductions/refunds append-only and auditable.
-    from contracts.services.rent_lease_billing_service import (
-        approvable_deposit_refund_amount,
-        approve_deposit_refund,
-        record_damage_deduction,
-    )
-    if inspection.damage_deduction_amount > MONEY_ZERO:
-        record_damage_deduction(
+    # 1. Separate append-only Unpaid Rent Offset (Dr Liability / Cr Rent Income)
+    if rent_offset_amt > MONEY_ZERO:
+        record_rent_offset_deduction(
             subscription=inspection.subscription,
-            amount=inspection.damage_deduction_amount,
-            reason=(inspection.damage_notes or "Damage deduction from approved return inspection."),
+            amount=rent_offset_amt,
+            reason=f"Unpaid rent offset from approved return inspection #{inspection.pk}",
             performed_by=approved_by,
             inspection=inspection,
         )
-    # Approve only what is not already approved (e.g. from the deposits page),
-    # so the same deposit is never approved twice.
+
+    # 2. Itemized Damage / Late Fee / Transport deduction (Dr Liability / Cr Damage Recovery Income)
+    if other_recovery_amt > MONEY_ZERO:
+        parts = []
+        if damage_amt > MONEY_ZERO:
+            parts.append(f"Damage: ₹{damage_amt:.2f}")
+        if late_fee_amt > MONEY_ZERO:
+            parts.append(f"Late Fee: ₹{late_fee_amt:.2f}")
+        if transport_amt > MONEY_ZERO:
+            parts.append(f"Transport: ₹{transport_amt:.2f}")
+        base_note = (inspection.damage_notes or "Return inspection recovery").strip()
+        full_reason = f"{' | '.join(parts)} — {base_note}"
+        record_damage_deduction(
+            subscription=inspection.subscription,
+            amount=other_recovery_amt,
+            reason=full_reason[:500],
+            performed_by=approved_by,
+            inspection=inspection,
+        )
+
+    # 3. Approve net remaining refundable deposit (never approves twice)
     refund_to_approve = min(
         inspection.deposit_refund_amount,
         approvable_deposit_refund_amount(subscription=inspection.subscription),
@@ -143,7 +200,44 @@ def approve_inspection(
             inspection=inspection,
         )
 
-    complete_inspected_return(inspection, performed_by=approved_by, custom_asset_code=custom_asset_code)
+    outcome_result = complete_inspected_return(inspection, performed_by=approved_by, custom_asset_code=custom_asset_code)
+
+    # 4. Auto-create MaintenanceOrder when outcome needs workshop/vendor repair
+    if inspection.outcome in (InspectionOutcome.MAINTENANCE_REQUIRED, InspectionOutcome.DAMAGED) and not inspection.maintenance_order_id:
+        from service_desk.models import MaintenanceLocationMode, MaintenanceOrder, MaintenanceSourceType
+
+        sub = inspection.subscription
+        item = _tracked_inventory_item(sub)
+        asset_id = (outcome_result.get("asset") or {}).get("asset_id")
+        vendor = inspection.repair_vendor
+        loc_mode = MaintenanceLocationMode.VENDOR_WAREHOUSE if vendor else MaintenanceLocationMode.OWN_WAREHOUSE
+        target_loc = inspection.target_stock_location or (item.default_stock_location if item else None)
+        mo = MaintenanceOrder.objects.create(
+            source_type=MaintenanceSourceType.RENTAL_ASSET,
+            location_mode=loc_mode,
+            inventory_item=item,
+            product=sub.product,
+            branch=sub.branch,
+            product_name_snapshot=sub.product.name if sub.product else "",
+            sku_snapshot=item.sku if item else "",
+            quantity=ONE_UNIT,
+            rental_asset_id=asset_id,
+            subscription=sub,
+            customer=sub.customer,
+            customer_name=sub.customer.name if sub.customer else "",
+            customer_phone=sub.customer.phone if sub.customer else "",
+            source_location=target_loc,
+            maintenance_location=target_loc,
+            return_location=item.default_stock_location if item else target_loc,
+            vendor=vendor,
+            vendor_name=vendor.name if vendor else "",
+            vendor_phone=vendor.phone if vendor else "",
+            issue_title=f"Return repair for Sub#{sub.subscription_number or sub.pk}",
+            issue_details=(inspection.damage_notes or inspection.stock_routing_notes or f"Inspection outcome: {inspection.outcome}")[:1000],
+            created_by=approved_by,
+        )
+        inspection.maintenance_order = mo
+        inspection.save(update_fields=["maintenance_order", "updated_at"])
 
     log_audit(
         action_type=AuditLog.ActionType.CONTRACT_RETURN_INSPECTION_APPROVED,
@@ -151,8 +245,14 @@ def approve_inspection(
         performed_by=approved_by,
         metadata={
             "outcome": inspection.outcome,
-            "damage_deduction": str(inspection.damage_deduction_amount),
+            "damage_deduction": str(damage_amt),
+            "unpaid_rent_offset": str(rent_offset_amt),
+            "late_fee_deduction": str(late_fee_amt),
+            "transport_deduction": str(transport_amt),
+            "total_deduction": str(total_deduction),
             "deposit_refund": str(inspection.deposit_refund_amount),
+            "maintenance_order_id": inspection.maintenance_order_id,
+            "target_stock_location_id": inspection.target_stock_location_id,
         },
     )
 
@@ -423,11 +523,13 @@ def _route_returned_stock(inspection, subscription, performed_by) -> dict:
         if outcome == InspectionOutcome.MAINTENANCE_REQUIRED
         else StockMovementType.DAMAGE
     )
+    target_loc = inspection.target_stock_location or item.default_stock_location
     entry, created = create_stock_ledger_entry(
         inventory_item=item,
         movement_type=movement_type,
         movement_date=inspection.inspection_date or timezone.localdate(),
         quantity_out=ONE_UNIT,
+        stock_location=target_loc,
         reference_model="RentLeaseReturnInspection",
         reference_id=str(inspection.pk),
         notes=f"Returned from Sub#{subscription.pk} — {outcome}",

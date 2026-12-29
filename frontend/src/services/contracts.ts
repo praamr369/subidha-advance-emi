@@ -236,6 +236,13 @@ export type PossessionStatus =
   | "MAINTENANCE"
   | "CLOSED";
 
+export type ReturnDateHistoryEntry = {
+  at: string | null;
+  by: string | null;
+  reason: string;
+  changes: Record<string, { old: string | null; new: string | null }>;
+};
+
 export type ProductPossession = {
   id: number;
   subscription: number;
@@ -252,6 +259,7 @@ export type ProductPossession = {
   returned_to: number | null;
   created_at: string;
   updated_at: string;
+  return_date_history?: ReturnDateHistoryEntry[];
 };
 
 export async function getContractPossession(subscriptionId: number): Promise<ProductPossession | null> {
@@ -302,11 +310,49 @@ export async function initiateContractReturn(
   });
 }
 
+export async function amendContractReturnDate(
+  subscriptionId: number,
+  payload: {
+    expected_return_date?: string;
+    actual_return_date?: string;
+    reason: string;
+    return_condition_notes?: string;
+  }
+): Promise<ProductPossession> {
+  return apiFetch<ProductPossession>(`/admin/contracts/${subscriptionId}/possession/return-date/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 // ---------- return inspection ----------
 
 export type InspectionStatus = "PENDING" | "IN_PROGRESS" | "COMPLETED" | "APPROVED";
 export type InspectionOutcome = "SELLABLE" | "MAINTENANCE_REQUIRED" | "DAMAGED" | "SCRAPPED";
 export type InspectionCondition = "NOT_ASSESSED" | "GOOD" | "FAIR" | "DAMAGED";
+
+export type ItemInspectionEntry = {
+  contract_item_id: number;
+  product_id?: number;
+  product_name: string;
+  condition: InspectionCondition;
+  outcome: InspectionOutcome;
+  damage_amount: string;
+  notes?: string;
+};
+
+export type ReturnSettlementChecklist = {
+  inspection_approved: boolean;
+  deposit_collected: string;
+  deposit_refundable_remaining: string;
+  unpaid_rent_balance: string;
+  rent_cleared: boolean;
+  refund_paid_total: string;
+  refund_settled: boolean;
+  stock_routed: boolean;
+  repair_order_no: string | null;
+  ready_to_close: boolean;
+};
 
 export type ReturnInspection = {
   id: number;
@@ -317,10 +363,25 @@ export type ReturnInspection = {
   condition_recorded: InspectionCondition;
   damage_notes: string;
   damage_deduction_amount: string;
+  unpaid_rent_deduction_amount?: string;
+  late_fee_deduction_amount?: string;
+  transport_deduction_amount?: string;
+  total_deduction_amount?: string;
   deposit_refund_amount: string;
   deposit_refund_approved: boolean;
   approved_at: string | null;
   stock_routing_notes: string;
+  target_stock_location?: number | null;
+  target_stock_location_name?: string | null;
+  repair_vendor?: number | null;
+  repair_vendor_name?: string | null;
+  maintenance_order?: number | null;
+  maintenance_order_no?: string | null;
+  item_inspections?: ItemInspectionEntry[];
+  settlement_checklist?: ReturnSettlementChecklist;
+  contract_items?: Array<{ id: number; product_id: number; product_name: string; quantity: number }>;
+  stock_locations?: Array<{ id: number; code: string; name: string }>;
+  vendors?: Array<{ id: number; vendor_code: string; name: string; phone: string }>;
   inspected_by: number | null;
   approved_by: number | null;
   created_at: string;
@@ -345,12 +406,19 @@ export async function createReturnInspection(subscriptionId: number): Promise<Re
 export async function recordReturnInspection(
   subscriptionId: number,
   payload: {
-    condition: InspectionCondition;
+    condition?: InspectionCondition;
+    condition_recorded?: InspectionCondition;
     outcome: InspectionOutcome;
     damage_notes?: string;
     damage_deduction_amount?: string;
+    unpaid_rent_deduction_amount?: string;
+    late_fee_deduction_amount?: string;
+    transport_deduction_amount?: string;
     deposit_refund_amount?: string;
     stock_routing_notes?: string;
+    target_stock_location?: number | null;
+    repair_vendor?: number | null;
+    item_inspections?: ItemInspectionEntry[];
     inspection_date?: string;
   }
 ): Promise<ReturnInspection> {

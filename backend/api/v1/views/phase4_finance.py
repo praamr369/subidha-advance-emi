@@ -324,24 +324,65 @@ class AdminFinanceDepositRefundRecordView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
 
     def post(self, request):
+        from accounting.models import FinanceAccount, FinanceAccountKind
+
         subscription_id = int(request.data.get("subscription_id") or 0)
         amount = request.data.get("amount")
         approval_transaction_id = request.data.get("approval_transaction_id")
-        finance_account_id = request.data.get("finance_account_id")
+        finance_account_id_raw = request.data.get("finance_account_id")
+        reference_no = (request.data.get("reference_no") or "").strip()
+        payment_method = (request.data.get("payment_method") or "CASH").strip().upper()
+        idempotency_key = (request.data.get("idempotency_key") or "").strip()
+
         subscription = Subscription.objects.filter(pk=subscription_id).first()
         if subscription is None:
             return Response({"detail": "Subscription not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not str(finance_account_id_raw or "").isdigit():
+            return Response(
+                {"detail": "Select a refund finance account (Cash or UPI/Bank) before recording the refund."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        finance_account = FinanceAccount.objects.filter(pk=int(finance_account_id_raw)).first()
+        if finance_account is None or not finance_account.is_active:
+            return Response(
+                {"detail": "Selected refund finance account was not found or is inactive."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not reference_no:
+            return Response(
+                {"detail": "Refund reference no. is required (Cash voucher no. or UPI/Bank UTR) to prevent duplicate refunds."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if payment_method == "CASH" and finance_account.kind != FinanceAccountKind.CASH:
+            return Response(
+                {"detail": "Cash refund must use a CASH finance account."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if payment_method in {"UPI", "BANK", "BANK_TRANSFER", "NEFT", "RTGS", "IMPS", "CHEQUE"} and finance_account.kind not in {
+            FinanceAccountKind.UPI,
+            FinanceAccountKind.BANK,
+        }:
+            return Response(
+                {"detail": f"{payment_method} refund must use a UPI or BANK finance account."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        effective_idempotency_key = idempotency_key or f"DEPOSIT-REFUND:{reference_no.upper()}"
+
         try:
             demand = record_deposit_refund(
                 subscription=subscription,
                 amount=amount,
                 performed_by=request.user,
                 approval_transaction_id=int(approval_transaction_id) if str(approval_transaction_id or "").isdigit() else None,
-                reference_no=(request.data.get("reference_no") or "").strip(),
-                finance_account_id=int(finance_account_id) if str(finance_account_id or "").isdigit() else None,
-                payment_method=(request.data.get("payment_method") or "CASH").strip().upper(),
+                reference_no=reference_no,
+                finance_account_id=finance_account.id,
+                payment_method=payment_method,
                 payment_date=request.data.get("payment_date") or None,
-                idempotency_key=(request.data.get("idempotency_key") or "").strip(),
+                idempotency_key=effective_idempotency_key,
             )
         except Exception as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)

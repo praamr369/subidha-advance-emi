@@ -23,6 +23,7 @@ import {
   createContractPossession,
   recordContractHandover,
   initiateContractReturn,
+  amendContractReturnDate,
   getReturnInspection,
   createReturnInspection,
   recordReturnInspection,
@@ -32,6 +33,7 @@ import {
   type ReturnInspection,
   type InspectionCondition,
   type InspectionOutcome,
+  type ItemInspectionEntry,
 } from "@/services/contracts";
 
 function money(value: string | number | null | undefined): string {
@@ -57,6 +59,15 @@ function toErrorMessage(err: unknown): string {
     return err.message;
   }
   return "Action failed.";
+}
+
+function addDaysIso(baseIso: string | null | undefined, days: number): string {
+  const base = baseIso && !Number.isNaN(Date.parse(baseIso)) ? new Date(baseIso) : new Date();
+  const next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + days);
+  const y = next.getFullYear();
+  const m = String(next.getMonth() + 1).padStart(2, "0");
+  const d = String(next.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 /** Days from today until `iso` (negative = already past). */
@@ -197,14 +208,27 @@ export default function ContractLifecyclePage() {
   const [returnNotes, setReturnNotes] = useState("");
   const [returnDate, setReturnDate] = useState("");
 
+  // amend / delay return date form
+  const [showAmendReturnDateForm, setShowAmendReturnDateForm] = useState(false);
+  const [amendExpectedDate, setAmendExpectedDate] = useState("");
+  const [amendActualDate, setAmendActualDate] = useState("");
+  const [amendDateReason, setAmendDateReason] = useState("");
+  const [amendDateNotes, setAmendDateNotes] = useState("");
+
   // inspection record form
   const [showInspectionForm, setShowInspectionForm] = useState(false);
   const [inspCondition, setInspCondition] = useState<InspectionCondition>("NOT_ASSESSED");
   const [inspOutcome, setInspOutcome] = useState<InspectionOutcome>("SELLABLE");
   const [inspDamageNotes, setInspDamageNotes] = useState("");
   const [inspDamageDeduction, setInspDamageDeduction] = useState("0.00");
+  const [inspUnpaidRentDeduction, setInspUnpaidRentDeduction] = useState("0.00");
+  const [inspLateFeeDeduction, setInspLateFeeDeduction] = useState("0.00");
+  const [inspTransportDeduction, setInspTransportDeduction] = useState("0.00");
   const [inspDepositRefund, setInspDepositRefund] = useState("0.00");
   const [inspStockNotes, setInspStockNotes] = useState("");
+  const [inspTargetLocationId, setInspTargetLocationId] = useState("");
+  const [inspRepairVendorId, setInspRepairVendorId] = useState("");
+  const [inspItemRows, setInspItemRows] = useState<ItemInspectionEntry[]>([]);
   const [customAssetTag, setCustomAssetTag] = useState("");
 
   const isRentOrLease =
@@ -235,7 +259,59 @@ export default function ContractLifecyclePage() {
       setSubscription(sub);
       setAmendments(amends);
       setPossession(poss);
+      if (poss) {
+        setAmendExpectedDate(poss.expected_return_date || "");
+        setAmendActualDate(poss.actual_return_date || "");
+      }
       setInspection(insp);
+      if (insp) {
+        setInspCondition(insp.condition_recorded || "NOT_ASSESSED");
+        setInspOutcome(insp.outcome || "SELLABLE");
+        setInspDamageNotes(insp.damage_notes || "");
+        setInspDamageDeduction(insp.damage_deduction_amount || "0.00");
+        const savedUnpaid = Number(insp.unpaid_rent_deduction_amount ?? 0);
+        const balUnpaid = Number(insp.settlement_checklist?.unpaid_rent_balance ?? 0);
+        setInspUnpaidRentDeduction(
+          savedUnpaid > 0
+            ? (insp.unpaid_rent_deduction_amount ?? "0.00")
+            : insp.status === "PENDING" && balUnpaid > 0
+              ? balUnpaid.toFixed(2)
+              : (insp.unpaid_rent_deduction_amount ?? "0.00")
+        );
+        setInspLateFeeDeduction(insp.late_fee_deduction_amount || "0.00");
+        setInspTransportDeduction(insp.transport_deduction_amount || "0.00");
+        setInspDepositRefund(insp.deposit_refund_amount || "0.00");
+        setInspStockNotes(insp.stock_routing_notes || "");
+        setInspTargetLocationId(insp.target_stock_location ? String(insp.target_stock_location) : "");
+        setInspRepairVendorId(insp.repair_vendor ? String(insp.repair_vendor) : "");
+        if (Array.isArray(insp.item_inspections) && insp.item_inspections.length > 0) {
+          setInspItemRows(
+            insp.item_inspections.map((row) => ({
+              contract_item_id: row.contract_item_id,
+              product_id: row.product_id,
+              product_name: row.product_name,
+              condition: row.condition || "GOOD",
+              outcome: row.outcome || "SELLABLE",
+              damage_amount: row.damage_amount || "0.00",
+              notes: row.notes || "",
+            }))
+          );
+        } else if (Array.isArray(insp.contract_items) && insp.contract_items.length > 0) {
+          setInspItemRows(
+            insp.contract_items.map((item) => ({
+              contract_item_id: item.id,
+              product_id: item.product_id,
+              product_name: item.product_name,
+              condition: "GOOD",
+              outcome: "SELLABLE",
+              damage_amount: "0.00",
+              notes: "",
+            }))
+          );
+        } else {
+          setInspItemRows([]);
+        }
+      }
       setError(null);
     } catch (err) {
       setError(toErrorMessage(err));
@@ -336,6 +412,49 @@ export default function ContractLifecyclePage() {
     }, "Return initiated. Contract is RETURN_PENDING and the pickup is queued on the delivery desk.");
   }
 
+  function handleAmendReturnDate() {
+    if (!possession) return;
+    if (!amendDateReason.trim()) {
+      setActionError("Reason is required to amend or delay the return date.");
+      return;
+    }
+    const canAmendActual =
+      ["UNDER_INSPECTION", "RETURNED", "MAINTENANCE"].includes(possession.status) &&
+      inspection?.status !== "APPROVED";
+
+    const nextExpected = amendExpectedDate.trim();
+    const nextActual = amendActualDate.trim();
+    const payload: {
+      expected_return_date?: string;
+      actual_return_date?: string;
+      reason: string;
+      return_condition_notes?: string;
+    } = {
+      reason: amendDateReason.trim(),
+      return_condition_notes: amendDateNotes.trim() || undefined,
+    };
+
+    if (nextExpected && nextExpected !== (possession.expected_return_date || "")) {
+      payload.expected_return_date = nextExpected;
+    }
+    if (canAmendActual && nextActual && nextActual !== (possession.actual_return_date || "")) {
+      payload.actual_return_date = nextActual;
+    }
+
+    if (!payload.expected_return_date && !payload.actual_return_date) {
+      setActionError("Change at least one return date before saving.");
+      return;
+    }
+
+    void runAction(async () => {
+      const updated = await amendContractReturnDate(subscriptionId, payload);
+      setPossession(updated);
+      setShowAmendReturnDateForm(false);
+      setAmendDateReason("");
+      setAmendDateNotes("");
+    }, "Return date updated and recorded in audit history.");
+  }
+
   // inspection actions
   function handleCreateInspection() {
     void runAction(async () => {
@@ -344,19 +463,39 @@ export default function ContractLifecyclePage() {
     }, "Return inspection record created.");
   }
 
+  // live deposit settlement calculator
+  const heldDepositNum = Number(inspection?.settlement_checklist?.deposit_refundable_remaining ?? 0);
+  const unpaidRentBalNum = Number(inspection?.settlement_checklist?.unpaid_rent_balance ?? 0);
+  const damageDedNum = Math.max(0, Number(inspDamageDeduction) || 0);
+  const unpaidRentDedNum = Math.max(0, Number(inspUnpaidRentDeduction) || 0);
+  const lateFeeDedNum = Math.max(0, Number(inspLateFeeDeduction) || 0);
+  const transportDedNum = Math.max(0, Number(inspTransportDeduction) || 0);
+  const totalDeductionNum = damageDedNum + unpaidRentDedNum + lateFeeDedNum + transportDedNum;
+  const autoNetRefundNum = Math.max(0, heldDepositNum - totalDeductionNum);
+  const customerShortfallNum = Math.max(0, totalDeductionNum - heldDepositNum);
+
   function handleRecordInspection() {
     void runAction(async () => {
       const insp = await recordReturnInspection(subscriptionId, {
-        condition: inspCondition,
+        condition_recorded: inspCondition,
         outcome: inspOutcome,
         damage_notes: inspDamageNotes.trim() || undefined,
-        damage_deduction_amount: inspDamageDeduction.trim() || undefined,
-        deposit_refund_amount: inspDepositRefund.trim() || undefined,
+        damage_deduction_amount: damageDedNum.toFixed(2),
+        unpaid_rent_deduction_amount: unpaidRentDedNum.toFixed(2),
+        late_fee_deduction_amount: lateFeeDedNum.toFixed(2),
+        transport_deduction_amount: transportDedNum.toFixed(2),
+        deposit_refund_amount: inspDepositRefund.trim() ? inspDepositRefund.trim() : autoNetRefundNum.toFixed(2),
         stock_routing_notes: inspStockNotes.trim() || undefined,
+        target_stock_location: inspTargetLocationId ? Number(inspTargetLocationId) : null,
+        repair_vendor:
+          inspOutcome === "MAINTENANCE_REQUIRED" || inspOutcome === "DAMAGED"
+            ? (inspRepairVendorId ? Number(inspRepairVendorId) : null)
+            : null,
+        item_inspections: inspItemRows.length > 0 ? inspItemRows : undefined,
       });
       setInspection(insp);
       setShowInspectionForm(false);
-    }, "Inspection recorded.");
+    }, "Inspection recorded with itemized settlement breakdown.");
   }
 
   function handleApproveInspection() {
@@ -680,7 +819,176 @@ export default function ContractLifecyclePage() {
                       Initiate Return
                     </ActionButton>
                   )}
+                  {possession.status !== "CLOSED" && (
+                    <ActionButton
+                      variant="outline"
+                      onClick={() => {
+                        setAmendExpectedDate(possession.expected_return_date || "");
+                        setAmendActualDate(possession.actual_return_date || "");
+                        setShowAmendReturnDateForm(!showAmendReturnDateForm);
+                      }}
+                    >
+                      {showAmendReturnDateForm ? "Cancel Date Change" : "Amend / Delay Return Date"}
+                    </ActionButton>
+                  )}
                 </div>
+
+                {showAmendReturnDateForm && possession.status !== "CLOSED" && (
+                  <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+                    <div>
+                      <h4 className="text-sm font-semibold text-foreground">Amend or Delay Return Date</h4>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Update the scheduled expected return date or (after pickup is initiated and before inspection approval) the actual return date. Every change is logged with reason.
+                      </p>
+                    </div>
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <div>
+                        <label htmlFor="f-amend-expected-date" className="text-xs font-medium text-muted-foreground">
+                          Expected Return Date
+                        </label>
+                        <input
+                          id="f-amend-expected-date"
+                          type="date"
+                          value={amendExpectedDate}
+                          onChange={(e) => setAmendExpectedDate(e.target.value)}
+                          className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-ring"
+                        />
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {[
+                            { label: "+7 days", days: 7 },
+                            { label: "+15 days", days: 15 },
+                            { label: "+1 month", days: 30 },
+                          ].map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() =>
+                                setAmendExpectedDate(
+                                  addDaysIso(amendExpectedDate || possession.expected_return_date, preset.days)
+                                )
+                              }
+                              className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {["UNDER_INSPECTION", "RETURNED", "MAINTENANCE"].includes(possession.status) &&
+                        inspection?.status !== "APPROVED" && (
+                          <div>
+                            <label htmlFor="f-amend-actual-date" className="text-xs font-medium text-muted-foreground">
+                              Actual Return Date
+                            </label>
+                            <input
+                              id="f-amend-actual-date"
+                              type="date"
+                              value={amendActualDate}
+                              onChange={(e) => setAmendActualDate(e.target.value)}
+                              className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-ring"
+                            />
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {[
+                                { label: "+2 days", days: 2 },
+                                { label: "+7 days", days: 7 },
+                                { label: "+15 days", days: 15 },
+                              ].map((preset) => (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  onClick={() =>
+                                    setAmendActualDate(
+                                      addDaysIso(amendActualDate || possession.actual_return_date, preset.days)
+                                    )
+                                  }
+                                  className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                                >
+                                  {preset.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                    </div>
+                    <div>
+                      <label htmlFor="f-amend-date-reason" className="text-xs font-medium text-muted-foreground">
+                        Reason for Amendment / Delay <span className="text-red-500">*</span>
+                      </label>
+                      <textarea
+                        id="f-amend-date-reason"
+                        value={amendDateReason}
+                        onChange={(e) => setAmendDateReason(e.target.value)}
+                        rows={2}
+                        placeholder="e.g., Customer requested 10-day extension / Van rescheduled..."
+                        className="mt-1 w-full resize-none rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none transition focus:border-ring"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="f-amend-date-notes" className="text-xs font-medium text-muted-foreground">
+                        Additional Note (optional)
+                      </label>
+                      <textarea
+                        id="f-amend-date-notes"
+                        value={amendDateNotes}
+                        onChange={(e) => setAmendDateNotes(e.target.value)}
+                        rows={2}
+                        placeholder="Optional pickup/slot note to append to return notes..."
+                        className="mt-1 w-full resize-none rounded-xl border border-border bg-background px-3 py-2 text-sm outline-none transition focus:border-ring"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <ActionButton variant="primary" loading={actionBusy} onClick={handleAmendReturnDate}>
+                        Save Return Date
+                      </ActionButton>
+                      <ActionButton
+                        variant="outline"
+                        onClick={() => {
+                          setShowAmendReturnDateForm(false);
+                          setAmendDateReason("");
+                          setAmendDateNotes("");
+                        }}
+                      >
+                        Cancel
+                      </ActionButton>
+                    </div>
+                  </div>
+                )}
+
+                {Array.isArray(possession.return_date_history) && possession.return_date_history.length > 0 && (
+                  <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-2">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Return Date Change History
+                    </h4>
+                    <div className="space-y-2">
+                      {possession.return_date_history.map((entry, idx) => (
+                        <div
+                          key={`${entry.at ?? "entry"}-${idx}`}
+                          className="rounded-lg border border-border bg-background px-3 py-2 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="font-medium text-foreground">
+                              {Object.entries(entry.changes || {}).map(([field, diff]) => (
+                                <span key={field} className="mr-3 inline-block">
+                                  {field === "actual_return_date" ? "Actual Return" : "Expected Return"}:{" "}
+                                  <span className="text-muted-foreground line-through">{formatDate(diff.old)}</span>
+                                  {" → "}
+                                  <span className="font-semibold text-foreground">{formatDate(diff.new)}</span>
+                                </span>
+                              ))}
+                            </div>
+                            <span className="text-[11px] text-muted-foreground">
+                              {entry.by ? `${entry.by} · ` : ""}
+                              {entry.at ? formatDate(entry.at) : "—"}
+                            </span>
+                          </div>
+                          {entry.reason && (
+                            <p className="mt-1 text-muted-foreground">Reason: {entry.reason}</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {showHandoverForm && (
                   <div className="space-y-3 rounded-xl border border-border bg-background p-4">
@@ -815,10 +1123,127 @@ export default function ContractLifecyclePage() {
                   <FieldRow label="Inspection Date" value={formatDate(inspection.inspection_date)} />
                   <FieldRow label="Damage Notes" value={inspection.damage_notes || "—"} />
                   <FieldRow label="Damage Deduction" value={money(inspection.damage_deduction_amount)} />
+                  <FieldRow label="Unpaid Rent Offset" value={money(inspection.unpaid_rent_deduction_amount ?? 0)} />
+                  <FieldRow label="Late Fee Deduction" value={money(inspection.late_fee_deduction_amount ?? 0)} />
+                  <FieldRow label="Transport Deduction" value={money(inspection.transport_deduction_amount ?? 0)} />
+                  <FieldRow
+                    label="Total Deducted"
+                    value={
+                      <span className="font-semibold text-foreground">
+                        {money(
+                          inspection.total_deduction_amount ??
+                            (Number(inspection.damage_deduction_amount || 0) +
+                              Number(inspection.unpaid_rent_deduction_amount || 0) +
+                              Number(inspection.late_fee_deduction_amount || 0) +
+                              Number(inspection.transport_deduction_amount || 0))
+                        )}
+                      </span>
+                    }
+                  />
                   <FieldRow label="Deposit Refund" value={money(inspection.deposit_refund_amount)} />
                   <FieldRow label="Refund Approved" value={inspection.deposit_refund_approved ? "Yes" : "No"} />
+                  <FieldRow label="Target Location" value={inspection.target_stock_location_name || "Default location"} />
+                  <FieldRow label="Repair Vendor" value={inspection.repair_vendor_name || "Own Warehouse / N/A"} />
+                  <FieldRow label="Repair Order" value={inspection.maintenance_order_no || "—"} />
                   <FieldRow label="Stock Routing" value={inspection.stock_routing_notes || "—"} />
                 </div>
+
+                {inspection.settlement_checklist && (
+                  <div className="rounded-xl border border-border bg-muted/30 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-sm font-semibold text-foreground">Final Settlement Checklist</h4>
+                        <p className="text-xs text-muted-foreground">
+                          All financial, deposit, stock, and repair checks before closing the contract.
+                        </p>
+                      </div>
+                      <ERPStatusBadge
+                        status={inspection.settlement_checklist.ready_to_close ? "READY" : "PENDING"}
+                      />
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+                      <div className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2">
+                        <span className="text-muted-foreground">Inspection Approved</span>
+                        <span className={inspection.settlement_checklist.inspection_approved ? "font-semibold text-emerald-700" : "font-medium text-amber-700"}>
+                          {inspection.settlement_checklist.inspection_approved ? "Done" : "Pending"}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2">
+                        <span className="text-muted-foreground">Deposit Remaining</span>
+                        <span className="font-semibold text-foreground">
+                          {money(inspection.settlement_checklist.deposit_refundable_remaining)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2">
+                        <span className="text-muted-foreground">Unpaid Rent Balance</span>
+                        <span className={inspection.settlement_checklist.rent_cleared ? "font-semibold text-emerald-700" : "font-semibold text-red-700"}>
+                          {money(inspection.settlement_checklist.unpaid_rent_balance)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2">
+                        <span className="text-muted-foreground">Refund Paid</span>
+                        <span className={inspection.settlement_checklist.refund_settled ? "font-semibold text-emerald-700" : "font-medium text-amber-700"}>
+                          {money(inspection.settlement_checklist.refund_paid_total)} ({inspection.settlement_checklist.refund_settled ? "Settled" : "Pending"})
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2">
+                        <span className="text-muted-foreground">Stock Routed</span>
+                        <span className={inspection.settlement_checklist.stock_routed ? "font-semibold text-emerald-700" : "font-medium text-amber-700"}>
+                          {inspection.settlement_checklist.stock_routed ? "Done" : "Pending"}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg border border-border bg-background px-3 py-2">
+                        <span className="text-muted-foreground">Repair Order</span>
+                        <span className="font-semibold text-foreground">
+                          {inspection.settlement_checklist.repair_order_no || "None"}
+                        </span>
+                      </div>
+                    </div>
+                    {!inspection.settlement_checklist.refund_settled && Number(inspection.deposit_refund_amount || 0) > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                        <span>Deposit refund payout is still pending disbursement from Finance.</span>
+                        <Link
+                          href="/admin/finance/deposits"
+                          className="font-semibold underline hover:opacity-80"
+                        >
+                          Open Security Deposits →
+                        </Link>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {Array.isArray(inspection.item_inspections) && inspection.item_inspections.length > 0 && !showInspectionForm && (
+                  <div className="space-y-2 rounded-xl border border-border bg-background p-4">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Per-Item Inspection Breakdown
+                    </h4>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-border text-muted-foreground">
+                            <th className="py-1.5 pr-3 font-medium">Item</th>
+                            <th className="py-1.5 pr-3 font-medium">Condition</th>
+                            <th className="py-1.5 pr-3 font-medium">Outcome</th>
+                            <th className="py-1.5 pr-3 font-medium text-right">Damage (₹)</th>
+                            <th className="py-1.5 font-medium">Notes</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {inspection.item_inspections.map((item) => (
+                            <tr key={`${item.contract_item_id}-${item.product_name}`}>
+                              <td className="py-2 pr-3 font-medium text-foreground">{item.product_name}</td>
+                              <td className="py-2 pr-3">{item.condition.replaceAll("_", " ")}</td>
+                              <td className="py-2 pr-3">{item.outcome.replaceAll("_", " ")}</td>
+                              <td className="py-2 pr-3 text-right">{money(item.damage_amount)}</td>
+                              <td className="py-2 text-muted-foreground">{item.notes || "—"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
 
                 {["PENDING", "IN_PROGRESS"].includes(inspection.status) && (
                   <div className="space-y-3">
@@ -829,10 +1254,59 @@ export default function ContractLifecyclePage() {
                       {showInspectionForm ? "Cancel" : "Record Inspection"}
                     </ActionButton>
                     {showInspectionForm && (
-                      <div className="space-y-3 rounded-xl border border-border bg-background p-4">
+                      <div className="space-y-4 rounded-xl border border-border bg-background p-4">
+                        <div className="rounded-xl border border-border bg-muted/40 p-3 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-foreground">Live Settlement Calculator</span>
+                            <div className="flex flex-wrap gap-2">
+                              {unpaidRentBalNum > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setInspUnpaidRentDeduction(unpaidRentBalNum.toFixed(2))}
+                                  className="rounded-md border border-border bg-background px-2 py-0.5 font-medium text-foreground hover:bg-muted"
+                                >
+                                  Prefill Unpaid Rent ({money(unpaidRentBalNum)})
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setInspDepositRefund(autoNetRefundNum.toFixed(2))}
+                                className="rounded-md border border-primary/40 bg-primary/10 px-2 py-0.5 font-medium text-primary hover:bg-primary/20"
+                              >
+                                Apply Auto Refund ({money(autoNetRefundNum)})
+                              </button>
+                            </div>
+                          </div>
+                          <div className="mt-2 grid gap-2 sm:grid-cols-4">
+                            <div>
+                              <div className="text-muted-foreground">Held Deposit</div>
+                              <div className="text-sm font-semibold text-foreground">{money(heldDepositNum)}</div>
+                            </div>
+                            <div>
+                              <div className="text-muted-foreground">Total Deductions</div>
+                              <div className="text-sm font-semibold text-amber-700">{money(totalDeductionNum)}</div>
+                            </div>
+                            <div>
+                              <div className="text-muted-foreground">Auto Net Refund</div>
+                              <div className="text-sm font-semibold text-emerald-700">{money(autoNetRefundNum)}</div>
+                            </div>
+                            <div>
+                              <div className="text-muted-foreground">Customer Shortfall</div>
+                              <div className={`text-sm font-semibold ${customerShortfallNum > 0 ? "text-red-700" : "text-foreground"}`}>
+                                {money(customerShortfallNum)}
+                              </div>
+                            </div>
+                          </div>
+                          {customerShortfallNum > 0 && (
+                            <p className="mt-2 font-medium text-red-700">
+                              Total deductions exceed the held security deposit by {money(customerShortfallNum)}. Approval will be blocked until deductions fit within the refundable deposit.
+                            </p>
+                          )}
+                        </div>
+
                         <div className="grid gap-3 md:grid-cols-2">
                           <div>
-                            <label htmlFor="f-condition" className="text-xs font-medium text-muted-foreground">Condition</label>
+                            <label htmlFor="f-condition" className="text-xs font-medium text-muted-foreground">Overall Condition</label>
                             <select id="f-condition"
                               value={inspCondition}
                               onChange={(e) => setInspCondition(e.target.value as InspectionCondition)}
@@ -867,6 +1341,39 @@ export default function ContractLifecyclePage() {
                             />
                           </div>
                           <div>
+                            <label htmlFor="f-unpaid-rent-deduction" className="text-xs font-medium text-muted-foreground">Unpaid Rent Offset (₹)</label>
+                            <input id="f-unpaid-rent-deduction"
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={inspUnpaidRentDeduction}
+                              onChange={(e) => setInspUnpaidRentDeduction(e.target.value)}
+                              className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-ring"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="f-late-fee-deduction" className="text-xs font-medium text-muted-foreground">Late Fee Deduction (₹)</label>
+                            <input id="f-late-fee-deduction"
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={inspLateFeeDeduction}
+                              onChange={(e) => setInspLateFeeDeduction(e.target.value)}
+                              className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-ring"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="f-transport-deduction" className="text-xs font-medium text-muted-foreground">Transport / Pickup Fee (₹)</label>
+                            <input id="f-transport-deduction"
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              value={inspTransportDeduction}
+                              onChange={(e) => setInspTransportDeduction(e.target.value)}
+                              className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-ring"
+                            />
+                          </div>
+                          <div>
                             <label htmlFor="f-deposit-refund" className="text-xs font-medium text-muted-foreground">Deposit Refund (₹)</label>
                             <input id="f-deposit-refund"
                               type="number"
@@ -877,7 +1384,121 @@ export default function ContractLifecyclePage() {
                               className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-ring"
                             />
                           </div>
+                          <div>
+                            <label htmlFor="f-target-stock-location" className="text-xs font-medium text-muted-foreground">Target Stock Location</label>
+                            <select
+                              id="f-target-stock-location"
+                              value={inspTargetLocationId}
+                              onChange={(e) => setInspTargetLocationId(e.target.value)}
+                              className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-ring"
+                            >
+                              <option value="">Default Warehouse / Item Location</option>
+                              {(inspection.stock_locations ?? []).map((loc) => (
+                                <option key={loc.id} value={String(loc.id)}>
+                                  {loc.name} ({loc.code})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          {(inspOutcome === "MAINTENANCE_REQUIRED" || inspOutcome === "DAMAGED") && (
+                            <div className="md:col-span-2">
+                              <label htmlFor="f-repair-vendor" className="text-xs font-medium text-muted-foreground">
+                                Repair Vendor (Optional — leave blank for Own Warehouse)
+                              </label>
+                              <select
+                                id="f-repair-vendor"
+                                value={inspRepairVendorId}
+                                onChange={(e) => setInspRepairVendorId(e.target.value)}
+                                className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-ring"
+                              >
+                                <option value="">Own Warehouse / In-house Repair</option>
+                                {(inspection.vendors ?? []).map((v) => (
+                                  <option key={v.id} value={String(v.id)}>
+                                    {v.name} ({v.vendor_code}){v.phone ? ` · ${v.phone}` : ""}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
                         </div>
+
+                        {inspItemRows.length > 0 && (
+                          <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-foreground">Per-Item Condition Breakdown</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const sum = inspItemRows.reduce((acc, r) => acc + Math.max(0, Number(r.damage_amount) || 0), 0);
+                                  setInspDamageDeduction(sum.toFixed(2));
+                                }}
+                                className="rounded-md border border-border bg-background px-2 py-0.5 text-xs font-medium text-foreground hover:bg-muted"
+                              >
+                                Apply Sum to Damage
+                              </button>
+                            </div>
+                            <div className="space-y-2">
+                              {inspItemRows.map((row, idx) => (
+                                <div key={`${row.contract_item_id}-${idx}`} className="grid gap-2 rounded-lg border border-border bg-background p-2 md:grid-cols-5">
+                                  <div className="flex items-center text-xs font-medium text-foreground">
+                                    {row.product_name}
+                                  </div>
+                                  <select
+                                    value={row.condition}
+                                    onChange={(e) => {
+                                      const next = [...inspItemRows];
+                                      next[idx] = { ...row, condition: e.target.value as InspectionCondition };
+                                      setInspItemRows(next);
+                                    }}
+                                    className="h-8 rounded-lg border border-border bg-background px-2 text-xs outline-none focus:border-ring"
+                                  >
+                                    {(["GOOD", "FAIR", "DAMAGED", "NOT_ASSESSED"] as InspectionCondition[]).map((c) => (
+                                      <option key={c} value={c}>{c.replaceAll("_", " ")}</option>
+                                    ))}
+                                  </select>
+                                  <select
+                                    value={row.outcome}
+                                    onChange={(e) => {
+                                      const next = [...inspItemRows];
+                                      next[idx] = { ...row, outcome: e.target.value as InspectionOutcome };
+                                      setInspItemRows(next);
+                                    }}
+                                    className="h-8 rounded-lg border border-border bg-background px-2 text-xs outline-none focus:border-ring"
+                                  >
+                                    {(["SELLABLE", "MAINTENANCE_REQUIRED", "DAMAGED", "SCRAPPED"] as InspectionOutcome[]).map((o) => (
+                                      <option key={o} value={o}>{o.replaceAll("_", " ")}</option>
+                                    ))}
+                                  </select>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={row.damage_amount}
+                                    onChange={(e) => {
+                                      const next = [...inspItemRows];
+                                      next[idx] = { ...row, damage_amount: e.target.value };
+                                      setInspItemRows(next);
+                                    }}
+                                    placeholder="Damage ₹"
+                                    className="h-8 rounded-lg border border-border bg-background px-2 text-xs outline-none focus:border-ring"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={row.notes ?? ""}
+                                    onChange={(e) => {
+                                      const next = [...inspItemRows];
+                                      next[idx] = { ...row, notes: e.target.value };
+                                      setInspItemRows(next);
+                                    }}
+                                    placeholder="Notes..."
+                                    className="h-8 rounded-lg border border-border bg-background px-2 text-xs outline-none focus:border-ring"
+                                  />
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
                         <ConfirmInput
                           label="Damage notes"
                           value={inspDamageNotes}

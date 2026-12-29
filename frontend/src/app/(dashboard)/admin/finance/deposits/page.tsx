@@ -73,6 +73,20 @@ function isSelectableSettlementFinanceAccount(account: Record<string, unknown>):
   return financeAccountChartType(account) === "ASSET";
 }
 
+function matchesPaymentMethod(account: Record<string, unknown>, paymentMethod: string): boolean {
+  const kind = String(account.kind ?? "").trim().toUpperCase();
+  const method = paymentMethod.trim().toUpperCase();
+  if (method === "CASH") return kind === "CASH";
+  return kind === "UPI" || kind === "BANK";
+}
+
+function refundReferenceHint(paymentMethod: string): string {
+  const method = paymentMethod.trim().toUpperCase();
+  if (method === "CASH") return "Cash voucher / receipt no. (required to prevent duplicate refund).";
+  if (method === "UPI") return "UPI UTR / transaction reference no. (required to prevent duplicate refund).";
+  return "Bank UTR / IMPS / NEFT reference no. (required to prevent duplicate refund).";
+}
+
 function formatApiError(err: unknown, fallback: string): string {
   if (err instanceof ApiError && Object.keys(err.fieldErrors).length > 0) {
     return Object.entries(err.fieldErrors)
@@ -88,6 +102,7 @@ export default function AdminFinanceDepositsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [rows, setRows] = useState<AdminDepositRow[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
   const [mapping, setMapping] = useState<Record<string, unknown> | null>(null);
   const [mappingNote, setMappingNote] = useState(READY_NOTE);
   const [postingMode, setPostingMode] = useState("AUDIT_DEFERRED");
@@ -232,10 +247,38 @@ export default function AdminFinanceDepositsPage() {
     setPage(1);
   }, [search, planFilter, bridgeFilter]);
 
+  const selectableFinanceAccounts = useMemo(
+    () => financeAccounts.filter(isSelectableSettlementFinanceAccount),
+    [financeAccounts],
+  );
+  const matchingRefundAccounts = useMemo(
+    () => selectableFinanceAccounts.filter((acc) => matchesPaymentMethod(acc, form.payment_method)),
+    [selectableFinanceAccounts, form.payment_method],
+  );
+
+  useEffect(() => {
+    setForm((current) => {
+      const stillValid = matchingRefundAccounts.some((acc) => String(acc.id) === current.finance_account_id);
+      if (stillValid) return current;
+      const autoId = matchingRefundAccounts.length === 1 ? String(matchingRefundAccounts[0].id) : "";
+      if (current.finance_account_id === autoId) return current;
+      return { ...current, finance_account_id: autoId };
+    });
+  }, [matchingRefundAccounts]);
+
+  const parsedAmount = Number(form.amount);
+  const refundableNum = Number(selected?.refundable_amount ?? 0);
   const validAmount = isPositive(form.amount);
-  const canDeduct = Boolean(selected?.can_deduct && validAmount && form.reason.trim());
-  const canApprove = Boolean(selected?.can_approve_refund && validAmount);
-  const canRecord = Boolean(selected?.can_record_refund && validAmount && form.finance_account_id);
+  const exceedsRefundable = Boolean(selected && validAmount && parsedAmount > refundableNum + 0.0001);
+  const hasReference = form.reference_no.trim().length > 0;
+  const hasMatchingAccount = Boolean(
+    form.finance_account_id && matchingRefundAccounts.some((acc) => String(acc.id) === form.finance_account_id),
+  );
+  const canDeduct = Boolean(!actionBusy && selected?.can_deduct && validAmount && form.reason.trim());
+  const canApprove = Boolean(!actionBusy && selected?.can_approve_refund && validAmount && !exceedsRefundable);
+  const canRecord = Boolean(
+    !actionBusy && selected?.can_record_refund && validAmount && !exceedsRefundable && hasMatchingAccount && hasReference,
+  );
   const accountById = useMemo(() => {
     const out = new Map<string, Record<string, unknown>>();
     chartAccounts.forEach((account) => out.set(String(account.id), account));
@@ -267,7 +310,8 @@ export default function AdminFinanceDepositsPage() {
   const canSaveMapping = Object.keys(mappingFieldErrors).length === 0;
 
   async function runAction(kind: "deduct" | "approve" | "record") {
-    if (!selected) return;
+    if (!selected || actionBusy) return;
+    setActionBusy(true);
     try {
       if (kind === "deduct") {
         await createAdminDepositDeduction({ subscription_id: selected.subscription_id, amount: form.amount, reason: form.reason });
@@ -279,6 +323,7 @@ export default function AdminFinanceDepositsPage() {
         setNotice("Deposit refund approved.");
       }
       if (kind === "record") {
+        const cleanRef = form.reference_no.trim();
         await recordAdminDepositRefund({
           subscription_id: selected.subscription_id,
           amount: form.amount,
@@ -286,14 +331,17 @@ export default function AdminFinanceDepositsPage() {
           finance_account_id: Number(form.finance_account_id),
           payment_method: form.payment_method,
           payment_date: form.payment_date,
-          reference_no: form.reference_no,
-          idempotency_key: form.reference_no ? `DEPOSIT-REFUND:${form.reference_no}` : undefined,
+          reference_no: cleanRef,
+          idempotency_key: `DEPOSIT-REFUND:${cleanRef.toUpperCase()}`,
         });
         setNotice("Deposit refund recorded and accounting bridge evaluated.");
+        setForm((current) => ({ ...current, amount: "", reference_no: "", approval_transaction_id: "" }));
       }
       await load();
     } catch (err) {
       setError(formatApiError(err, "Deposit action failed."));
+    } finally {
+      setActionBusy(false);
     }
   }
 
@@ -514,19 +562,56 @@ export default function AdminFinanceDepositsPage() {
               <div className="mt-4 grid gap-3 md:grid-cols-2">
                 <input className="rounded-xl border px-3 py-2 text-sm" placeholder="Amount" value={form.amount} onChange={(e) => setForm((c) => ({ ...c, amount: e.target.value }))} />
                 <input className="rounded-xl border px-3 py-2 text-sm" placeholder="Approval transaction ID" value={form.approval_transaction_id} onChange={(e) => setForm((c) => ({ ...c, approval_transaction_id: e.target.value }))} />
-                <select className="rounded-xl border px-3 py-2 text-sm" value={form.finance_account_id} onChange={(e) => setForm((c) => ({ ...c, finance_account_id: e.target.value }))}>
-                  <option value="">Refund finance account</option>
-                  {financeAccounts
-                    .filter(isSelectableSettlementFinanceAccount)
-                    .map((acc) => <option key={String(acc.id)} value={String(acc.id)}>{String(acc.name)} ({String(acc.kind)})</option>)}
-                </select>
                 <select className="rounded-xl border px-3 py-2 text-sm" value={form.payment_method} onChange={(e) => setForm((c) => ({ ...c, payment_method: e.target.value }))}>
                   <option value="CASH">Cash</option>
                   <option value="UPI">UPI</option>
                   <option value="BANK">Bank</option>
                 </select>
+                <select className="rounded-xl border px-3 py-2 text-sm" value={form.finance_account_id} onChange={(e) => setForm((c) => ({ ...c, finance_account_id: e.target.value }))}>
+                  <option value="">
+                    {matchingRefundAccounts.length === 0
+                      ? `No active ${form.payment_method === "CASH" ? "CASH" : "UPI/BANK"} finance account`
+                      : `Select ${form.payment_method === "CASH" ? "CASH" : "UPI/BANK"} finance account`}
+                  </option>
+                  {matchingRefundAccounts.map((acc) => (
+                    <option key={String(acc.id)} value={String(acc.id)}>
+                      {String(acc.name)} ({String(acc.kind)})
+                    </option>
+                  ))}
+                </select>
                 <input className="rounded-xl border px-3 py-2 text-sm" type="date" value={form.payment_date} onChange={(e) => setForm((c) => ({ ...c, payment_date: e.target.value }))} />
-                <input className="rounded-xl border px-3 py-2 text-sm" placeholder="Refund reference no." value={form.reference_no} onChange={(e) => setForm((c) => ({ ...c, reference_no: e.target.value }))} />
+                <div className="flex gap-2">
+                  <input
+                    className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-sm"
+                    placeholder={form.payment_method === "CASH" ? "Cash voucher ref no. *" : "UPI / Bank UTR ref no. *"}
+                    value={form.reference_no}
+                    onChange={(e) => setForm((c) => ({ ...c, reference_no: e.target.value }))}
+                  />
+                  <button
+                    type="button"
+                    className="shrink-0 rounded-xl border bg-muted/40 px-2.5 py-2 text-xs font-semibold hover:bg-muted"
+                    onClick={() => {
+                      const compactDate = (form.payment_date || new Date().toISOString().slice(0, 10)).replaceAll("-", "");
+                      const prefix = form.payment_method.toUpperCase();
+                      setForm((c) => ({ ...c, reference_no: `${prefix}-SUB${selected.subscription_id}-${compactDate}` }));
+                    }}
+                  >
+                    Generate Ref
+                  </button>
+                </div>
+                <div className="text-xs text-muted-foreground md:col-span-2">
+                  {refundReferenceHint(form.payment_method)}
+                  {exceedsRefundable ? (
+                    <span className="ml-2 font-semibold text-red-700">
+                      Amount exceeds refundable deposit ({formatRupee(selected.refundable_amount)}).
+                    </span>
+                  ) : null}
+                  {selected.can_record_refund && validAmount && !exceedsRefundable && !hasReference ? (
+                    <span className="ml-2 font-medium text-amber-800">
+                      Enter or generate a reference no. to enable Record Refund.
+                    </span>
+                  ) : null}
+                </div>
                 <input className="rounded-xl border px-3 py-2 text-sm md:col-span-2" placeholder="Reason (required for deduction)" value={form.reason} onChange={(e) => setForm((c) => ({ ...c, reason: e.target.value }))} />
               </div>
               <div className="mt-4 flex flex-wrap gap-2">

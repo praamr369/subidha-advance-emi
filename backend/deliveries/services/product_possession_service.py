@@ -1,6 +1,8 @@
 """Product possession tracking service."""
 from __future__ import annotations
 
+from datetime import date as date_cls
+
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -241,3 +243,130 @@ def initiate_return(
         metadata={"status": "UNDER_INSPECTION", "return_date": str(possession.actual_return_date)},
     )
     return possession
+
+
+def _parse_optional_iso_date(value, field_label: str):
+    if value is None or value == "":
+        return None
+    if isinstance(value, date_cls):
+        return value
+    try:
+        return date_cls.fromisoformat(str(value).strip())
+    except ValueError as exc:
+        raise ValidationError(f"Invalid {field_label}. Use YYYY-MM-DD format.") from exc
+
+
+@transaction.atomic
+def amend_return_date(
+    *,
+    possession: ProductPossession,
+    performed_by,
+    expected_return_date=None,
+    actual_return_date=None,
+    reason: str = "",
+    return_condition_notes: str = "",
+) -> ProductPossession:
+    """Amend or delay expected/actual return date with full audit history."""
+    from subscriptions.models import InspectionStatus, RentLeaseReturnInspection
+
+    clean_reason = (reason or "").strip()
+    if not clean_reason:
+        raise ValidationError("A reason is required to amend or delay a return date.")
+
+    if possession.status == PossessionStatus.CLOSED:
+        raise ValidationError("Cannot amend return date after possession is CLOSED.")
+
+    parsed_expected = _parse_optional_iso_date(expected_return_date, "expected_return_date")
+    parsed_actual = _parse_optional_iso_date(actual_return_date, "actual_return_date")
+
+    if parsed_expected is None and parsed_actual is None:
+        raise ValidationError("Provide expected_return_date or actual_return_date to amend.")
+
+    changes: dict[str, dict[str, str | None]] = {}
+    update_fields: list[str] = []
+
+    if parsed_expected is not None:
+        if possession.handover_date and parsed_expected < possession.handover_date:
+            raise ValidationError("Expected return date cannot be earlier than the handover date.")
+        if parsed_expected != possession.expected_return_date:
+            changes["expected_return_date"] = {
+                "old": possession.expected_return_date.isoformat() if possession.expected_return_date else None,
+                "new": parsed_expected.isoformat(),
+            }
+            possession.expected_return_date = parsed_expected
+            update_fields.append("expected_return_date")
+
+    if parsed_actual is not None:
+        if possession.status not in (
+            PossessionStatus.UNDER_INSPECTION,
+            PossessionStatus.RETURNED,
+            PossessionStatus.MAINTENANCE,
+        ):
+            raise ValidationError(
+                f"Actual return date can only be amended after return has been initiated (current status: '{possession.status}')."
+            )
+        inspection = RentLeaseReturnInspection.objects.filter(subscription_id=possession.subscription_id).first()
+        if inspection and inspection.status == InspectionStatus.APPROVED:
+            raise ValidationError("Cannot amend actual return date after return inspection is APPROVED.")
+        if possession.handover_date and parsed_actual < possession.handover_date:
+            raise ValidationError("Actual return date cannot be earlier than the handover date.")
+        if parsed_actual != possession.actual_return_date:
+            changes["actual_return_date"] = {
+                "old": possession.actual_return_date.isoformat() if possession.actual_return_date else None,
+                "new": parsed_actual.isoformat(),
+            }
+            possession.actual_return_date = parsed_actual
+            update_fields.append("actual_return_date")
+
+    if not changes:
+        raise ValidationError("New return date must differ from the current return date.")
+
+    clean_notes = (return_condition_notes or "").strip()
+    if clean_notes:
+        existing_notes = (possession.return_condition_notes or "").strip()
+        possession.return_condition_notes = f"{existing_notes}\n{clean_notes}" if existing_notes else clean_notes
+        update_fields.append("return_condition_notes")
+
+    update_fields.append("updated_at")
+    possession.save(update_fields=update_fields)
+
+    log_audit(
+        action_type=AuditLog.ActionType.CONTRACT_POSSESSION_UPDATED,
+        instance=possession.subscription,
+        performed_by=performed_by,
+        metadata={
+            "event": "RETURN_DATE_AMENDED",
+            "status": possession.status,
+            "reason": clean_reason,
+            "changes": changes,
+        },
+    )
+    return possession
+
+
+def get_return_date_history(subscription_id: int) -> list[dict]:
+    """Return chronological (newest-first) return date amendment history from AuditLog."""
+    rows = (
+        AuditLog.objects.filter(
+            action_type=AuditLog.ActionType.CONTRACT_POSSESSION_UPDATED,
+            model_name="Subscription",
+            object_id=subscription_id,
+        )
+        .select_related("performed_by")
+        .order_by("-created_at", "-id")[:25]
+    )
+    history: list[dict] = []
+    for row in rows:
+        meta = row.metadata or {}
+        if meta.get("event") != "RETURN_DATE_AMENDED":
+            continue
+        user = row.performed_by
+        history.append(
+            {
+                "at": row.created_at.isoformat() if row.created_at else None,
+                "by": getattr(user, "username", None) if user else None,
+                "reason": meta.get("reason", ""),
+                "changes": meta.get("changes", {}),
+            }
+        )
+    return history

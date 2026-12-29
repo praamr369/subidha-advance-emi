@@ -695,3 +695,115 @@ def post_security_deposit_damage_deduction(
         ),
         journal=journal,
     )
+
+
+PURPOSE_SECURITY_DEPOSIT_RENT_OFFSET = "SECURITY_DEPOSIT_RENT_OFFSET"
+
+
+def post_security_deposit_rent_offset(
+    deposit_tx: RentLeaseDepositTransaction, *, performed_by=None
+) -> dict[str, Any]:
+    """Post a security-deposit unpaid rent offset to the canonical accounting bridge.
+
+    ``Dr Security Deposit Liability / Cr Rent or Lease Income`` for a
+    ``RentLeaseDepositTransaction`` of type ``RENT_OFFSET``. Idempotent on
+    ``(RentLeaseDepositTransaction, id, SECURITY_DEPOSIT_RENT_OFFSET)``.
+    Kept strictly separate from Damage Recovery Income.
+    """
+    if deposit_tx is None or not getattr(deposit_tx, "pk", None):
+        raise ValidationError("A persisted deposit transaction is required for bridge posting.")
+
+    if deposit_tx.transaction_type != RentLeaseDepositTransactionType.RENT_OFFSET:
+        return {
+            "purpose": PURPOSE_SECURITY_DEPOSIT_RENT_OFFSET,
+            "status": "SKIPPED",
+            "source_model": DAMAGE_DEDUCTION_SOURCE_MODEL,
+            "source_id": deposit_tx.id,
+            "reason": "Only RENT_OFFSET deposit transactions post a rent offset.",
+        }
+
+    amount = _money(deposit_tx.amount)
+    if amount <= MONEY_ZERO:
+        return {
+            "purpose": PURPOSE_SECURITY_DEPOSIT_RENT_OFFSET,
+            "status": "SKIPPED",
+            "source_model": DAMAGE_DEDUCTION_SOURCE_MODEL,
+            "source_id": deposit_tx.id,
+            "reason": "Rent offset amount must be greater than zero.",
+        }
+
+    bridge_state = get_rent_lease_posting_bridge_state(
+        readiness={"status": "READY", "mapping_ready": True}
+    )
+    if not bridge_state.get("posting_bridge_ready"):
+        return {
+            "purpose": PURPOSE_SECURITY_DEPOSIT_RENT_OFFSET,
+            "status": "DEFERRED",
+            "source_model": DAMAGE_DEDUCTION_SOURCE_MODEL,
+            "source_id": deposit_tx.id,
+            "reason": bridge_state.get("blocked_reason")
+            or "Rent/lease posting bridge is not approved.",
+        }
+
+    subscription = deposit_tx.subscription
+    mapping = ensure_premade_rent_lease_accounting_setup(performed_by=performed_by)
+    debit_account = mapping.deposit_liability_account
+    credit_account = (
+        mapping.lease_income_account
+        if str(subscription.plan_type) == "LEASE" and getattr(mapping, "lease_income_account_id", None)
+        else getattr(mapping, "rent_income_account", None) or mapping.monthly_income_account
+    )
+
+    event_date = deposit_tx.transaction_date or (
+        deposit_tx.created_at.date() if deposit_tx.created_at else timezone.localdate()
+    )
+    try:
+        journal, created = post_bridge_entry(
+            source_instance=deposit_tx,
+            purpose=PURPOSE_SECURITY_DEPOSIT_RENT_OFFSET,
+            entry_date=event_date,
+            memo=f"Security deposit unpaid rent offset for {subscription.subscription_number or subscription.id}",
+            lines=[
+                {
+                    "chart_account": debit_account,
+                    "debit_amount": amount,
+                    "credit_amount": MONEY_ZERO,
+                    "description": "Security deposit liability (unpaid rent offset)",
+                },
+                {
+                    "chart_account": credit_account,
+                    "debit_amount": MONEY_ZERO,
+                    "credit_amount": amount,
+                    "description": "Rent/lease income settled via security deposit",
+                },
+            ],
+            voucher_type=RENT_LEASE_VOUCHER_TYPE,
+            source_type=PURPOSE_SECURITY_DEPOSIT_RENT_OFFSET,
+            source_reference=deposit_tx.transaction_number,
+            source_document_no=deposit_tx.transaction_number,
+            source_event_date=event_date,
+            trace_metadata={
+                "subscription_id": subscription.id,
+                "deposit_transaction_id": deposit_tx.id,
+                "amount": f"{amount:.2f}",
+            },
+            posted_by=performed_by,
+        )
+    except (ValidationError, ValueError) as exc:
+        return {
+            "purpose": PURPOSE_SECURITY_DEPOSIT_RENT_OFFSET,
+            "status": "BLOCKED",
+            "source_model": DAMAGE_DEDUCTION_SOURCE_MODEL,
+            "source_id": deposit_tx.id,
+            "reason": _first_error_message(exc),
+        }
+
+    return {
+        "purpose": PURPOSE_SECURITY_DEPOSIT_RENT_OFFSET,
+        "status": "POSTED" if created else "ALREADY_POSTED",
+        "source_model": DAMAGE_DEDUCTION_SOURCE_MODEL,
+        "source_id": deposit_tx.id,
+        "journal_entry_id": journal.id,
+        "entry_no": getattr(journal, "entry_no", None),
+        "reason": "Rent offset posted to the canonical accounting bridge." if created else "Rent offset already posted.",
+    }

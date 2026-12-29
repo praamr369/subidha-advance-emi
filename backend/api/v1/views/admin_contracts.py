@@ -535,6 +535,8 @@ class ContractAmendmentApplyView(APIView):
 # ─── Product Possession ───────────────────────────────────────────────────────
 
 class _PossessionSerializer(serializers.ModelSerializer):
+    return_date_history = serializers.SerializerMethodField()
+
     class Meta:
         model = ProductPossession
         fields = [
@@ -542,8 +544,13 @@ class _PossessionSerializer(serializers.ModelSerializer):
             "handover_date", "expected_return_date", "actual_return_date",
             "handover_condition_notes", "return_condition_notes",
             "serial_number", "handed_over_by", "returned_to", "created_at", "updated_at",
+            "return_date_history",
         ]
-        read_only_fields = ["id", "subscription", "product", "customer", "created_at", "updated_at"]
+        read_only_fields = ["id", "subscription", "product", "customer", "created_at", "updated_at", "return_date_history"]
+
+    def get_return_date_history(self, obj):
+        from deliveries.services.product_possession_service import get_return_date_history
+        return get_return_date_history(obj.subscription_id)
 
 
 class ContractPossessionView(APIView):
@@ -625,19 +632,72 @@ class ContractInitiateReturnView(APIView):
         return Response(_PossessionSerializer(possession).data)
 
 
+class ContractAmendReturnDateView(APIView):
+    """POST/PATCH /api/v1/admin/contracts/<id>/possession/return-date/"""
+    permission_classes = [IsAuthenticated, IsAdmin]
+
+    def _handle(self, request, pk):
+        possession = ProductPossession.objects.filter(subscription_id=pk).first()
+        if not possession:
+            return Response({"detail": "No possession record found."}, status=status.HTTP_404_NOT_FOUND)
+
+        from deliveries.services.product_possession_service import amend_return_date
+        from django.core.exceptions import ValidationError
+        try:
+            possession = amend_return_date(
+                possession=possession,
+                performed_by=request.user,
+                expected_return_date=request.data.get("expected_return_date"),
+                actual_return_date=request.data.get("actual_return_date"),
+                reason=request.data.get("reason", ""),
+                return_condition_notes=request.data.get("return_condition_notes", ""),
+            )
+        except ValidationError as exc:
+            msg = exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+            return Response({"detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(_PossessionSerializer(possession).data)
+
+    def post(self, request, pk):
+        return self._handle(request, pk)
+
+    def patch(self, request, pk):
+        return self._handle(request, pk)
+
+
 # ─── Return Inspections ───────────────────────────────────────────────────────
 
 class _InspectionSerializer(serializers.ModelSerializer):
+    total_deduction_amount = serializers.SerializerMethodField()
+    target_stock_location_name = serializers.CharField(source="target_stock_location.name", read_only=True, default=None)
+    repair_vendor_name = serializers.CharField(source="repair_vendor.name", read_only=True, default=None)
+    maintenance_order_no = serializers.CharField(source="maintenance_order.order_no", read_only=True, default=None)
+
     class Meta:
         model = RentLeaseReturnInspection
         fields = [
             "id", "subscription", "status", "outcome", "inspection_date",
-            "condition_recorded", "damage_notes", "damage_deduction_amount",
+            "condition_recorded", "damage_notes",
+            "damage_deduction_amount", "unpaid_rent_deduction_amount",
+            "late_fee_deduction_amount", "transport_deduction_amount",
+            "total_deduction_amount",
             "deposit_refund_amount", "deposit_refund_approved",
             "approved_at", "stock_routing_notes",
+            "target_stock_location", "target_stock_location_name",
+            "repair_vendor", "repair_vendor_name",
+            "maintenance_order", "maintenance_order_no",
+            "item_inspections",
             "inspected_by", "approved_by", "created_at", "updated_at",
         ]
-        read_only_fields = ["id", "subscription", "created_at", "updated_at"]
+        read_only_fields = [
+            "id", "subscription", "total_deduction_amount",
+            "target_stock_location_name", "repair_vendor_name",
+            "maintenance_order", "maintenance_order_no",
+            "created_at", "updated_at",
+        ]
+
+    def get_total_deduction_amount(self, obj):
+        return f"{obj.total_deduction_amount:.2f}"
 
 
 class ContractReturnInspectionView(APIView):
@@ -645,10 +705,84 @@ class ContractReturnInspectionView(APIView):
     permission_classes = [IsAuthenticated, IsAdmin]
 
     def get(self, request, pk):
-        inspection = RentLeaseReturnInspection.objects.filter(subscription_id=pk).first()
+        inspection = (
+            RentLeaseReturnInspection.objects.select_related(
+                "target_stock_location", "repair_vendor", "maintenance_order", "subscription"
+            )
+            .filter(subscription_id=pk)
+            .first()
+        )
         if not inspection:
             return Response({"detail": "No inspection found."}, status=status.HTTP_404_NOT_FOUND)
-        return Response(_InspectionSerializer(inspection).data)
+
+        from accounting.models import Vendor
+        from contracts.models import ContractItem
+        from inventory.models import StockLocation
+        from subscriptions.models import (
+            RentLeaseBillingDemand,
+            RentLeaseDemandStatus,
+            RentLeaseDemandType,
+            RentLeaseDepositTransaction,
+            RentLeaseDepositTransactionStatus,
+            RentLeaseDepositTransactionType,
+        )
+        from decimal import Decimal
+        from django.db.models import Sum
+
+        data = _InspectionSerializer(inspection).data
+        sub = inspection.subscription
+        dep_demand = RentLeaseBillingDemand.objects.filter(
+            subscription=sub, demand_type=RentLeaseDemandType.SECURITY_DEPOSIT
+        ).first()
+        unpaid_rent_total = sum(
+            max(Decimal(str(d.amount or 0)) - Decimal(str(d.collected_amount or 0)), Decimal("0.00"))
+            for d in RentLeaseBillingDemand.objects.filter(
+                subscription=sub,
+                demand_type__in=[RentLeaseDemandType.RENT_MONTHLY, RentLeaseDemandType.LEASE_MONTHLY],
+            ).exclude(status__in=[RentLeaseDemandStatus.PAID, RentLeaseDemandStatus.CANCELLED, RentLeaseDemandStatus.WAIVED])
+        )
+        refund_paid = (
+            RentLeaseDepositTransaction.objects.filter(
+                subscription=sub,
+                transaction_type__in=[RentLeaseDepositTransactionType.REFUNDED, RentLeaseDepositTransactionType.DEPOSIT_REFUND],
+            )
+            .exclude(status__in=[RentLeaseDepositTransactionStatus.VOIDED, RentLeaseDepositTransactionStatus.REVERSED])
+            .aggregate(t=Sum("amount"))["t"]
+            or Decimal("0.00")
+        )
+        refund_required = Decimal(str(inspection.deposit_refund_amount or 0))
+        data["settlement_checklist"] = {
+            "inspection_approved": inspection.status == "APPROVED",
+            "deposit_collected": f"{(dep_demand.collected_amount if dep_demand else Decimal('0.00')):.2f}",
+            "deposit_refundable_remaining": f"{(dep_demand.refundable_amount if dep_demand else Decimal('0.00')):.2f}",
+            "unpaid_rent_balance": f"{unpaid_rent_total:.2f}",
+            "rent_cleared": unpaid_rent_total <= Decimal("0.00"),
+            "refund_paid_total": f"{refund_paid:.2f}",
+            "refund_settled": (not inspection.deposit_refund_approved) or (refund_paid >= refund_required),
+            "stock_routed": inspection.status == "APPROVED",
+            "repair_order_no": inspection.maintenance_order.order_no if inspection.maintenance_order_id else None,
+            "ready_to_close": (
+                inspection.status == "APPROVED"
+                and unpaid_rent_total <= Decimal("0.00")
+                and refund_paid >= refund_required
+            ),
+        }
+        data["contract_items"] = [
+            {
+                "id": ci.id,
+                "product_id": ci.product_id,
+                "product_name": ci.product.name if ci.product else f"Item #{ci.id}",
+                "quantity": ci.quantity,
+            }
+            for ci in ContractItem.objects.filter(subscription=sub).select_related("product").order_by("id")
+        ]
+        data["stock_locations"] = list(
+            StockLocation.objects.order_by("name").values("id", "code", "name")[:50]
+        )
+        data["vendors"] = list(
+            Vendor.objects.filter(is_active=True).order_by("name").values("id", "vendor_code", "name", "phone")[:100]
+        )
+        return Response(data)
 
     def post(self, request, pk):
         sub = _get_subscription_or_404(pk)
@@ -678,20 +812,30 @@ class ContractReturnInspectionRecordView(APIView):
         from django.core.exceptions import ValidationError
         from decimal import Decimal, InvalidOperation
         try:
-            damage = Decimal(str(request.data.get("damage_deduction_amount", "0")))
-            refund = Decimal(str(request.data.get("deposit_refund_amount", "0")))
+            cond = request.data.get("condition_recorded") or request.data.get("condition") or "NOT_ASSESSED"
+            damage = Decimal(str(request.data.get("damage_deduction_amount", "0") or "0"))
+            rent_offset = Decimal(str(request.data.get("unpaid_rent_deduction_amount", "0") or "0"))
+            late_fee = Decimal(str(request.data.get("late_fee_deduction_amount", "0") or "0"))
+            transport = Decimal(str(request.data.get("transport_deduction_amount", "0") or "0"))
+            refund = Decimal(str(request.data.get("deposit_refund_amount", "0") or "0"))
             inspection = record_inspection(
                 inspection=inspection,
                 inspected_by=request.user,
-                condition=request.data.get("condition_recorded", "NOT_ASSESSED"),
+                condition=cond,
                 outcome=request.data.get("outcome", ""),
                 damage_notes=request.data.get("damage_notes", ""),
                 damage_deduction_amount=damage,
+                unpaid_rent_deduction_amount=rent_offset,
+                late_fee_deduction_amount=late_fee,
+                transport_deduction_amount=transport,
                 deposit_refund_amount=refund,
                 inspection_date=request.data.get("inspection_date"),
                 stock_routing_notes=request.data.get("stock_routing_notes", ""),
+                target_stock_location_id=request.data.get("target_stock_location"),
+                repair_vendor_id=request.data.get("repair_vendor"),
+                item_inspections=request.data.get("item_inspections"),
             )
-        except (ValidationError, InvalidOperation) as exc:
+        except (ValidationError, InvalidOperation, ValueError) as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(_InspectionSerializer(inspection).data)

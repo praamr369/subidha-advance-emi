@@ -370,10 +370,35 @@ class RentLeaseReturnInspection(models.Model):
     )
     damage_notes = models.TextField(blank=True, default="")
     damage_deduction_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    unpaid_rent_deduction_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    late_fee_deduction_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    transport_deduction_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     deposit_refund_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     deposit_refund_approved = models.BooleanField(default=False)
     approved_at = models.DateTimeField(null=True, blank=True, db_index=True)
     stock_routing_notes = models.TextField(blank=True, default="")
+    target_stock_location = models.ForeignKey(
+        "inventory.StockLocation",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="return_inspections",
+    )
+    repair_vendor = models.ForeignKey(
+        "accounting.Vendor",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="return_inspections",
+    )
+    maintenance_order = models.ForeignKey(
+        "service_desk.MaintenanceOrder",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="return_inspections",
+    )
+    item_inspections = models.JSONField(default=list, blank=True)
     inspected_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
@@ -402,10 +427,31 @@ class RentLeaseReturnInspection(models.Model):
                 name="chk_return_inspection_deduction_non_negative",
             ),
             models.CheckConstraint(
+                condition=Q(unpaid_rent_deduction_amount__gte=Decimal("0.00")),
+                name="chk_return_inspection_rent_offset_non_negative",
+            ),
+            models.CheckConstraint(
+                condition=Q(late_fee_deduction_amount__gte=Decimal("0.00")),
+                name="chk_return_inspection_late_fee_non_negative",
+            ),
+            models.CheckConstraint(
+                condition=Q(transport_deduction_amount__gte=Decimal("0.00")),
+                name="chk_return_inspection_transport_non_negative",
+            ),
+            models.CheckConstraint(
                 condition=Q(deposit_refund_amount__gte=Decimal("0.00")),
                 name="chk_return_inspection_refund_non_negative",
             ),
         ]
+
+    @property
+    def total_deduction_amount(self) -> Decimal:
+        return (
+            Decimal(str(self.damage_deduction_amount or MONEY_ZERO))
+            + Decimal(str(self.unpaid_rent_deduction_amount or MONEY_ZERO))
+            + Decimal(str(self.late_fee_deduction_amount or MONEY_ZERO))
+            + Decimal(str(self.transport_deduction_amount or MONEY_ZERO))
+        ).quantize(Decimal("0.01"))
 
     def __str__(self):
         return f"ReturnInspection for Sub#{self.subscription_id} [{self.status}]"
