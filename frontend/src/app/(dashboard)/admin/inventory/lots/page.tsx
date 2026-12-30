@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback } from "react";
 import { Printer, Download, ChevronLeft, ChevronRight, Loader2, Search, Filter } from "lucide-react";
 
 import { accountingDate, accountingErrorMessage } from "@/components/accounting/shared";
+import StockQrVerifyPanel from "@/components/inventory/StockQrVerifyPanel";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
 import { ROUTES } from "@/lib/routes";
@@ -48,13 +49,29 @@ function openPrintLotLabel(lotCode: string, productName: string, barcode: string
   printWindow.print();
 }
 
-const STATUS_OPTIONS = ["ACTIVE", "DEPLETED", "QUARANTINED", "EXPIRED"];
+const STATUS_OPTIONS = ["ACTIVE", "CLOSED", "QUARANTINED", "EXPIRED"];
+const ITEM_TYPE_OPTIONS = [
+  { value: "", label: "All Types (FG + RM + Accessory)" },
+  { value: "FINISHED_GOOD", label: "Finished Good" },
+  { value: "RAW_MATERIAL", label: "Raw Material" },
+  { value: "ACCESSORY", label: "Accessory" },
+];
+const SOURCE_TYPE_OPTIONS = [
+  { value: "VENDOR_PURCHASE", label: "Vendor Purchase" },
+  { value: "OUTSOURCED", label: "Outsourced" },
+  { value: "MANUFACTURED", label: "In-House Manufactured" },
+  { value: "OPENING_STOCK", label: "Opening Stock" },
+  { value: "ADJUSTMENT", label: "Stock Adjustment" },
+];
 
 export default function InventoryLotsPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [sourceTypeFilter, setSourceTypeFilter] = useState("");
+  const [itemTypeFilter, setItemTypeFilter] = useState("");
+  const [verifyCode, setVerifyCode] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const [data, setData] = useState<LotTrackingListResponse | null>(null);
@@ -71,6 +88,8 @@ export default function InventoryLotsPage() {
       const response = await listLots({
         search: debouncedSearch || undefined,
         status: statusFilter || undefined,
+        source_type: sourceTypeFilter || undefined,
+        item_type: itemTypeFilter || undefined,
         page,
         page_size: pageSize,
       });
@@ -80,11 +99,11 @@ export default function InventoryLotsPage() {
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch, statusFilter, page, pageSize]);
+  }, [debouncedSearch, statusFilter, sourceTypeFilter, itemTypeFilter, page, pageSize]);
 
   useEffect(() => {
     setPage(1);
-  }, [debouncedSearch, statusFilter]);
+  }, [debouncedSearch, statusFilter, sourceTypeFilter, itemTypeFilter]);
 
   useEffect(() => {
     void loadLots();
@@ -96,6 +115,8 @@ export default function InventoryLotsPage() {
       const blob = await exportLotsCSV({
         search: searchQuery || undefined,
         status: statusFilter || undefined,
+        source_type: sourceTypeFilter || undefined,
+        item_type: itemTypeFilter || undefined,
       });
       downloadCSV(blob, `lots-${new Date().toISOString().split("T")[0]}.csv`);
     } catch (err) {
@@ -131,6 +152,8 @@ export default function InventoryLotsPage() {
       headerMode="erp"
     >
       <div className="space-y-6">
+        <StockQrVerifyPanel initialCode={verifyCode} />
+
         {error && (
           <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
             {error}
@@ -157,8 +180,10 @@ export default function InventoryLotsPage() {
             >
               <Filter className="h-4 w-4" />
               Filters
-              {statusFilter && (
-                <span className="ml-1 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">1</span>
+              {(statusFilter || sourceTypeFilter || itemTypeFilter) && (
+                <span className="ml-1 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
+                  {(statusFilter ? 1 : 0) + (sourceTypeFilter ? 1 : 0) + (itemTypeFilter ? 1 : 0)}
+                </span>
               )}
             </button>
           </div>
@@ -180,11 +205,38 @@ export default function InventoryLotsPage() {
                     ))}
                   </select>
                 </div>
+                <div>
+                  <label htmlFor="f-item-type" className="block text-sm font-medium text-foreground mb-2">Item Type</label>
+                  <select id="f-item-type"
+                    value={itemTypeFilter}
+                    onChange={(e) => setItemTypeFilter(e.target.value)}
+                    disabled={loading}
+                    className="w-full px-3 py-2 border rounded-md bg-background text-foreground focus:ring-2 focus:ring-ring disabled:opacity-50"
+                  >
+                    {ITEM_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="f-source-type" className="block text-sm font-medium text-foreground mb-2">Source Type</label>
+                  <select id="f-source-type"
+                    value={sourceTypeFilter}
+                    onChange={(e) => setSourceTypeFilter(e.target.value)}
+                    disabled={loading}
+                    className="w-full px-3 py-2 border rounded-md bg-background text-foreground focus:ring-2 focus:ring-ring disabled:opacity-50"
+                  >
+                    <option value="">All Sources</option>
+                    {SOURCE_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              {statusFilter && (
+              {(statusFilter || sourceTypeFilter || itemTypeFilter) && (
                 <div className="mt-3 flex justify-end border-t pt-3">
                   <button
-                    onClick={() => setStatusFilter("")}
+                    onClick={() => { setStatusFilter(""); setSourceTypeFilter(""); setItemTypeFilter(""); }}
                     className="text-sm text-muted-foreground hover:text-foreground"
                   >
                     Clear filters
@@ -248,10 +300,11 @@ export default function InventoryLotsPage() {
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">Lot Code</th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">Product</th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">SKU / Barcode</th>
-                    <th className="px-4 py-3 text-right font-medium text-muted-foreground">Qty on Hand</th>
+                    <th className="px-4 py-3 text-right font-medium text-muted-foreground">Orig / Left</th>
+                    <th className="px-4 py-3 text-right font-medium text-muted-foreground">Unit Cost</th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">Status</th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">Location</th>
-                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Source</th>
+                    <th className="px-4 py-3 text-left font-medium text-muted-foreground">Source / Vendor</th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">Received</th>
                     <th className="px-4 py-3 text-left font-medium text-muted-foreground">Expiry</th>
                     <th className="px-4 py-3"></th>
@@ -263,14 +316,24 @@ export default function InventoryLotsPage() {
                       <td className="px-4 py-3 font-mono text-xs font-semibold">{row.lot_code}</td>
                       <td className="px-4 py-3">
                         <div className="font-medium">{row.product_name || "—"}</div>
-                        <div className="text-xs text-muted-foreground">{row.product_code}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {row.product_code}
+                          {row.item_type_display && <span className="ml-1.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium">{row.item_type_display}</span>}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-muted-foreground text-xs">
                         <div>{row.sku || "—"}</div>
                         {row.barcode && <div className="font-mono">{row.barcode}</div>}
                       </td>
-                      <td className="px-4 py-3 text-right font-semibold">
-                        {parseFloat(row.quantity_on_hand).toFixed(2)}
+                      <td className="px-4 py-3 text-right font-semibold whitespace-nowrap">
+                        {row.quantity_received && parseFloat(row.quantity_received) > 0
+                          ? `${parseFloat(row.quantity_received).toFixed(0)} / ${parseFloat(row.quantity_on_hand).toFixed(0)}`
+                          : parseFloat(row.quantity_on_hand).toFixed(2)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs text-muted-foreground whitespace-nowrap">
+                        {row.unit_cost && parseFloat(row.unit_cost) > 0
+                          ? `₹${parseFloat(row.unit_cost).toFixed(2)}`
+                          : "—"}
                       </td>
                       <td className="px-4 py-3">
                         <ERPStatusBadge status={row.status} label={row.status} />
@@ -278,13 +341,22 @@ export default function InventoryLotsPage() {
                       <td className="px-4 py-3 text-muted-foreground">
                         {row.location_name || row.location_code || "—"}
                       </td>
-                      <td className="px-4 py-3 text-muted-foreground text-xs">
-                        {row.source_model ? (
-                          <span>
+                      <td className="px-4 py-3 text-xs">
+                        {row.vendor_name ? (
+                          <div>
+                            <div className="font-medium text-foreground">{row.vendor_name}</div>
+                            <div className="text-muted-foreground">{row.source_type_display || row.source_type}</div>
+                          </div>
+                        ) : row.source_type_display ? (
+                          <div className="font-medium text-foreground">{row.source_type_display}</div>
+                        ) : row.source_model ? (
+                          <span className="text-muted-foreground">
                             {row.source_model}
                             {row.source_id && <span className="ml-1 text-muted-foreground/60">#{row.source_id}</span>}
                           </span>
-                        ) : "—"}
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-muted-foreground whitespace-nowrap">
                         {row.received_date ? accountingDate(row.received_date) : "—"}
@@ -293,14 +365,23 @@ export default function InventoryLotsPage() {
                         {row.expiry_date ? accountingDate(row.expiry_date) : "—"}
                       </td>
                       <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => openPrintLotLabel(row.lot_code, row.product_name || row.product_code, row.barcode)}
-                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border bg-background hover:bg-muted text-xs font-medium"
-                        >
-                          <Printer className="h-3.5 w-3.5" />
-                          Print
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => { setVerifyCode(row.qr_code || row.lot_code); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+                            className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md border bg-background hover:bg-muted text-xs font-medium"
+                          >
+                            Verify QR
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openPrintLotLabel(row.lot_code, row.product_name || row.product_code, row.barcode)}
+                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border bg-background hover:bg-muted text-xs font-medium"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            Print
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

@@ -360,6 +360,8 @@ class DirectSaleLineSerializer(serializers.ModelSerializer):
     thumbnail_url = serializers.SerializerMethodField()
     attributes = serializers.SerializerMethodField()
     inventory_item_sku = serializers.CharField(source="inventory_item.sku", read_only=True)
+    inventory_lot_code = serializers.CharField(source="inventory_lot.lot_code", read_only=True)
+    inventory_lot_vendor_name = serializers.SerializerMethodField()
     bundled_items = serializers.SerializerMethodField()
     create_purchase_requirement = serializers.BooleanField(write_only=True, required=False, default=False)
     requirement_quantity = serializers.DecimalField(
@@ -383,6 +385,11 @@ class DirectSaleLineSerializer(serializers.ModelSerializer):
             "attributes",
             "inventory_item",
             "inventory_item_sku",
+            "inventory_lot",
+            "inventory_lot_code",
+            "inventory_lot_vendor_name",
+            "lot_code_snapshot",
+            "lot_source_vendor_name",
             "description",
             "quantity",
             "unit_price",
@@ -416,6 +423,8 @@ class DirectSaleLineSerializer(serializers.ModelSerializer):
             "product_code_snapshot",
             "sku_snapshot",
             "unit_of_measure_snapshot",
+            "lot_code_snapshot",
+            "lot_source_vendor_name",
             "created_at",
             "updated_at",
         ]
@@ -485,10 +494,19 @@ class DirectSaleLineSerializer(serializers.ModelSerializer):
     def get_bundled_items(self, obj):
         return _resolve_line_bundled_items(obj)
 
+    def get_inventory_lot_vendor_name(self, obj):
+        lot = getattr(obj, "inventory_lot", None)
+        if lot is None:
+            return getattr(obj, "lot_source_vendor_name", "") or ""
+        if getattr(lot, "vendor_id", None):
+            return getattr(lot.vendor, "name", "") or ""
+        return str(lot.get_source_type_display())
+
 
 class BillingInvoiceLineSerializer(serializers.ModelSerializer):
     product_code = serializers.CharField(source="product.product_code", read_only=True)
     inventory_item_sku = serializers.CharField(source="inventory_item.sku", read_only=True)
+    inventory_lot_code = serializers.CharField(source="inventory_lot.lot_code", read_only=True)
     display_sku = serializers.SerializerMethodField()
     stock_tracking_label = serializers.SerializerMethodField()
     bundled_items = serializers.SerializerMethodField()
@@ -501,6 +519,10 @@ class BillingInvoiceLineSerializer(serializers.ModelSerializer):
             "product_code",
             "inventory_item",
             "inventory_item_sku",
+            "inventory_lot",
+            "inventory_lot_code",
+            "lot_code_snapshot",
+            "lot_source_vendor_name",
             "display_sku",
             "stock_tracking_label",
             "description",

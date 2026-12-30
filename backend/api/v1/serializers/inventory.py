@@ -356,6 +356,10 @@ class InventoryLotSerializer(serializers.ModelSerializer):
     product_name = serializers.CharField(source="inventory_item.product.name", read_only=True)
     stock_location_code = serializers.CharField(source="stock_location.code", read_only=True)
     stock_location_name = serializers.CharField(source="stock_location.name", read_only=True)
+    vendor_name = serializers.CharField(source="vendor.name", read_only=True)
+    source_type_display = serializers.CharField(source="get_source_type_display", read_only=True)
+    item_type = serializers.CharField(source="inventory_item.stock_item_type", read_only=True)
+    item_type_display = serializers.CharField(source="inventory_item.get_stock_item_type_display", read_only=True)
     created_by_username = serializers.CharField(source="created_by.username", read_only=True)
 
     class Meta:
@@ -364,6 +368,8 @@ class InventoryLotSerializer(serializers.ModelSerializer):
             "id",
             "inventory_item",
             "inventory_item_sku",
+            "item_type",
+            "item_type_display",
             "product_code",
             "product_name",
             "stock_location",
@@ -374,7 +380,13 @@ class InventoryLotSerializer(serializers.ModelSerializer):
             "qr_code",
             "received_date",
             "expiry_date",
+            "quantity_received",
             "quantity_on_hand",
+            "unit_cost",
+            "source_type",
+            "source_type_display",
+            "vendor",
+            "vendor_name",
             "status",
             "source_model",
             "source_id",

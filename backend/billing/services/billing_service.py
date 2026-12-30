@@ -339,6 +339,9 @@ def _assert_products_not_in_active_rent_lease_possession(*, line_payloads: list[
 DIRECT_SALE_LINE_MODEL_FIELDS = {
     "product",
     "inventory_item",
+    "inventory_lot",
+    "lot_code_snapshot",
+    "lot_source_vendor_name",
     "description",
     "quantity",
     "unit_price",
@@ -368,6 +371,25 @@ def _serialize_direct_sale_line_payloads(lines: list[dict]) -> list[dict]:
             product=product,
             inventory_item=line.get("inventory_item"),
         )
+        inventory_lot = line.get("inventory_lot")
+        lot_code_snapshot = ""
+        lot_source_vendor_name = ""
+        if inventory_lot is not None:
+            if inventory_item is not None and inventory_lot.inventory_item_id != inventory_item.id:
+                raise ValueError(
+                    f"Lot {inventory_lot.lot_code} does not belong to SKU {getattr(inventory_item, 'sku', '')}."
+                )
+            if inventory_lot.inventory_item and inventory_lot.inventory_item.product_id != product.id:
+                raise ValueError(
+                    f"Lot {inventory_lot.lot_code} does not belong to product {product.name}."
+                )
+            lot_code_snapshot = (inventory_lot.lot_code or "").strip().upper()
+            if inventory_lot.vendor_id:
+                lot_source_vendor_name = (getattr(inventory_lot.vendor, "name", "") or "").strip()[:160]
+            else:
+                lot_source_vendor_name = str(inventory_lot.get_source_type_display())[:160]
+            if inventory_item is None:
+                inventory_item = inventory_lot.inventory_item
         product_code = (getattr(product, "product_code", None) or "").strip().upper()
         inventory_sku = (getattr(inventory_item, "sku", None) or "").strip().upper()
         unit_of_measure = (
@@ -398,6 +420,9 @@ def _serialize_direct_sale_line_payloads(lines: list[dict]) -> list[dict]:
             {
                 "product": product,
                 "inventory_item": inventory_item,
+                "inventory_lot": inventory_lot,
+                "lot_code_snapshot": lot_code_snapshot,
+                "lot_source_vendor_name": lot_source_vendor_name,
                 "description": (line.get("description") or "").strip(),
                 "quantity": quantity,
                 "unit_price": unit_price,
@@ -588,6 +613,9 @@ def _replace_invoice_lines_from_direct_sale(*, invoice: BillingInvoice, line_pay
                 invoice=invoice,
                 product=payload["product"],
                 inventory_item=payload["inventory_item"],
+                inventory_lot=payload.get("inventory_lot"),
+                lot_code_snapshot=payload.get("lot_code_snapshot") or "",
+                lot_source_vendor_name=payload.get("lot_source_vendor_name") or "",
                 description=payload["description"],
                 quantity=payload["quantity"],
                 unit_price=payload["unit_price"],
@@ -919,6 +947,7 @@ def update_direct_sale(*, direct_sale_id: int, payload: dict, updated_by):
                 {
                     "product": line.product,
                     "inventory_item": line.inventory_item,
+                    "inventory_lot": line.inventory_lot,
                     "description": line.description,
                     "quantity": line.quantity,
                     "unit_price": line.unit_price,
@@ -1121,6 +1150,7 @@ def finalize_direct_sale_invoice(*, direct_sale_id: int, finalized_by):
                 {
                     "product": line.product,
                     "inventory_item": line.inventory_item,
+                    "inventory_lot": line.inventory_lot,
                     "description": line.description,
                     "quantity": line.quantity,
                     "unit_price": line.unit_price,
@@ -1133,7 +1163,7 @@ def finalize_direct_sale_invoice(*, direct_sale_id: int, finalized_by):
                     "line_total": line.line_total,
                     "hsn_sac_code": line.hsn_sac_code,
                 }
-                for line in sale.lines.select_related("product", "inventory_item")
+                for line in sale.lines.select_related("product", "inventory_item", "inventory_lot", "inventory_lot__vendor")
             ]
         ),
     )

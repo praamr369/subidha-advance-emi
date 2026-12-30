@@ -49,6 +49,11 @@ export type DirectSaleLine = {
   product_code?: string;
   inventory_item?: number | null;
   inventory_item_sku?: string;
+  inventory_lot?: number | null;
+  inventory_lot_code?: string;
+  inventory_lot_vendor_name?: string;
+  lot_code_snapshot?: string;
+  lot_source_vendor_name?: string;
   description: string;
   quantity: string;
   unit_price: string;
@@ -445,6 +450,11 @@ export type BillingNoteLine = {
   id?: number;
   inventory_item?: number | null;
   inventory_item_sku?: string;
+  inventory_lot?: number | null;
+  inventory_lot_code?: string;
+  inventory_lot_vendor_name?: string;
+  lot_code_snapshot?: string;
+  lot_source_vendor_name?: string;
   description: string;
   quantity: string;
   taxable_value: string;

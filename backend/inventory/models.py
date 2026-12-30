@@ -485,6 +485,15 @@ class InventoryItem(InventoryTimeStampedModel):
         return self.sku or self.product.product_code
 
 
+class InventoryLotSourceType(models.TextChoices):
+    VENDOR_PURCHASE = "VENDOR_PURCHASE", "Vendor Purchase"
+    OUTSOURCED = "OUTSOURCED", "Outsourced"
+    MANUFACTURED = "MANUFACTURED", "In-House Manufactured"
+    OPENING_STOCK = "OPENING_STOCK", "Opening Stock"
+    ADJUSTMENT = "ADJUSTMENT", "Stock Adjustment"
+    OTHER = "OTHER", "Other"
+
+
 class InventoryLotStatus(models.TextChoices):
     ACTIVE = "ACTIVE", "Active"
     QUARANTINED = "QUARANTINED", "Quarantined"
@@ -510,11 +519,36 @@ class InventoryLot(InventoryTimeStampedModel):
     qr_code = models.CharField(max_length=120, blank=True, default="", db_index=True)
     received_date = models.DateField(null=True, blank=True, db_index=True)
     expiry_date = models.DateField(null=True, blank=True, db_index=True)
+    quantity_received = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        default=QUANTITY_ZERO,
+        validators=[MinValueValidator(QUANTITY_ZERO)],
+    )
     quantity_on_hand = models.DecimalField(
         max_digits=12,
         decimal_places=3,
         default=QUANTITY_ZERO,
         validators=[MinValueValidator(QUANTITY_ZERO)],
+    )
+    unit_cost = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=MONEY_ZERO,
+        validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    source_type = models.CharField(
+        max_length=24,
+        choices=InventoryLotSourceType.choices,
+        default=InventoryLotSourceType.VENDOR_PURCHASE,
+        db_index=True,
+    )
+    vendor = models.ForeignKey(
+        Vendor,
+        on_delete=models.PROTECT,
+        related_name="inventory_lots",
+        null=True,
+        blank=True,
     )
     status = models.CharField(
         max_length=20,
@@ -567,6 +601,7 @@ class InventoryLot(InventoryTimeStampedModel):
         self.qr_code = (self.qr_code or "").strip()
         self.source_model = (self.source_model or "").strip()
         self.source_id = (self.source_id or "").strip()
+        self.source_type = (self.source_type or InventoryLotSourceType.VENDOR_PURCHASE).strip().upper()
         self.notes = (self.notes or "").strip()
         self.status = (self.status or InventoryLotStatus.ACTIVE).strip().upper()
         self.full_clean()
@@ -604,6 +639,13 @@ class StockLedger(InventoryTimeStampedModel):
         StockLocation,
         on_delete=models.PROTECT,
         related_name="stock_ledger_entries",
+        null=True,
+        blank=True,
+    )
+    inventory_lot = models.ForeignKey(
+        InventoryLot,
+        on_delete=models.PROTECT,
+        related_name="ledger_entries",
         null=True,
         blank=True,
     )
@@ -1084,6 +1126,7 @@ class PurchaseBillLine(InventoryTimeStampedModel):
     taxable_value = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
     line_total = models.DecimalField(max_digits=12, decimal_places=2, default=MONEY_ZERO)
+    lot_code = models.CharField(max_length=80, blank=True, default="", db_index=True)
     # Complimentary / bundled free accessories tracking (zero financial/GST impact).
     expected_free_qty = models.DecimalField(max_digits=12, decimal_places=3, default=MONEY_ZERO)
     received_free_qty = models.DecimalField(max_digits=12, decimal_places=3, default=MONEY_ZERO)
@@ -1273,6 +1316,7 @@ class GoodsReceiptLine(InventoryTimeStampedModel):
         db_index=True,
     )
     free_item_note = models.CharField(max_length=255, blank=True, default="")
+    lot_code = models.CharField(max_length=80, blank=True, default="", db_index=True)
 
     @property
     def short_free_qty(self) -> Decimal:

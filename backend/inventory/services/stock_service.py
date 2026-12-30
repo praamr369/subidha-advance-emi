@@ -17,6 +17,9 @@ from accounting.services.purchase_tax_service import (
 )
 from inventory.models import (
     InventoryItem,
+    InventoryLot,
+    InventoryLotSourceType,
+    InventoryLotStatus,
     PurchaseBill,
     PurchaseBillLine,
     PurchaseBillLineType,
@@ -320,6 +323,135 @@ def resolve_default_stock_location(
     return None
 
 
+def _build_auto_lot_code(
+    *,
+    inventory_item: InventoryItem,
+    source_type: str,
+    vendor=None,
+    document_no: str = "",
+    line_id=None,
+) -> str:
+    sku_part = "".join(ch for ch in (inventory_item.sku or getattr(inventory_item.product, "product_code", "") or "ITEM").upper() if ch.isalnum())[:12] or "ITEM"
+    doc_part = "".join(ch for ch in (document_no or "").upper() if ch.isalnum() or ch == "-")[:20]
+    if source_type == InventoryLotSourceType.MANUFACTURED:
+        prefix = "MFG"
+    elif source_type == InventoryLotSourceType.OUTSOURCED:
+        prefix = f"OUT-V{vendor.id}" if vendor is not None else "OUT"
+    elif vendor is not None:
+        prefix = f"V{vendor.id}"
+    else:
+        prefix = source_type[:6]
+    base = f"LOT-{prefix}-{doc_part or sku_part}-{sku_part}"
+    if line_id is not None:
+        base = f"{base}-{line_id}"
+    return base[:80]
+
+
+def create_inventory_lot_for_inbound(
+    *,
+    inventory_item: InventoryItem,
+    stock_location: StockLocation | None,
+    quantity_in: Decimal,
+    unit_cost: Decimal = Decimal("0.00"),
+    received_date=None,
+    source_type: str = InventoryLotSourceType.VENDOR_PURCHASE,
+    vendor=None,
+    source_model: str,
+    source_id: str,
+    document_no: str = "",
+    lot_code: str = "",
+    line_id=None,
+    notes: str = "",
+    created_by=None,
+) -> tuple[InventoryLot | None, bool]:
+    """Create (idempotently) an InventoryLot for inbound stock to trace vendor/outsource/manufacturing origin."""
+    qty = _quantity(quantity_in)
+    if qty <= Decimal("0.000"):
+        return None, False
+
+    explicit_code = (lot_code or "").strip().upper()
+    if not inventory_item.lot_tracking_enabled and not explicit_code:
+        return None, False
+
+    existing = InventoryLot.objects.filter(source_model=source_model, source_id=str(source_id)).first()
+    if existing is not None:
+        return existing, False
+
+    resolved_location = resolve_default_stock_location(inventory_item, stock_location)
+    candidate_code = explicit_code or _build_auto_lot_code(
+        inventory_item=inventory_item,
+        source_type=source_type,
+        vendor=vendor,
+        document_no=document_no,
+        line_id=line_id,
+    )
+    # Ensure uniqueness on (inventory_item, lot_code, stock_location)
+    if InventoryLot.objects.filter(
+        inventory_item=inventory_item,
+        lot_code=candidate_code,
+        stock_location=resolved_location,
+    ).exists():
+        suffix = get_random_string(4).upper()
+        candidate_code = f"{candidate_code[:75]}-{suffix}"
+
+    cost = Decimal(str(unit_cost or "0.00")).quantize(Decimal("0.01"))
+    lot_qr = f"SUBIDHA-LOT:{candidate_code}"[:120]
+    lot = InventoryLot.objects.create(
+        inventory_item=inventory_item,
+        stock_location=resolved_location,
+        lot_code=candidate_code,
+        barcode=candidate_code[:80],
+        qr_code=lot_qr,
+        received_date=received_date or timezone.localdate(),
+        quantity_received=qty,
+        quantity_on_hand=qty,
+        unit_cost=cost,
+        source_type=source_type,
+        vendor=vendor,
+        status=InventoryLotStatus.ACTIVE,
+        source_model=source_model,
+        source_id=str(source_id),
+        notes=notes,
+        created_by=created_by,
+    )
+    return lot, True
+
+
+def deduct_inventory_lot_for_outbound(
+    *,
+    inventory_lot_id: int,
+    inventory_item: InventoryItem,
+    quantity_out: Decimal,
+) -> InventoryLot:
+    """Lock and deduct outbound quantity from a specific vendor/source lot."""
+    qty = _quantity(quantity_out)
+    if qty <= Decimal("0.000"):
+        raise ValueError("Outbound lot quantity must be greater than zero.")
+
+    lot = InventoryLot.objects.select_for_update().get(pk=inventory_lot_id)
+    if lot.inventory_item_id != inventory_item.id:
+        raise ValueError(
+            f"Lot {lot.lot_code} belongs to a different inventory item / SKU."
+        )
+    if lot.status != InventoryLotStatus.ACTIVE:
+        raise ValueError(
+            f"Lot {lot.lot_code} is {lot.status} and cannot be sold."
+        )
+    available = _quantity(lot.quantity_on_hand)
+    if available < qty:
+        vendor_label = f" ({lot.vendor.name})" if lot.vendor_id else ""
+        raise ValueError(
+            f"Insufficient stock in lot {lot.lot_code}{vendor_label}. "
+            f"Available: {available:.3f}, requested: {qty:.3f}."
+        )
+    new_qty = available - qty
+    lot.quantity_on_hand = new_qty
+    if new_qty == Decimal("0.000"):
+        lot.status = InventoryLotStatus.CLOSED
+    lot.save(update_fields=["quantity_on_hand", "status", "updated_at"])
+    return lot
+
+
 def create_stock_ledger_entry(
     *,
     inventory_item,
@@ -328,6 +460,7 @@ def create_stock_ledger_entry(
     quantity_in: Decimal = Decimal("0.000"),
     quantity_out: Decimal = Decimal("0.000"),
     stock_location: StockLocation | None = None,
+    inventory_lot: InventoryLot | None = None,
     reference_model: str,
     reference_id: str,
     notes: str = "",
@@ -385,6 +518,7 @@ def create_stock_ledger_entry(
             movement_type=movement_type,
             movement_date=movement_date,
             stock_location=stock_location,
+            inventory_lot=inventory_lot,
             quantity_in=_quantity(quantity_in),
             quantity_out=qty_out,
             reference_model=reference_model,
@@ -421,14 +555,31 @@ def post_invoice_stock_movements(*, invoice, posted_by=None) -> dict:
     for line in invoice_lines:
         if not line.inventory_item_id or not line.inventory_item.stock_tracking_enabled:
             continue
+        ref_id = f"{invoice.id}:{line.id}"
+        existing_entry = StockLedger.objects.filter(
+            inventory_item=line.inventory_item,
+            movement_type=StockMovementType.SALE_OUT,
+            reference_model="BillingInvoiceLine",
+            reference_id=ref_id,
+        ).first()
+        selected_lot = None
+        if existing_entry is None and line.inventory_lot_id:
+            selected_lot = deduct_inventory_lot_for_outbound(
+                inventory_lot_id=line.inventory_lot_id,
+                inventory_item=line.inventory_item,
+                quantity_out=line.quantity,
+            )
+        elif existing_entry is not None:
+            selected_lot = existing_entry.inventory_lot
         _, created = create_stock_ledger_entry(
             inventory_item=line.inventory_item,
             movement_type=StockMovementType.SALE_OUT,
             movement_date=invoice.invoice_date,
-            stock_location=line.inventory_item.default_stock_location,
+            stock_location=(selected_lot.stock_location if selected_lot and selected_lot.stock_location_id else line.inventory_item.default_stock_location),
+            inventory_lot=selected_lot,
             quantity_out=line.quantity,
             reference_model="BillingInvoiceLine",
-            reference_id=f"{invoice.id}:{line.id}",
+            reference_id=ref_id,
             notes=invoice.document_no or "",
             posted_by=posted_by,
             posted_journal_entry=invoice.posted_journal_entry,
@@ -1141,11 +1292,29 @@ def post_purchase_bill(*, purchase_bill_id: int, posted_by):
 
         inventory_total += line_taxable
         inventory_tax += line_tax
+        resolved_loc = purchase_bill.stock_location or line.inventory_item.default_stock_location
+        lot, _ = create_inventory_lot_for_inbound(
+            inventory_item=line.inventory_item,
+            stock_location=resolved_loc,
+            quantity_in=line.quantity,
+            unit_cost=line.unit_cost,
+            received_date=purchase_bill.bill_date,
+            source_type=InventoryLotSourceType.VENDOR_PURCHASE,
+            vendor=purchase_bill.vendor,
+            source_model="PurchaseBillLine",
+            source_id=f"{purchase_bill.id}:{line.id}",
+            document_no=purchase_bill.bill_no,
+            lot_code=getattr(line, "lot_code", ""),
+            line_id=line.id,
+            notes=f"Purchase Bill {purchase_bill.bill_no}",
+            created_by=posted_by,
+        )
         _, created = create_stock_ledger_entry(
             inventory_item=line.inventory_item,
             movement_type=StockMovementType.PURCHASE_IN,
             movement_date=purchase_bill.bill_date,
-            stock_location=purchase_bill.stock_location or line.inventory_item.default_stock_location,
+            stock_location=resolved_loc,
+            inventory_lot=lot,
             quantity_in=line.quantity,
             reference_model="PurchaseBillLine",
             reference_id=f"{purchase_bill.id}:{line.id}",

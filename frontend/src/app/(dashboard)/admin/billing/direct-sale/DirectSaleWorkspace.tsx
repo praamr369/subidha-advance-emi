@@ -53,7 +53,7 @@ import {
 } from "@/services/direct-sale-workspace";
 import { recheckStockNeed, requestSelectionStockRefill } from "@/services/inventory-ops";
 import AccessorySelectionPanel, { type AccessorySelectionResult } from "@/components/inventory/AccessorySelectionPanel";
-import type { ParentVariantOption } from "@/services/inventory";
+import { listAvailableLotsForItem, type AvailableLotOption, type ParentVariantOption } from "@/services/inventory";
 const DirectSaleSignatureModal = dynamic(() => import("@/components/billing/DirectSaleSignatureModal"), { ssr: false });
 const DynamicUpiQrModal = dynamic(() => import("@/components/payments/DynamicUpiQrModal"), { ssr: false });
 import SearchCombobox, { SearchComboboxRow, CodeBadge } from "@/components/ui/SearchCombobox";
@@ -84,6 +84,7 @@ type DraftLine = {
   id: string;
   product_id: string;
   inventory_item_id: string;
+  inventory_lot_id?: string;
   description: string;
   quantity: string;
   unit_price: string;
@@ -171,6 +172,7 @@ function makeLine(): DraftLine {
     id,
     product_id: "",
     inventory_item_id: "",
+    inventory_lot_id: "",
     description: "",
     quantity: "1.000",
     unit_price: "0.00",
@@ -274,6 +276,7 @@ function buildLinePayload(line: DraftLine, taxMode: "GST" | "NON_GST", allLines?
   return {
     product: Number(line.product_id),
     inventory_item: line.inventory_item_id ? Number(line.inventory_item_id) : null,
+    inventory_lot: line.inventory_lot_id ? Number(line.inventory_lot_id) : null,
     description: line.description.trim(),
     quantity: quantity(Math.max(toNumber(line.quantity), 0)),
     unit_price: toDecimal(Math.max(toNumber(line.unit_price), 0)),
@@ -620,6 +623,30 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
 
   // Showroom Installment & Credit Risk Plan State (defaults to 30 days / 1 installment)
   const [tenureMonths, setTenureMonths] = useState<number>(1);
+  // Multi-vendor / batch / manufacturing lot cache keyed by inventory_item_id
+  const [availableLotsByItem, setAvailableLotsByItem] = useState<Record<number, AvailableLotOption[]>>({});
+  const requestedLotsRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    const itemIds = Array.from(
+      new Set(
+        lines
+          .map((l) => Number(l.inventory_item_id))
+          .filter((id) => Number.isFinite(id) && id > 0 && !requestedLotsRef.current.has(id)),
+      ),
+    );
+    if (!itemIds.length) return;
+    itemIds.forEach((id) => requestedLotsRef.current.add(id));
+    itemIds.forEach((id) => {
+      listAvailableLotsForItem(id)
+        .then((lots) => {
+          setAvailableLotsByItem((prev) => ({ ...prev, [id]: lots }));
+        })
+        .catch(() => {
+          requestedLotsRef.current.delete(id);
+        });
+    });
+  }, [lines]);
   const [collectionIntervalValue, setCollectionIntervalValue] = useState<number>(30);
   const [collectionIntervalUnit, setCollectionIntervalUnit] = useState<"DAYS" | "MONTHS">("DAYS");
   const [guarantorName, setGuarantorName] = useState("");
@@ -3514,6 +3541,49 @@ export default function DirectSaleWorkspace({ orchestrationCreate = false }: Dir
                               />
                             </label>
                           </div>
+
+                          {(() => {
+                            const invId = Number(line.inventory_item_id);
+                            const lots = Number.isFinite(invId) && invId > 0 ? (availableLotsByItem[invId] ?? []) : [];
+                            if (!lots.length) return null;
+                            const chosenLot = lots.find((l) => String(l.id) === String(line.inventory_lot_id || ""));
+                            return (
+                              <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50/70 p-3 dark:border-sky-800/60 dark:bg-sky-950/30">
+                                <label className="grid gap-1.5 text-sm">
+                                  <span className="flex items-center justify-between gap-2 font-medium text-foreground">
+                                    <span>Source Batch / Lot (Vendor / Manufactured)</span>
+                                    <span className="text-[11px] font-normal text-muted-foreground">
+                                      {lots.length} active lot{lots.length === 1 ? "" : "s"} under this SKU
+                                    </span>
+                                  </span>
+                                  <select
+                                    value={line.inventory_lot_id || ""}
+                                    onChange={(event) => updateLine(line.id, { inventory_lot_id: event.target.value })}
+                                    disabled={submitting}
+                                    className={FIELD_CLASS}
+                                  >
+                                    <option value="">Auto / No specific lot selected</option>
+                                    {lots.map((lot) => {
+                                      const srcLabel = lot.vendor_name || lot.source_type_display || lot.source_type || "Stock";
+                                      const qtyLeft = parseFloat(lot.quantity_on_hand || "0").toFixed(0);
+                                      const costNum = parseFloat(lot.unit_cost || "0");
+                                      const costLabel = costNum > 0 ? ` @ ₹${costNum.toFixed(0)}` : "";
+                                      return (
+                                        <option key={lot.id} value={String(lot.id)}>
+                                          {`${lot.lot_code} — ${srcLabel} (${qtyLeft} left${costLabel})`}
+                                        </option>
+                                      );
+                                    })}
+                                  </select>
+                                </label>
+                                {chosenLot && (
+                                  <div className="mt-1.5 text-xs text-sky-900 dark:text-sky-200">
+                                    Selling from <strong>{chosenLot.lot_code}</strong> ({chosenLot.vendor_name || chosenLot.source_type_display || "Stock"}) — <strong>{parseFloat(chosenLot.quantity_on_hand || "0").toFixed(0)}</strong> unit(s) remaining
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
 
                           <div className={`mt-4 grid gap-4 md:grid-cols-2 ${isNonGstBusiness ? "xl:grid-cols-4" : "xl:grid-cols-5"}`}>
                             <label className="grid gap-2 text-sm">

@@ -972,11 +972,31 @@ def post_production_output(*, job_id: int, output_date=None, receipt_lines: list
 
         is_stock_neutral_finishing = job.job_type == ProductionJobType.FINISHING
         if not is_stock_neutral_finishing:
+            from inventory.models import InventoryLotSourceType
+            from inventory.services.stock_service import create_inventory_lot_for_inbound
+
+            resolved_loc = job.stock_location or line.inventory_item.default_stock_location
+            mfg_lot, _ = create_inventory_lot_for_inbound(
+                inventory_item=line.inventory_item,
+                stock_location=resolved_loc,
+                quantity_in=line.quantity,
+                unit_cost=getattr(line, "unit_cost", Decimal("0.00")) or Decimal("0.00"),
+                received_date=posting_date,
+                source_type=InventoryLotSourceType.MANUFACTURED,
+                vendor=None,
+                source_model="ProductionReceiptLine",
+                source_id=str(line.id),
+                document_no=job.job_no,
+                line_id=line.id,
+                notes=f"Production Job {job.job_no}",
+                created_by=performed_by,
+            )
             create_stock_ledger_entry(
                 inventory_item=line.inventory_item,
                 movement_type=StockMovementType.PRODUCTION_RECEIPT_IN,
                 movement_date=posting_date,
-                stock_location=job.stock_location or line.inventory_item.default_stock_location,
+                stock_location=resolved_loc,
+                inventory_lot=mfg_lot,
                 quantity_in=line.quantity,
                 quantity_out=QUANTITY_ZERO,
                 reference_model="ProductionReceiptLine",

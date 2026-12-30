@@ -63,7 +63,11 @@ from inventory.services.stock_service import (
 )
 from inventory.services.stock_reservation_list_service import build_stock_reservations_list
 from inventory.services.purchase_needs_list_service import build_purchase_needs_list
-from inventory.services.lot_tracking_list_service import build_lot_tracking_list, export_lots_csv
+from inventory.services.lot_tracking_list_service import (
+    build_lot_tracking_list,
+    export_lots_csv,
+    verify_stock_qr_code,
+)
 from inventory.services.stock_on_hand_service import (
     build_returnable_rent_lease_stock,
     build_stock_on_hand_summary,
@@ -347,24 +351,40 @@ class InventoryLotViewSet(AdminInventoryModelViewSet):
             "inventory_item",
             "inventory_item__product",
             "stock_location",
+            "vendor",
             "created_by",
         )
         .all()
     )
     serializer_class = InventoryLotSerializer
-    search_fields = ["lot_code", "barcode", "qr_code", "inventory_item__sku", "inventory_item__product__name"]
-    ordering_fields = ["expiry_date", "received_date", "created_at", "lot_code"]
-    ordering = ["expiry_date", "lot_code", "id"]
+    search_fields = ["lot_code", "barcode", "qr_code", "inventory_item__sku", "inventory_item__product__name", "vendor__name"]
+    ordering_fields = ["expiry_date", "received_date", "created_at", "lot_code", "quantity_on_hand"]
+    ordering = ["received_date", "lot_code", "id"]
 
     def get_queryset(self):
         queryset = super().get_queryset()
         item_id = self.request.query_params.get("inventory_item")
+        product_id = self.request.query_params.get("product")
+        vendor_id = self.request.query_params.get("vendor")
+        source_type = (self.request.query_params.get("source_type") or "").strip().upper()
+        item_type = (self.request.query_params.get("item_type") or "").strip().upper()
         status_value = (self.request.query_params.get("status") or "").strip().upper()
+        available_only = _parse_bool_query(self.request.query_params.get("available_only"))
         expiring = _parse_bool_query(self.request.query_params.get("expiring"))
         if item_id:
             queryset = queryset.filter(inventory_item_id=item_id)
+        if product_id:
+            queryset = queryset.filter(inventory_item__product_id=product_id)
+        if vendor_id:
+            queryset = queryset.filter(vendor_id=vendor_id)
+        if source_type:
+            queryset = queryset.filter(source_type=source_type)
+        if item_type:
+            queryset = queryset.filter(inventory_item__stock_item_type=item_type)
         if status_value:
             queryset = queryset.filter(status=status_value)
+        if available_only is True:
+            queryset = queryset.filter(status="ACTIVE", quantity_on_hand__gt=0)
         if expiring is True:
             from datetime import timedelta
             from django.utils import timezone
@@ -427,6 +447,17 @@ class InventoryLotViewSet(AdminInventoryModelViewSet):
                 "changed_fields": changed_fields,
             },
         )
+
+    @action(detail=False, methods=["get"], url_path="verify-qr")
+    def verify_qr(self, request):
+        """Scan/verify any Lot QR, lot code, barcode, SKU, or product code across Finished Goods, Raw Materials, and Accessories."""
+        code = (request.query_params.get("code") or request.query_params.get("q") or "").strip()
+        if not code:
+            return Response({"detail": "Provide a QR code, lot code, barcode, or SKU in ?code=..."}, status=status.HTTP_400_BAD_REQUEST)
+        result = verify_stock_qr_code(code)
+        if result is None:
+            return Response({"detail": f"No stock lot or item matched '{code}'."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(result, status=status.HTTP_200_OK)
 
 
 class StockAdjustmentViewSet(AdminInventoryModelViewSet):
@@ -1584,6 +1615,10 @@ class AdminLotTrackingListView(APIView):
         search = (request.query_params.get("q") or request.query_params.get("search") or "").strip()
         status_filter = (request.query_params.get("status") or "").strip()
         source_model_filter = (request.query_params.get("source_model") or "").strip()
+        source_type_filter = (request.query_params.get("source_type") or "").strip()
+        item_type_filter = (request.query_params.get("item_type") or "").strip()
+        vendor_raw = (request.query_params.get("vendor_id") or request.query_params.get("vendor") or "").strip()
+        vendor_id = int(vendor_raw) if vendor_raw.isdigit() else None
 
         if export_format == "csv":
             import csv
@@ -1594,6 +1629,9 @@ class AdminLotTrackingListView(APIView):
                 search_query=search,
                 status_filter=status_filter,
                 source_model_filter=source_model_filter,
+                source_type_filter=source_type_filter,
+                item_type_filter=item_type_filter,
+                vendor_id=vendor_id,
             )
             output = io.StringIO()
             if rows:
@@ -1619,6 +1657,9 @@ class AdminLotTrackingListView(APIView):
             search_query=search,
             status_filter=status_filter,
             source_model_filter=source_model_filter,
+            source_type_filter=source_type_filter,
+            item_type_filter=item_type_filter,
+            vendor_id=vendor_id,
             page=page,
             page_size=page_size,
         )

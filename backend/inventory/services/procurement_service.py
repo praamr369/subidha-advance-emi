@@ -225,11 +225,37 @@ def post_goods_receipt(*, goods_receipt_id: int, posted_by=None):
                 raise ValueError(
                     f"Over-receive blocked for PO line {line.purchase_order_line_id}. Ordered {ordered}, received would become {after}."
                 )
+        from inventory.models import InventoryLotSourceType
+        from inventory.services.stock_service import (
+            create_inventory_lot_for_inbound,
+            sync_inventory_item_cost_on_receipt,
+        )
+        line_cost = line.unit_cost
+        if (line_cost is None or Decimal(str(line_cost)) <= Decimal("0.00")) and line.purchase_order_line_id:
+            line_cost = line.purchase_order_line.unit_cost
+        resolved_loc = receipt.stock_location or line.inventory_item.default_stock_location
+        lot, _ = create_inventory_lot_for_inbound(
+            inventory_item=line.inventory_item,
+            stock_location=resolved_loc,
+            quantity_in=line.quantity_received,
+            unit_cost=line_cost or Decimal("0.00"),
+            received_date=receipt.receipt_date,
+            source_type=InventoryLotSourceType.VENDOR_PURCHASE,
+            vendor=receipt.purchase_order.vendor if receipt.purchase_order_id else None,
+            source_model="GoodsReceiptLine",
+            source_id=f"{receipt.id}:{line.id}",
+            document_no=receipt.receipt_no,
+            lot_code=getattr(line, "lot_code", ""),
+            line_id=line.id,
+            notes=f"GRN {receipt.receipt_no}",
+            created_by=posted_by,
+        )
         _, created = create_stock_ledger_entry(
             inventory_item=line.inventory_item,
             movement_type=StockMovementType.PURCHASE_IN,
             movement_date=receipt.receipt_date,
-            stock_location=receipt.stock_location or line.inventory_item.default_stock_location,
+            stock_location=resolved_loc,
+            inventory_lot=lot,
             quantity_in=line.quantity_received,
             reference_model="GoodsReceiptLine",
             reference_id=f"{receipt.id}:{line.id}",
@@ -238,10 +264,6 @@ def post_goods_receipt(*, goods_receipt_id: int, posted_by=None):
         )
         created_count += 1 if created else 0
         existing_count += 0 if created else 1
-        from inventory.services.stock_service import sync_inventory_item_cost_on_receipt
-        line_cost = line.unit_cost
-        if (line_cost is None or Decimal(str(line_cost)) <= Decimal("0.00")) and line.purchase_order_line_id:
-            line_cost = line.purchase_order_line.unit_cost
         sync_inventory_item_cost_on_receipt(line.inventory_item, line_cost)
 
     total_ordered = sum((line.quantity for line in receipt.purchase_order.lines.all()), Decimal("0.000"))

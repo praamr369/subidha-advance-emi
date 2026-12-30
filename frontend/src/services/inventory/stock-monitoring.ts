@@ -22,8 +22,17 @@ export type LotTrackingResult = {
   product_name: string;
   product_code: string;
   sku: string;
+  item_type?: string;
+  item_type_display?: string;
   barcode: string;
+  qr_code?: string;
   quantity_on_hand: string;
+  quantity_received?: string;
+  unit_cost?: string;
+  source_type?: string;
+  source_type_display?: string;
+  vendor_id?: number | null;
+  vendor_name?: string;
   status: string;
   source_model: string;
   source_id: string;
@@ -33,6 +42,22 @@ export type LotTrackingResult = {
   expiry_date: string | null;
   created_at: string | null;
   updated_at: string | null;
+};
+
+export type AvailableLotOption = {
+  id: number;
+  lot_code: string;
+  inventory_item: number;
+  inventory_item_sku?: string;
+  quantity_on_hand: string;
+  quantity_received?: string;
+  unit_cost?: string;
+  source_type?: string;
+  source_type_display?: string;
+  vendor?: number | null;
+  vendor_name?: string | null;
+  received_date?: string | null;
+  status: string;
 };
 
 export type LotTrackingListResponse = {
@@ -56,6 +81,9 @@ export interface ListLotsParams {
   search?: string;
   status?: string;
   source_model?: string;
+  source_type?: string;
+  item_type?: string;
+  vendor_id?: number;
   page?: number;
   page_size?: number;
 }
@@ -70,6 +98,9 @@ export function listLots(params: ListLotsParams = {}): Promise<LotTrackingListRe
   if (params.search) queryParams.append("search", params.search);
   if (params.status) queryParams.append("status", params.status);
   if (params.source_model) queryParams.append("source_model", params.source_model);
+  if (params.source_type) queryParams.append("source_type", params.source_type);
+  if (params.item_type) queryParams.append("item_type", params.item_type);
+  if (params.vendor_id) queryParams.append("vendor_id", String(params.vendor_id));
   if (params.page) queryParams.append("page", String(params.page));
   if (params.page_size) queryParams.append("page_size", String(params.page_size));
 
@@ -77,6 +108,105 @@ export function listLots(params: ListLotsParams = {}): Promise<LotTrackingListRe
   const url = queryString ? `/admin/inventory/lots/?${queryString}` : "/admin/inventory/lots/";
 
   return apiFetch<LotTrackingListResponse>(url, { method: "GET" });
+}
+
+/**
+ * List active lots with available stock for a specific InventoryItem (SKU)
+ * Used at selling time (Direct Sale / Invoice) to pick Vendor 1 vs Vendor 2 vs Manufactured lot.
+ */
+export async function listAvailableLotsForItem(inventoryItemId: number): Promise<AvailableLotOption[]> {
+  const resp = await apiFetch<{ results?: AvailableLotOption[] } | AvailableLotOption[]>(
+    `/inventory/lots/?inventory_item=${inventoryItemId}&available_only=true&page_size=100`,
+    { method: "GET" },
+  );
+  return Array.isArray(resp) ? resp : (resp?.results ?? []);
+}
+
+export type VerifiedLotDetail = {
+  id: number;
+  lot_code: string;
+  qr_code: string;
+  barcode: string;
+  inventory_item_id: number | null;
+  item_type: string;
+  item_type_display: string;
+  sku: string;
+  product_id: number | null;
+  product_name: string;
+  product_code: string;
+  unit_of_measure: string;
+  source_type: string;
+  source_type_display: string;
+  vendor_id: number | null;
+  vendor_name: string;
+  vendor_phone: string;
+  source_model: string;
+  source_id: string;
+  unit_cost: string;
+  quantity_received: string;
+  quantity_on_hand: string;
+  status: string;
+  location_name: string;
+  location_code: string;
+  received_date: string | null;
+  expiry_date: string | null;
+  notes: string;
+};
+
+export type VerifiedLotMovement = {
+  id: number;
+  lot_code: string;
+  movement_type: string;
+  movement_type_display: string;
+  movement_date: string | null;
+  quantity_in: string;
+  quantity_out: string;
+  reference_model: string;
+  reference_id: string;
+  warehouse_name: string;
+  notes: string;
+  posted_by_username: string;
+};
+
+export type VerifiedLotSaleTrace = {
+  id: number;
+  sale_id: number;
+  sale_no: string;
+  sale_date: string | null;
+  customer_name: string;
+  lot_code: string;
+  quantity: string;
+  line_total: string;
+};
+
+export type StockQrVerifyResponse = {
+  matched_by: string;
+  query: string;
+  lot: VerifiedLotDetail | null;
+  lots: VerifiedLotDetail[];
+  item?: {
+    id: number;
+    sku: string;
+    item_type: string;
+    item_type_display: string;
+    product_id: number | null;
+    product_name: string;
+    product_code: string;
+    lot_tracking_enabled: boolean;
+    current_stock_quantity: string;
+  };
+  movements: VerifiedLotMovement[];
+  sales_trace: VerifiedLotSaleTrace[];
+};
+
+/**
+ * Scan/verify any Lot QR code, lot code, barcode, SKU, or product code
+ * across Finished Goods, Raw Materials, and Accessories.
+ * GET /api/v1/inventory/lots/verify-qr/?code=...
+ */
+export function verifyStockQr(code: string): Promise<StockQrVerifyResponse> {
+  const qs = new URLSearchParams({ code: code.trim() }).toString();
+  return apiFetch<StockQrVerifyResponse>(`/inventory/lots/verify-qr/?${qs}`, { method: "GET" });
 }
 
 /**
@@ -89,6 +219,9 @@ export function exportLotsCSV(params: ListLotsParams = {}): Promise<Blob> {
   if (params.search) queryParams.append("search", params.search);
   if (params.status) queryParams.append("status", params.status);
   if (params.source_model) queryParams.append("source_model", params.source_model);
+  if (params.source_type) queryParams.append("source_type", params.source_type);
+  if (params.item_type) queryParams.append("item_type", params.item_type);
+  if (params.vendor_id) queryParams.append("vendor_id", String(params.vendor_id));
   queryParams.append("format", "csv");
 
   return fetch(`/admin/inventory/lots/?${queryParams.toString()}`, { method: "GET" })

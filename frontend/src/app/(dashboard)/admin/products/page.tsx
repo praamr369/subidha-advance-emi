@@ -12,6 +12,7 @@ import PimPurchaseStockPanel from "@/components/admin/pim/PimPurchaseStockPanel"
 import { pimService, type PimProduct, type PimCategory, type PimTreeSummary } from "@/services/pim";
 import type { QRLabelItem } from "@/components/inventory/QRLabelPrintModal";
 const QRLabelPrintModal = dynamic(() => import("@/components/inventory/QRLabelPrintModal"), { ssr: false });
+const StockQrVerifyPanel = dynamic(() => import("@/components/inventory/StockQrVerifyPanel"), { ssr: false });
 const PimQuickEditModal = dynamic(() => import("@/components/admin/pim/PimQuickEditModal"), { ssr: false });
 const PimVariantPublishControlModal = dynamic(() => import("@/components/admin/pim/PimVariantPublishControlModal"), { ssr: false });
 import { ProductRowMediaCell } from "@/components/admin/pim/ProductMediaGallery";
@@ -623,7 +624,7 @@ const PIM_CHILD_PAGE_SIZE = 200;
 const PRODUCTS_WORKSPACE_STATE_KEY = "admin-products-workspace-state";
 
 type ProductsWorkspaceState = {
-  tab: "subscription" | "pim" | "cost-stock" | "help";
+  tab: "subscription" | "pim" | "cost-stock" | "qr-trace" | "help";
   pimSearchInput: string;
   pimCat: number | "";
   pimPage: number;
@@ -703,7 +704,7 @@ function PimPanel({
   onSyncRegister,
   initialTypeFilter,
 }: {
-  onSwitchTab?: (tab: "subscription" | "pim" | "cost-stock" | "help") => void;
+  onSwitchTab?: (tab: "subscription" | "pim" | "cost-stock" | "qr-trace" | "help") => void;
   onSyncRegister?: () => void;
   initialTypeFilter?: "ALL" | "FINISHED_GOOD" | "ACCESSORY" | "RAW_MATERIAL" | "SERVICE";
 } = {}) {
@@ -1551,9 +1552,10 @@ export default function AdminProductsPage() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { openWorkflow } = useWorkflowLauncher();
-  const [activeTab, setActiveTab] = useState<"subscription" | "pim" | "cost-stock" | "help">(() => {
+  const [activeTab, setActiveTab] = useState<"subscription" | "pim" | "cost-stock" | "qr-trace" | "help">(() => {
     const tabParam = searchParams.get("tab");
     if (tabParam === "help") return "help";
+    if (tabParam === "qr-trace" || tabParam === "qr" || tabParam === "trace") return "qr-trace";
     if (tabParam === "cost-stock" || tabParam === "purchase-tracking" || tabParam === "stock" || tabParam === "valuation") return "cost-stock";
     return tabParam === "pim" ? "pim" : "subscription";
   });
@@ -1561,7 +1563,7 @@ export default function AdminProductsPage() {
     if (searchParams.get("tab")) return;
     try {
       const saved = JSON.parse(sessionStorage.getItem(PRODUCTS_WORKSPACE_STATE_KEY) || "null") as Partial<ProductsWorkspaceState> | null;
-      if (saved?.tab === "pim" || saved?.tab === "help" || saved?.tab === "cost-stock") setActiveTab(saved.tab);
+      if (saved?.tab === "pim" || saved?.tab === "help" || saved?.tab === "cost-stock" || saved?.tab === "qr-trace") setActiveTab(saved.tab);
     } catch { /* ignore malformed workspace state */ }
   }, [searchParams]);
   const [catalogOptions, setCatalogOptions] = useState<ProductCatalogOptions>(() => emptyCatalogOptions());
@@ -1868,6 +1870,13 @@ export default function AdminProductsPage() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("qr-trace")}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg transition-colors ${activeTab === "qr-trace" ? "bg-background shadow-sm text-foreground font-semibold" : "text-muted-foreground hover:text-foreground"}`}
+          >
+            <QrCode className="h-4 w-4 text-primary" /> QR &amp; Lot Trace
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("help")}
             className={`inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg transition-colors ${activeTab === "help" ? "bg-background shadow-sm text-foreground font-semibold" : "text-muted-foreground hover:text-foreground"}`}
           >
@@ -1877,6 +1886,9 @@ export default function AdminProductsPage() {
 
         {/* Item Cost, Stock & Finished Goods Tracking Panel */}
         {activeTab === "cost-stock" && <PimPurchaseStockPanel />}
+
+        {/* QR Verification & Lot Origin Trace across FG / Raw Materials / Accessories */}
+        {activeTab === "qr-trace" && <StockQrVerifyPanel showAllTypesLotTable />}
 
         {/* Help panel */}
         {activeTab === "help" && <PimHelpGuideTab />}

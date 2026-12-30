@@ -438,6 +438,15 @@ class DirectSaleLine(BillingTimeStampedModel):
         blank=True,
         related_name="direct_sale_lines",
     )
+    inventory_lot = models.ForeignKey(
+        "inventory.InventoryLot",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="direct_sale_lines",
+    )
+    lot_code_snapshot = models.CharField(max_length=80, blank=True, default="", db_index=True)
+    lot_source_vendor_name = models.CharField(max_length=160, blank=True, default="")
     description = models.CharField(max_length=255)
     quantity = models.DecimalField(
         max_digits=12,
@@ -481,6 +490,12 @@ class DirectSaleLine(BillingTimeStampedModel):
             errors["line_total"] = "Line total must equal taxable value plus GST components."
         if self.inventory_item_id and self.inventory_item.product_id != self.product_id:
             errors["inventory_item"] = "Inventory item must match the selected product."
+        if self.inventory_lot_id:
+            lot = self.inventory_lot
+            if self.inventory_item_id and lot.inventory_item_id != self.inventory_item_id:
+                errors["inventory_lot"] = "Selected lot does not belong to this inventory item / SKU."
+            elif lot.inventory_item and lot.inventory_item.product_id != self.product_id:
+                errors["inventory_lot"] = "Selected lot does not belong to the selected product."
         if not self.description or not self.description.strip():
             errors["description"] = "Direct sale line description is required."
         if errors:
@@ -498,6 +513,13 @@ class DirectSaleLine(BillingTimeStampedModel):
         self.sku_snapshot = inventory_sku
         self.unit_of_measure_snapshot = inventory_uom
         self.hsn_sac_code = (self.hsn_sac_code or "").strip().upper()
+        if self.inventory_lot_id:
+            lot = self.inventory_lot
+            self.lot_code_snapshot = (lot.lot_code or "").strip().upper()
+            if lot.vendor_id:
+                self.lot_source_vendor_name = (getattr(lot.vendor, "name", "") or "").strip()[:160]
+            elif lot.source_type:
+                self.lot_source_vendor_name = str(lot.get_source_type_display())[:160]
         self.full_clean()
         super().save(*args, **kwargs)
 
@@ -854,6 +876,15 @@ class BillingInvoiceLine(BillingTimeStampedModel):
         blank=True,
         related_name="billing_invoice_lines",
     )
+    inventory_lot = models.ForeignKey(
+        "inventory.InventoryLot",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="billing_invoice_lines",
+    )
+    lot_code_snapshot = models.CharField(max_length=80, blank=True, default="", db_index=True)
+    lot_source_vendor_name = models.CharField(max_length=160, blank=True, default="")
     description = models.CharField(max_length=255)
     quantity = models.DecimalField(
         max_digits=12,
@@ -890,6 +921,13 @@ class BillingInvoiceLine(BillingTimeStampedModel):
     def save(self, *args, **kwargs):
         self.description = (self.description or "").strip()
         self.hsn_sac_code = (self.hsn_sac_code or "").strip().upper()
+        if self.inventory_lot_id:
+            lot = self.inventory_lot
+            self.lot_code_snapshot = (lot.lot_code or "").strip().upper()
+            if lot.vendor_id:
+                self.lot_source_vendor_name = (getattr(lot.vendor, "name", "") or "").strip()[:160]
+            elif lot.source_type:
+                self.lot_source_vendor_name = str(lot.get_source_type_display())[:160]
         self.full_clean()
         super().save(*args, **kwargs)
 
