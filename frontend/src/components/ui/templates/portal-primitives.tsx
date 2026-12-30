@@ -8,11 +8,10 @@ export function PageSection({ children, className, id }: { children: ReactNode; 
     <section
       id={id}
       className={cn(
-        "workspace-section-shell surface-panel-elevated rounded-[1.6rem] p-4 sm:p-5",
+        "workspace-section-shell rounded-xl border border-border bg-card p-4 shadow-[var(--surface-shadow)] sm:p-5",
         className
       )}
     >
-      <div className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-[var(--surface-border-strong)]/75 to-transparent" />
       {children}
     </section>
   );
@@ -68,13 +67,13 @@ export function MetricCard({
   return (
     <article
       className={cn(
-        "rounded-xl border border-[color-mix(in_oklab,var(--surface-border-strong)_78%,white_22%)] bg-[linear-gradient(180deg,color-mix(in_oklab,white_98%,var(--surface-muted)_2%),color-mix(in_oklab,var(--surface-card-soft)_82%,var(--surface-muted)_18%))] dark:border-border dark:bg-card dark:bg-none dark:shadow-none p-4 shadow-[0_18px_45px_-38px_rgba(15,23,42,0.34)]",
+        "rounded-xl border border-border bg-card p-4 shadow-[var(--surface-shadow)] transition-colors hover:border-[var(--surface-border-strong)]",
         className
       )}
     >
       <p className="enterprise-eyebrow">{label}</p>
-      <div className="enterprise-metric mt-2 text-foreground">{value}</div>
-      {detail ? <p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p> : null}
+      <div className="enterprise-metric mt-2 text-foreground tabular-nums">{value}</div>
+      {detail ? <p className="mt-1.5 text-xs leading-5 text-muted-foreground">{detail}</p> : null}
     </article>
   );
 }

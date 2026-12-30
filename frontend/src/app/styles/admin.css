@@ -33,26 +33,27 @@
   }
 
   html.admin-desktop-view table thead th {
-    font-size: 0.72rem;
-    font-weight: 700;
+    font-size: 0.7rem;
+    font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.08em;
-    padding: 0.5rem 0.75rem;
-    background: color-mix(in oklab, var(--surface-muted) 65%, var(--card) 35%);
-    border-bottom: 1.5px solid var(--border);
+    letter-spacing: 0.06em;
+    padding: 0.625rem 0.875rem;
+    color: var(--muted-foreground);
+    background: color-mix(in oklab, var(--surface-muted) 55%, var(--card) 45%);
+    border-bottom: 1px solid var(--border);
     white-space: nowrap;
     -webkit-user-select: none;
     user-select: none;
   }
 
   html.admin-desktop-view table tbody td {
-    padding: 0.5rem 0.75rem;
-    font-size: 0.82rem;
-    border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+    padding: 0.6875rem 0.875rem;
+    font-size: 0.825rem;
+    border-bottom: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
   }
 
   html.admin-desktop-view table tbody tr:hover td {
-    background: color-mix(in oklab, var(--accent) 22%, var(--card) 78%);
+    background: color-mix(in oklab, var(--primary) 4.5%, var(--card) 95.5%);
   }
 
   /* Desktop tactile button feel */
@@ -86,14 +87,14 @@
     }
   }
 
-  /* Desktop ERP Panels & Cards: Crisp 1px border with subtle bevel highlight */
+  /* Desktop ERP Panels & Cards: Modern flat hairline elevation (no retro bevels) */
   html.admin-desktop-view .surface-card,
   html.admin-desktop-view .surface-panel-elevated,
   html.admin-desktop-view .workspace-header-panel,
   html.admin-desktop-view [class*="rounded-[1.7rem]"],
   html.admin-desktop-view [class*="rounded-[1.5rem]"] {
-    border-radius: 0.875rem !important;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    border-radius: 0.875rem;
+    box-shadow: var(--surface-shadow);
   }
 
   .dark html.admin-desktop-view .surface-card,
@@ -101,41 +102,41 @@
   .dark html.admin-desktop-view .workspace-header-panel,
   .dark html.admin-desktop-view [class*="rounded-[1.7rem]"],
   .dark html.admin-desktop-view [class*="rounded-[1.5rem]"] {
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    box-shadow: var(--surface-shadow);
   }
 
-  /* Desktop Action Buttons: Bevel, crisp border & hover elevation */
+  /* Desktop Action Buttons: Crisp flat SaaS styling */
   html.admin-desktop-view .workspace-action-bar a,
   html.admin-desktop-view .workspace-action-bar button,
   html.admin-desktop-view button.btn-primary,
   html.admin-desktop-view .portal-page-actions a,
   html.admin-desktop-view .portal-page-actions button {
-    border-radius: 0.625rem;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-    transition: all 0.1s ease-in-out;
+    border-radius: 0.5rem;
+    box-shadow: 0 1px 2px rgba(17, 17, 17, 0.04);
+    transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.1s ease;
   }
 
   html.admin-desktop-view .workspace-action-bar a:hover,
   html.admin-desktop-view .workspace-action-bar button:hover,
   html.admin-desktop-view .portal-page-actions a:hover,
   html.admin-desktop-view .portal-page-actions button:hover {
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    box-shadow: 0 2px 8px -2px rgba(17, 17, 17, 0.10);
   }
 
-  /* Desktop Input Fields: Inset feel and crisp focus ring */
+  /* Desktop Input Fields: Crisp flat hairline with refined gold focus ring */
   html.admin-desktop-view input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
   html.admin-desktop-view select,
   html.admin-desktop-view textarea {
-    border-radius: 0.625rem !important;
+    border-radius: 0.5rem;
     border-color: var(--input);
-    box-shadow: inset 0 1px 1.5px rgba(0, 0, 0, 0.05);
-    transition: border-color 0.12s ease, box-shadow 0.12s ease;
+    box-shadow: none;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease;
   }
 
   html.admin-desktop-view input:focus,
   html.admin-desktop-view select:focus,
   html.admin-desktop-view textarea:focus {
-    box-shadow: 0 0 0 2px color-mix(in oklab, var(--primary) 35%, transparent), inset 0 1px 1.5px rgba(0, 0, 0, 0.04);
+    box-shadow: var(--focus-ring-shadow);
   }
 
   /* Desktop Modal Window Animations */
@@ -652,59 +653,47 @@ body {
   color: var(--foreground);
   border-color: var(--input);
   background: var(--control-bg);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.84);
+  box-shadow: none;
 }
 
 .dark .dashboard-app input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
 .dark .dashboard-app select,
 .dark .dashboard-app textarea {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  box-shadow: none;
 }
 
 .dashboard-app input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):focus,
 .dashboard-app select:focus,
 .dashboard-app textarea:focus {
-  border-color: color-mix(in oklab, var(--primary) 72%, white);
-  box-shadow: var(--focus-glow), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring-shadow);
 }
 
 .dark .dashboard-app input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):focus,
 .dark .dashboard-app select:focus,
 .dark .dashboard-app textarea:focus {
-  border-color: color-mix(in oklab, var(--primary) 55%, var(--border) 45%);
-  box-shadow: var(--focus-glow), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  border-color: color-mix(in oklab, var(--primary) 75%, transparent);
+  box-shadow: var(--focus-ring-shadow);
 }
 
 .dashboard-app .surface-panel {
-  border: 1px solid color-mix(in oklab, var(--surface-panel-outline) 88%, white 12%);
-  background: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--surface-card) 94%, white 6%),
-    color-mix(in oklab, var(--surface-card) 82%, var(--surface-muted) 18%)
-  );
+  border: 1px solid var(--border);
+  background: var(--surface-card);
   box-shadow: var(--surface-shadow);
 }
 
 .dashboard-app .surface-glass {
-  border: 1px solid color-mix(in oklab, var(--surface-border-strong) 82%, white 18%);
-  background:
-    linear-gradient(145deg, rgba(255, 255, 255, 0.28), transparent 44%),
-    color-mix(in oklab, var(--surface-card-glass) 92%, var(--surface-muted) 8%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.74),
-    0 24px 58px -44px rgba(15, 23, 42, 0.5);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+  border: 1px solid var(--border);
+  background: var(--surface-card-glass);
+  box-shadow: var(--surface-shadow);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 
 .dashboard-app .surface-inset {
-  border: 1px solid color-mix(in oklab, var(--border) 82%, white 18%);
-  background: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--surface-inset) 84%, white 16%),
-    color-mix(in oklab, var(--surface-inset) 70%, var(--surface-muted) 30%)
-  );
-  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  border: 1px solid var(--border);
+  background: var(--surface-inset);
+  box-shadow: none;
 }
 
 .dashboard-app .surface-accent {
@@ -817,46 +806,47 @@ body {
 }
 
 .dashboard-app .enterprise-eyebrow {
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.16em;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: color-mix(in oklab, var(--muted-foreground) 90%, var(--foreground) 10%);
+  color: var(--muted-foreground);
 }
 
 .dashboard-app .enterprise-title {
-  font-size: clamp(1.55rem, 2.2vw, 2.1rem);
-  line-height: 1.12;
-  letter-spacing: -0.03em;
+  font-size: clamp(1.35rem, 1.8vw, 1.75rem);
+  line-height: 1.2;
+  letter-spacing: -0.025em;
   font-weight: 700;
-  color: color-mix(in oklab, var(--foreground) 96%, black 4%);
+  color: var(--foreground);
 }
 
 .dashboard-app .enterprise-section-title {
-  font-size: 0.95rem;
-  line-height: 1.35;
-  letter-spacing: -0.01em;
-  font-weight: 700;
-  color: color-mix(in oklab, var(--foreground) 96%, black 4%);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+  letter-spacing: -0.015em;
+  font-weight: 600;
+  color: var(--foreground);
 }
 
 .dashboard-app .enterprise-metric {
-  font-size: clamp(1.25rem, 1.6vw + 0.6rem, 2.15rem);
-  line-height: 1.08;
-  letter-spacing: -0.025em;
+  font-size: clamp(1.35rem, 1.4vw + 0.55rem, 1.95rem);
+  line-height: 1.1;
+  letter-spacing: -0.03em;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .dashboard-app .enterprise-meta {
-  font-size: 0.74rem;
-  line-height: 1.35;
+  font-size: 0.75rem;
+  line-height: 1.4;
   font-weight: 500;
-  color: color-mix(in oklab, var(--muted-foreground) 92%, var(--foreground) 8%);
+  color: var(--muted-foreground);
 }
 
 .dashboard-app .dashboard-shell-chrome {
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
 }
 
 .dashboard-app .workspace-shell-stage {

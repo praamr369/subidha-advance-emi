@@ -11,10 +11,8 @@ type StatusBadgeProps = {
 };
 
 const toneClassName = {
-  default:
-    "border border-border bg-[color-mix(in_oklab,var(--surface-muted)_88%,var(--surface-card-elevated)_12%)] text-foreground shadow-[var(--badge-inset-highlight)]",
-  neutral:
-    "border border-border bg-[color-mix(in_oklab,var(--surface-muted)_88%,var(--surface-card-elevated)_12%)] text-foreground shadow-[var(--badge-inset-highlight)]",
+  default: "border border-border bg-muted/70 text-foreground",
+  neutral: "border border-border bg-muted/70 text-foreground",
   success: "chip-tone-success",
   warning: "chip-tone-warning",
   danger: "chip-tone-danger",
@@ -44,17 +42,17 @@ export default function StatusBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full font-semibold tracking-[0.01em]",
-        size === "md" ? "gap-2 px-3.5 py-1.5 text-sm" : "gap-1.5 px-2.5 py-1 text-xs",
+        "inline-flex items-center rounded-md font-medium tracking-[0.005em] whitespace-nowrap",
+        size === "md" ? "gap-1.5 px-2.5 py-1 text-xs" : "gap-1 px-2 py-0.5 text-[11px]",
         toneClassName[presentation.tone],
         className
       )}
       title={title}
     >
       {!hideIcon ? (
-        <Icon className={cn(size === "md" ? "h-4 w-4" : "h-3.5 w-3.5")} />
+        <Icon className={cn(size === "md" ? "h-3.5 w-3.5" : "h-3 w-3")} />
       ) : null}
-      <span className="tracking-[0.01em]">{presentation.label}</span>
+      <span>{presentation.label}</span>
     </span>
   );
 }

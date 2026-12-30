@@ -3,7 +3,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Manrope", "Satoshi", "Avenir Next", "Segoe UI Variable", sans-serif;
+  --font-sans: var(--font-plus-jakarta), "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 /*
@@ -91,109 +92,106 @@
 }
 
 :root {
-  /* Warm retail workspace — brown/gold brand, soft neutrals (not cold blue-gray) */
-  /* Background is visibly grey-cream so white cards stand out clearly (desktop ERP style) */
-  --background: oklch(0.942 0.010 82);
-  --foreground: oklch(0.12 0.020 65);
+  /* Warm Luxury Fintech — crisp alabaster canvas, pure white cards, brushed gold accent */
+  --background: oklch(0.985 0.003 78);
+  --foreground: oklch(0.16 0.010 60);
 
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.12 0.020 65);
+  --card-foreground: oklch(0.16 0.010 60);
 
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.12 0.020 65);
+  --popover-foreground: oklch(0.16 0.010 60);
 
-  --primary: oklch(0.44 0.078 62);
-  --primary-foreground: oklch(0.985 0.01 95);
+  --primary: oklch(0.56 0.125 68);
+  --primary-foreground: oklch(0.99 0.005 90);
 
-  --secondary: oklch(0.930 0.010 82);
-  --secondary-foreground: oklch(0.16 0.022 65);
+  --secondary: oklch(0.962 0.004 75);
+  --secondary-foreground: oklch(0.20 0.012 60);
 
-  --muted: oklch(0.922 0.010 82);
-  --muted-foreground: oklch(0.29 0.022 68);
+  --muted: oklch(0.958 0.004 75);
+  --muted-foreground: oklch(0.46 0.012 65);
 
-  --accent: oklch(0.91 0.030 78);
-  --accent-foreground: oklch(0.17 0.026 65);
-  --success: oklch(0.48 0.09 145);
-  --success-foreground: oklch(0.985 0.01 95);
-  --warning: oklch(0.62 0.12 76);
-  --warning-foreground: oklch(0.22 0.04 72);
-  --danger: oklch(0.52 0.18 28);
-  --danger-foreground: oklch(0.985 0 0);
-  --info: oklch(0.52 0.09 240);
-  --info-foreground: oklch(0.985 0.01 250);
+  --accent: oklch(0.955 0.016 76);
+  --accent-foreground: oklch(0.20 0.016 62);
+  --success: oklch(0.52 0.13 156);
+  --success-foreground: oklch(0.99 0.005 150);
+  --warning: oklch(0.68 0.14 75);
+  --warning-foreground: oklch(0.20 0.04 70);
+  --danger: oklch(0.55 0.20 25);
+  --danger-foreground: oklch(0.99 0 0);
+  --info: oklch(0.54 0.14 252);
+  --info-foreground: oklch(0.99 0.005 250);
 
-  --destructive: oklch(0.52 0.18 28);
-  --destructive-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.55 0.20 25);
+  --destructive-foreground: oklch(0.99 0 0);
 
-  --border: oklch(0.82 0.016 80);
-  --input: oklch(0.80 0.016 80);
-  --ring: oklch(0.52 0.085 62);
+  --border: oklch(0.912 0.005 75);
+  --input: oklch(0.892 0.006 75);
+  --ring: oklch(0.60 0.125 68);
 
-  /* Semantic surfaces for badges, posture cards, alerts (theme-aware) */
-  --semantic-success-bg: color-mix(in oklab, oklch(0.94 0.02 135) 88%, var(--card) 12%);
-  --semantic-success-border: color-mix(in oklab, oklch(0.58 0.06 135) 26%, var(--border) 74%);
-  --semantic-success-fg: oklch(0.3 0.07 135);
-  --semantic-warning-bg: color-mix(in oklab, oklch(0.96 0.035 76) 88%, var(--card) 12%);
-  --semantic-warning-border: color-mix(in oklab, oklch(0.68 0.1 76) 28%, var(--border) 72%);
-  --semantic-warning-fg: oklch(0.32 0.07 72);
-  --semantic-info-bg: color-mix(in oklab, oklch(0.94 0.025 240) 88%, var(--card) 12%);
-  --semantic-info-border: color-mix(in oklab, oklch(0.58 0.08 240) 24%, var(--border) 76%);
-  --semantic-info-fg: oklch(0.3 0.07 245);
-  --semantic-danger-bg: color-mix(in oklab, oklch(0.95 0.03 25) 88%, var(--card) 12%);
-  --semantic-danger-border: color-mix(in oklab, oklch(0.58 0.16 25) 28%, var(--border) 72%);
-  --semantic-danger-fg: oklch(0.34 0.11 25);
-  --badge-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.62);
-  --hairline-shine: rgba(255, 255, 255, 0.55);
+  /* Modern calm hairline semantic badges */
+  --semantic-success-bg: oklch(0.962 0.025 156);
+  --semantic-success-border: oklch(0.84 0.06 156);
+  --semantic-success-fg: oklch(0.36 0.10 156);
+  --semantic-warning-bg: oklch(0.97 0.032 82);
+  --semantic-warning-border: oklch(0.86 0.075 78);
+  --semantic-warning-fg: oklch(0.40 0.10 70);
+  --semantic-info-bg: oklch(0.962 0.024 252);
+  --semantic-info-border: oklch(0.85 0.06 252);
+  --semantic-info-fg: oklch(0.38 0.11 252);
+  --semantic-danger-bg: oklch(0.962 0.028 24);
+  --semantic-danger-border: oklch(0.86 0.07 24);
+  --semantic-danger-fg: oklch(0.42 0.14 24);
+  --badge-inset-highlight: none;
+  --hairline-shine: rgba(255, 255, 255, 0.35);
 
-  --surface-shell: oklch(0.942 0.010 82);
-  --surface-content: oklch(0.938 0.010 82);
+  --surface-shell: oklch(0.985 0.003 78);
+  --surface-content: oklch(0.980 0.003 78);
   --surface-card: oklch(1 0 0);
   --surface-card-elevated: oklch(1 0 0);
-  --surface-card-soft: oklch(0.994 0.003 82);
-  --surface-card-glass: color-mix(in oklab, var(--surface-card) 96%, transparent);
-  --surface-inset: oklch(0.930 0.012 82);
-  --surface-accent-soft: color-mix(in oklab, var(--accent) 22%, var(--surface-card) 78%);
-  --surface-muted: oklch(0.925 0.010 82);
-  --surface-strong: oklch(0.910 0.012 82);
-  --surface-border-strong: oklch(0.78 0.018 80);
-  --surface-panel-outline: oklch(0.76 0.020 80);
-  --surface-shadow: 0 24px 56px -42px rgba(15, 23, 42, 0.56);
-  --surface-shadow-lg: 0 34px 72px -46px rgba(15, 23, 42, 0.62);
-  --popup-shadow-xl: 0 32px 90px -42px rgba(15, 23, 42, 0.78),
-    0 60px 160px -88px rgba(15, 23, 42, 0.62);
-  --popup-shadow-drawer: -26px 0 90px -54px rgba(15, 23, 42, 0.7),
-    -44px 0 160px -108px rgba(15, 23, 42, 0.55);
+  --surface-card-soft: oklch(0.996 0.001 78);
+  --surface-card-glass: color-mix(in oklab, var(--surface-card) 90%, transparent);
+  --surface-inset: oklch(0.964 0.004 75);
+  --surface-accent-soft: color-mix(in oklab, var(--primary) 8%, var(--surface-card) 92%);
+  --surface-muted: oklch(0.962 0.004 75);
+  --surface-strong: oklch(0.940 0.005 75);
+  --surface-border-strong: oklch(0.868 0.006 75);
+  --surface-panel-outline: oklch(0.902 0.005 75);
+  --surface-shadow: 0 1px 2px rgba(17, 17, 17, 0.03), 0 8px 24px -16px rgba(17, 17, 17, 0.08);
+  --surface-shadow-lg: 0 2px 6px rgba(17, 17, 17, 0.04), 0 20px 44px -24px rgba(17, 17, 17, 0.14);
+  --popup-shadow-xl: 0 24px 64px -20px rgba(17, 17, 17, 0.22), 0 4px 16px -4px rgba(17, 17, 17, 0.08);
+  --popup-shadow-drawer: -20px 0 60px -28px rgba(17, 17, 17, 0.22);
 
-  /* Warm charcoal sidebar (Subidha ERP shell) */
-  --sidebar-surface: oklch(0.245 0.022 68);
-  --sidebar-surface-alt: oklch(0.288 0.024 72);
-  --sidebar-rail-border: oklch(0.38 0.02 78);
-  --sidebar-section-label: oklch(0.72 0.018 88);
-  --sidebar-item-muted: oklch(0.86 0.014 88);
-  --sidebar-item-hover: oklch(0.33 0.028 75);
-  --sidebar-item-active: oklch(0.4 0.048 82);
-  --sidebar-item-active-border: oklch(0.78 0.07 85);
+  /* Deep Obsidian sidebar — crisp neutral contrast, brushed-gold active accent */
+  --sidebar-surface: oklch(0.145 0.008 65);
+  --sidebar-surface-alt: oklch(0.175 0.009 65);
+  --sidebar-rail-border: oklch(0.24 0.008 65);
+  --sidebar-section-label: oklch(0.60 0.010 75);
+  --sidebar-item-muted: oklch(0.82 0.008 80);
+  --sidebar-item-hover: oklch(0.215 0.010 65);
+  --sidebar-item-active: oklch(0.245 0.018 72);
+  --sidebar-item-active-border: oklch(0.76 0.115 76);
 
-  --topbar-surface: oklch(1 0 0);
-  --topbar-border: oklch(0.82 0.016 80);
-  --topbar-control: color-mix(in oklab, var(--surface-card-elevated) 88%, var(--surface-muted) 12%);
+  --topbar-surface: color-mix(in oklab, oklch(1 0 0) 86%, transparent);
+  --topbar-border: oklch(0.918 0.005 75);
+  --topbar-control: oklch(0.976 0.003 75);
   /* Primary content cap at 100% zoom (presets in DashboardShell still override --workspace-max-width). */
   --workspace-max-width: min(100%, 1480px);
   --workspace-max-width-tight: min(100%, 1440px);
-  --workspace-gap: 1.35rem;
-  --workspace-shell-grid: rgba(15, 23, 42, 0.042);
-  --workspace-shell-highlight: rgba(255, 255, 255, 0.72);
-  --workspace-pill: oklch(0.972 0.006 82);
-  --auth-shell: rgba(255, 255, 255, 0.94);
-  --auth-shell-border: rgba(148, 163, 184, 0.22);
+  --workspace-gap: 1.25rem;
+  --workspace-shell-grid: rgba(17, 17, 17, 0.02);
+  --workspace-shell-highlight: rgba(255, 255, 255, 0.85);
+  --workspace-pill: oklch(0.968 0.003 75);
+  --auth-shell: rgba(255, 255, 255, 0.96);
+  --auth-shell-border: rgba(17, 17, 17, 0.08);
 
-  --focus-glow: 0 0 0 3px color-mix(in oklab, var(--primary) 22%, transparent);
-  --focus-ring-color: color-mix(in oklab, var(--primary) 80%, black 20%);
-  --focus-ring-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 28%, transparent);
+  --focus-glow: 0 0 0 3px color-mix(in oklab, var(--primary) 18%, transparent);
+  --focus-ring-color: color-mix(in oklab, var(--primary) 78%, transparent);
+  --focus-ring-shadow: 0 0 0 3px color-mix(in oklab, var(--primary) 20%, transparent);
   --control-bg: oklch(1 0 0);
-  --control-bg-soft: oklch(0.958 0.008 82);
+  --control-bg-soft: oklch(0.968 0.003 75);
 
-  --radius: 0.875rem;
+  --radius: 0.75rem;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -265,78 +263,87 @@
 }
 
 .dark {
-  /* Soft warm charcoal — premium ERP dark, high-contrast readable text */
-  --background: oklch(0.205 0.012 72);
-  --foreground: oklch(0.97 0.008 88);
-  --card: oklch(0.245 0.014 74);
-  --card-foreground: oklch(0.96 0.008 88);
-  --popover: oklch(0.265 0.015 74);
-  --popover-foreground: oklch(0.96 0.008 88);
-  --primary: oklch(0.76 0.075 78);
-  --primary-foreground: oklch(0.16 0.020 70);
-  --secondary: oklch(0.305 0.015 74);
-  --secondary-foreground: oklch(0.96 0.008 88);
-  --muted: oklch(0.30 0.014 74);
-  --muted-foreground: oklch(0.84 0.012 86);
-  --accent: oklch(0.33 0.028 78);
-  --accent-foreground: oklch(0.97 0.008 88);
-  /* Crisp semantic tokens for readable KPIs and status badges */
-  --success: oklch(0.62 0.12 148);
-  --success-foreground: oklch(0.98 0.01 150);
-  --warning: oklch(0.74 0.12 76);
-  --warning-foreground: oklch(0.18 0.03 72);
-  --danger: oklch(0.64 0.18 25);
-  --danger-foreground: oklch(0.98 0.01 95);
-  --info: oklch(0.66 0.11 245);
-  --info-foreground: oklch(0.98 0.01 250);
-  --destructive: oklch(0.62 0.18 25);
-  --destructive-foreground: oklch(0.98 0.01 95);
-  --border: oklch(0.38 0.016 76);
-  --input: oklch(0.35 0.015 74);
-  --ring: oklch(0.74 0.075 76);
+  /* Deep Obsidian Luxury Fintech — crisp neutral dark with brushed-gold accent */
+  --background: oklch(0.13 0.005 60);
+  --foreground: oklch(0.96 0.004 80);
+  --card: oklch(0.168 0.006 60);
+  --card-foreground: oklch(0.96 0.004 80);
+  --popover: oklch(0.185 0.007 60);
+  --popover-foreground: oklch(0.96 0.004 80);
+  --primary: oklch(0.78 0.115 76);
+  --primary-foreground: oklch(0.13 0.015 65);
+  --secondary: oklch(0.22 0.007 60);
+  --secondary-foreground: oklch(0.95 0.004 80);
+  --muted: oklch(0.215 0.007 60);
+  --muted-foreground: oklch(0.68 0.008 75);
+  --accent: oklch(0.24 0.018 70);
+  --accent-foreground: oklch(0.96 0.004 80);
+  /* Crisp semantic accents */
+  --success: oklch(0.68 0.14 156);
+  --success-foreground: oklch(0.12 0.02 156);
+  --warning: oklch(0.78 0.13 78);
+  --warning-foreground: oklch(0.15 0.03 72);
+  --danger: oklch(0.66 0.19 25);
+  --danger-foreground: oklch(0.99 0 0);
+  --info: oklch(0.70 0.12 250);
+  --info-foreground: oklch(0.12 0.02 250);
+  --destructive: oklch(0.64 0.19 25);
+  --destructive-foreground: oklch(0.99 0 0);
+  --border: oklch(0.265 0.007 62);
+  --input: oklch(0.28 0.007 62);
+  --ring: oklch(0.78 0.115 76);
 
-  /* High-contrast semantic surface/foreground pairs */
-  --semantic-success-bg: color-mix(in oklab, oklch(0.30 0.045 148) 72%, var(--card) 28%);
-  --semantic-success-border: color-mix(in oklab, oklch(0.56 0.09 148) 48%, var(--border) 52%);
-  --semantic-success-fg: oklch(0.90 0.07 148);
-  --semantic-warning-bg: color-mix(in oklab, oklch(0.34 0.055 72) 85%, var(--card) 15%);
-  --semantic-warning-border: color-mix(in oklab, oklch(0.64 0.11 74) 48%, var(--border) 52%);
-  --semantic-warning-fg: oklch(0.92 0.07 82);
-  --semantic-info-bg: color-mix(in oklab, oklch(0.31 0.055 250) 85%, var(--card) 15%);
-  --semantic-info-border: color-mix(in oklab, oklch(0.58 0.10 250) 48%, var(--border) 52%);
-  --semantic-info-fg: oklch(0.91 0.06 248);
-  --semantic-danger-bg: color-mix(in oklab, oklch(0.32 0.075 25) 85%, var(--card) 15%);
-  --semantic-danger-border: color-mix(in oklab, oklch(0.60 0.16 25) 50%, var(--border) 50%);
-  --semantic-danger-fg: oklch(0.92 0.06 25);
-  --badge-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  --hairline-shine: rgba(255, 255, 255, 0.08);
+  /* Modern hairline dark semantic surfaces */
+  --semantic-success-bg: color-mix(in oklab, oklch(0.32 0.06 156) 36%, var(--card) 64%);
+  --semantic-success-border: color-mix(in oklab, oklch(0.60 0.12 156) 38%, var(--border) 62%);
+  --semantic-success-fg: oklch(0.84 0.10 156);
+  --semantic-warning-bg: color-mix(in oklab, oklch(0.36 0.07 76) 38%, var(--card) 62%);
+  --semantic-warning-border: color-mix(in oklab, oklch(0.68 0.12 76) 40%, var(--border) 60%);
+  --semantic-warning-fg: oklch(0.88 0.10 82);
+  --semantic-info-bg: color-mix(in oklab, oklch(0.33 0.07 252) 38%, var(--card) 62%);
+  --semantic-info-border: color-mix(in oklab, oklch(0.62 0.11 252) 40%, var(--border) 60%);
+  --semantic-info-fg: oklch(0.86 0.08 250);
+  --semantic-danger-bg: color-mix(in oklab, oklch(0.34 0.09 24) 40%, var(--card) 60%);
+  --semantic-danger-border: color-mix(in oklab, oklch(0.62 0.16 24) 42%, var(--border) 58%);
+  --semantic-danger-fg: oklch(0.86 0.09 24);
+  --badge-inset-highlight: none;
+  --hairline-shine: rgba(255, 255, 255, 0.05);
 
-  --surface-shell: oklch(0.215 0.012 72);
-  --surface-content: oklch(0.205 0.011 70);
-  --surface-card: oklch(0.238 0.014 72);
-  --surface-card-elevated: oklch(0.265 0.016 74);
-  --surface-card-soft: oklch(0.232 0.013 72);
-  --surface-card-glass: color-mix(in oklab, var(--surface-card) 78%, transparent);
-  --surface-inset: oklch(0.245 0.014 73);
-  --surface-accent-soft: color-mix(in oklab, var(--accent) 24%, var(--surface-card) 76%);
-  --surface-muted: oklch(0.29 0.014 73);
-  --surface-strong: oklch(0.33 0.016 75);
-  --surface-border-strong: oklch(0.4 0.018 78);
-  --surface-panel-outline: oklch(0.38 0.017 77);
-  --surface-shadow: 0 24px 56px -42px rgba(0, 0, 0, 0.55);
-  --surface-shadow-lg: 0 34px 72px -46px rgba(0, 0, 0, 0.58);
-  --popup-shadow-xl: 0 32px 90px -42px rgba(0, 0, 0, 0.65), 0 60px 160px -88px rgba(0, 0, 0, 0.45);
-  --popup-shadow-drawer: -26px 0 90px -54px rgba(0, 0, 0, 0.55), -44px 0 160px -108px rgba(0, 0, 0, 0.42);
+  --surface-shell: oklch(0.13 0.005 60);
+  --surface-content: oklch(0.13 0.005 60);
+  --surface-card: oklch(0.168 0.006 60);
+  --surface-card-elevated: oklch(0.195 0.007 60);
+  --surface-card-soft: oklch(0.155 0.006 60);
+  --surface-card-glass: color-mix(in oklab, var(--surface-card) 82%, transparent);
+  --surface-inset: oklch(0.15 0.006 60);
+  --surface-accent-soft: color-mix(in oklab, var(--primary) 12%, var(--surface-card) 88%);
+  --surface-muted: oklch(0.205 0.007 60);
+  --surface-strong: oklch(0.25 0.008 62);
+  --surface-border-strong: oklch(0.31 0.008 62);
+  --surface-panel-outline: oklch(0.255 0.007 62);
+  --surface-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 12px 32px -20px rgba(0, 0, 0, 0.65);
+  --surface-shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.50), 0 24px 52px -24px rgba(0, 0, 0, 0.72);
+  --popup-shadow-xl: 0 28px 80px -24px rgba(0, 0, 0, 0.80), 0 4px 18px rgba(0, 0, 0, 0.45);
+  --popup-shadow-drawer: -24px 0 72px -32px rgba(0, 0, 0, 0.72);
 
-  --topbar-surface: oklch(0.22 0.012 72);
-  --topbar-border: oklch(0.36 0.016 75);
-  --topbar-control: color-mix(in oklab, var(--surface-card) 88%, var(--surface-muted) 12%);
+  --topbar-surface: color-mix(in oklab, oklch(0.14 0.005 60) 86%, transparent);
+  --topbar-border: oklch(0.24 0.007 62);
+  --topbar-control: oklch(0.195 0.007 60);
 
-  --workspace-shell-grid: rgba(255, 255, 255, 0.038);
-  --workspace-shell-highlight: rgba(255, 255, 255, 0.055);
-  --workspace-pill: oklch(0.27 0.014 73);
-  --auth-shell: rgba(28, 26, 24, 0.92);
-  --auth-shell-border: rgba(255, 255, 255, 0.12);
+  --sidebar-surface: oklch(0.115 0.005 60);
+  --sidebar-surface-alt: oklch(0.148 0.006 60);
+  --sidebar-rail-border: oklch(0.215 0.007 62);
+  --sidebar-section-label: oklch(0.56 0.008 70);
+  --sidebar-item-muted: oklch(0.76 0.007 75);
+  --sidebar-item-hover: oklch(0.185 0.007 62);
+  --sidebar-item-active: oklch(0.22 0.018 70);
+  --sidebar-item-active-border: oklch(0.78 0.115 76);
+
+  --workspace-shell-grid: rgba(255, 255, 255, 0.018);
+  --workspace-shell-highlight: rgba(255, 255, 255, 0.03);
+  --workspace-pill: oklch(0.195 0.007 60);
+  --auth-shell: rgba(20, 19, 18, 0.94);
+  --auth-shell-border: rgba(255, 255, 255, 0.09);
 
   --control-bg: oklch(0.26 0.014 73);
   --control-bg-soft: oklch(0.3 0.015 74);

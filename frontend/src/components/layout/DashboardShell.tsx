@@ -52,6 +52,7 @@ import {
   LogOut,
   Maximize2,
   Menu,
+  MessageCircle,
   MessageSquare,
   Package,
   PanelLeft,
@@ -103,7 +104,9 @@ import SidebarHoverCard from "@/components/layout/SidebarHoverCard";
 import SidebarLiveStatusWidget from "@/components/layout/SidebarLiveStatusWidget";
 import BusinessSetupWorkflowBanner from "@/components/admin/business-setup/BusinessSetupWorkflowBanner";
 import WorkflowProvider from "@/components/workflows/WorkflowProvider";
-import AdminWorkspaceMenubar, { type AdminMenubarQuickAction } from "@/components/layout/AdminWorkspaceMenubar";
+import { openEodReconciliationDrawer } from "@/components/admin/finance/EodReconciliationDrawer";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
+import type { AdminMenubarQuickAction } from "@/components/layout/AdminWorkspaceMenubar";
 import type { WorkflowId } from "@/config/workflows";
 import { WorkspaceBrandMark } from "@/components/brand/WorkspaceBrandMark";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -1550,6 +1553,7 @@ function SidebarContent({
   );
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 function getAdminQuickCreateActions(): AdminMenubarQuickAction[] {
   const candidates: TopbarQuickAction[] = [
     { key: "create-customer", label: "Customer", title: "Create customer", href: `${ROUTES.admin.customers}/create`, workflowId: "admin.createCustomer" },
@@ -1707,7 +1711,7 @@ function Topbar({
     const crumbs = buildBreadcrumb(pathname);
     return (
       <PortalHeader>
-        <div className="flex h-12 items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-4">
+        <div className="flex h-[52px] items-center justify-between gap-2 px-3 sm:px-5 border-b border-[var(--topbar-border)] bg-[var(--topbar-surface)] backdrop-blur-md">
           {/* Left: mobile hamburger + breadcrumb */}
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <button
@@ -1779,7 +1783,7 @@ function Topbar({
             <button
               type="button"
               onClick={onOpenQuickActions}
-              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-primary/80 bg-primary px-2 text-xs font-semibold text-primary-foreground shadow-[0_10px_24px_-16px_color-mix(in_oklab,var(--primary)_55%,transparent)] transition hover:bg-[color-mix(in_oklab,var(--primary)_90%,black_10%)] cursor-pointer"
+              className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-primary px-2.5 text-xs font-semibold text-primary-foreground shadow-sm transition hover:opacity-92 cursor-pointer"
               aria-label="Quick actions"
               title="Quick actions"
             >
@@ -1787,15 +1791,39 @@ function Topbar({
               <span className="hidden sm:inline">New</span>
             </button>
 
+            {/* EOD Close (consolidated from retired desktop menubar) */}
+            <button
+              type="button"
+              onClick={() => openEodReconciliationDrawer()}
+              className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--topbar-border)] bg-transparent px-2 text-xs font-medium text-muted-foreground transition hover:border-primary/40 hover:bg-primary/5 hover:text-primary cursor-pointer lg:inline-flex"
+              aria-label="EOD Reconciliation Close"
+              title="1-Click Solopreneur EOD Close"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden 2xl:inline">EOD</span>
+            </button>
+
+            {/* WhatsApp Direct (consolidated from retired desktop menubar) */}
+            <button
+              type="button"
+              onClick={() => openWhatsAppDirectModal()}
+              className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--topbar-border)] bg-transparent px-2 text-xs font-medium text-emerald-700 dark:text-emerald-400 transition hover:bg-emerald-500/10 cursor-pointer xl:inline-flex"
+              aria-label="WhatsApp Direct"
+              title="WhatsApp Direct"
+            >
+              <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden 2xl:inline">WhatsApp</span>
+            </button>
+
             {/* Help & Workflow Guide button */}
             <button
               type="button"
               onClick={() => openAdminHelp()}
-              className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--topbar-border)] bg-[var(--topbar-control)] px-2 text-xs font-semibold text-foreground transition hover:border-primary/50 hover:bg-primary/10 hover:text-primary cursor-pointer sm:inline-flex"
+              className="hidden h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--topbar-border)] bg-transparent px-2 text-xs font-medium text-muted-foreground transition hover:border-primary/40 hover:bg-primary/5 hover:text-foreground cursor-pointer sm:inline-flex"
               aria-label="Workflow & Setup Guide (F1)"
               title="Workflow & Setup Guide (F1)"
             >
-              <CircleHelp className="h-3.5 w-3.5 text-primary shrink-0" />
+              <CircleHelp className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden xl:inline">Help</span>
             </button>
 
@@ -2119,12 +2147,6 @@ export default function DashboardShell({ children }: DashboardShellProps) {
                       isLoggingOut={isLoggingOut}
                       mobileOpen={mobileOpen}
                     />
-                    <AdminWorkspaceMenubar
-                      role={role}
-                      onOpenCommandPalette={openCommandPalette}
-                      onOpenQuickActions={() => setQuickActionsOpen(true)}
-                      quickCreateActions={getAdminQuickCreateActions()}
-                    />
                   </div>
                 </>
               ) : (
@@ -2140,11 +2162,6 @@ export default function DashboardShell({ children }: DashboardShellProps) {
                     onLogout={logout}
                     isLoggingOut={isLoggingOut}
                     mobileOpen={mobileOpen}
-                  />
-                  <AdminWorkspaceMenubar
-                    role={role}
-                    onOpenCommandPalette={openCommandPalette}
-                    onOpenQuickActions={() => setQuickActionsOpen(true)}
                   />
                 </Fragment>
               )

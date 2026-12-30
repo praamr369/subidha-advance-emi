@@ -192,8 +192,8 @@ export default function DataTable<T extends { id?: number | string }>({
         </div>
       ) : null}
       <div className="ops-table-scroll max-w-full">
-        <table className="w-full min-w-0 border-collapse text-sm">
-          <thead className="border-b border-border bg-[color-mix(in_oklab,var(--surface-muted)_86%,white_14%)]">
+        <table className="w-full min-w-0 border-collapse text-sm tabular-nums">
+          <thead className="border-b border-border bg-muted/45">
             <tr>
               {columns.map((column) => {
                 const columnKey = String(column.key);
