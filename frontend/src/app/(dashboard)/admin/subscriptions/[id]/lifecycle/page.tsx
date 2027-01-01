@@ -28,12 +28,18 @@ import {
   createReturnInspection,
   recordReturnInspection,
   approveReturnInspection,
+  getContractDates,
+  amendContractDates,
+  getContractOverstayPreview,
+  chargeContractOverstay,
   type ContractAmendment,
   type ProductPossession,
   type ReturnInspection,
   type InspectionCondition,
   type InspectionOutcome,
   type ItemInspectionEntry,
+  type ContractDatesSnapshot,
+  type ContractOverstayPreview,
 } from "@/services/contracts";
 
 function money(value: string | number | null | undefined): string {
@@ -182,6 +188,29 @@ export default function ContractLifecyclePage() {
   const [amendments, setAmendments] = useState<ContractAmendment[]>([]);
   const [possession, setPossession] = useState<ProductPossession | null>(null);
   const [inspection, setInspection] = useState<ReturnInspection | null>(null);
+  const [contractDates, setContractDates] = useState<ContractDatesSnapshot | null>(null);
+  const [overstay, setOverstay] = useState<ContractOverstayPreview | null>(null);
+
+  // unified contract dates amendment form
+  const [showDatesAmendForm, setShowDatesAmendForm] = useState(false);
+  const [dRentStart, setDRentStart] = useState("");
+  const [dCollectionStart, setDCollectionStart] = useState("");
+  const [dDepositDate, setDDepositDate] = useState("");
+  const [dHandoverDate, setDHandoverDate] = useState("");
+  const [dExpectedReturn, setDExpectedReturn] = useState("");
+  const [dActualReturn, setDActualReturn] = useState("");
+  const [dOverstayBasis, setDOverstayBasis] = useState("30");
+  const [dItemRates, setDItemRates] = useState<Record<number, string>>({});
+  const [dReason, setDReason] = useState("");
+  const [dNotes, setDNotes] = useState("");
+
+  // overstay charge calculator / execution form
+  const [ovAsOfDate, setOvAsOfDate] = useState("");
+  const [ovDaysBasis, setOvDaysBasis] = useState("30");
+  const [ovItemOverrides, setOvItemOverrides] = useState<Record<number, string>>({});
+  const [ovChargeAmount, setOvChargeAmount] = useState("");
+  const [ovReason, setOvReason] = useState("");
+  const [ovBusy, setOvBusy] = useState(false);
 
   // action states
   const [actionBusy, setActionBusy] = useState(false);
@@ -259,6 +288,35 @@ export default function ContractLifecyclePage() {
       setSubscription(sub);
       setAmendments(amends);
       setPossession(poss);
+      if (sub.plan_type === "RENT" || sub.plan_type === "LEASE") {
+        const [datesData, overstayData] = await Promise.all([
+          getContractDates(subscriptionId).catch(() => null),
+          getContractOverstayPreview(subscriptionId).catch(() => null),
+        ]);
+        setContractDates(datesData);
+        if (datesData) {
+          setDRentStart(datesData.rent_start_date || "");
+          setDCollectionStart(datesData.collection_start_date || "");
+          setDDepositDate(datesData.security_deposit_date || "");
+          setDHandoverDate(datesData.handover_date || "");
+          setDExpectedReturn(datesData.expected_return_date || "");
+          setDActualReturn(datesData.actual_return_date || "");
+          setDOverstayBasis(String(datesData.overstay_days_basis || 30));
+          const rateMap: Record<number, string> = {};
+          for (const it of datesData.items || []) {
+            rateMap[it.id] = it.overstay_daily_yield_percent || "";
+          }
+          setDItemRates(rateMap);
+        }
+        setOverstay(overstayData);
+        if (overstayData) {
+          setOvAsOfDate(overstayData.effective_return_date || "");
+          setOvDaysBasis(String(overstayData.days_basis || 30));
+        }
+      } else {
+        setContractDates(null);
+        setOverstay(null);
+      }
       if (poss) {
         setAmendExpectedDate(poss.expected_return_date || "");
         setAmendActualDate(poss.actual_return_date || "");
@@ -505,6 +563,74 @@ export default function ContractLifecyclePage() {
       });
       setInspection(insp);
     }, "Inspection approved. Unit back in stock and serialized asset tag routed; contract RETURNED; deposit refund approved.");
+  }
+
+  function handleSaveContractDates() {
+    if (!dReason.trim()) {
+      setActionError("A reason is required to amend contract dates.");
+      return;
+    }
+    const itemRatePayload = (contractDates?.items ?? []).map((it) => ({
+      contract_item_id: it.id,
+      overstay_daily_yield_percent: dItemRates[it.id]?.trim() ? dItemRates[it.id].trim() : null,
+    }));
+    void runAction(async () => {
+      const updated = await amendContractDates(subscriptionId, {
+        rent_start_date: dRentStart || null,
+        collection_start_date: dCollectionStart || null,
+        security_deposit_date: dDepositDate || null,
+        handover_date: dHandoverDate || null,
+        expected_return_date: dExpectedReturn || null,
+        actual_return_date: contractDates?.can_amend_actual_return_date ? (dActualReturn || null) : undefined,
+        overstay_days_basis: Math.min(31, Math.max(1, Number(dOverstayBasis) || 30)),
+        item_overstay_rates: itemRatePayload,
+        reason: dReason.trim(),
+        notes: dNotes.trim() || undefined,
+      });
+      setContractDates(updated);
+      setShowDatesAmendForm(false);
+      setDReason("");
+      setDNotes("");
+    }, "Contract dates updated and recorded in audit history.");
+  }
+
+  async function handleRecalculateOverstay() {
+    setOvBusy(true);
+    setActionError(null);
+    try {
+      const preview = await getContractOverstayPreview(subscriptionId, {
+        as_of_date: ovAsOfDate || undefined,
+        days_basis: Math.min(31, Math.max(1, Number(ovDaysBasis) || 30)),
+      });
+      setOverstay(preview);
+    } catch (err) {
+      setActionError(toErrorMessage(err));
+    } finally {
+      setOvBusy(false);
+    }
+  }
+
+  function handleChargeOverstay() {
+    const overrides = Object.entries(ovItemOverrides)
+      .filter(([, pct]) => pct.trim() !== "")
+      .map(([id, pct]) => ({
+        contract_item_id: Number(id),
+        overstay_daily_yield_percent: pct.trim(),
+      }));
+    const idempKey = `OVS-${subscriptionId}-${ovAsOfDate || overstay?.effective_return_date || "today"}-${ovDaysBasis || "30"}-${ovChargeAmount.trim() || "auto"}`;
+    void runAction(async () => {
+      const res = await chargeContractOverstay(subscriptionId, {
+        as_of_date: ovAsOfDate || undefined,
+        days_basis: Math.min(31, Math.max(1, Number(ovDaysBasis) || 30)),
+        item_rate_overrides: overrides.length > 0 ? overrides : undefined,
+        charge_amount: ovChargeAmount.trim() || undefined,
+        reason: ovReason.trim() || undefined,
+        idempotency_key: idempKey,
+      });
+      setOverstay(res.preview);
+      setOvChargeAmount("");
+      setOvReason("");
+    }, "Overstay daily yield charge deducted from security deposit.");
   }
 
   if (loading) return <ERPLoadingState label="Loading contract lifecycle..." />;
@@ -770,6 +896,542 @@ export default function ContractLifecyclePage() {
             )}
           </div>
         </FormSection>
+
+        {/* Possession — only for RENT/LEASE */}
+        {isRentOrLease && contractDates && (
+          <FormSection
+            title="Contract Dates Setup & Amendment"
+            description="Actual rent start, monthly collection start, security deposit, product handover, contract end / expected return, and actual return dates — with per-item daily overstay yield rates and full audit trail."
+          >
+            <div className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Rent Start Date</div>
+                  <div className="mt-1 text-sm font-semibold text-foreground">{formatDate(contractDates.rent_start_date)}</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    {contractDates.has_collected_rent ? "Locked (rent already collected)" : "Editable (no rent collected yet)"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Collection Start Date</div>
+                  <div className="mt-1 text-sm font-semibold text-foreground">{formatDate(contractDates.collection_start_date)}</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">1st monthly collection due date</div>
+                </div>
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Security Deposit Date</div>
+                  <div className="mt-1 text-sm font-semibold text-foreground">{formatDate(contractDates.security_deposit_date)}</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    {contractDates.security_deposit_paid_date
+                      ? `Paid on ${formatDate(contractDates.security_deposit_paid_date)}`
+                      : contractDates.deposit_collected
+                        ? "Deposit collected"
+                        : "Scheduled / unpaid"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Product Handover Date</div>
+                  <div className="mt-1 text-sm font-semibold text-foreground">{formatDate(contractDates.handover_date)}</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    Possession: {contractDates.possession_status ?? "—"}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Contract End / Return Due</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1 text-sm font-semibold text-foreground">
+                    <span>{formatDate(contractDates.expected_return_date)}</span>
+                    <ReturnDueHint
+                      expected={contractDates.expected_return_date}
+                      actualReturn={contractDates.actual_return_date}
+                    />
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    Overstay starts the day after this date
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Actual Return Date</div>
+                  <div className="mt-1 text-sm font-semibold text-foreground">{formatDate(contractDates.actual_return_date)}</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    Daily yield basis: {contractDates.overstay_days_basis} days/month
+                  </div>
+                </div>
+              </div>
+
+              {contractDates.can_amend_dates && (
+                <div>
+                  <ActionButton
+                    variant="outline"
+                    onClick={() => setShowDatesAmendForm(!showDatesAmendForm)}
+                  >
+                    {showDatesAmendForm ? "Close Date Amendment Form" : "Amend Contract Dates & Daily Rates"}
+                  </ActionButton>
+                </div>
+              )}
+
+              {showDatesAmendForm && contractDates.can_amend_dates && (
+                <div className="space-y-4 rounded-xl border border-sky-200 bg-sky-50/40 p-4">
+                  <div>
+                    <h4 className="text-sm font-semibold text-foreground">Amend Contract Actual Dates</h4>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Collected rent and deposit receipts are never overwritten. Shifting collection start only updates uncollected future demands. Every change is audit-logged with your reason.
+                    </p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div>
+                      <label htmlFor="f-cd-rent-start" className="text-xs font-medium text-muted-foreground">
+                        Rent Start Date {contractDates.has_collected_rent ? "(Locked)" : ""}
+                      </label>
+                      <input
+                        id="f-cd-rent-start"
+                        type="date"
+                        disabled={contractDates.has_collected_rent}
+                        value={dRentStart}
+                        onChange={(e) => setDRentStart(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm disabled:opacity-60"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="f-cd-coll-start" className="text-xs font-medium text-muted-foreground">
+                        Collection Start Date
+                      </label>
+                      <input
+                        id="f-cd-coll-start"
+                        type="date"
+                        value={dCollectionStart}
+                        onChange={(e) => setDCollectionStart(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="f-cd-deposit-date" className="text-xs font-medium text-muted-foreground">
+                        Security Deposit Date
+                      </label>
+                      <input
+                        id="f-cd-deposit-date"
+                        type="date"
+                        value={dDepositDate}
+                        onChange={(e) => setDDepositDate(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="f-cd-handover-date" className="text-xs font-medium text-muted-foreground">
+                        Product Handover Date
+                      </label>
+                      <input
+                        id="f-cd-handover-date"
+                        type="date"
+                        value={dHandoverDate}
+                        onChange={(e) => setDHandoverDate(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="f-cd-expected-return" className="text-xs font-medium text-muted-foreground">
+                        Contract End / Return Due Date
+                      </label>
+                      <input
+                        id="f-cd-expected-return"
+                        type="date"
+                        value={dExpectedReturn}
+                        onChange={(e) => setDExpectedReturn(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="f-cd-actual-return" className="text-xs font-medium text-muted-foreground">
+                        Actual Return Date {!contractDates.can_amend_actual_return_date ? "(Locked)" : ""}
+                      </label>
+                      <input
+                        id="f-cd-actual-return"
+                        type="date"
+                        disabled={!contractDates.can_amend_actual_return_date}
+                        value={dActualReturn}
+                        onChange={(e) => setDActualReturn(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm disabled:opacity-60"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="f-cd-basis" className="text-xs font-medium text-muted-foreground">
+                        Overstay Days Basis (per month)
+                      </label>
+                      <input
+                        id="f-cd-basis"
+                        type="number"
+                        min="1"
+                        max="31"
+                        value={dOverstayBasis}
+                        onChange={(e) => setDOverstayBasis(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {contractDates.items && contractDates.items.length > 0 && (
+                    <div className="space-y-2 rounded-xl border border-border bg-background p-3">
+                      <div className="text-xs font-semibold text-foreground">
+                        Per-Item Overstay Daily Yield % Override (Optional)
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Leave blank to automatically derive daily yield as Monthly Yield % ÷ {Math.max(1, Number(dOverstayBasis) || 30)} days.
+                      </p>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-border text-muted-foreground">
+                              <th className="py-1.5 pr-3">Item</th>
+                              <th className="py-1.5 pr-3 text-right">Qty</th>
+                              <th className="py-1.5 pr-3 text-right">Base Value</th>
+                              <th className="py-1.5 pr-3 text-right">Monthly Yield %</th>
+                              <th className="py-1.5 pr-3 text-right">Custom Daily Yield %</th>
+                              <th className="py-1.5 text-right">Current ₹/day</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border">
+                            {contractDates.items.map((it) => (
+                              <tr key={it.id}>
+                                <td className="py-1.5 pr-3 font-medium text-foreground">{it.product_name}</td>
+                                <td className="py-1.5 pr-3 text-right">{it.quantity}</td>
+                                <td className="py-1.5 pr-3 text-right">{money(it.total_base_price)}</td>
+                                <td className="py-1.5 pr-3 text-right">{it.monthly_yield_percent}%</td>
+                                <td className="py-1.5 pr-3 text-right">
+                                  <input
+                                    type="number"
+                                    min="0.0001"
+                                    step="0.0001"
+                                    placeholder={it.effective_daily_yield_percent}
+                                    value={dItemRates[it.id] ?? ""}
+                                    onChange={(e) =>
+                                      setDItemRates((prev) => ({ ...prev, [it.id]: e.target.value }))
+                                    }
+                                    className="h-7 w-24 rounded border border-border bg-background px-2 text-right font-mono text-xs"
+                                  />
+                                </td>
+                                <td className="py-1.5 text-right font-semibold">{money(it.daily_rate_line)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <div>
+                      <label htmlFor="f-cd-reason" className="text-xs font-medium text-muted-foreground">
+                        Amendment Reason <span className="text-red-500">*</span>
+                      </label>
+                      <textarea
+                        id="f-cd-reason"
+                        rows={2}
+                        value={dReason}
+                        onChange={(e) => setDReason(e.target.value)}
+                        placeholder="Why are these contract dates being changed?"
+                        className="mt-1 w-full resize-none rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="f-cd-notes" className="text-xs font-medium text-muted-foreground">
+                        Additional Note (optional)
+                      </label>
+                      <textarea
+                        id="f-cd-notes"
+                        rows={2}
+                        value={dNotes}
+                        onChange={(e) => setDNotes(e.target.value)}
+                        placeholder="Optional operational note..."
+                        className="mt-1 w-full resize-none rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <ActionButton variant="primary" loading={actionBusy} onClick={handleSaveContractDates}>
+                      Save Date Amendment
+                    </ActionButton>
+                    <ActionButton variant="outline" onClick={() => setShowDatesAmendForm(false)}>
+                      Cancel
+                    </ActionButton>
+                  </div>
+                </div>
+              )}
+
+              {Array.isArray(contractDates.date_amendment_history) &&
+                contractDates.date_amendment_history.length > 0 && (
+                  <div className="space-y-2 rounded-xl border border-border bg-muted/30 p-3">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Contract Date Amendment History
+                    </h4>
+                    <div className="space-y-2">
+                      {contractDates.date_amendment_history.map((entry, idx) => (
+                        <div
+                          key={`${entry.event}-${entry.at ?? idx}-${idx}`}
+                          className="rounded-lg border border-border bg-background px-3 py-2 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-foreground">
+                              {entry.event.replaceAll("_", " ")}
+                            </span>
+                            <span className="text-[11px] text-muted-foreground">
+                              {entry.by ? `${entry.by} · ` : ""}
+                              {entry.at ? formatDate(entry.at) : "—"}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                            {Object.entries(entry.changes || {}).map(([field, val]) => {
+                              if (field === "item_overstay_rates" && Array.isArray(val)) {
+                                return (
+                                  <span key={field}>
+                                    Item daily rates updated ({val.length})
+                                  </span>
+                                );
+                              }
+                              const diff = val as { old?: string | number | null; new?: string | number | null };
+                              return (
+                                <span key={field}>
+                                  {field.replaceAll("_", " ")}:{" "}
+                                  <span className="line-through">{String(diff?.old ?? "—")}</span> →{" "}
+                                  <span className="font-semibold text-foreground">{String(diff?.new ?? "—")}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                          {entry.reason && <p className="mt-1 text-muted-foreground">Reason: {entry.reason}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+            </div>
+          </FormSection>
+        )}
+
+        {/* Overstay / Holdover Daily Yield Charge from Security Deposit — RENT/LEASE */}
+        {isRentOrLease && overstay && overstay.applicable && (
+          <FormSection
+            title="Overstay / Holdover Charge (Per-Item Daily Yield from Security Deposit)"
+            description="Calculate daily overstay charges past the contract end date per item using each item's daily yield rate, and deduct cleanly from the held security deposit."
+          >
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-end gap-3 rounded-xl border border-border bg-muted/30 p-3">
+                <div>
+                  <label htmlFor="f-ov-asof" className="text-xs font-medium text-muted-foreground">
+                    Calculate As-Of / Return Date
+                  </label>
+                  <input
+                    id="f-ov-asof"
+                    type="date"
+                    value={ovAsOfDate}
+                    onChange={(e) => setOvAsOfDate(e.target.value)}
+                    className="mt-1 h-9 rounded-xl border border-border bg-background px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="f-ov-basis" className="text-xs font-medium text-muted-foreground">
+                    Days Basis / Month
+                  </label>
+                  <input
+                    id="f-ov-basis"
+                    type="number"
+                    min="1"
+                    max="31"
+                    value={ovDaysBasis}
+                    onChange={(e) => setOvDaysBasis(e.target.value)}
+                    className="mt-1 h-9 w-24 rounded-xl border border-border bg-background px-3 text-sm"
+                  />
+                </div>
+                <ActionButton variant="outline" loading={ovBusy} onClick={() => void handleRecalculateOverstay()}>
+                  Recalculate
+                </ActionButton>
+                <div className="ml-auto text-right text-xs text-muted-foreground">
+                  <div>Contract End: <strong className="text-foreground">{formatDate(overstay.contract_end_date)}</strong></div>
+                  <div>Source: {overstay.as_of_source?.replaceAll("_", " ") ?? "—"}</div>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <div className="text-[11px] font-medium uppercase text-muted-foreground">Overstay Days</div>
+                  <div className={`mt-1 text-base font-bold ${(overstay.overstay_days ?? 0) > 0 ? "text-red-700" : "text-emerald-700"}`}>
+                    {overstay.overstay_days ?? 0}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <div className="text-[11px] font-medium uppercase text-muted-foreground">Gross Charge</div>
+                  <div className="mt-1 text-base font-bold text-foreground">{money(overstay.gross_overstay_amount)}</div>
+                </div>
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <div className="text-[11px] font-medium uppercase text-muted-foreground">Already Charged</div>
+                  <div className="mt-1 text-base font-bold text-muted-foreground">{money(overstay.already_charged_amount)}</div>
+                </div>
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <div className="text-[11px] font-medium uppercase text-muted-foreground">Net Chargeable</div>
+                  <div className="mt-1 text-base font-bold text-amber-700">{money(overstay.net_chargeable_amount)}</div>
+                </div>
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <div className="text-[11px] font-medium uppercase text-muted-foreground">Deposit Available</div>
+                  <div className="mt-1 text-base font-bold text-emerald-700">{money(overstay.deposit_refundable_remaining)}</div>
+                </div>
+                <div className="rounded-xl border border-border bg-background p-3">
+                  <div className="text-[11px] font-medium uppercase text-muted-foreground">Shortfall</div>
+                  <div className={`mt-1 text-base font-bold ${Number(overstay.customer_shortfall ?? 0) > 0 ? "text-red-700" : "text-foreground"}`}>
+                    {money(overstay.customer_shortfall)}
+                  </div>
+                </div>
+              </div>
+
+              {Array.isArray(overstay.items) && overstay.items.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-border bg-background">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-border bg-muted/40 text-muted-foreground">
+                        <th className="px-3 py-2">Product</th>
+                        <th className="px-3 py-2 text-right">Qty (Ret.)</th>
+                        <th className="px-3 py-2 text-right">Base Value</th>
+                        <th className="px-3 py-2 text-right">Mo. Yield %</th>
+                        <th className="px-3 py-2 text-right">Daily Yield %</th>
+                        <th className="px-3 py-2 text-right">₹ / Day</th>
+                        <th className="px-3 py-2 text-right">Days</th>
+                        <th className="px-3 py-2 text-right">Override %/d</th>
+                        <th className="px-3 py-2 text-right">Line Charge</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {overstay.items.map((it, idx) => (
+                        <tr key={`${it.contract_item_id ?? it.product_id}-${idx}`}>
+                          <td className="px-3 py-2">
+                            <div className="font-medium text-foreground">{it.product_name}</div>
+                            {it.is_accessory && it.charge_mode === "FREE" && (
+                              <span className="text-[10px] text-muted-foreground">Included Free</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            {it.quantity}
+                            {it.returned_quantity > 0 ? ` (${it.returned_quantity} ret.)` : ""}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono">{money(it.total_base_price)}</td>
+                          <td className="px-3 py-2 text-right font-mono">{it.monthly_yield_percent}%</td>
+                          <td className="px-3 py-2 text-right font-mono">{it.daily_yield_percent}%</td>
+                          <td className="px-3 py-2 text-right font-mono">{money(it.daily_rate_line)}</td>
+                          <td className="px-3 py-2 text-right font-semibold">{it.overstay_days}</td>
+                          <td className="px-3 py-2 text-right">
+                            {it.contract_item_id != null ? (
+                              <input
+                                type="number"
+                                min="0.0001"
+                                step="0.0001"
+                                placeholder={it.daily_yield_percent}
+                                value={ovItemOverrides[it.contract_item_id] ?? ""}
+                                onChange={(e) => {
+                                  const key = it.contract_item_id!;
+                                  setOvItemOverrides((prev) => ({ ...prev, [key]: e.target.value }));
+                                }}
+                                className="h-7 w-20 rounded border border-border bg-background px-1.5 text-right font-mono text-xs"
+                              />
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono font-semibold text-foreground">
+                            {money(it.overstay_amount)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {overstay.blockers && overstay.blockers.length > 0 && (
+                <div className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                  {overstay.blockers.join(" ")}
+                </div>
+              )}
+
+              {overstay.can_charge && (
+                <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50/50 p-4">
+                  <div className="text-sm font-semibold text-amber-950">
+                    Deduct Overstay Charge from Security Deposit
+                  </div>
+                  <p className="text-xs text-amber-900">
+                    Suggested deduction: <strong>{money(overstay.suggested_deposit_deduction)}</strong>{" "}
+                    (deposit remaining after deduction: <strong>{money(overstay.projected_deposit_after)}</strong>).
+                    {Number(overstay.customer_shortfall ?? 0) > 0 && (
+                      <> Remaining customer shortfall beyond deposit: <strong className="text-red-700">{money(overstay.customer_shortfall)}</strong>.</>
+                    )}
+                  </p>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <div>
+                      <label htmlFor="f-ov-amt" className="text-xs font-medium text-muted-foreground">
+                        Custom Deduction Amount (₹) — blank = auto suggested
+                      </label>
+                      <input
+                        id="f-ov-amt"
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        placeholder={overstay.suggested_deposit_deduction}
+                        value={ovChargeAmount}
+                        onChange={(e) => setOvChargeAmount(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="f-ov-reason" className="text-xs font-medium text-muted-foreground">
+                        Note / Reason (optional)
+                      </label>
+                      <input
+                        id="f-ov-reason"
+                        type="text"
+                        placeholder="e.g., Agreed holdover charge past end date"
+                        value={ovReason}
+                        onChange={(e) => setOvReason(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-xl border border-border bg-background px-3 text-sm"
+                      />
+                    </div>
+                  </div>
+                  <ActionButton variant="primary" loading={actionBusy} onClick={handleChargeOverstay}>
+                    Deduct {ovChargeAmount.trim() ? money(ovChargeAmount) : money(overstay.suggested_deposit_deduction)} from Security Deposit
+                  </ActionButton>
+                </div>
+              )}
+
+              {Array.isArray(overstay.already_charged_transactions) &&
+                overstay.already_charged_transactions.length > 0 && (
+                  <div className="space-y-2 rounded-xl border border-border bg-muted/30 p-3">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Recorded Overstay Deductions (Append-Only Ledger)
+                    </h4>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-border text-muted-foreground">
+                            <th className="py-1.5 pr-3">Voucher</th>
+                            <th className="py-1.5 pr-3">Date</th>
+                            <th className="py-1.5 pr-3">As-Of</th>
+                            <th className="py-1.5 pr-3 text-right">Days</th>
+                            <th className="py-1.5 pr-3 text-right">Deducted</th>
+                            <th className="py-1.5">Reason</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {overstay.already_charged_transactions.map((tx) => (
+                            <tr key={tx.id}>
+                              <td className="py-1.5 pr-3 font-mono text-foreground">{tx.transaction_number}</td>
+                              <td className="py-1.5 pr-3">{formatDate(tx.transaction_date)}</td>
+                              <td className="py-1.5 pr-3">{formatDate(tx.as_of_date)}</td>
+                              <td className="py-1.5 pr-3 text-right">{tx.overstay_days ?? "—"}</td>
+                              <td className="py-1.5 pr-3 text-right font-semibold text-foreground">{money(tx.amount)}</td>
+                              <td className="py-1.5 text-muted-foreground">{tx.reason}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+            </div>
+          </FormSection>
+        )}
 
         {/* Possession — only for RENT/LEASE */}
         {isRentOrLease && (

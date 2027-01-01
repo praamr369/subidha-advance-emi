@@ -105,6 +105,7 @@ export type ContractSettlementPreview = {
   unpaid_rent_amount?: string;
   deposit_refundable?: string;
   deposit_held?: string;
+  overstay?: ContractOverstayPreview;
 };
 
 export type ContractSettleInput = {
@@ -435,5 +436,210 @@ export async function approveReturnInspection(
   return apiFetch<ReturnInspection>(`/admin/contracts/${subscriptionId}/return-inspection/approve/`, {
     method: "POST",
     body: JSON.stringify(payload || {}),
+  });
+}
+
+// ---------- unified contract dates & amendment ----------
+
+export type ContractDateItemRate = {
+  id: number;
+  product_id: number;
+  product_name: string;
+  product_code: string;
+  quantity: number;
+  returned_quantity: number;
+  unit_base_price: string;
+  total_base_price: string;
+  monthly_yield_percent: string;
+  overstay_daily_yield_percent: string | null;
+  effective_daily_yield_percent: string;
+  daily_rate_line: string;
+  is_accessory: boolean;
+  charge_mode: string;
+  status: string;
+};
+
+export type ContractDateAmendmentHistoryEntry = {
+  event: string;
+  at: string | null;
+  by: string | null;
+  reason: string;
+  changes: Record<string, unknown>;
+  updated_demands?: number | null;
+  skipped_collected_demands?: number | null;
+};
+
+export type ContractDatesSnapshot = {
+  subscription_id: number;
+  plan_type: string;
+  status: ContractStatus;
+  rent_start_date: string | null;
+  collection_start_date: string | null;
+  security_deposit_date: string | null;
+  security_deposit_due_date: string | null;
+  security_deposit_paid_date: string | null;
+  handover_date: string | null;
+  expected_return_date: string | null;
+  contract_end_date: string | null;
+  actual_return_date: string | null;
+  possession_status: PossessionStatus | null;
+  inspection_status: InspectionStatus | null;
+  overstay_days_basis: number;
+  overstay_days: number;
+  is_overstay: boolean;
+  has_collected_rent: boolean;
+  deposit_collected: boolean;
+  can_amend_dates: boolean;
+  can_amend_actual_return_date: boolean;
+  items: ContractDateItemRate[];
+  date_amendment_history: ContractDateAmendmentHistoryEntry[];
+  updated_demands?: number;
+  skipped_collected_demands?: number;
+};
+
+export async function getContractDates(subscriptionId: number): Promise<ContractDatesSnapshot> {
+  return apiFetch<ContractDatesSnapshot>(`/admin/contracts/${subscriptionId}/dates/`, { cache: "no-store" });
+}
+
+export async function amendContractDates(
+  subscriptionId: number,
+  payload: {
+    rent_start_date?: string | null;
+    collection_start_date?: string | null;
+    security_deposit_date?: string | null;
+    handover_date?: string | null;
+    expected_return_date?: string | null;
+    actual_return_date?: string | null;
+    overstay_days_basis?: number;
+    item_overstay_rates?: Array<{
+      contract_item_id: number;
+      overstay_daily_yield_percent: string | null;
+    }>;
+    reason: string;
+    notes?: string;
+  }
+): Promise<ContractDatesSnapshot> {
+  return apiFetch<ContractDatesSnapshot>(`/admin/contracts/${subscriptionId}/dates/`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+// ---------- overstay / holdover per-item daily yield charge ----------
+
+export type OverstayItemBreakdown = {
+  contract_item_id: number | null;
+  product_id: number;
+  product_name: string;
+  product_code: string;
+  is_accessory: boolean;
+  charge_mode: string;
+  quantity: number;
+  returned_quantity: number;
+  billable_quantity: number;
+  unit_base_price: string;
+  total_base_price: string;
+  monthly_yield_percent: string;
+  monthly_amount: string;
+  overstay_daily_yield_percent: string | null;
+  daily_yield_percent: string;
+  rate_source: "OVERRIDE" | "ITEM_DAILY_RATE" | "MONTHLY_YIELD_DERIVED";
+  daily_rate_per_unit: string;
+  daily_rate_line: string;
+  item_effective_end_date: string | null;
+  returned_part_days: number;
+  overstay_days: number;
+  overstay_amount: string;
+};
+
+export type OverstayChargeHistoryEntry = {
+  id: number;
+  transaction_number: string;
+  amount: string;
+  as_of_date: string | null;
+  overstay_days: number | null;
+  reason: string;
+  transaction_date: string;
+};
+
+export type ContractOverstayPreview = {
+  applicable: boolean;
+  reason?: string;
+  subscription_id?: number;
+  plan_type?: string;
+  status?: ContractStatus;
+  contract_end_date?: string | null;
+  effective_return_date?: string | null;
+  as_of_source?: "EXPLICIT" | "ACTUAL_RETURN_DATE" | "TODAY";
+  days_basis?: number;
+  overstay_days?: number;
+  is_overstay?: boolean;
+  items?: OverstayItemBreakdown[];
+  gross_overstay_amount?: string;
+  already_charged_amount?: string;
+  already_charged_through_date?: string | null;
+  already_charged_transactions?: OverstayChargeHistoryEntry[];
+  net_chargeable_amount?: string;
+  deposit_collected?: string;
+  deposit_deducted?: string;
+  deposit_refundable_remaining?: string;
+  suggested_deposit_deduction?: string;
+  customer_shortfall?: string;
+  projected_deposit_after?: string;
+  can_charge?: boolean;
+  blockers?: string[];
+};
+
+export type ChargeOverstayResult = {
+  created: boolean;
+  transaction_id: number;
+  transaction_number: string;
+  deducted_amount: string;
+  shortfall_amount: string;
+  bridge_result: {
+    status: string;
+    journal_entry_id?: number | null;
+    entry_no?: string | null;
+    reason?: string;
+  };
+  deposit_after: {
+    collected_amount: string;
+    deducted_amount: string;
+    held_amount: string;
+    refundable_amount: string;
+  };
+  preview: ContractOverstayPreview;
+};
+
+export async function getContractOverstayPreview(
+  subscriptionId: number,
+  params?: { as_of_date?: string; days_basis?: number }
+): Promise<ContractOverstayPreview> {
+  const qs = new URLSearchParams();
+  if (params?.as_of_date) qs.set("as_of_date", params.as_of_date);
+  if (params?.days_basis) qs.set("days_basis", String(params.days_basis));
+  const suffix = qs.toString() ? `?${qs.toString()}` : "";
+  return apiFetch<ContractOverstayPreview>(`/admin/contracts/${subscriptionId}/overstay/${suffix}`, {
+    cache: "no-store",
+  });
+}
+
+export async function chargeContractOverstay(
+  subscriptionId: number,
+  payload: {
+    as_of_date?: string;
+    days_basis?: number;
+    item_rate_overrides?: Array<{
+      contract_item_id: number;
+      overstay_daily_yield_percent: string;
+    }>;
+    charge_amount?: string;
+    reason?: string;
+    idempotency_key?: string;
+  }
+): Promise<ChargeOverstayResult> {
+  return apiFetch<ChargeOverstayResult>(`/admin/contracts/${subscriptionId}/overstay/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
 }

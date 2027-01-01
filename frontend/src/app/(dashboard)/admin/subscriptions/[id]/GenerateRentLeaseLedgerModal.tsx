@@ -10,6 +10,7 @@ export function GenerateRentLeaseLedgerModal({
   open,
   onOpenChange,
   currentStartDate,
+  currentCollectionStartDate,
   currentDepositDueDate,
 }: {
   subscriptionId: number;
@@ -17,10 +18,13 @@ export function GenerateRentLeaseLedgerModal({
   onOpenChange: (open: boolean) => void;
   /** Contract's current start date (yyyy-mm-dd), used to prefill the picker. */
   currentStartDate?: string | null;
+  /** Contract's current monthly collection start date (yyyy-mm-dd). */
+  currentCollectionStartDate?: string | null;
   /** Contract's current deposit due date (yyyy-mm-dd). */
   currentDepositDueDate?: string | null;
 }) {
   const [startDate, setStartDate] = useState("");
+  const [collectionStartDate, setCollectionStartDate] = useState("");
   const [depositDueDate, setDepositDueDate] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,8 +37,11 @@ export function GenerateRentLeaseLedgerModal({
     setMessage(null);
     const today = new Date().toISOString().slice(0, 10);
     setStartDate((current) => current || (currentStartDate ?? "").slice(0, 10));
+    setCollectionStartDate(
+      (current) => current || (currentCollectionStartDate ?? currentStartDate ?? "").slice(0, 10)
+    );
     setDepositDueDate((current) => current || (currentDepositDueDate ?? today).slice(0, 10));
-  }, [open, currentStartDate, currentDepositDueDate]);
+  }, [open, currentStartDate, currentCollectionStartDate, currentDepositDueDate]);
 
   async function handleGenerate() {
     if (!startDate) {
@@ -44,7 +51,12 @@ export function GenerateRentLeaseLedgerModal({
     try {
       setLoading(true);
       setError(null);
-      await generateRentLeaseLedger(subscriptionId, startDate, depositDueDate || null);
+      await generateRentLeaseLedger(
+        subscriptionId,
+        startDate,
+        depositDueDate || null,
+        collectionStartDate || null
+      );
       setMessage("Rent schedule rebased to the new start date.");
       onOpenChange(false);
       router.refresh();
@@ -89,6 +101,22 @@ export function GenerateRentLeaseLedgerModal({
           <p className="text-xs text-muted-foreground">
             The first month&apos;s rent falls due on this date, and each following
             month on the same day.
+          </p>
+        </div>
+
+        <div className="grid gap-2">
+          <label htmlFor="collection_start_date" className="text-sm font-medium">
+            Collection start date (1st collection due date)
+          </label>
+          <input
+            id="collection_start_date"
+            type="date"
+            value={collectionStartDate}
+            onChange={(event) => setCollectionStartDate(event.target.value)}
+            className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+          />
+          <p className="text-xs text-muted-foreground">
+            Optional separate collection start date. Defaults to rent start date if left the same.
           </p>
         </div>
 

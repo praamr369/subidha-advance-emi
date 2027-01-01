@@ -2,6 +2,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, useTransition } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   Award,
@@ -25,6 +26,7 @@ import {
   Gift,
   Handshake,
   KeyRound,
+  Mail,
   MessageCircle,
   PackageCheck,
   Paperclip,
@@ -53,11 +55,15 @@ import { cn } from "@/lib/utils";
 import {
   buildClientDirectWhatsAppUrl,
   composeWhatsAppDirect,
+  getHybridEmailStatus,
   listWhatsAppPartyDocuments,
   normalizePhone,
   openWhatsAppUrl,
   searchWhatsAppParties,
+  sendHybridEmail,
   type DirectWhatsAppComposePayload,
+  type HybridEmailStatus,
+  type SendHybridEmailPayload,
   type WhatsAppPartyDocumentsResponse,
   type WhatsAppPartySearchItem,
 } from "@/services/whatsapp";
@@ -70,6 +76,7 @@ import {
 import {
   WHATSAPP_DIRECT_EVENT_NAME,
   openWhatsAppDirectModal,
+  type CommunicationChannel,
   type PartyCategory,
   type WhatsAppDirectInitialData,
 } from "./whatsapp-direct-events";
@@ -77,6 +84,7 @@ import {
 export {
   WHATSAPP_DIRECT_EVENT_NAME,
   openWhatsAppDirectModal,
+  type CommunicationChannel,
   type PartyCategory,
   type WhatsAppDirectInitialData,
 };
@@ -117,6 +125,7 @@ export type CustomerDocItem = {
   isRegistered?: boolean;
   pdfApiPath?: string;
   pdfFilename?: string;
+  subscriptionId?: number | null;
   extraFields?: Partial<WhatsAppDirectInitialData>;
 };
 
@@ -560,6 +569,7 @@ type UnifiedPartyItem = {
   customerId?: number | null;
   name: string;
   phone: string;
+  email?: string;
   code?: string;
   username?: string;
   sourceKind?: string;
@@ -601,8 +611,18 @@ export default function WhatsAppDirectSenderModal({
 
   const [partyCategory, setPartyCategory] = useState<PartyCategory>("CUSTOMER");
   const [phone, setPhone] = useState("");
+  const [recipientEmail, setRecipientEmail] = useState("");
   const [recipientName, setRecipientName] = useState("");
   const [selectedParty, setSelectedParty] = useState<UnifiedPartyItem | null>(null);
+  const [subscriptionId, setSubscriptionId] = useState<number | null>(null);
+  const [channel, setChannel] = useState<CommunicationChannel>("hybrid");
+  const [emailSubject, setEmailSubject] = useState("");
+  const [isSubjectManuallyEdited, setIsSubjectManuallyEdited] = useState(false);
+  const [attachPdfToEmail, setAttachPdfToEmail] = useState(true);
+  const [includeScheduleInEmail, setIncludeScheduleInEmail] = useState(true);
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
+  const [emailStatus, setEmailStatus] = useState<HybridEmailStatus | null>(null);
+  const [isLoadingEmailStatus, setIsLoadingEmailStatus] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
@@ -791,6 +811,9 @@ export default function WhatsAppDirectSenderModal({
         origin: origin || undefined,
       });
       setPartyRawPayload(res);
+      if (res.email) {
+        setRecipientEmail((prev) => prev.trim() || res.email || "");
+      }
       if (res.role === "CUSTOMER" && typeof res.is_registered === "boolean") {
         setIsRegisteredCustomer(res.is_registered);
       }
@@ -872,6 +895,7 @@ export default function WhatsAppDirectSenderModal({
             isRegistered: s.is_registered,
             pdfApiPath: s.pdf_api_path || "",
             pdfFilename: s.pdf_filename || "",
+            subscriptionId: s.id,
             extraFields: {
               product: s.product,
               tenure: s.tenure,
@@ -1195,6 +1219,7 @@ export default function WhatsAppDirectSenderModal({
     setDocUrl(doc.isRegistered === false ? "" : doc.docUrl);
     setPdfApiPath(doc.pdfApiPath || "");
     setPdfFilename(doc.pdfFilename || "");
+    setSubscriptionId(doc.subscriptionId ?? null);
     if (doc.date) setDateStr(doc.date);
     setItemsSummary(doc.extraFields?.itemsSummary || "");
     applyExtraFields(doc.extraFields);
@@ -1344,6 +1369,7 @@ export default function WhatsAppDirectSenderModal({
     setImageCopiedNotice(false);
     setPdfApiPath("");
     setPdfFilename("");
+    setSubscriptionId(null);
     setItemsSummary("");
     setIsRegisteredCustomer(null);
 
@@ -1378,7 +1404,10 @@ export default function WhatsAppDirectSenderModal({
     const regFlag = data.isRegistered !== undefined ? data.isRegistered : (data.customerId ? true : null);
     setIsRegisteredCustomer(regFlag);
     if (data.phone !== undefined) setPhone(data.phone || "");
+    if (data.email !== undefined) setRecipientEmail(data.email || "");
     if (data.name !== undefined) setRecipientName(data.name || "");
+    if (data.subscriptionId !== undefined) setSubscriptionId(data.subscriptionId ?? null);
+    if (data.initialChannel) setChannel(data.initialChannel);
     if (data.eventType) setEventType(data.eventType);
     if (data.amount !== undefined) setAmount(String(data.amount));
     if (data.ref !== undefined) setRefNo(data.ref);
@@ -1435,6 +1464,7 @@ export default function WhatsAppDirectSenderModal({
           customerId: data.customerId ?? (resolvedRole === "CUSTOMER" ? pid : null),
           name: data.name || "Recipient",
           phone: data.phone || "",
+          email: data.email || "",
           role: resolvedRole,
         });
       }
@@ -1444,7 +1474,27 @@ export default function WhatsAppDirectSenderModal({
       setDateStr(new Date().toISOString().split("T")[0]);
     }
     setIsBodyManuallyEdited(false);
+    setIsSubjectManuallyEdited(false);
   }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    setIsLoadingEmailStatus(true);
+    void getHybridEmailStatus()
+      .then((res) => {
+        if (active) setEmailStatus(res);
+      })
+      .catch(() => {
+        if (active) setEmailStatus(null);
+      })
+      .finally(() => {
+        if (active) setIsLoadingEmailStatus(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (initialData) applyInitialData(initialData);
@@ -1484,6 +1534,7 @@ export default function WhatsAppDirectSenderModal({
             customerId: item.customer_id,
             name: item.name,
             phone: item.phone || "",
+            email: item.email || "",
             code: item.code,
             username: item.username,
             sourceKind: item.source_kind,
@@ -1508,6 +1559,8 @@ export default function WhatsAppDirectSenderModal({
     setSelectedParty(party);
     setRecipientName(party.name);
     setPhone(party.phone || "");
+    setRecipientEmail(party.email || "");
+    setSubscriptionId(null);
     setIsRegisteredCustomer(party.isRegistered ?? null);
     if (party.isRegistered === false) setDocUrl("");
     if (party.username) setUsername(party.username);
@@ -2600,6 +2653,137 @@ export default function WhatsAppDirectSenderModal({
     }
   };
 
+  const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim());
+  const smtpEnabled = Boolean(emailStatus?.enabled);
+  const autoEmailSubject = useMemo(() => {
+    const refPart = refNo.trim() ? ` — ${refNo.trim()}` : "";
+    const ev = eventType.toUpperCase();
+    const labelMap: Record<string, string> = {
+      BILL_INVOICE: "Tax Invoice / Bill",
+      PAYMENT_RECEIPT: "Payment Receipt",
+      CONTRACT_CREATED: `${planLabel || "SFEMI"} Contract`,
+      CONTRACT_ACTIVATED: `${planLabel || "SFEMI"} Contract & Schedule`,
+      DUE_REMINDER: "Payment Due Reminder",
+      OUTSTANDING_REMINDER: "Outstanding Balance Reminder",
+      RENT_RECURRING_REMINDER: "Monthly Rent Reminder",
+      SFEMI_BATCH_ENTRY: "SFEMI Batch Enrollment Confirmation",
+      SFEMI_GROUP_PROMOTION: "SFEMI Monthly Promotional Benefit Update",
+      SFEMI_GROUP_DUE: "SFEMI Monthly Due Reminder",
+      DELIVERY_SCHEDULED: "Delivery Scheduled",
+      DELIVERED: "Product Handover Confirmation",
+      STAFF_SALARY_PAYMENT: "Salary Payment Receipt",
+      STAFF_PAYSLIP: "Monthly Salary Slip",
+      VENDOR_PO: "Purchase Order",
+      VENDOR_PURCHASE_BILL: "Purchase Bill Update",
+    };
+    const base = labelMap[ev] || productName.trim() || "Message from Subidha Furniture";
+    return `Subidha Furniture: ${base}${refPart}`;
+  }, [eventType, planLabel, productName, refNo]);
+
+  const effectiveEmailSubject = isSubjectManuallyEdited ? emailSubject : autoEmailSubject;
+  const resolvedSubscriptionId =
+    subscriptionId ??
+    (sourceModel.toLowerCase() === "subscription" && /^\d+$/.test(sourceId.trim())
+      ? Number(sourceId.trim())
+      : null);
+
+  const handleSendEmail = async ({ alsoOpenWhatsApp }: { alsoOpenWhatsApp: boolean }) => {
+    if (!smtpEnabled) {
+      setStatusMessage({
+        type: "error",
+        text:
+          emailStatus?.reason ||
+          "Gmail SMTP is not enabled yet. Enable it under Settings → Business Setup → Email SMTP.",
+      });
+      return;
+    }
+    if (!isValidEmail) {
+      setStatusMessage({
+        type: "error",
+        text: "Please enter a valid recipient Gmail / email address.",
+      });
+      return;
+    }
+    if (!editableBody.trim()) {
+      setStatusMessage({ type: "error", text: "Message body cannot be empty." });
+      return;
+    }
+    if (alsoOpenWhatsApp && !isValidPhone) {
+      setStatusMessage({
+        type: "error",
+        text: "Enter a valid 10-digit mobile number for Hybrid send, or switch to Gmail (SMTP) only.",
+      });
+      return;
+    }
+
+    setIsSendingEmail(true);
+    setStatusMessage(null);
+    try {
+      const resolvedCustomerId =
+        partyCategory === "CUSTOMER" || partyCategory === "DIRECT"
+          ? (selectedParty?.customerId ?? selectedParty?.id ?? undefined)
+          : undefined;
+      const basePayload: SendHybridEmailPayload = {
+        email: recipientEmail.trim(),
+        subject: effectiveEmailSubject.trim() || undefined,
+        text: editableBody,
+        event_type: eventType,
+        name: recipientName.trim() || undefined,
+        phone: phone.trim() || undefined,
+        customer: resolvedCustomerId ?? undefined,
+        subscription: resolvedSubscriptionId ?? undefined,
+        source_model: sourceModel || undefined,
+        source_id: sourceId || undefined,
+        ref: refNo.trim() || undefined,
+        plan_label: planLabel.trim() || undefined,
+        product: productName.trim() || undefined,
+        pdf_api_path: attachPdfToEmail ? pdfApiPath || undefined : undefined,
+        pdf_filename: attachPdfToEmail ? pdfFilename || undefined : undefined,
+        attach_pdf: attachPdfToEmail,
+        include_schedule: includeScheduleInEmail,
+        also_queue_whatsapp: alsoOpenWhatsApp,
+        send_push: alsoSendPush,
+        language: msgLang,
+      };
+
+      let res;
+      if (attachedFile) {
+        const fd = new FormData();
+        Object.entries(basePayload).forEach(([k, v]) => {
+          if (v !== undefined && v !== null && v !== "") {
+            fd.append(k, String(v));
+          }
+        });
+        fd.append("attachment", attachedFile);
+        res = await sendHybridEmail(fd);
+      } else {
+        res = await sendHybridEmail(basePayload);
+      }
+
+      if (alsoOpenWhatsApp) {
+        openWhatsAppUrl(res.whatsapp_message?.web_link || webUrl);
+      }
+
+      const fileInfo = res.attached_files.length
+        ? ` · Attached: ${res.attached_files.join(", ")}`
+        : "";
+      const schedInfo = res.schedule_included
+        ? ` · Schedule table (${res.schedule_rows} rows)`
+        : "";
+      setStatusMessage({
+        type: "success",
+        text: `Gmail sent to ${res.recipient_email}${fileInfo}${schedInfo}${alsoOpenWhatsApp ? " & WhatsApp Web opened!" : "!"}`,
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to send Gmail via SMTP.",
+      });
+    } finally {
+      setIsSendingEmail(false);
+    }
+  };
+
   const handleOpenWhatsAppWebClick = () => {
     if (!isValidPhone || !editableBody.trim()) return;
     startLoggingTransition(async () => {
@@ -2668,13 +2852,33 @@ export default function WhatsAppDirectSenderModal({
           </div>
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-semibold text-foreground flex flex-wrap items-center gap-2">
-              WhatsApp Web Direct · Universal Party Hub
+              WhatsApp &amp; Gmail Hybrid · Universal Party Hub
               <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                100% Free · WhatsApp Web Ready
+                WhatsApp Web Ready
               </span>
+              {isLoadingEmailStatus ? (
+                <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                  Checking Gmail SMTP…
+                </span>
+              ) : smtpEnabled ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300">
+                  <Mail className="size-3" />
+                  Gmail SMTP Ready
+                  {emailStatus?.from_email ? ` (${emailStatus.from_email})` : ""}
+                </span>
+              ) : (
+                <Link
+                  href={emailStatus?.settings_path || "/admin/settings/business-setup/email-smtp"}
+                  onClick={handleClose}
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:text-amber-300 hover:underline no-underline"
+                >
+                  <Mail className="size-3" />
+                  Gmail SMTP Off · Enable
+                </Link>
+              )}
             </h2>
             <p className="text-xs text-muted-foreground">
-              Registered &amp; walk-in snapshot customers, vendors, partners, and staff — bills, contracts, credentials &amp; slips.
+              Registered &amp; walk-in snapshot customers, vendors, partners, and staff — invoices, contracts, EMI/rent schedules &amp; slips via WhatsApp + Gmail SMTP.
             </p>
           </div>
         </div>
@@ -2727,10 +2931,10 @@ export default function WhatsAppDirectSenderModal({
 
           {/* Search or Direct Phone */}
           {partyCategory === "DIRECT" ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-border bg-muted/20 p-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-border bg-muted/20 p-3">
               <div>
                 <label className="block text-xs font-medium text-foreground mb-1">
-                  Mobile Number <span className="text-destructive">*</span>
+                  Mobile Number <span className="text-muted-foreground">(WhatsApp)</span>
                 </label>
                 <div className="relative">
                   <span className="absolute left-2.5 top-2 text-xs text-muted-foreground font-mono">+91</span>
@@ -2740,6 +2944,21 @@ export default function WhatsAppDirectSenderModal({
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     className="w-full pl-10 pr-3 py-1.5 text-sm rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-foreground mb-1">
+                  Gmail / Email ID <span className="text-muted-foreground">(SMTP)</span>
+                </label>
+                <div className="relative">
+                  <Mail className="absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
+                  <input
+                    type="email"
+                    placeholder="customer@gmail.com"
+                    value={recipientEmail}
+                    onChange={(e) => setRecipientEmail(e.target.value)}
+                    className="w-full pl-8 pr-3 py-1.5 text-sm rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
                   />
                 </div>
               </div>
@@ -2846,7 +3065,7 @@ export default function WhatsAppDirectSenderModal({
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <input
                       type="tel"
                       placeholder="Edit phone"
@@ -2854,12 +3073,22 @@ export default function WhatsAppDirectSenderModal({
                       onChange={(e) => setPhone(e.target.value)}
                       className="w-28 px-2 py-0.5 text-xs rounded border border-border bg-background font-mono"
                     />
+                    <input
+                      type="email"
+                      placeholder="Recipient Gmail ID"
+                      aria-label="Recipient Gmail or Email ID"
+                      value={recipientEmail}
+                      onChange={(e) => setRecipientEmail(e.target.value)}
+                      className="w-44 sm:w-52 px-2 py-0.5 text-xs rounded border border-border bg-background"
+                    />
                     <button
                       type="button"
                       onClick={() => {
                         setSelectedParty(null);
                         setRecipientName("");
                         setPhone("");
+                        setRecipientEmail("");
+                        setSubscriptionId(null);
                         setCustomerDocs([]);
                         setPartyRawPayload(null);
                       }}
@@ -3837,6 +4066,113 @@ export default function WhatsAppDirectSenderModal({
         {/* Right Column: Preview & Send Actions */}
         <div className="md:col-span-5 p-4 sm:p-5 bg-muted/10 flex flex-col justify-between space-y-4">
           <div className="space-y-3">
+            {/* Hybrid Channel Selector */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <span>Delivery Channel</span>
+                {channel !== "whatsapp" && !smtpEnabled && (
+                  <Link
+                    href={emailStatus?.settings_path || "/admin/settings/business-setup/email-smtp"}
+                    onClick={handleClose}
+                    className="text-amber-700 dark:text-amber-300 hover:underline normal-case"
+                  >
+                    Configure SMTP →
+                  </Link>
+                )}
+              </div>
+              <div className="grid grid-cols-3 gap-1 rounded-lg border border-border bg-muted/40 p-1">
+                {(
+                  [
+                    ["whatsapp", "WhatsApp", MessageCircle],
+                    ["email", "Gmail (SMTP)", Mail],
+                    ["hybrid", "Hybrid (Both)", Send],
+                  ] as const
+                ).map(([mode, label, Icon]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setChannel(mode)}
+                    className={cn(
+                      "flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition cursor-pointer",
+                      channel === mode
+                        ? mode === "email"
+                          ? "bg-blue-600 text-white shadow-xs"
+                          : mode === "hybrid"
+                            ? "bg-primary text-primary-foreground shadow-xs"
+                            : "bg-[#25D366] text-slate-950 shadow-xs"
+                        : "text-muted-foreground hover:text-foreground hover:bg-background/60"
+                    )}
+                  >
+                    <Icon className="size-3.5 shrink-0" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {channel !== "whatsapp" && (
+              <div className="rounded-xl border border-blue-500/25 bg-blue-500/5 p-2.5 space-y-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-foreground mb-1">
+                    Recipient Gmail / Email ID <span className="text-destructive">*</span>
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
+                    <input
+                      type="email"
+                      value={recipientEmail}
+                      onChange={(e) => setRecipientEmail(e.target.value)}
+                      placeholder="Enter recipient Gmail ID (e.g. name@gmail.com)"
+                      className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-foreground mb-1">
+                    Email Subject
+                  </label>
+                  <input
+                    type="text"
+                    value={effectiveEmailSubject}
+                    onChange={(e) => {
+                      setIsSubjectManuallyEdited(true);
+                      setEmailSubject(e.target.value);
+                    }}
+                    placeholder={autoEmailSubject}
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:ring-1 focus:ring-primary focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5 pt-0.5 text-[11px]">
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={attachPdfToEmail}
+                      onChange={(e) => setAttachPdfToEmail(e.target.checked)}
+                      className="size-3.5 accent-blue-600 rounded cursor-pointer"
+                    />
+                    <span className="font-medium text-foreground">Attach PDF Document</span>
+                    <span className="ml-auto text-[10px] text-muted-foreground truncate max-w-[140px]">
+                      {attachedFile?.name ||
+                        pdfFilename ||
+                        (resolvedSubscriptionId ? "Auto Contract PDF" : "None selected")}
+                    </span>
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={includeScheduleInEmail}
+                      onChange={(e) => setIncludeScheduleInEmail(e.target.checked)}
+                      className="size-3.5 accent-blue-600 rounded cursor-pointer"
+                    />
+                    <span className="font-medium text-foreground">Include EMI / Rent Schedule</span>
+                    <span className="ml-auto text-[10px] text-muted-foreground">
+                      {resolvedSubscriptionId ? `Contract #${resolvedSubscriptionId}` : "Auto if linked"}
+                    </span>
+                  </label>
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <span className="size-2 rounded-full bg-[#25D366] animate-pulse" />
@@ -3880,7 +4216,13 @@ export default function WhatsAppDirectSenderModal({
                 />
                 <div className="flex items-center justify-between pt-1 border-t border-black/5 dark:border-white/5 text-[10px] text-muted-foreground">
                   <span>{editableBody.length} characters</span>
-                  <span>WhatsApp Web · Ready</span>
+                  <span>
+                    {channel === "email"
+                      ? "Gmail SMTP · Ready"
+                      : channel === "hybrid"
+                        ? "Hybrid · Gmail + WhatsApp"
+                        : "WhatsApp Web · Ready"}
+                  </span>
                 </div>
               </div>
             </div>
@@ -3933,33 +4275,77 @@ export default function WhatsAppDirectSenderModal({
               <span className="font-semibold">Also send App Push</span>
               <span className="ml-auto text-[11px] text-muted-foreground">Free lock-screen alert</span>
             </label>
-            {(isValidPhone || eventType === "SFEMI_GROUP_PROMOTION" || eventType === "SFEMI_GROUP_DUE") && editableBody.trim() ? (
-              <a
-                href={webUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={isValidPhone ? handleOpenWhatsAppWebClick : undefined}
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#22c35e] text-slate-950 font-bold py-2.5 px-4 shadow-lg shadow-[#25D366]/20 transition cursor-pointer no-underline"
-              >
-                <ExternalLink className="size-4" />
-                <span>Open in WhatsApp Web</span>
-                <span className="text-[10px] bg-slate-950/15 text-slate-950 rounded px-1.5 py-0.5 ml-1">
-                  {isValidPhone ? "Direct Chat" : "Pick Group"}
-                </span>
-              </a>
-            ) : (
+
+            {channel === "email" && (
               <button
                 type="button"
-                disabled
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#25D366] text-slate-950 font-bold py-2.5 px-4 opacity-50 pointer-events-none"
+                onClick={() => void handleSendEmail({ alsoOpenWhatsApp: false })}
+                disabled={!smtpEnabled || !isValidEmail || !editableBody.trim() || isSendingEmail}
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-4 shadow-lg shadow-blue-600/20 transition disabled:opacity-50 cursor-pointer"
               >
-                <ExternalLink className="size-4" />
-                <span>Open in WhatsApp Web</span>
-                <span className="text-[10px] bg-slate-950/15 text-slate-950 rounded px-1.5 py-0.5 ml-1">
-                  Enter Valid Phone
+                <Mail className="size-4" />
+                <span>
+                  {isSendingEmail
+                    ? "Sending via Gmail SMTP…"
+                    : !smtpEnabled
+                      ? "Enable Gmail SMTP in Settings"
+                      : "Send via Gmail (SMTP)"}
                 </span>
               </button>
             )}
+
+            {channel === "hybrid" && (
+              <button
+                type="button"
+                onClick={() => void handleSendEmail({ alsoOpenWhatsApp: true })}
+                disabled={
+                  !smtpEnabled ||
+                  !isValidEmail ||
+                  !isValidPhone ||
+                  !editableBody.trim() ||
+                  isSendingEmail
+                }
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground font-bold py-2.5 px-4 shadow-lg transition disabled:opacity-50 cursor-pointer"
+              >
+                <Send className="size-4" />
+                <span>
+                  {isSendingEmail
+                    ? "Sending Gmail + Opening WhatsApp…"
+                    : !smtpEnabled
+                      ? "Enable Gmail SMTP for Hybrid Send"
+                      : "Send Gmail + Open WhatsApp Web"}
+                </span>
+              </button>
+            )}
+
+            {channel !== "email" &&
+              ((isValidPhone || eventType === "SFEMI_GROUP_PROMOTION" || eventType === "SFEMI_GROUP_DUE") && editableBody.trim() ? (
+                <a
+                  href={webUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={isValidPhone ? handleOpenWhatsAppWebClick : undefined}
+                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#22c35e] text-slate-950 font-bold py-2.5 px-4 shadow-lg shadow-[#25D366]/20 transition cursor-pointer no-underline"
+                >
+                  <ExternalLink className="size-4" />
+                  <span>Open in WhatsApp Web</span>
+                  <span className="text-[10px] bg-slate-950/15 text-slate-950 rounded px-1.5 py-0.5 ml-1">
+                    {isValidPhone ? "Direct Chat" : "Pick Group"}
+                  </span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#25D366] text-slate-950 font-bold py-2.5 px-4 opacity-50 pointer-events-none"
+                >
+                  <ExternalLink className="size-4" />
+                  <span>Open in WhatsApp Web</span>
+                  <span className="text-[10px] bg-slate-950/15 text-slate-950 rounded px-1.5 py-0.5 ml-1">
+                    Enter Valid Phone
+                  </span>
+                </button>
+              ))}
 
             {(pdfApiPath || attachedFile) && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

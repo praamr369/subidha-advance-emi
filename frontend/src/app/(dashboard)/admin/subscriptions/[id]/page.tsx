@@ -52,6 +52,7 @@ import {
   type DeliveryRecord,
 } from "@/services/deliveries";
 import { listPayments, type PaymentRecord } from "@/services/payments";
+import type { ContractDatesSnapshot } from "@/services/contracts";
 import { openAuthenticatedFile } from "@/lib/export/auth-download";
 import { CreditCard } from "lucide-react";
 
@@ -197,6 +198,10 @@ type ContractDocument = {
 
 type RentProfile = {
   security_deposit_percent: string;
+  monthly_yield_percent?: string;
+  collection_start_date?: string | null;
+  security_deposit_date?: string | null;
+  overstay_days_basis?: number;
   security_deposit_amount: string;
   refundable_security_deposit: string;
   return_condition_status: string;
@@ -309,6 +314,7 @@ type SubscriptionDetailRecord = {
   documents: ContractDocument[];
   activation_readiness: ActivationReadiness | null;
   rent_lease_kpis: RentLeaseKpis | null;
+  contract_dates?: ContractDatesSnapshot | null;
   customer_profile_photo_url?: string | null;
   customer_signature_url?: string | null;
   customer_signature_signed_at?: string | null;
@@ -637,6 +643,12 @@ function normalizeRentProfile(raw: unknown): RentProfile | null {
   const value = raw as Record<string, unknown>;
   return {
     security_deposit_percent: String(value.security_deposit_percent ?? "0.00"),
+    monthly_yield_percent:
+      value.monthly_yield_percent != null ? String(value.monthly_yield_percent) : undefined,
+    collection_start_date: toNullableString(value.collection_start_date),
+    security_deposit_date: toNullableString(value.security_deposit_date),
+    overstay_days_basis:
+      value.overstay_days_basis != null ? toNumber(value.overstay_days_basis) : undefined,
     security_deposit_amount: String(value.security_deposit_amount ?? "0.00"),
     refundable_security_deposit: String(value.refundable_security_deposit ?? "0.00"),
     return_condition_status: toStringValue(value.return_condition_status).trim() || "NOT_ASSESSED",
@@ -789,6 +801,10 @@ function normalizeSubscriptionDetail(
     ),
     rent_profile: normalizeRentProfile(raw.rent_profile),
     lease_profile: normalizeLeaseProfile(raw.lease_profile),
+    contract_dates:
+      raw.contract_dates && typeof raw.contract_dates === "object" && !Array.isArray(raw.contract_dates)
+        ? (raw.contract_dates as ContractDatesSnapshot)
+        : null,
     documents: toArray<Record<string, unknown>>(raw.documents).map(normalizeContractDocument),
     activation_readiness: normalizeActivationReadiness(raw.activation_readiness),
     customer_profile_photo_url: toNullableString(raw.customer_profile_photo_url),
@@ -1663,6 +1679,52 @@ export default function AdminSubscriptionDetailPage() {
                   <DetailValue label="Start Date" value={formatDate(subscription.start_date)} />
                   <DetailValue label="Created At" value={formatDateTime(subscription.created_at)} />
                 </div>
+                {!isEmiSubscription && subscription.contract_dates ? (
+                  <div className="mt-4 rounded-xl border border-sky-200/80 bg-sky-50/40 p-3.5 text-sm dark:bg-sky-950/15">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-semibold uppercase tracking-wide text-sky-900 dark:text-sky-300">
+                        Actual Contract Dates &amp; Overstay Status
+                      </div>
+                      <Link
+                        href={`/admin/subscriptions/${subscription.id}/lifecycle`}
+                        className="text-xs font-semibold text-primary underline hover:opacity-80"
+                      >
+                        Amend Dates &amp; Charge Overstay →
+                      </Link>
+                    </div>
+                    <div className="mt-2 grid gap-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                      <div>
+                        <span className="text-muted-foreground">Rent Start: </span>
+                        <span className="font-semibold text-foreground">{formatDate(subscription.contract_dates.rent_start_date)}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Collection Start: </span>
+                        <span className="font-semibold text-foreground">{formatDate(subscription.contract_dates.collection_start_date)}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Security Deposit: </span>
+                        <span className="font-semibold text-foreground">{formatDate(subscription.contract_dates.security_deposit_date)}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Handover Date: </span>
+                        <span className="font-semibold text-foreground">{formatDate(subscription.contract_dates.handover_date)}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Contract End / Return Due: </span>
+                        <span className="font-semibold text-foreground">{formatDate(subscription.contract_dates.expected_return_date)}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Actual Return: </span>
+                        <span className="font-semibold text-foreground">{formatDate(subscription.contract_dates.actual_return_date)}</span>
+                      </div>
+                    </div>
+                    {subscription.contract_dates.is_overstay ? (
+                      <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-800">
+                        Overstay: {subscription.contract_dates.overstay_days} day(s) past contract end date ({subscription.contract_dates.overstay_days_basis}-day monthly basis).
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 {(subscription.van_number ||
                   subscription.transport_boy_name ||
                   subscription.transport_boy_phone ||
@@ -2826,6 +2888,11 @@ export default function AdminSubscriptionDetailPage() {
           <GenerateRentLeaseLedgerModal
             subscriptionId={subscription.id}
             currentStartDate={subscription.start_date}
+            currentCollectionStartDate={
+              subscription.contract_dates?.collection_start_date ??
+              contractProfile?.collection_start_date ??
+              subscription.start_date
+            }
             currentDepositDueDate={
               subscription.rent_lease_demands.find((d) => d.demand_type === "SECURITY_DEPOSIT")?.due_date
             }

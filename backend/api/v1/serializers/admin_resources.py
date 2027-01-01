@@ -2467,6 +2467,9 @@ class SubscriptionAdminSerializer(serializers.ModelSerializer):
                 "total_base_price": str(it.total_base_price),
                 "monthly_yield_percent": str(it.monthly_yield_percent),
                 "monthly_amount": str(it.monthly_amount),
+                "overstay_daily_yield_percent": str(it.overstay_daily_yield_percent)
+                if getattr(it, "overstay_daily_yield_percent", None) is not None
+                else None,
                 "security_deposit_percent": str(getattr(it, "security_deposit_percent", "20.00")),
                 "security_deposit_amount": str(it.security_deposit_amount),
                 "is_accessory": bool(getattr(it, "is_accessory", False)),
@@ -3003,6 +3006,8 @@ class SubscriptionAdminDetailSerializer(SubscriptionAdminSerializer):
     rent_lease_collections = serializers.SerializerMethodField()
     activation_readiness = serializers.SerializerMethodField()
     rent_lease_kpis = serializers.SerializerMethodField()
+    contract_dates = serializers.SerializerMethodField()
+    contract_terms_bundle = serializers.SerializerMethodField()
     customer_kyc_status = serializers.CharField(source="customer.kyc_status", read_only=True)
     customer_profile_photo_url = serializers.SerializerMethodField()
     customer_signature_url = serializers.SerializerMethodField()
@@ -3027,6 +3032,8 @@ class SubscriptionAdminDetailSerializer(SubscriptionAdminSerializer):
             "rent_lease_collections",
             "activation_readiness",
             "rent_lease_kpis",
+            "contract_dates",
+            "contract_terms_bundle",
             "customer_kyc_status",
             "customer_profile_photo_url",
             "customer_signature_url",
@@ -3110,6 +3117,9 @@ class SubscriptionAdminDetailSerializer(SubscriptionAdminSerializer):
                 "total_base_price": str(it.total_base_price),
                 "monthly_yield_percent": str(it.monthly_yield_percent),
                 "monthly_amount": str(it.monthly_amount),
+                "overstay_daily_yield_percent": str(it.overstay_daily_yield_percent)
+                if getattr(it, "overstay_daily_yield_percent", None) is not None
+                else None,
                 "security_deposit_percent": str(getattr(it, "security_deposit_percent", "20.00")),
                 "security_deposit_amount": str(it.security_deposit_amount),
                 "is_accessory": bool(getattr(it, "is_accessory", False)),
@@ -3179,6 +3189,22 @@ class SubscriptionAdminDetailSerializer(SubscriptionAdminSerializer):
 
         return build_deposit_settlement(obj)
 
+    def get_contract_dates(self, obj):
+        if obj.plan_type not in (PlanType.RENT, PlanType.LEASE):
+            return None
+        from contracts.services.rent_lease_billing_service import get_contract_dates_snapshot
+
+        return get_contract_dates_snapshot(obj)
+
+    def get_contract_terms_bundle(self, obj):
+        if obj.plan_type not in (PlanType.RENT, PlanType.LEASE):
+            return None
+        from contracts.services.rent_lease_contract_service import (
+            build_rent_lease_contract_terms_bundle,
+        )
+
+        return build_rent_lease_contract_terms_bundle(obj)
+
     def get_rent_profile(self, obj):
         profile = getattr(obj, "rent_profile", None)
         if not profile:
@@ -3186,6 +3212,10 @@ class SubscriptionAdminDetailSerializer(SubscriptionAdminSerializer):
 
         return {
             "security_deposit_percent": str(profile.security_deposit_percent),
+            "monthly_yield_percent": str(profile.monthly_yield_percent),
+            "collection_start_date": profile.collection_start_date.isoformat() if profile.collection_start_date else None,
+            "security_deposit_date": profile.security_deposit_date.isoformat() if profile.security_deposit_date else None,
+            "overstay_days_basis": int(profile.overstay_days_basis or 30),
             "security_deposit_amount": str(profile.security_deposit_amount),
             "refundable_security_deposit": str(profile.refundable_security_deposit),
             "return_condition_status": profile.return_condition_status,
@@ -3207,6 +3237,10 @@ class SubscriptionAdminDetailSerializer(SubscriptionAdminSerializer):
 
         return {
             "security_deposit_percent": str(profile.security_deposit_percent),
+            "monthly_yield_percent": str(profile.monthly_yield_percent),
+            "collection_start_date": profile.collection_start_date.isoformat() if profile.collection_start_date else None,
+            "security_deposit_date": profile.security_deposit_date.isoformat() if profile.security_deposit_date else None,
+            "overstay_days_basis": int(profile.overstay_days_basis or 30),
             "security_deposit_amount": str(profile.security_deposit_amount),
             "refundable_security_deposit": str(profile.refundable_security_deposit),
             "buyout_amount": str(profile.buyout_amount) if profile.buyout_amount is not None else None,

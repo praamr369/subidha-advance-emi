@@ -15,8 +15,10 @@ from api.v1.views.admin_contracts import ContractApproveView
 from api.v1.views.admin_contracts import ContractCancelView
 from api.v1.views.admin_contracts import ContractCloseView
 from api.v1.views.admin_contracts import ContractAmendReturnDateView
+from api.v1.views.admin_contracts import ContractDatesView
 from api.v1.views.admin_contracts import ContractHandoverView
 from api.v1.views.admin_contracts import ContractInitiateReturnView
+from api.v1.views.admin_contracts import ContractOverstayChargeView
 from api.v1.views.admin_contracts import ContractPossessionView
 from api.v1.views.admin_contracts import ContractSettleView
 from api.v1.views.admin_contracts import ContractReturnInspectionApproveView
@@ -60,6 +62,8 @@ urlpatterns = [
     path("contracts/<int:pk>/possession/handover/", ContractHandoverView.as_view()),
     path("contracts/<int:pk>/possession/return/", ContractInitiateReturnView.as_view()),
     path("contracts/<int:pk>/possession/return-date/", ContractAmendReturnDateView.as_view()),
+    path("contracts/<int:pk>/dates/", ContractDatesView.as_view()),
+    path("contracts/<int:pk>/overstay/", ContractOverstayChargeView.as_view()),
     # Phase 3: return inspection
     path("contracts/<int:pk>/return-inspection/", ContractReturnInspectionView.as_view()),
     path("contracts/<int:pk>/return-inspection/record/", ContractReturnInspectionRecordView.as_view()),

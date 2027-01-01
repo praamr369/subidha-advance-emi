@@ -45,13 +45,22 @@ def calculate_security_deposit(*, contract_value: Decimal, percent: Decimal) -> 
     return DepositBreakdown(percent=normalized, amount=amount)
 
 
-def _default_terms_snapshot(*, plan_type: str) -> str:
-    today = timezone.localdate().strftime("%d %b %Y")
+def get_rent_lease_policy_summary(*, overstay_days_basis: int = 30) -> dict:
+    """Return canonical Rent/Lease policy values from BusinessRulePolicy + DAMAGE_DEDUCTION_PERCENT."""
+    from subscriptions.enums import DAMAGE_DEDUCTION_PERCENT, DamageGrade
+
     business_name = "SUBIDHA CORE"
-    deposit_range = "20%–30%"
+    min_dep = "20.00"
+    max_dep = "30.00"
+    grace_days = 5
     arrears_days = 45
     notice_days = 30
-    refund_window = "7–15 working days"
+    refund_min = 7
+    refund_max = 15
+    subletting_prohibited = True
+    kyc_required = True
+    damage_matrix_notes = ""
+
     try:
         from business_setup.models import BusinessProfile, BusinessRulePolicy
 
@@ -60,23 +69,254 @@ def _default_terms_snapshot(*, plan_type: str) -> str:
             business_name = (bp.trade_name or bp.legal_name or business_name).strip()
         policy = BusinessRulePolicy.get_current()
         if policy:
-            deposit_range = f"{policy.rent_min_security_deposit_percent}%–{policy.rent_max_security_deposit_percent}%"
-            arrears_days = policy.rent_lease_arrears_cutoff_days or 45
-            notice_days = policy.rent_lease_closure_notice_days or 30
-            refund_window = f"{policy.deposit_refund_min_working_days or 7}–{policy.deposit_refund_max_working_days or 15} working days"
+            min_dep = f"{Decimal(str(policy.rent_min_security_deposit_percent or Decimal('20.00'))):.2f}"
+            max_dep = f"{Decimal(str(policy.rent_max_security_deposit_percent or Decimal('30.00'))):.2f}"
+            grace_days = int(policy.rent_lease_grace_period_days or 5)
+            arrears_days = int(policy.rent_lease_arrears_cutoff_days or 45)
+            notice_days = int(policy.rent_lease_closure_notice_days or 30)
+            refund_min = int(policy.deposit_refund_min_working_days or 7)
+            refund_max = int(policy.deposit_refund_max_working_days or 15)
+            subletting_prohibited = bool(policy.rent_lease_subletting_prohibited)
+            kyc_required = bool(policy.rent_lease_kyc_and_premises_required)
+            damage_matrix_notes = (policy.damage_deduction_matrix_notes or "").strip()
     except Exception:
         pass
-    return (
-        f"{business_name}\n"
-        f"Operational {plan_type} contract template (generated {today}).\n\n"
-        "Key clauses summary:\n"
-        f"- Security deposit ({deposit_range} of asset value) is refundable after Grade A–D return inspection within {refund_window}.\n"
-        "- Ownership remains with the business; relocation or sub-leasing without written consent is prohibited.\n"
-        f"- Written closure notice of {notice_days} days applies unless otherwise agreed at contract approval.\n"
-        f"- Rent/lease arrears exceeding {arrears_days} days trigger repossession; unpaid dues and recovery costs are deducted from the security deposit.\n"
-        "- Final refund amount depends on documented inspection notes and recorded deductions.\n"
-        "- This document is an operational template governed by backend contract and legal records.\n"
+
+    basis = max(1, min(31, int(overstay_days_basis or 30)))
+    damage_grades = [
+        {
+            "grade": grade.value,
+            "label": grade.label,
+            "deduction_percent": str(DAMAGE_DEDUCTION_PERCENT.get(grade, Decimal("0"))),
+        }
+        for grade in DamageGrade
+    ]
+    return {
+        "business_name": business_name,
+        "security_deposit_min_percent": min_dep,
+        "security_deposit_max_percent": max_dep,
+        "security_deposit_range_label": f"{min_dep}%–{max_dep}%",
+        "grace_period_days": grace_days,
+        "arrears_cutoff_days": arrears_days,
+        "closure_notice_days": notice_days,
+        "refund_min_working_days": refund_min,
+        "refund_max_working_days": refund_max,
+        "refund_window_label": f"{refund_min}–{refund_max} working days",
+        "overstay_days_basis": basis,
+        "minimum_rental_policy": "Minimum 1-month rental charge applies once furniture is handed over, including short-term returns (1 day, 2 days, or 1 week).",
+        "subletting_prohibited": subletting_prohibited,
+        "kyc_and_premises_required": kyc_required,
+        "damage_grades": damage_grades,
+        "damage_deduction_matrix_notes": damage_matrix_notes,
+    }
+
+
+def _build_contract_policy_clauses(
+    *,
+    plan_type: str,
+    policy: dict,
+    dates: dict | None = None,
+    items: list[dict] | None = None,
+) -> list[dict[str, str]]:
+    plan_label = "Lease" if str(plan_type).upper() == "LEASE" else "Rent"
+    basis = int(policy.get("overstay_days_basis") or 30)
+    dates = dates or {}
+
+    def _d(key: str) -> str:
+        val = dates.get(key)
+        return str(val) if val else "To be recorded"
+
+    grades_summary = ", ".join(
+        f"{g['grade']}: {g['deduction_percent']}%"
+        for g in (policy.get("damage_grades") or [])
+    ) or "GOOD: 0%, MINOR: 10%, MAJOR: 25%, SEVERE: 50%"
+
+    clauses = [
+        {
+            "title": "1. Contract Dates & Billing Schedule",
+            "text": (
+                f"Rent/Lease Start Date: {_d('rent_start_date')}; "
+                f"Collection Start Date (1st monthly due): {_d('collection_start_date')}; "
+                f"Security Deposit Date: {_d('security_deposit_date')}; "
+                f"Product Handover Date: {_d('handover_date')}; "
+                f"Contract End / Return Due Date: {_d('expected_return_date')}; "
+                f"Actual Return Date: {_d('actual_return_date')}. "
+                f"Monthly {plan_label.lower()} grace period: {policy['grace_period_days']} day(s)."
+            ),
+        },
+        {
+            "title": "2. Minimum 1-Month Rental Policy",
+            "text": (
+                "Minimum 1-month rental applies immediately once goods leave the showroom / are handed over. "
+                "Even if furniture is returned after 1 day, 2 days, or 1 week, full Month 1 rent remains payable."
+            ),
+        },
+        {
+            "title": "3. Security Deposit Policy",
+            "text": (
+                f"A refundable security deposit ({policy['security_deposit_range_label']} of asset value) is held strictly "
+                "as a refundable customer liability (not business income). It may be adjusted only for unpaid rent/lease dues, "
+                "overstay daily yield charges, approved return-inspection damage deductions, or recovery/transport costs."
+            ),
+        },
+        {
+            "title": "4. Overstay / Holdover Daily Yield Policy",
+            "text": (
+                f"If any furniture item is retained past the Contract End / Return Due Date ({_d('expected_return_date')}), "
+                f"daily overstay charges accrue per unreturned item at the item's daily yield rate "
+                f"(monthly yield % divided by {basis} days/month, or the item-specific daily yield % override if set in the schedule). "
+                "Charges are deducted directly from the held security deposit as append-only OVERSTAY_CHARGE records; "
+                "any balance exceeding the security deposit remains payable by the customer as a shortfall."
+            ),
+        },
+        {
+            "title": "5. Return Inspection & Damage Deduction Grades",
+            "text": (
+                f"All returned items undergo condition inspection (grades: {grades_summary}). "
+                "Unpaid rent offsets, overstay charges, damage deductions, and pickup/transport recoveries are recorded separately "
+                "with full audit trail."
+                + (
+                    f" Matrix notes: {policy['damage_deduction_matrix_notes']}"
+                    if policy.get("damage_deduction_matrix_notes")
+                    else ""
+                )
+            ),
+        },
+        {
+            "title": "6. Deposit Refund Timeline",
+            "text": (
+                f"Net refundable security deposit (collected deposit minus recorded deductions, rent offsets, and overstay charges) "
+                f"is refunded within {policy['refund_window_label']} after return inspection approval and clearance of dues."
+            ),
+        },
+        {
+            "title": "7. Arrears Cutoff & Closure Notice",
+            "text": (
+                f"Written closure notice of {policy['closure_notice_days']} days applies unless agreed otherwise at approval. "
+                f"Arrears exceeding {policy['arrears_cutoff_days']} days trigger return pickup / repossession notice to protect held security deposit."
+            ),
+        },
+        {
+            "title": "8. Ownership, Relocation & Subletting",
+            "text": (
+                "Legal ownership of all furniture assets remains with the business throughout the agreement "
+                "(unless an approved lease buyout transfer is executed). "
+                + (
+                    "Relocation, transfer, or sub-leasing without prior written consent is strictly prohibited."
+                    if policy.get("subletting_prohibited", True)
+                    else "Any relocation requires prior written notice to the business."
+                )
+            ),
+        },
+        {
+            "title": "9. Date Amendment Policy",
+            "text": (
+                "Contract dates (rent start, collection start, security deposit, handover, expected return, and actual return) "
+                "and per-item daily yield rates may be amended only by authorized admin with a mandatory recorded reason in the audit trail. "
+                "Collected rent/deposit receipts are never overwritten; moving rent start is blocked once rent is collected, and "
+                "actual return date is locked after return inspection approval."
+            ),
+        },
+    ]
+    return clauses
+
+
+def build_rent_lease_contract_terms_bundle(subscription: Subscription) -> dict | None:
+    """Single canonical backend payload of all dates, policies, item daily yield rates, clauses, overstay history, and date amendments."""
+    if subscription.plan_type not in (PlanType.RENT, PlanType.LEASE):
+        return None
+
+    from contracts.services.rent_lease_billing_service import (
+        calculate_rent_lease_overstay_preview,
+        get_contract_dates_snapshot,
     )
+
+    dates = get_contract_dates_snapshot(subscription) or {}
+    overstay_days_basis = int(dates.get("overstay_days_basis") or 30)
+    policy = get_rent_lease_policy_summary(overstay_days_basis=overstay_days_basis)
+    items = list(dates.get("items") or [])
+    clauses = _build_contract_policy_clauses(
+        plan_type=subscription.plan_type,
+        policy=policy,
+        dates=dates,
+        items=items,
+    )
+    overstay_preview = calculate_rent_lease_overstay_preview(subscription=subscription)
+    profile = (
+        getattr(subscription, "rent_profile", None)
+        if subscription.plan_type == PlanType.RENT
+        else getattr(subscription, "lease_profile", None)
+    )
+    custom_snapshot = (getattr(profile, "contract_terms_snapshot", "") or "").strip()
+
+    return {
+        "plan_type": subscription.plan_type,
+        "dates": {
+            "rent_start_date": dates.get("rent_start_date"),
+            "collection_start_date": dates.get("collection_start_date"),
+            "security_deposit_date": dates.get("security_deposit_date"),
+            "security_deposit_due_date": dates.get("security_deposit_due_date"),
+            "security_deposit_paid_date": dates.get("security_deposit_paid_date"),
+            "handover_date": dates.get("handover_date"),
+            "expected_return_date": dates.get("expected_return_date"),
+            "contract_end_date": dates.get("contract_end_date"),
+            "actual_return_date": dates.get("actual_return_date"),
+            "overstay_days_basis": overstay_days_basis,
+            "overstay_days": dates.get("overstay_days", 0),
+            "is_overstay": bool(dates.get("is_overstay")),
+        },
+        "policy": policy,
+        "items": items,
+        "clauses": clauses,
+        "custom_terms_snapshot": custom_snapshot,
+        "recorded_overstay_deductions": overstay_preview.get("already_charged_transactions") or [],
+        "overstay_summary": {
+            "overstay_days": overstay_preview.get("overstay_days", 0),
+            "gross_overstay_amount": overstay_preview.get("gross_overstay_amount", "0.00"),
+            "already_charged_amount": overstay_preview.get("already_charged_amount", "0.00"),
+            "net_chargeable_amount": overstay_preview.get("net_chargeable_amount", "0.00"),
+            "deposit_refundable_remaining": overstay_preview.get("deposit_refundable_remaining", "0.00"),
+            "customer_shortfall": overstay_preview.get("customer_shortfall", "0.00"),
+        },
+        "date_amendment_history": dates.get("date_amendment_history") or [],
+    }
+
+
+def _default_terms_snapshot(
+    *,
+    plan_type: str,
+    start_date=None,
+    collection_start_date=None,
+    deposit_due_date=None,
+    handover_date=None,
+    expected_return_date=None,
+    overstay_days_basis: int = 30,
+) -> str:
+    today = timezone.localdate().strftime("%d %b %Y")
+    policy = get_rent_lease_policy_summary(overstay_days_basis=overstay_days_basis)
+    dates_dict = {
+        "rent_start_date": start_date.isoformat() if hasattr(start_date, "isoformat") else (str(start_date) if start_date else None),
+        "collection_start_date": collection_start_date.isoformat() if hasattr(collection_start_date, "isoformat") else (str(collection_start_date) if collection_start_date else None),
+        "security_deposit_date": deposit_due_date.isoformat() if hasattr(deposit_due_date, "isoformat") else (str(deposit_due_date) if deposit_due_date else None),
+        "handover_date": handover_date.isoformat() if hasattr(handover_date, "isoformat") else (str(handover_date) if handover_date else None),
+        "expected_return_date": expected_return_date.isoformat() if hasattr(expected_return_date, "isoformat") else (str(expected_return_date) if expected_return_date else None),
+        "actual_return_date": None,
+    }
+    clauses = _build_contract_policy_clauses(
+        plan_type=plan_type,
+        policy=policy,
+        dates=dates_dict,
+    )
+    lines = [
+        f"{policy['business_name']}",
+        f"Operational {plan_type} contract agreement (generated {today}).",
+        "",
+        "Key terms, dates & security deposit policies:",
+    ]
+    for clause in clauses:
+        lines.append(f"- {clause['title']}: {clause['text']}")
+    lines.append("- This document is governed by backend contract, billing, possession, deposit, and audit records.")
+    return "\n".join(lines) + "\n"
 
 
 def _normalize_contract_items(
@@ -173,6 +413,17 @@ def _normalize_contract_items(
                 Decimal("0.01"), rounding=ROUND_HALF_UP
             )
 
+        overstay_daily_pct = it.get("overstay_daily_yield_percent")
+        overstay_daily_pct_d = None
+        if overstay_daily_pct is not None and str(overstay_daily_pct).strip() != "":
+            overstay_daily_pct_d = Decimal(str(overstay_daily_pct)).quantize(
+                Decimal("0.0001"), rounding=ROUND_HALF_UP
+            )
+            if overstay_daily_pct_d <= Decimal("0.0000"):
+                raise ValidationError(
+                    {"items": f"Item {idx}: Overstay daily yield rate must be greater than zero."}
+                )
+
         normalized.append(
             {
                 "product": prod,
@@ -181,6 +432,7 @@ def _normalize_contract_items(
                 "total_base_price": total_base,
                 "monthly_yield_percent": yield_pct_d,
                 "monthly_amount": monthly_amt,
+                "overstay_daily_yield_percent": overstay_daily_pct_d,
                 "security_deposit_percent": deposit_pct_d,
                 "security_deposit_amount": deposit_amt_d,
                 "is_accessory": is_accessory,
@@ -192,6 +444,24 @@ def _normalize_contract_items(
     return normalized
 
 
+def _validate_contract_dates_and_basis(
+    *,
+    handover_date=None,
+    expected_return_date=None,
+    overstay_days_basis: int = 30,
+) -> int:
+    basis = int(overstay_days_basis if overstay_days_basis not in (None, "") else 30)
+    if basis < 1 or basis > 31:
+        raise ValidationError(
+            {"overstay_days_basis": "Overstay days basis must be between 1 and 31 days per month."}
+        )
+    if handover_date and expected_return_date and expected_return_date < handover_date:
+        raise ValidationError(
+            {"expected_return_date": "Expected return / contract end date cannot be earlier than handover date."}
+        )
+    return basis
+
+
 @transaction.atomic
 def create_rent_contract(
     *,
@@ -201,6 +471,10 @@ def create_rent_contract(
     services: list[dict] | None = None,
     tenure_months: int,
     start_date=None,
+    collection_start_date=None,
+    handover_date=None,
+    expected_return_date=None,
+    overstay_days_basis: int = 30,
     security_deposit_percent: Decimal,
     monthly_yield_percent: Decimal = Decimal("5.00"),
     performed_by=None,
@@ -223,6 +497,12 @@ def create_rent_contract(
 ) -> Subscription:
     if start_date is None:
         start_date = timezone.now().date()
+    effective_collection_start = collection_start_date or start_date
+    overstay_days_basis = _validate_contract_dates_and_basis(
+        handover_date=handover_date,
+        expected_return_date=expected_return_date,
+        overstay_days_basis=overstay_days_basis,
+    )
 
     if tenure_months <= 0:
         raise ValidationError({"tenure_months": "Tenure must be greater than zero."})
@@ -278,7 +558,20 @@ def create_rent_contract(
             customer=customer, plan_type=PlanType.RENT, stage="activate"
         )
 
-    terms_snapshot = (contract_terms_snapshot or "").strip() or _default_terms_snapshot(plan_type="RENT")
+    from contracts.services.rent_lease_billing_service import _add_months
+
+    derived_expected_return = expected_return_date or (
+        _add_months(start_date, tenure_months) if start_date and tenure_months > 0 else None
+    )
+    terms_snapshot = (contract_terms_snapshot or "").strip() or _default_terms_snapshot(
+        plan_type="RENT",
+        start_date=start_date,
+        collection_start_date=effective_collection_start,
+        deposit_due_date=deposit_due_date,
+        handover_date=handover_date,
+        expected_return_date=derived_expected_return,
+        overstay_days_basis=overstay_days_basis,
+    )
 
     items_snapshot = [
         {
@@ -337,6 +630,10 @@ def create_rent_contract(
             "deposit_buffer_days": deposit_buffer_days,
             "initial_deposit_payment": str(initial_deposit_payment or MONEY_ZERO),
             "deposit_due_date": deposit_due_date.isoformat() if deposit_due_date else None,
+            "collection_start_date": effective_collection_start.isoformat() if effective_collection_start else None,
+            "handover_date": handover_date.isoformat() if handover_date else None,
+            "expected_return_date": expected_return_date.isoformat() if expected_return_date else None,
+            "overstay_days_basis": overstay_days_basis,
         },
         tax_profile_snapshot=build_non_gst_snapshot(
             document_type="RENT_CONTRACT",
@@ -351,6 +648,9 @@ def create_rent_contract(
         subscription=subscription,
         security_deposit_percent=effective_deposit_percent,
         monthly_yield_percent=monthly_yield_percent,
+        collection_start_date=effective_collection_start,
+        security_deposit_date=deposit_due_date,
+        overstay_days_basis=overstay_days_basis,
         security_deposit_amount=deposit_amount,
         refundable_security_deposit=deposit_amount,
         return_condition_status=ContractReturnConditionStatus.NOT_ASSESSED,
@@ -378,6 +678,7 @@ def create_rent_contract(
             total_base_price=it["total_base_price"],
             monthly_yield_percent=it["monthly_yield_percent"],
             monthly_amount=it["monthly_amount"],
+            overstay_daily_yield_percent=it.get("overstay_daily_yield_percent"),
             security_deposit_percent=it["security_deposit_percent"],
             security_deposit_amount=it["security_deposit_amount"],
             is_accessory=bool(it.get("is_accessory", False)),
@@ -396,7 +697,12 @@ def create_rent_contract(
 
     # Create possession record
     from deliveries.services.product_possession_service import create_possession_record
-    create_possession_record(subscription=subscription, performed_by=performed_by)
+    create_possession_record(
+        subscription=subscription,
+        handover_date=handover_date,
+        expected_return_date=expected_return_date,
+        performed_by=performed_by,
+    )
 
     # Initialize security deposit demand
     from contracts.services.rent_lease_billing_service import ensure_security_deposit_demand
@@ -518,6 +824,10 @@ def create_lease_contract(
     services: list[dict] | None = None,
     tenure_months: int,
     start_date=None,
+    collection_start_date=None,
+    handover_date=None,
+    expected_return_date=None,
+    overstay_days_basis: int = 30,
     security_deposit_percent: Decimal,
     monthly_yield_percent: Decimal = Decimal("5.00"),
     buyout_amount: Decimal | None = None,
@@ -542,6 +852,12 @@ def create_lease_contract(
 ) -> Subscription:
     if start_date is None:
         start_date = timezone.now().date()
+    effective_collection_start = collection_start_date or start_date
+    overstay_days_basis = _validate_contract_dates_and_basis(
+        handover_date=handover_date,
+        expected_return_date=expected_return_date,
+        overstay_days_basis=overstay_days_basis,
+    )
 
     if tenure_months <= 0:
         raise ValidationError({"tenure_months": "Tenure must be greater than zero."})
@@ -597,7 +913,20 @@ def create_lease_contract(
             customer=customer, plan_type=PlanType.LEASE, stage="activate"
         )
 
-    terms_snapshot = (contract_terms_snapshot or "").strip() or _default_terms_snapshot(plan_type="LEASE")
+    from contracts.services.rent_lease_billing_service import _add_months
+
+    derived_expected_return = expected_return_date or (
+        _add_months(start_date, tenure_months) if start_date and tenure_months > 0 else None
+    )
+    terms_snapshot = (contract_terms_snapshot or "").strip() or _default_terms_snapshot(
+        plan_type="LEASE",
+        start_date=start_date,
+        collection_start_date=effective_collection_start,
+        deposit_due_date=deposit_due_date,
+        handover_date=handover_date,
+        expected_return_date=derived_expected_return,
+        overstay_days_basis=overstay_days_basis,
+    )
 
     normalized_buyout = None
     if buyout_amount is not None and str(buyout_amount).strip() != "":
@@ -662,6 +991,10 @@ def create_lease_contract(
             "deposit_buffer_days": deposit_buffer_days,
             "initial_deposit_payment": str(initial_deposit_payment or MONEY_ZERO),
             "deposit_due_date": deposit_due_date.isoformat() if deposit_due_date else None,
+            "collection_start_date": effective_collection_start.isoformat() if effective_collection_start else None,
+            "handover_date": handover_date.isoformat() if handover_date else None,
+            "expected_return_date": expected_return_date.isoformat() if expected_return_date else None,
+            "overstay_days_basis": overstay_days_basis,
         },
         tax_profile_snapshot=build_non_gst_snapshot(
             document_type="LEASE_CONTRACT",
@@ -676,6 +1009,9 @@ def create_lease_contract(
         subscription=subscription,
         security_deposit_percent=effective_deposit_percent,
         monthly_yield_percent=monthly_yield_percent,
+        collection_start_date=effective_collection_start,
+        security_deposit_date=deposit_due_date,
+        overstay_days_basis=overstay_days_basis,
         security_deposit_amount=deposit_amount,
         refundable_security_deposit=deposit_amount,
         buyout_amount=normalized_buyout,
@@ -705,6 +1041,7 @@ def create_lease_contract(
             total_base_price=it["total_base_price"],
             monthly_yield_percent=it["monthly_yield_percent"],
             monthly_amount=it["monthly_amount"],
+            overstay_daily_yield_percent=it.get("overstay_daily_yield_percent"),
             security_deposit_percent=it["security_deposit_percent"],
             security_deposit_amount=it["security_deposit_amount"],
             is_accessory=bool(it.get("is_accessory", False)),
@@ -723,7 +1060,12 @@ def create_lease_contract(
 
     # Create possession record
     from deliveries.services.product_possession_service import create_possession_record
-    create_possession_record(subscription=subscription, performed_by=performed_by)
+    create_possession_record(
+        subscription=subscription,
+        handover_date=handover_date,
+        expected_return_date=expected_return_date,
+        performed_by=performed_by,
+    )
 
     # Initialize security deposit demand
     from contracts.services.rent_lease_billing_service import ensure_security_deposit_demand

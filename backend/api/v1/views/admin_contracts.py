@@ -56,6 +56,10 @@ class AdminRentContractCreateView(APIView):
             services=data.get("services"),
             tenure_months=data["tenure_months"],
             start_date=data.get("start_date"),
+            collection_start_date=data.get("collection_start_date"),
+            handover_date=data.get("handover_date"),
+            expected_return_date=data.get("expected_return_date"),
+            overstay_days_basis=data.get("overstay_days_basis", 30),
             security_deposit_percent=data["security_deposit_percent"],
             monthly_yield_percent=data.get("monthly_yield_percent", "5.00"),
             performed_by=request.user,
@@ -101,6 +105,10 @@ class AdminLeaseContractCreateView(APIView):
             services=data.get("services"),
             tenure_months=data["tenure_months"],
             start_date=data.get("start_date"),
+            collection_start_date=data.get("collection_start_date"),
+            handover_date=data.get("handover_date"),
+            expected_return_date=data.get("expected_return_date"),
+            overstay_days_basis=data.get("overstay_days_basis", 30),
             security_deposit_percent=data["security_deposit_percent"],
             monthly_yield_percent=data.get("monthly_yield_percent", "5.00"),
             buyout_amount=data.get("buyout_amount"),
@@ -863,3 +871,148 @@ class ContractReturnInspectionApproveView(APIView):
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(_InspectionSerializer(inspection).data)
+
+
+# ─── Unified Contract Dates Setup, Amendment & Overstay Daily Charge ──────────
+
+class ContractDatesView(APIView):
+    """GET/POST/PATCH /api/v1/admin/contracts/<id>/dates/
+
+    Canonical rent/lease actual dates setup & audited amendment endpoint:
+    - rent_start_date (Subscription.start_date)
+    - collection_start_date
+    - security_deposit_date
+    - handover_date
+    - expected_return_date (contract end date)
+    - actual_return_date
+    - overstay_days_basis (1..31, default 30)
+    - item_overstay_rates ([{contract_item_id, overstay_daily_yield_percent}])
+    """
+    permission_classes = [IsAuthenticated, IsAdmin]
+
+    def get(self, request, pk):
+        sub = Subscription.objects.filter(pk=pk).first()
+        if sub is None:
+            return Response({"detail": "Contract not found."}, status=status.HTTP_404_NOT_FOUND)
+        if sub.plan_type not in (PlanType.RENT, PlanType.LEASE):
+            return Response(
+                {"detail": "Contract dates setup applies only to RENT and LEASE contracts."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        from contracts.services.rent_lease_billing_service import get_contract_dates_snapshot
+
+        return Response(get_contract_dates_snapshot(sub))
+
+    def _amend(self, request, pk):
+        sub = Subscription.objects.filter(pk=pk).first()
+        if sub is None:
+            return Response({"detail": "Contract not found."}, status=status.HTTP_404_NOT_FOUND)
+        if sub.plan_type not in (PlanType.RENT, PlanType.LEASE):
+            return Response(
+                {"detail": "Contract date amendments apply only to RENT and LEASE contracts."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        from django.core.exceptions import ValidationError
+        from contracts.services.rent_lease_billing_service import amend_rent_lease_contract_dates
+
+        data = request.data
+        try:
+            snapshot = amend_rent_lease_contract_dates(
+                subscription=sub,
+                performed_by=request.user,
+                reason=data.get("reason") or "",
+                rent_start_date=data.get("rent_start_date"),
+                collection_start_date=data.get("collection_start_date"),
+                security_deposit_date=data.get("security_deposit_date"),
+                handover_date=data.get("handover_date"),
+                expected_return_date=data.get("expected_return_date"),
+                actual_return_date=data.get("actual_return_date"),
+                overstay_days_basis=data.get("overstay_days_basis"),
+                item_overstay_rates=data.get("item_overstay_rates"),
+                notes=data.get("notes") or "",
+            )
+        except ValidationError as exc:
+            detail = (
+                exc.message_dict
+                if hasattr(exc, "message_dict")
+                else {"detail": " ".join(exc.messages)}
+            )
+            return Response(detail, status=status.HTTP_400_BAD_REQUEST)
+        return Response(snapshot)
+
+    def post(self, request, pk):
+        return self._amend(request, pk)
+
+    def patch(self, request, pk):
+        return self._amend(request, pk)
+
+
+class ContractOverstayChargeView(APIView):
+    """GET/POST /api/v1/admin/contracts/<id>/overstay/
+
+    GET previews per-item daily-yield overstay charges past the contract end date.
+    POST deducts the calculated (or capped explicit) overstay charge from the
+    security deposit as an append-only OVERSTAY_CHARGE transaction.
+    """
+    permission_classes = [IsAuthenticated, IsAdmin]
+
+    def get(self, request, pk):
+        sub = Subscription.objects.filter(pk=pk).first()
+        if sub is None:
+            return Response({"detail": "Contract not found."}, status=status.HTTP_404_NOT_FOUND)
+        if sub.plan_type not in (PlanType.RENT, PlanType.LEASE):
+            return Response(
+                {"detail": "Overstay charges apply only to RENT and LEASE contracts."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        from django.core.exceptions import ValidationError
+        from contracts.services.rent_lease_billing_service import calculate_rent_lease_overstay_preview
+
+        try:
+            preview = calculate_rent_lease_overstay_preview(
+                subscription=sub,
+                as_of_date=request.query_params.get("as_of_date"),
+                days_basis=request.query_params.get("days_basis"),
+            )
+        except ValidationError as exc:
+            detail = (
+                exc.message_dict
+                if hasattr(exc, "message_dict")
+                else {"detail": " ".join(exc.messages)}
+            )
+            return Response(detail, status=status.HTTP_400_BAD_REQUEST)
+        return Response(preview)
+
+    def post(self, request, pk):
+        sub = Subscription.objects.filter(pk=pk).first()
+        if sub is None:
+            return Response({"detail": "Contract not found."}, status=status.HTTP_404_NOT_FOUND)
+        if sub.plan_type not in (PlanType.RENT, PlanType.LEASE):
+            return Response(
+                {"detail": "Overstay charges apply only to RENT and LEASE contracts."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        from decimal import InvalidOperation
+        from django.core.exceptions import ValidationError
+        from contracts.services.rent_lease_billing_service import charge_overstay_from_security_deposit
+
+        data = request.data
+        try:
+            result = charge_overstay_from_security_deposit(
+                subscription=sub,
+                performed_by=request.user,
+                as_of_date=data.get("as_of_date"),
+                days_basis=data.get("days_basis"),
+                item_rate_overrides=data.get("item_rate_overrides"),
+                charge_amount=data.get("charge_amount"),
+                reason=data.get("reason") or "",
+                idempotency_key=data.get("idempotency_key") or "",
+            )
+        except (ValidationError, InvalidOperation, ValueError) as exc:
+            detail = (
+                exc.message_dict
+                if hasattr(exc, "message_dict")
+                else {"detail": " ".join(exc.messages) if hasattr(exc, "messages") else str(exc)}
+            )
+            return Response(detail, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result)

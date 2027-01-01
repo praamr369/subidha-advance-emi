@@ -150,9 +150,13 @@ export function getSubscription(id: number | string): Promise<SubscriptionRecord
 export function generateRentLeaseLedger(
   id: number | string,
   startDate: string,
-  depositDueDate?: string | null
+  depositDueDate?: string | null,
+  collectionStartDate?: string | null
 ): Promise<{ updated: boolean; subscription: SubscriptionRecord }> {
   const body: Record<string, unknown> = { start_date: startDate };
+  if (collectionStartDate) {
+    body.collection_start_date = collectionStartDate;
+  }
   if (depositDueDate) {
     body.deposit_due_date = depositDueDate;
   }

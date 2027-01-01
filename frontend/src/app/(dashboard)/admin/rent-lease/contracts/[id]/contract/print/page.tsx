@@ -45,6 +45,10 @@ type PlanType = "RENT" | "LEASE";
 
 type RentLeaseProfile = {
   security_deposit_percent?: string | null;
+  monthly_yield_percent?: string | null;
+  collection_start_date?: string | null;
+  security_deposit_date?: string | null;
+  overstay_days_basis?: number | null;
   security_deposit_amount?: string | null;
   refundable_security_deposit?: string | null;
   return_condition_status?: string | null;
@@ -58,6 +62,80 @@ type RentLeaseProfile = {
   ownership_transfer_allowed?: boolean | null;
   created_at?: string | null;
   updated_at?: string | null;
+};
+
+type ContractTermsBundle = {
+  plan_type: string;
+  dates: {
+    rent_start_date?: string | null;
+    collection_start_date?: string | null;
+    security_deposit_date?: string | null;
+    security_deposit_due_date?: string | null;
+    security_deposit_paid_date?: string | null;
+    handover_date?: string | null;
+    expected_return_date?: string | null;
+    contract_end_date?: string | null;
+    actual_return_date?: string | null;
+    overstay_days_basis?: number;
+    overstay_days?: number;
+    is_overstay?: boolean;
+  };
+  policy: {
+    security_deposit_range_label?: string;
+    grace_period_days?: number;
+    arrears_cutoff_days?: number;
+    closure_notice_days?: number;
+    refund_window_label?: string;
+    overstay_days_basis?: number;
+    minimum_rental_policy?: string;
+    damage_grades?: Array<{
+      grade: string;
+      label: string;
+      deduction_percent: string;
+    }>;
+    damage_deduction_matrix_notes?: string;
+  };
+  items: Array<{
+    id: number;
+    product_id: number;
+    product_name: string;
+    product_code?: string;
+    quantity: number;
+    unit_base_price: string;
+    total_base_price: string;
+    monthly_yield_percent: string;
+    overstay_daily_yield_percent?: string | null;
+    effective_daily_yield_percent: string;
+    daily_rate_line: string;
+    is_accessory?: boolean;
+    charge_mode?: string;
+  }>;
+  clauses: Array<{ title: string; text: string }>;
+  custom_terms_snapshot?: string;
+  recorded_overstay_deductions?: Array<{
+    id: number;
+    transaction_number: string;
+    amount: string;
+    as_of_date?: string | null;
+    overstay_days?: number | null;
+    reason?: string;
+    transaction_date?: string | null;
+  }>;
+  overstay_summary?: {
+    overstay_days?: number;
+    gross_overstay_amount?: string;
+    already_charged_amount?: string;
+    net_chargeable_amount?: string;
+    deposit_refundable_remaining?: string;
+    customer_shortfall?: string;
+  };
+  date_amendment_history?: Array<{
+    event: string;
+    at?: string | null;
+    by?: string | null;
+    reason?: string;
+    changes?: Record<string, unknown>;
+  }>;
 };
 
 type FinancialSummary = {
@@ -112,6 +190,7 @@ type SubscriptionContractRecord = {
   financial_summary?: FinancialSummary | null;
   rent_profile?: RentLeaseProfile | null;
   lease_profile?: RentLeaseProfile | null;
+  contract_terms_bundle?: ContractTermsBundle | null;
   documents?: Array<{
     id: number;
     document_type: string;
@@ -176,16 +255,30 @@ function profileFor(subscription: SubscriptionContractRecord): RentLeaseProfile 
 }
 
 function buildContractTerms(subscription: SubscriptionContractRecord, profile: RentLeaseProfile | null): string[] {
-  const planType = statusToken(subscription.plan_type) === "LEASE" ? "Lease" : "Rent";
+  const bundle = subscription.contract_terms_bundle;
+  const terms: string[] = [];
+  if (bundle?.clauses?.length) {
+    for (const clause of bundle.clauses) {
+      terms.push(`${clause.title}: ${clause.text}`);
+    }
+  } else {
+    const planType = statusToken(subscription.plan_type) === "LEASE" ? "Lease" : "Rent";
+    terms.push(
+      `${planType} contract amount, monthly amount, tenure, deposit, refund, and deduction values are displayed only from backend contract records.`,
+      "Minimum 1-month rental applies once furniture is handed over, including short-term returns (1 day, 2 days, or 1 week).",
+      "Overstay past the contract end / expected return date accrues per-item daily yield charges (monthly yield % divided by days basis, or item daily yield override) deducted from the held security deposit; any excess remains payable by the customer.",
+      "Contract dates and daily yield rates may be amended only with an audited reason; collected rent/deposit receipts are never overwritten.",
+      "Refundable security deposit remains subject to backend deposit liability, return inspection, damage grades, deduction, and refund controls."
+    );
+  }
   const snapshot = safeDocumentText(profile?.contract_terms_snapshot, "");
-  const terms = [
-    `${planType} contract amount, monthly amount, tenure, deposit, refund, and deduction values are displayed only from backend contract records.`,
-    "The customer must pay monthly dues on time, preserve receipts, maintain the asset in reasonable condition, and return or hand over the asset as recorded by shop workflow.",
-    "Refundable security deposit remains subject to backend deposit liability, return inspection, damage, deduction, and refund controls.",
-    "Subidha Furniture must maintain auditable contract, billing, receipt, delivery, possession, return inspection, deposit, and reconciliation records.",
-    "This print copy is not a receipt, refund approval, possession handover, stock movement, or accounting posting.",
-  ];
-  return snapshot ? [snapshot, ...terms] : terms;
+  if (snapshot && !snapshot.includes("Overstay / Holdover Daily Yield Policy")) {
+    terms.push(snapshot);
+  }
+  terms.push(
+    "This print copy is generated from backend records and is not itself a payment receipt, refund approval, possession handover, stock movement, or accounting posting."
+  );
+  return terms;
 }
 
 export default function AdminRentLeaseContractPrintPage() {
@@ -318,6 +411,10 @@ export default function AdminRentLeaseContractPrintPage() {
 
   const planType = statusToken(subscription.plan_type) as PlanType;
   const profile = profileFor(subscription);
+  const termsBundle = subscription.contract_terms_bundle ?? null;
+  const bundleDates = termsBundle?.dates ?? null;
+  const bundlePolicy = termsBundle?.policy ?? null;
+  const daysBasis = bundleDates?.overstay_days_basis ?? bundlePolicy?.overstay_days_basis ?? profile?.overstay_days_basis ?? 30;
   const reference = contractReference(subscription);
   const status = statusToken(subscription.status);
   const outstanding =
@@ -382,7 +479,9 @@ export default function AdminRentLeaseContractPrintPage() {
             partyType: "CUSTOMER",
             isRegistered: Boolean(subscription.customer),
             customerId: subscription.customer ?? null,
+            subscriptionId: subscription.id,
             phone: subscription.customer_phone || customer?.phone || "",
+            email: customer?.email || "",
             name: subscription.customer_name || customer?.name || "Customer",
             eventType: String(status || "").toUpperCase() === "ACTIVE" ? "CONTRACT_ACTIVATED" : "CONTRACT_CREATED",
             ref: reference,
@@ -420,10 +519,14 @@ export default function AdminRentLeaseContractPrintPage() {
             { label: "Contract Type", value: planType === "RENT" ? "Rent" : "Lease" },
             { label: "Status", value: status },
             { label: "Branch", value: safeDocumentText(subscription.branch_name || subscription.branch_code) },
-            { label: "Start Date", value: formatDocumentDate(subscription.start_date) },
-            { label: "Tenure", value: typeof subscription.tenure_months === "number" ? `${subscription.tenure_months} months` : "—" },
-            { label: "Delivery / Handover", value: safeDocumentText(possession?.status || subscription.delivery_status || subscription.fulfillment_status) },
-            { label: "Generated At", value: formatDocumentDateTime(generatedAt) },
+            { label: `${planType === "RENT" ? "Rent" : "Lease"} Start Date`, value: formatDocumentDate(bundleDates?.rent_start_date || subscription.start_date) },
+            { label: "Collection Start Date", value: formatDocumentDate(bundleDates?.collection_start_date || profile?.collection_start_date || subscription.start_date) },
+            { label: "Security Deposit Date", value: formatDocumentDate(bundleDates?.security_deposit_date || profile?.security_deposit_date || subscription.start_date) },
+            { label: "Deposit Paid Date", value: bundleDates?.security_deposit_paid_date ? formatDocumentDate(bundleDates.security_deposit_paid_date) : "Pending / Unpaid" },
+            { label: "Product Handover Date", value: formatDocumentDate(bundleDates?.handover_date || possession?.handover_date) },
+            { label: "Contract End / Return Due", value: formatDocumentDate(bundleDates?.expected_return_date || possession?.expected_return_date) },
+            { label: "Actual Return Date", value: formatDocumentDate(bundleDates?.actual_return_date || possession?.actual_return_date) },
+            { label: "Tenure / Overstay Basis", value: `${typeof subscription.tenure_months === "number" ? `${subscription.tenure_months} months` : "—"} · ${daysBasis}d/mo` },
           ]}
         />
 
@@ -448,12 +551,64 @@ export default function AdminRentLeaseContractPrintPage() {
         />
 
         <section className="document-card my-4 rounded-xl border border-border bg-card p-4">
-          <div className="text-[11px] font-black uppercase tracking-[0.12em] text-[#8a5a22]">
-            {subscription.contract_items && subscription.contract_items.length > 1
-              ? `Attached Furniture Items (${subscription.contract_items.length})`
-              : "Asset / Product"}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11px] font-black uppercase tracking-[0.12em] text-[#8a5a22]">
+              {subscription.contract_items && subscription.contract_items.length > 0
+                ? `Furniture Assets & Overstay Daily Yield Rates (${subscription.contract_items.length})`
+                : "Asset / Product"}
+            </div>
+            <div className="text-[10px] font-semibold text-[#8a7255]">
+              Overstay Basis: {daysBasis} days / month
+            </div>
           </div>
-          {subscription.contract_items && subscription.contract_items.length > 1 ? (
+          {termsBundle?.items && termsBundle.items.length > 0 ? (
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border text-[10px] font-black uppercase tracking-[0.1em] text-[#8a7255]">
+                    <th className="py-1.5 px-2">Item</th>
+                    <th className="py-1.5 px-2">Code</th>
+                    <th className="py-1.5 px-2 text-center">Qty</th>
+                    <th className="py-1.5 px-2 text-right">Base Total</th>
+                    <th className="py-1.5 px-2 text-right">Mo. Yield</th>
+                    <th className="py-1.5 px-2 text-right">Overstay Daily Yield</th>
+                    <th className="py-1.5 px-2 text-right">Deposit Share</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {termsBundle.items.map((itm) => {
+                    const matching = subscription.contract_items?.find((c) => c.id === itm.id);
+                    return (
+                      <tr key={itm.id} className="text-[#2f2418]">
+                        <td className="py-2 px-2 font-semibold">
+                          {itm.product_name}
+                          {itm.is_accessory && itm.charge_mode === "FREE" ? (
+                            <span className="ml-1 text-[10px] font-normal text-muted-foreground">(Free Included)</span>
+                          ) : null}
+                        </td>
+                        <td className="py-2 px-2 font-mono text-[11px]">{itm.product_code || "—"}</td>
+                        <td className="py-2 px-2 text-center font-semibold">{itm.quantity}</td>
+                        <td className="py-2 px-2 text-right font-mono font-semibold">{formatDocumentMoney(itm.total_base_price)}</td>
+                        <td className="py-2 px-2 text-right font-mono font-bold text-[#8a5a22]">
+                          {matching ? formatDocumentMoney(matching.monthly_amount) : `${itm.monthly_yield_percent}%`}
+                          <span className="ml-1 text-[10px] font-normal text-muted-foreground">({itm.monthly_yield_percent}%)</span>
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono font-semibold text-[#7a3f12]">
+                          {formatDocumentMoney(itm.daily_rate_line)}/d
+                          <span className="ml-1 text-[10px] font-normal text-muted-foreground">
+                            ({itm.effective_daily_yield_percent}%/d)
+                          </span>
+                        </td>
+                        <td className="py-2 px-2 text-right font-mono font-semibold text-[#8a5a22]">
+                          {matching ? formatDocumentMoney(matching.security_deposit_amount) : "—"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : subscription.contract_items && subscription.contract_items.length > 0 ? (
             <div className="mt-2 overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
@@ -543,8 +698,13 @@ export default function AdminRentLeaseContractPrintPage() {
               ) : null}
             </div>
 
-            <div className="mt-4 rounded-xl border border-[#eadcc6] bg-[#fff6e4] px-4 py-3 text-sm text-[#6f5c46]">
-              Due date rule is shown only when backend exposes a specific due-date policy. This contract print does not generate a billing schedule or demand rows.
+            <div className="mt-4 rounded-xl border border-[#eadcc6] bg-[#fff6e4] px-4 py-3 text-xs leading-5 text-[#6f5c46]">
+              <strong>Billing &amp; Overstay Rule:</strong> Collection begins on{" "}
+              <strong>{formatDocumentDate(bundleDates?.collection_start_date || subscription.start_date)}</strong>{" "}
+              (grace period: {bundlePolicy?.grace_period_days ?? 5} day(s)). Minimum 1-month rent applies once handed over.
+              Retaining any item past{" "}
+              <strong>{formatDocumentDate(bundleDates?.expected_return_date || possession?.expected_return_date)}</strong>{" "}
+              accrues per-item daily yield charges ({daysBasis}-day basis) deducted from the security deposit; any shortfall remains payable.
             </div>
           </section>
 
@@ -610,29 +770,110 @@ export default function AdminRentLeaseContractPrintPage() {
         </div>
 
         <section className="document-card my-5 rounded-xl border border-border bg-card p-4">
-          <div className="text-xs font-black uppercase tracking-[0.12em] text-[#6f4e27]">Deposit Liability / Refund Note</div>
+          <div className="text-xs font-black uppercase tracking-[0.12em] text-[#6f4e27]">Security Deposit, Damage Grades &amp; Refund Policy</div>
           <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
-              <div className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8a7255]">Deposit %</div>
-              <div className="mt-1 text-sm font-semibold text-[#2f2418]">{safeDocumentText(profile?.security_deposit_percent)}%</div>
+              <div className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8a7255]">Deposit % (Range)</div>
+              <div className="mt-1 text-sm font-semibold text-[#2f2418]">
+                {safeDocumentText(profile?.security_deposit_percent)}% ({bundlePolicy?.security_deposit_range_label ?? "20%–30%"})
+              </div>
             </div>
             <div>
-              <div className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8a7255]">Refund Status</div>
-              <div className="mt-1 text-sm font-semibold text-[#2f2418]">{safeDocumentText(profile?.refund_status)}</div>
+              <div className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8a7255]">Refund Window</div>
+              <div className="mt-1 text-sm font-semibold text-[#2f2418]">{bundlePolicy?.refund_window_label ?? "7–15 working days"}</div>
             </div>
             <div>
-              <div className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8a7255]">Return Condition</div>
-              <div className="mt-1 text-sm font-semibold text-[#2f2418]">{safeDocumentText(profile?.return_condition_status)}</div>
+              <div className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8a7255]">Arrears Cutoff / Notice</div>
+              <div className="mt-1 text-sm font-semibold text-[#2f2418]">
+                {bundlePolicy?.arrears_cutoff_days ?? 45}d cutoff · {bundlePolicy?.closure_notice_days ?? 30}d notice
+              </div>
             </div>
             <div>
-              <div className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8a7255]">Profile Updated</div>
-              <div className="mt-1 text-sm font-semibold text-[#2f2418]">{formatDocumentDateTime(profile?.updated_at)}</div>
+              <div className="text-[10px] font-black uppercase tracking-[0.12em] text-[#8a7255]">Refund / Return Status</div>
+              <div className="mt-1 text-sm font-semibold text-[#2f2418]">
+                {safeDocumentText(profile?.refund_status)} · {safeDocumentText(profile?.return_condition_status)}
+              </div>
             </div>
           </div>
+          {bundlePolicy?.damage_grades && bundlePolicy.damage_grades.length > 0 ? (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {bundlePolicy.damage_grades.map((g) => (
+                <span key={g.grade} className="rounded-md border border-[#eadcc6] bg-[#fffaf0] px-2.5 py-1 text-[11px] font-semibold text-[#5b4630]">
+                  {g.grade}: {g.deduction_percent}% deduction
+                </span>
+              ))}
+            </div>
+          ) : null}
           <p className="mt-3 text-xs leading-5 text-[#6f5c46]">
-            Security deposit refund, deduction, withholding, and final refund status must be processed only through backend deposit/refund and return-inspection controls.
+            Security deposit is a refundable customer liability (not business income). Unpaid rent offsets, overstay daily yield charges, damage deductions, and recovery/transport costs are recorded separately through append-only backend controls.
           </p>
         </section>
+
+        {termsBundle?.recorded_overstay_deductions && termsBundle.recorded_overstay_deductions.length > 0 ? (
+          <section className="document-card my-5 rounded-xl border border-amber-300 bg-amber-50/40 p-4">
+            <div className="text-xs font-black uppercase tracking-[0.12em] text-amber-900">
+              Recorded Overstay Daily Yield Deductions (From Security Deposit)
+            </div>
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-amber-200 text-[10px] font-black uppercase tracking-[0.1em] text-amber-800">
+                    <th className="py-1.5 pr-3">Voucher</th>
+                    <th className="py-1.5 pr-3">Date</th>
+                    <th className="py-1.5 pr-3">As-Of</th>
+                    <th className="py-1.5 pr-3 text-right">Days</th>
+                    <th className="py-1.5 pr-3 text-right">Deducted</th>
+                    <th className="py-1.5">Reason</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-amber-200/70">
+                  {termsBundle.recorded_overstay_deductions.map((tx) => (
+                    <tr key={tx.id}>
+                      <td className="py-1.5 pr-3 font-mono">{tx.transaction_number}</td>
+                      <td className="py-1.5 pr-3">{formatDocumentDate(tx.transaction_date)}</td>
+                      <td className="py-1.5 pr-3">{formatDocumentDate(tx.as_of_date)}</td>
+                      <td className="py-1.5 pr-3 text-right font-semibold">{tx.overstay_days ?? 0}</td>
+                      <td className="py-1.5 pr-3 text-right font-mono font-bold">{formatDocumentMoney(tx.amount)}</td>
+                      <td className="py-1.5 text-[#6f5c46]">{tx.reason || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ) : null}
+
+        {termsBundle?.date_amendment_history && termsBundle.date_amendment_history.length > 0 ? (
+          <section className="document-card my-5 rounded-xl border border-border bg-card p-4">
+            <div className="text-xs font-black uppercase tracking-[0.12em] text-[#6f4e27]">
+              Date Amendment History (Audited)
+            </div>
+            <div className="mt-2 space-y-2 text-xs">
+              {termsBundle.date_amendment_history.map((entry, idx) => (
+                <div key={`${entry.event}-${entry.at ?? idx}`} className="rounded-lg border border-border bg-muted/20 px-3 py-2">
+                  <div className="flex flex-wrap justify-between gap-2 font-semibold text-[#2f2418]">
+                    <span>{entry.event.replaceAll("_", " ")}</span>
+                    <span className="text-[11px] font-normal text-[#8a7255]">
+                      {entry.by ? `${entry.by} · ` : ""}{formatDocumentDate(entry.at)}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[#6f5c46]">
+                    {Object.entries(entry.changes || {}).map(([field, val]) => {
+                      if (Array.isArray(val)) return <span key={field}>{field}: {val.length} item(s)</span>;
+                      const diff = val as { old?: string | number | null; new?: string | number | null };
+                      return (
+                        <span key={field}>
+                          {field.replaceAll("_", " ")}: {String(diff?.old ?? "—")} → <strong>{String(diff?.new ?? "—")}</strong>
+                        </span>
+                      );
+                    })}
+                  </div>
+                  {entry.reason ? <div className="mt-0.5 text-[#6f5c46]">Reason: {entry.reason}</div> : null}
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : null}
 
         <section className="document-card my-5 rounded-xl border border-border bg-card p-4">
           <div className="text-xs font-black uppercase tracking-[0.12em] text-[#6f4e27]">Return / Handover Condition</div>

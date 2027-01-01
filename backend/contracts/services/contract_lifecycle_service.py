@@ -558,9 +558,38 @@ def modify_pre_activation_contract(
         deposit_reference_no = data.get("deposit_reference_no") or ""
 
         today = timezone.localdate()
+        from datetime import date as _dt
+
+        def _parse_opt_date(raw_val):
+            if raw_val in (None, ""):
+                return None
+            if isinstance(raw_val, _dt):
+                return raw_val
+            try:
+                return _dt.fromisoformat(str(raw_val)[:10])
+            except ValueError:
+                return None
+
+        raw_collection_start = _parse_opt_date(data.get("collection_start_date"))
+        final_collection_start = raw_collection_start or subscription.start_date
+        raw_handover_date = _parse_opt_date(data.get("handover_date"))
+        raw_expected_return_date = _parse_opt_date(data.get("expected_return_date"))
+        if raw_handover_date and raw_expected_return_date and raw_expected_return_date < raw_handover_date:
+            raise ValidationError(
+                {"expected_return_date": "Expected return / contract end date cannot be earlier than handover date."}
+            )
+        raw_overstay_basis = data.get("overstay_days_basis")
+        try:
+            final_overstay_basis = int(raw_overstay_basis) if raw_overstay_basis not in (None, "") else 30
+        except (TypeError, ValueError):
+            final_overstay_basis = 30
+        if final_overstay_basis < 1 or final_overstay_basis > 31:
+            raise ValidationError(
+                {"overstay_days_basis": "Overstay days basis must be between 1 and 31."}
+            )
+
         raw_deposit_due_date = data.get("deposit_due_date")
         if raw_deposit_due_date:
-            from datetime import date as _dt
             if isinstance(raw_deposit_due_date, _dt):
                 final_deposit_due_date = raw_deposit_due_date
             else:
@@ -623,6 +652,10 @@ def modify_pre_activation_contract(
             "deposit_payment_option": deposit_payment_option,
             "deposit_buffer_days": deposit_buffer_days,
             "deposit_due_date": final_deposit_due_date.isoformat(),
+            "collection_start_date": final_collection_start.isoformat() if final_collection_start else None,
+            "handover_date": raw_handover_date.isoformat() if raw_handover_date else None,
+            "expected_return_date": raw_expected_return_date.isoformat() if raw_expected_return_date else None,
+            "overstay_days_basis": final_overstay_basis,
             "initial_deposit_payment": str(initial_deposit_payment if initial_deposit_payment is not None else MONEY_ZERO),
             "deposit_finance_account_id": deposit_finance_account_id,
             "deposit_payment_method": deposit_payment_method,
@@ -647,6 +680,7 @@ def modify_pre_activation_contract(
                 c_item.total_base_price = it["total_base_price"]
                 c_item.monthly_yield_percent = it["monthly_yield_percent"]
                 c_item.monthly_amount = it["monthly_amount"]
+                c_item.overstay_daily_yield_percent = it.get("overstay_daily_yield_percent")
                 c_item.security_deposit_percent = it["security_deposit_percent"]
                 c_item.security_deposit_amount = it["security_deposit_amount"]
                 c_item.is_accessory = bool(it.get("is_accessory", False))
@@ -664,6 +698,7 @@ def modify_pre_activation_contract(
                     total_base_price=it["total_base_price"],
                     monthly_yield_percent=it["monthly_yield_percent"],
                     monthly_amount=it["monthly_amount"],
+                    overstay_daily_yield_percent=it.get("overstay_daily_yield_percent"),
                     security_deposit_percent=it["security_deposit_percent"],
                     security_deposit_amount=it["security_deposit_amount"],
                     is_accessory=bool(it.get("is_accessory", False)),
@@ -696,6 +731,9 @@ def modify_pre_activation_contract(
             )
             rent_prof.security_deposit_percent = effective_deposit_percent
             rent_prof.monthly_yield_percent = monthly_yield_val
+            rent_prof.collection_start_date = final_collection_start
+            rent_prof.security_deposit_date = final_deposit_due_date
+            rent_prof.overstay_days_basis = final_overstay_basis
             rent_prof.security_deposit_amount = deposit_amount
             rent_prof.refundable_security_deposit = deposit_amount
             rent_prof.refund_amount = deposit_amount
@@ -728,6 +766,9 @@ def modify_pre_activation_contract(
             )
             lease_prof.security_deposit_percent = effective_deposit_percent
             lease_prof.monthly_yield_percent = monthly_yield_val
+            lease_prof.collection_start_date = final_collection_start
+            lease_prof.security_deposit_date = final_deposit_due_date
+            lease_prof.overstay_days_basis = final_overstay_basis
             lease_prof.security_deposit_amount = deposit_amount
             lease_prof.refundable_security_deposit = deposit_amount
             lease_prof.refund_amount = deposit_amount
@@ -737,6 +778,30 @@ def modify_pre_activation_contract(
             lease_prof.contract_terms_snapshot = terms_snapshot
             lease_prof.save()
             subscription.lease_profile = lease_prof
+
+        # Update possession dates when explicitly supplied during pre-activation edit
+        if raw_handover_date is not None or raw_expected_return_date is not None:
+            from deliveries.services.product_possession_service import create_possession_record
+            from subscriptions.models import ProductPossession
+            poss = ProductPossession.objects.filter(subscription=subscription).first()
+            if poss is None:
+                poss = create_possession_record(
+                    subscription=subscription,
+                    handover_date=raw_handover_date,
+                    expected_return_date=raw_expected_return_date,
+                    performed_by=performed_by,
+                )
+            else:
+                p_updates = []
+                if raw_handover_date is not None:
+                    poss.handover_date = raw_handover_date
+                    p_updates.append("handover_date")
+                if raw_expected_return_date is not None:
+                    poss.expected_return_date = raw_expected_return_date
+                    p_updates.append("expected_return_date")
+                if p_updates:
+                    p_updates.append("updated_at")
+                    poss.save(update_fields=p_updates)
 
         # Synchronize security deposit demand and upfront transaction
         from contracts.services.rent_lease_billing_service import ensure_security_deposit_demand

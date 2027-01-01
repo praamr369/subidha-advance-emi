@@ -24,6 +24,9 @@ class ContractItemInputSerializer(serializers.Serializer):
     quantity = serializers.IntegerField(min_value=1, default=1)
     unit_base_price = serializers.DecimalField(max_digits=12, decimal_places=2, required=False)
     monthly_yield_percent = serializers.DecimalField(max_digits=5, decimal_places=2, required=False)
+    overstay_daily_yield_percent = serializers.DecimalField(
+        max_digits=6, decimal_places=4, required=False, allow_null=True
+    )
     security_deposit_percent = serializers.DecimalField(max_digits=5, decimal_places=2, required=False)
     security_deposit_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False)
     is_accessory = serializers.BooleanField(required=False, default=False)
@@ -62,6 +65,10 @@ class AdminRentContractCreateSerializer(serializers.Serializer):
     services = serializers.ListField(child=serializers.DictField(), required=False)
     tenure_months = serializers.IntegerField(min_value=1)
     start_date = serializers.DateField(required=False)
+    collection_start_date = serializers.DateField(required=False, allow_null=True)
+    handover_date = serializers.DateField(required=False, allow_null=True)
+    expected_return_date = serializers.DateField(required=False, allow_null=True)
+    overstay_days_basis = serializers.IntegerField(min_value=1, max_value=31, required=False, default=30)
     security_deposit_percent = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, default="20.00")
     monthly_yield_percent = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, default="5.00")
     handover_notes = serializers.CharField(required=False, allow_blank=True, allow_null=True)
@@ -120,6 +127,12 @@ class AdminRentContractCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         if not attrs.get("items") and not attrs.get("product"):
             raise serializers.ValidationError({"product": "Either product or items list must be provided."})
+        handover = attrs.get("handover_date")
+        expected = attrs.get("expected_return_date")
+        if handover and expected and expected < handover:
+            raise serializers.ValidationError(
+                {"expected_return_date": "Expected return / contract end date cannot be earlier than handover date."}
+            )
         return attrs
 
 
@@ -136,6 +149,10 @@ class AdminLeaseContractCreateSerializer(serializers.Serializer):
     services = serializers.ListField(child=serializers.DictField(), required=False)
     tenure_months = serializers.IntegerField(min_value=1)
     start_date = serializers.DateField(required=False)
+    collection_start_date = serializers.DateField(required=False, allow_null=True)
+    handover_date = serializers.DateField(required=False, allow_null=True)
+    expected_return_date = serializers.DateField(required=False, allow_null=True)
+    overstay_days_basis = serializers.IntegerField(min_value=1, max_value=31, required=False, default=30)
     security_deposit_percent = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, default="20.00")
     monthly_yield_percent = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, default="5.00")
     buyout_amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, allow_null=True)
@@ -203,6 +220,12 @@ class AdminLeaseContractCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         if not attrs.get("items") and not attrs.get("product"):
             raise serializers.ValidationError({"product": "Either product or items list must be provided."})
+        handover = attrs.get("handover_date")
+        expected = attrs.get("expected_return_date")
+        if handover and expected and expected < handover:
+            raise serializers.ValidationError(
+                {"expected_return_date": "Expected return / contract end date cannot be earlier than handover date."}
+            )
         return attrs
 
 

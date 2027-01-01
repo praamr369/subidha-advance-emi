@@ -151,3 +151,109 @@ test("ReviewRequestWhatsAppButton builds webapp and Google review WhatsApp links
     assert.ok(pageSource.includes("customerPhone="), `Missing customerPhone prop in ${relPath}`);
   }
 });
+
+test("rent/lease actual dates setup, amendment, and per-item overstay daily yield UI are wired cleanly", () => {
+  const contractsSvc = readFileSync(join(rootDir, "src/services/contracts.ts"), "utf8");
+  assert.ok(contractsSvc.includes("export async function getContractDates"));
+  assert.ok(contractsSvc.includes("export async function amendContractDates"));
+  assert.ok(contractsSvc.includes("export async function getContractOverstayPreview"));
+  assert.ok(contractsSvc.includes("export async function chargeContractOverstay"));
+
+  const lifecyclePage = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/subscriptions/[id]/lifecycle/page.tsx"),
+    "utf8"
+  );
+  assert.ok(lifecyclePage.includes("Contract Dates Setup & Amendment"));
+  assert.ok(lifecyclePage.includes("Overstay / Holdover Charge (Per-Item Daily Yield from Security Deposit)"));
+  assert.ok(lifecyclePage.includes("amendContractDates("));
+  assert.ok(lifecyclePage.includes("chargeContractOverstay("));
+
+  const createPage = readFileSync(
+    join(rootDir, "src/domains/subscriptions/pages/SubscriptionCreatePage.tsx"),
+    "utf8"
+  );
+  assert.ok(createPage.includes("Actual Dates &amp; Overstay Yield Setup"));
+  assert.ok(createPage.includes("collection_start_date"));
+  assert.ok(createPage.includes("overstay_daily_yield_percent"));
+  assert.ok(createPage.includes("overstay_days_basis"));
+
+  const detailPage = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/subscriptions/[id]/page.tsx"),
+    "utf8"
+  );
+  assert.ok(detailPage.includes("Actual Contract Dates &amp; Overstay Status"));
+  assert.ok(detailPage.includes("currentCollectionStartDate"));
+
+  const settleModal = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/subscriptions/[id]/SettleRentLeaseContractModal.tsx"),
+    "utf8"
+  );
+  assert.ok(settleModal.includes("preview.overstay"));
+
+  const scheduleModal = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/subscriptions/[id]/GenerateRentLeaseLedgerModal.tsx"),
+    "utf8"
+  );
+  assert.ok(scheduleModal.includes("collection_start_date"));
+
+  const printPage = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/rent-lease/contracts/[id]/contract/print/page.tsx"),
+    "utf8"
+  );
+  assert.ok(printPage.includes("contract_terms_bundle"));
+  assert.ok(printPage.includes("Collection Start Date"));
+  assert.ok(printPage.includes("Security Deposit Date"));
+  assert.ok(printPage.includes("Product Handover Date"));
+  assert.ok(printPage.includes("Contract End / Return Due"));
+  assert.ok(printPage.includes("Overstay Daily Yield"));
+  assert.ok(printPage.includes("Security Deposit, Damage Grades &amp; Refund Policy"));
+  assert.ok(printPage.includes("Recorded Overstay Daily Yield Deductions"));
+  assert.ok(printPage.includes("Date Amendment History (Audited)"));
+});
+
+test("Hybrid Gmail SMTP + WhatsApp Universal Party Hub is wired cleanly with SFEMI terminology", () => {
+  const eventsFile = readFileSync(
+    join(rootDir, "src/components/whatsapp/whatsapp-direct-events.ts"),
+    "utf8"
+  );
+  assert.ok(eventsFile.includes('export type CommunicationChannel = "whatsapp" | "email" | "hybrid"'));
+  assert.ok(eventsFile.includes("email?: string"));
+  assert.ok(eventsFile.includes("subscriptionId?: number | null"));
+
+  const svcFile = readFileSync(join(rootDir, "src/services/whatsapp.ts"), "utf8");
+  assert.ok(svcFile.includes("export function getHybridEmailStatus"));
+  assert.ok(svcFile.includes("/reminders/whatsapp/email-status/"));
+  assert.ok(svcFile.includes("export function sendHybridEmail"));
+  assert.ok(svcFile.includes("/reminders/whatsapp/send-email/"));
+
+  const modalFile = readFileSync(
+    join(rootDir, "src/components/whatsapp/WhatsAppDirectSenderModal.tsx"),
+    "utf8"
+  );
+  assert.ok(modalFile.includes("WhatsApp &amp; Gmail Hybrid · Universal Party Hub"));
+  assert.ok(modalFile.includes("Gmail SMTP Ready"));
+  assert.ok(modalFile.includes("/admin/settings/business-setup/email-smtp"));
+  assert.ok(modalFile.includes("Gmail (SMTP)"));
+  assert.ok(modalFile.includes("Hybrid (Both)"));
+  assert.ok(modalFile.includes("Attach PDF Document"));
+  assert.ok(modalFile.includes("Include EMI / Rent Schedule"));
+  assert.ok(modalFile.includes("Send via Gmail (SMTP)"));
+  assert.ok(modalFile.includes("Send Gmail + Open WhatsApp Web"));
+  assert.ok(!modalFile.toLowerCase().includes("lucky plan"));
+  assert.ok(!modalFile.toLowerCase().includes("lucky draw"));
+  assert.ok(!modalFile.toLowerCase().includes("lucky id"));
+
+  const rentPrintPage = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/rent-lease/contracts/[id]/contract/print/page.tsx"),
+    "utf8"
+  );
+  assert.ok(rentPrintPage.includes("email: customer?.email"));
+  assert.ok(rentPrintPage.includes("subscriptionId: subscription.id"));
+
+  const emiPrintPage = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/subscriptions/[id]/contract/print/page.tsx"),
+    "utf8"
+  );
+  assert.ok(emiPrintPage.includes("email: customer?.email"));
+  assert.ok(emiPrintPage.includes("subscriptionId: subscription.id"));
+});

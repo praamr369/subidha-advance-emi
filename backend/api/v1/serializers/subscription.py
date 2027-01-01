@@ -748,4 +748,5 @@ SubscriptionSerializer = SubscriptionListSerializer
 
 class RentLeaseGenerateScheduleSerializer(serializers.Serializer):
     start_date = serializers.DateField(required=True)
+    collection_start_date = serializers.DateField(required=False, allow_null=True)
     deposit_due_date = serializers.DateField(required=False, allow_null=True)

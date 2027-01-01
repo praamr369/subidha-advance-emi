@@ -1,18 +1,24 @@
-"""Admin/cashier API for the click-to-send WhatsApp outbox & Party Hub."""
+"""Admin/cashier API for the click-to-send WhatsApp & Gmail SMTP hybrid Party Hub."""
 from __future__ import annotations
 
+import re
 from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.mail import EmailMultiAlternatives
+from django.core.validators import validate_email
 from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.html import escape
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from api.v1.permissions import IsCashierOrAdmin
+from core.upload_security import UploadValidationError, validate_upload
 from customers.models import Customer
 from reminders.models import WhatsAppEventType, WhatsAppMessage, WhatsAppMessageStatus
 from reminders.services.whatsapp_outbox_service import (
@@ -24,6 +30,446 @@ from reminders.services.whatsapp_outbox_service import (
     queue_whatsapp_message,
     skip_message,
 )
+from subscriptions.models import AuditLog
+from subscriptions.models_email_smtp_settings import EmailSMTPSettings
+from subscriptions.services.audit_service import log_audit
+from subscriptions.services.email_smtp_settings_service import get_active_email_smtp_settings
+
+
+_MAX_EMAIL_ATTACHMENT_BYTES = 10 * 1024 * 1024
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_ALLOWED_UPLOAD_KINDS = frozenset({"pdf", "jpeg", "png", "webp"})
+_KIND_MIME_MAP = {
+    "pdf": "application/pdf",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+}
+
+# Strict internal allowlist for server-side PDF rendering (zero HTTP calls / zero SSRF).
+_INTERNAL_PDF_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("invoice", re.compile(r"^/admin/invoices/(\d+)/pdf/?$")),
+    ("direct_sale", re.compile(r"^/billing/direct-sales/(\d+)/pdf/?$")),
+    ("receipt", re.compile(r"^/admin/receipts/(\d+)/pdf/?$")),
+    ("rent_contract", re.compile(r"^/admin/rent-contracts/(\d+)/pdf/?$")),
+    ("lease_contract", re.compile(r"^/admin/lease-contracts/(\d+)/pdf/?$")),
+    ("subscription_contract", re.compile(r"^/admin/subscriptions/(\d+)/contract-pdf/?$")),
+    ("delivery", re.compile(r"^/admin/deliveries/(\d+)/pdf/?$")),
+    ("return_inspection", re.compile(r"^/admin/returns/(\d+)/inspection-pdf/?$")),
+    ("rent_lease_receipt", re.compile(r"^/admin/rent-lease-receipts/([A-Za-z0-9_-]+)/pdf/?$")),
+    ("salary_payslip", re.compile(r"^/admin/hr/payroll/(\d+)/payslip-pdf/?$")),
+    ("salary_receipt", re.compile(r"^/admin/hr/salary-payments/(\d+)/receipt-pdf/?$")),
+)
+
+
+def _parse_bool_flag(val, *, default: bool = False) -> bool:
+    if val is None or val == "":
+        return default
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() not in {"false", "0", "no", "off"}
+
+
+def _sanitize_pdf_filename(raw_name: str | None, fallback: str) -> str:
+    candidate = (raw_name or "").strip().replace("/", "-").replace("\\", "-")
+    if not candidate:
+        candidate = fallback
+    if candidate.lower().endswith(".pdf"):
+        stem = candidate[:-4]
+    else:
+        stem = candidate
+    safe_stem = _SAFE_FILENAME_RE.sub("-", stem).strip("._-")[:80] or "document"
+    return f"{safe_stem}.pdf"
+
+
+def _auto_contract_pdf_path(subscription) -> str:
+    plan_up = str(getattr(subscription, "plan_type", "") or "").upper()
+    if plan_up == "RENT":
+        return f"/admin/rent-contracts/{subscription.id}/pdf/"
+    if plan_up == "LEASE":
+        return f"/admin/lease-contracts/{subscription.id}/pdf/"
+    return f"/admin/subscriptions/{subscription.id}/contract-pdf/"
+
+
+def _resolve_internal_pdf_attachment(
+    pdf_api_path: str,
+    pdf_filename: str = "",
+) -> tuple[str | None, bytes | None, int | None]:
+    """Resolve an allowlisted internal PDF path directly via Python renderers.
+
+    Raises ``ValueError`` if ``pdf_api_path`` is non-empty and does not match the
+    strict allowlist (blocking external URLs, path traversal, and query tricks).
+    """
+    raw_path = (pdf_api_path or "").strip()
+    if not raw_path:
+        return None, None, None
+    if "://" in raw_path or ".." in raw_path or "?" in raw_path or "#" in raw_path or not raw_path.startswith("/"):
+        raise ValueError("Unsupported or unsafe PDF attachment path.")
+
+    matched_kind = None
+    matched_id = None
+    for kind, pattern in _INTERNAL_PDF_PATTERNS:
+        m = pattern.match(raw_path)
+        if m:
+            matched_kind = kind
+            matched_id = m.group(1)
+            break
+
+    if matched_kind is None or matched_id is None:
+        raise ValueError("PDF attachment path is not in the supported internal document list.")
+
+    from accounting.models import SalaryPayment, SalarySheet
+    from accounting.services.staff_pdf_service import (
+        render_salary_payment_receipt_pdf,
+        render_salary_sheet_payslip_pdf,
+    )
+    from api.v1.views.phase4_finance import _rent_lease_receipt_source
+    from billing.models import BillingInvoice, DirectSale, ReceiptDocument
+    from contracts.models import Subscription
+    from contracts.services.contract_pdf_service import render_advance_emi_contract_pdf
+    from contracts.services.document_pdf_service import (
+        render_delivery_handover_pdf,
+        render_direct_sale_invoice_pdf,
+        render_invoice_pdf,
+        render_lease_contract_pdf,
+        render_receipt_pdf,
+        render_rent_contract_pdf,
+        render_rent_lease_receipt_pdf,
+        render_return_inspection_pdf,
+    )
+    from deliveries.models import SubscriptionDelivery
+    from subscriptions.models import RentLeaseReturnInspection
+
+    if matched_kind == "invoice":
+        inv = BillingInvoice.objects.filter(pk=int(matched_id)).first()
+        if inv is None:
+            return None, None, None
+        doc_no = inv.document_no or f"INV-{inv.id}"
+        return (
+            _sanitize_pdf_filename(pdf_filename, f"invoice-{doc_no}.pdf"),
+            render_invoice_pdf(invoice=inv),
+            inv.subscription_id,
+        )
+
+    if matched_kind == "direct_sale":
+        sale = DirectSale.objects.filter(pk=int(matched_id)).first()
+        if sale is None:
+            return None, None, None
+        sale_no = sale.sale_no or f"DS-{sale.id}"
+        return (
+            _sanitize_pdf_filename(pdf_filename, f"invoice-{sale_no}.pdf"),
+            render_direct_sale_invoice_pdf(direct_sale=sale),
+            None,
+        )
+
+    if matched_kind == "receipt":
+        receipt = ReceiptDocument.objects.filter(pk=int(matched_id)).first()
+        if receipt is None:
+            return None, None, None
+        rcpt_no = receipt.receipt_no or f"RCT-{receipt.id}"
+        return (
+            _sanitize_pdf_filename(pdf_filename, f"receipt-{rcpt_no}.pdf"),
+            render_receipt_pdf(receipt=receipt),
+            getattr(receipt, "subscription_id", None),
+        )
+
+    if matched_kind == "rent_contract":
+        sub = Subscription.objects.select_related("rent_profile").filter(pk=int(matched_id)).first()
+        if sub is None or getattr(sub, "rent_profile", None) is None:
+            return None, None, sub.id if sub else None
+        ref = sub.subscription_number or f"SUB-{sub.id}"
+        return (
+            _sanitize_pdf_filename(pdf_filename, f"contract-{ref}.pdf"),
+            render_rent_contract_pdf(contract=sub.rent_profile),
+            sub.id,
+        )
+
+    if matched_kind == "lease_contract":
+        sub = Subscription.objects.select_related("lease_profile").filter(pk=int(matched_id)).first()
+        if sub is None or getattr(sub, "lease_profile", None) is None:
+            return None, None, sub.id if sub else None
+        ref = sub.subscription_number or f"SUB-{sub.id}"
+        return (
+            _sanitize_pdf_filename(pdf_filename, f"contract-{ref}.pdf"),
+            render_lease_contract_pdf(contract=sub.lease_profile),
+            sub.id,
+        )
+
+    if matched_kind == "subscription_contract":
+        sub = Subscription.objects.select_related("rent_profile", "lease_profile").filter(pk=int(matched_id)).first()
+        if sub is None:
+            return None, None, None
+        ref = sub.subscription_number or f"SUB-{sub.id}"
+        plan_up = str(sub.plan_type).upper()
+        if plan_up == "RENT" and getattr(sub, "rent_profile", None) is not None:
+            pdf_bytes = render_rent_contract_pdf(contract=sub.rent_profile)
+        elif plan_up == "LEASE" and getattr(sub, "lease_profile", None) is not None:
+            pdf_bytes = render_lease_contract_pdf(contract=sub.lease_profile)
+        else:
+            pdf_bytes = render_advance_emi_contract_pdf(subscription=sub)
+        return _sanitize_pdf_filename(pdf_filename, f"contract-{ref}.pdf"), pdf_bytes, sub.id
+
+    if matched_kind == "delivery":
+        delivery = SubscriptionDelivery.objects.select_related("subscription").filter(pk=int(matched_id)).first()
+        if delivery is None:
+            return None, None, None
+        ref = delivery.delivery_reference or f"DLV-{delivery.id}"
+        return (
+            _sanitize_pdf_filename(pdf_filename, f"delivery-{ref}.pdf"),
+            render_delivery_handover_pdf(delivery=delivery),
+            delivery.subscription_id,
+        )
+
+    if matched_kind == "return_inspection":
+        insp = RentLeaseReturnInspection.objects.select_related("subscription").filter(pk=int(matched_id)).first()
+        if insp is None:
+            return None, None, None
+        return (
+            _sanitize_pdf_filename(pdf_filename, f"return-inspection-{insp.id}.pdf"),
+            render_return_inspection_pdf(return_or_inspection_record=insp),
+            insp.subscription_id,
+        )
+
+    if matched_kind == "rent_lease_receipt":
+        tx, kind = _rent_lease_receipt_source(matched_id)
+        if tx is None:
+            return None, None, None
+        return (
+            _sanitize_pdf_filename(pdf_filename, f"receipt-{matched_id}.pdf"),
+            render_rent_lease_receipt_pdf(transaction=tx, kind=kind),
+            getattr(tx, "subscription_id", None),
+        )
+
+    if matched_kind == "salary_payslip":
+        sheet = (
+            SalarySheet.objects.select_related(
+                "employee", "employee__branch", "payroll_period", "posted_journal_entry"
+            )
+            .prefetch_related("lines", "salary_payments")
+            .filter(pk=int(matched_id))
+            .first()
+        )
+        if sheet is None:
+            return None, None, None
+        return (
+            _sanitize_pdf_filename(pdf_filename, f"salary-slip-{sheet.year}-{int(sheet.month):02d}.pdf"),
+            render_salary_sheet_payslip_pdf(salary_sheet=sheet),
+            None,
+        )
+
+    if matched_kind == "salary_receipt":
+        payment = (
+            SalaryPayment.objects.select_related(
+                "salary_sheet", "salary_sheet__employee", "branch", "finance_account", "posted_journal_entry"
+            )
+            .prefetch_related("salary_sheet__salary_payments")
+            .filter(pk=int(matched_id))
+            .first()
+        )
+        if payment is None:
+            return None, None, None
+        return (
+            _sanitize_pdf_filename(pdf_filename, f"salary-receipt-{payment.id}.pdf"),
+            render_salary_payment_receipt_pdf(salary_payment=payment),
+            None,
+        )
+
+    return None, None, None
+
+
+def _build_subscription_schedule_sections(subscription) -> tuple[str, str, int]:
+    """Build plain-text and HTML-escaped payment/EMI schedule tables for a subscription."""
+    if subscription is None:
+        return "", "", 0
+
+    from contracts.services.rent_lease_billing_service import get_contract_dates_snapshot
+    from payments.models import Emi, RentLeaseBillingDemand
+
+    plan_up = str(getattr(subscription, "plan_type", "") or "").upper()
+    ref = getattr(subscription, "subscription_number", None) or f"SUB-{subscription.id}"
+
+    if plan_up in {"RENT", "LEASE"}:
+        dates = get_contract_dates_snapshot(subscription) or {}
+        demands = list(
+            RentLeaseBillingDemand.objects.filter(subscription=subscription).order_by("due_date", "id")[:60]
+        )
+        date_items = [
+            ("Rent / Lease Start", dates.get("rent_start_date")),
+            ("Collection Start", dates.get("collection_start_date")),
+            ("Security Deposit Date", dates.get("security_deposit_date")),
+            ("Handover Date", dates.get("handover_date")),
+            ("Contract End / Expected Return", dates.get("expected_return_date")),
+            ("Actual Return", dates.get("actual_return_date")),
+            ("Overstay Days Basis", f"{dates['overstay_days_basis']} days/month" if dates.get("overstay_days_basis") else None),
+        ]
+        date_items = [(label, str(val)) for label, val in date_items if val]
+
+        plain_lines = [f"--- {plan_up} CONTRACT DATES & SCHEDULE ({ref}) ---"]
+        for label, val in date_items:
+            plain_lines.append(f"{label}: {val}")
+        if demands:
+            plain_lines.append("Type | Due Date | Amount (INR) | Collected | Balance | Status")
+            for dm in demands:
+                bal = max(Decimal("0.00"), (dm.amount or Decimal("0.00")) - (dm.collected_amount or Decimal("0.00")))
+                plain_lines.append(
+                    f"{dm.demand_type} | {dm.due_date} | {_fmt_amt(dm.amount)} | "
+                    f"{_fmt_amt(dm.collected_amount)} | {_fmt_amt(bal)} | {dm.status}"
+                )
+
+        dates_html = ""
+        if date_items:
+            rows = "".join(
+                f"<tr><td style=\"padding:6px 10px;border:1px solid #e2e8f0;color:#475569;font-size:12px;\">{escape(label)}</td>"
+                f"<td style=\"padding:6px 10px;border:1px solid #e2e8f0;font-weight:600;color:#0f172a;font-size:12px;\">{escape(val)}</td></tr>"
+                for label, val in date_items
+            )
+            dates_html = (
+                "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" "
+                "style=\"width:100%;border-collapse:collapse;margin:8px 0 12px 0;\">"
+                f"{rows}</table>"
+            )
+
+        sched_html = ""
+        if demands:
+            d_rows = []
+            for dm in demands:
+                bal = max(Decimal("0.00"), (dm.amount or Decimal("0.00")) - (dm.collected_amount or Decimal("0.00")))
+                d_rows.append(
+                    "<tr>"
+                    f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">{escape(str(dm.demand_type))}</td>"
+                    f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">{escape(str(dm.due_date))}</td>"
+                    f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;text-align:right;\">{escape(_fmt_amt(dm.amount))}</td>"
+                    f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;text-align:right;\">{escape(_fmt_amt(dm.collected_amount))}</td>"
+                    f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;text-align:right;\">{escape(_fmt_amt(bal))}</td>"
+                    f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">{escape(str(dm.status))}</td>"
+                    "</tr>"
+                )
+            sched_html = (
+                "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" "
+                "style=\"width:100%;border-collapse:collapse;margin-top:8px;\">"
+                "<thead><tr style=\"background:#f1f5f9;color:#0f172a;font-size:12px;\">"
+                "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:left;\">Type</th>"
+                "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:left;\">Due Date</th>"
+                "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:right;\">Amount (INR)</th>"
+                "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:right;\">Collected</th>"
+                "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:right;\">Balance</th>"
+                "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:left;\">Status</th>"
+                f"</tr></thead><tbody>{''.join(d_rows)}</tbody></table>"
+            )
+
+        if not date_items and not demands:
+            return "", "", 0
+
+        html_block = (
+            "<div style=\"margin-top:16px;\">"
+            f"<h3 style=\"margin:0 0 6px 0;font-size:14px;color:#0f172a;\">{escape(plan_up)} Contract Dates &amp; Payment Schedule ({escape(ref)})</h3>"
+            f"{dates_html}{sched_html}</div>"
+        )
+        return "\n".join(plain_lines), html_block, len(demands)
+
+    # Default: SFEMI Advance EMI schedule
+    emis = list(Emi.objects.filter(subscription=subscription).order_by("month_no")[:60])
+    if not emis:
+        return "", "", 0
+
+    plain_lines = [f"--- SFEMI PAYMENT SCHEDULE ({ref}) ---", "Month | Due Date | Amount (INR) | Status"]
+    html_rows = []
+    for emi in emis:
+        plain_lines.append(f"Month {emi.month_no} | {emi.due_date} | {_fmt_amt(emi.amount)} | {emi.status}")
+        html_rows.append(
+            "<tr>"
+            f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">Month {escape(str(emi.month_no))}</td>"
+            f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">{escape(str(emi.due_date))}</td>"
+            f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;text-align:right;\">{escape(_fmt_amt(emi.amount))}</td>"
+            f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">{escape(str(emi.status))}</td>"
+            "</tr>"
+        )
+
+    html_block = (
+        "<div style=\"margin-top:16px;\">"
+        f"<h3 style=\"margin:0 0 6px 0;font-size:14px;color:#0f172a;\">SFEMI Payment Schedule ({escape(ref)})</h3>"
+        "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" "
+        "style=\"width:100%;border-collapse:collapse;margin-top:8px;\">"
+        "<thead><tr style=\"background:#f1f5f9;color:#0f172a;font-size:12px;\">"
+        "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:left;\">Month</th>"
+        "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:left;\">Due Date</th>"
+        "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:right;\">Amount (INR)</th>"
+        "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:left;\">Status</th>"
+        f"</tr></thead><tbody>{''.join(html_rows)}</tbody></table></div>"
+    )
+    return "\n".join(plain_lines), html_block, len(emis)
+
+
+def _default_email_subject(*, event_type: str, ref: str, plan_label: str, product: str) -> str:
+    ev = (event_type or "").strip().upper()
+    ref_part = f" — {ref.strip()}" if (ref or "").strip() else ""
+    label_map = {
+        "BILL_INVOICE": "Tax Invoice / Bill",
+        "PAYMENT_RECEIPT": "Payment Receipt",
+        "CONTRACT_CREATED": f"{(plan_label or 'SFEMI').strip()} Contract",
+        "CONTRACT_ACTIVATED": f"{(plan_label or 'SFEMI').strip()} Contract & Schedule",
+        "DUE_REMINDER": "Payment Due Reminder",
+        "OUTSTANDING_REMINDER": "Outstanding Balance Reminder",
+        "RENT_RECURRING_REMINDER": "Monthly Rent Reminder",
+        "SFEMI_BATCH_ENTRY": "SFEMI Batch Enrollment Confirmation",
+        "SFEMI_GROUP_PROMOTION": "SFEMI Monthly Promotional Benefit Update",
+        "SFEMI_GROUP_DUE": "SFEMI Monthly Due Reminder",
+        "DELIVERY_SCHEDULED": "Delivery Scheduled",
+        "DELIVERED": "Product Handover Confirmation",
+        "STAFF_SALARY_PAYMENT": "Salary Payment Receipt",
+        "STAFF_PAYSLIP": "Monthly Salary Slip",
+        "VENDOR_PO": "Purchase Order",
+        "VENDOR_PURCHASE_BILL": "Purchase Bill Update",
+    }
+    base = label_map.get(ev, (product or "Message from Subidha Furniture").strip())
+    return f"Subidha Furniture: {base}{ref_part}"[:180]
+
+
+def _build_email_html(
+    *,
+    subject: str,
+    text: str,
+    from_name: str,
+    schedule_html: str,
+    attached_files: list[str],
+    ref: str,
+) -> str:
+    brand = escape(from_name or "Subidha Furniture")
+    safe_body = escape(text).replace("\n", "<br>")
+    ref_badge = (
+        f"<div style=\"font-size:12px;color:#e2e8f0;margin-top:4px;\">Reference: {escape(ref)}</div>"
+        if (ref or "").strip()
+        else ""
+    )
+    attach_html = ""
+    if attached_files:
+        items = "".join(
+            f"<li style=\"margin:2px 0;font-size:12px;color:#334155;\">{escape(fn)}</li>"
+            for fn in attached_files
+        )
+        attach_html = (
+            "<div style=\"margin-top:16px;padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;\">"
+            "<div style=\"font-size:12px;font-weight:600;color:#0f172a;margin-bottom:4px;\">Attached Documents</div>"
+            f"<ul style=\"margin:0;padding-left:18px;\">{items}</ul></div>"
+        )
+
+    return (
+        "<!doctype html><html><body style=\"margin:0;padding:16px;background:#f1f5f9;"
+        "font-family:Arial,Helvetica,sans-serif;color:#0f172a;\">"
+        "<div style=\"max-width:680px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;"
+        "border-radius:12px;overflow:hidden;\">"
+        "<div style=\"background:#543310;color:#ffffff;padding:16px 20px;\">"
+        f"<div style=\"font-size:18px;font-weight:700;letter-spacing:0.2px;\">{brand}</div>"
+        f"{ref_badge}</div>"
+        "<div style=\"padding:20px;\">"
+        f"<div style=\"font-size:14px;line-height:1.6;color:#1e293b;\">{safe_body}</div>"
+        f"{schedule_html}"
+        f"{attach_html}"
+        "<div style=\"margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;"
+        f"font-size:11px;color:#64748b;\">Sent via {brand} official Gmail SMTP system. "
+        "Please reply directly to this email if you need assistance.</div>"
+        "</div></div></body></html>"
+    )
 
 User = get_user_model()
 
@@ -76,6 +522,7 @@ def _search_customers_and_snapshots(q: str, limit: int = 18) -> list[dict]:
         seen_keys.add((phone_norm, (c.name or "").strip().lower()))
         has_active_login = bool(getattr(c, "user_id", None) and getattr(getattr(c, "user", None), "is_active", False))
         username = getattr(getattr(c, "user", None), "username", "") or c.phone
+        cust_email = (getattr(getattr(c, "user", None), "email", "") or "").strip() if getattr(c, "user_id", None) else ""
         results.append(
             {
                 "id": c.id,
@@ -86,6 +533,7 @@ def _search_customers_and_snapshots(q: str, limit: int = 18) -> list[dict]:
                 "source_label": "Registered Customer" if has_active_login else "Offline / Unregistered Customer",
                 "name": c.name,
                 "phone": c.phone,
+                "email": cust_email,
                 "username": username if has_active_login else "",
                 "code": getattr(c, "customer_code", None) or f"CUST-{c.id}",
                 "subtitle": f"{c.phone or 'No phone'} · {c.city or 'On file'} · {'Portal Active' if has_active_login else 'Message Only'}",
@@ -116,6 +564,11 @@ def _search_customers_and_snapshots(q: str, limit: int = 18) -> list[dict]:
             and getattr(ds.customer, "user_id", None)
             and getattr(ds.customer.user, "is_active", False)
         )
+        ds_email = (
+            (getattr(getattr(ds.customer, "user", None), "email", "") or "").strip()
+            if (ds.customer_id and getattr(ds.customer, "user_id", None))
+            else ""
+        )
         results.append(
             {
                 "id": None,
@@ -127,6 +580,7 @@ def _search_customers_and_snapshots(q: str, limit: int = 18) -> list[dict]:
                 "source_label": "Walk-in / Direct Sale Customer",
                 "name": snap_name or "Walk-in Customer",
                 "phone": snap_phone,
+                "email": ds_email,
                 "username": "",
                 "code": ds.sale_no or f"DS-{ds.id}",
                 "subtitle": f"{snap_phone or 'No phone'} · Bill {ds.sale_no or ds.id} · Due ₹{_fmt_amt(ds.balance_total)}",
@@ -152,6 +606,11 @@ def _search_customers_and_snapshots(q: str, limit: int = 18) -> list[dict]:
             and getattr(op.customer, "user_id", None)
             and getattr(op.customer.user, "is_active", False)
         )
+        leg_email = (
+            (getattr(getattr(op.customer, "user", None), "email", "") or "").strip()
+            if (op.customer_id and getattr(op.customer, "user_id", None))
+            else ""
+        )
         results.append(
             {
                 "id": op.customer_id,
@@ -163,6 +622,7 @@ def _search_customers_and_snapshots(q: str, limit: int = 18) -> list[dict]:
                 "source_label": "Legacy / Migrated Customer",
                 "name": op.customer_name,
                 "phone": op.phone,
+                "email": leg_email,
                 "username": "",
                 "code": f"LEG-{op.id}",
                 "subtitle": f"{op.phone or 'No phone'} · Legacy Bal ₹{_fmt_amt(bal)}",
@@ -198,6 +658,7 @@ def _search_vendors(q: str, limit: int = 20) -> list[dict]:
                 "source_label": "Vendor / Supplier",
                 "name": v.display_name or v.name,
                 "phone": phone,
+                "email": (getattr(v, "email", "") or "").strip(),
                 "code": v.vendor_code or f"VND-{v.id}",
                 "subtitle": f"{phone or 'No phone'} · {v.vendor_code or f'VND-{v.id}'}",
             }
@@ -231,6 +692,7 @@ def _search_partners(q: str, limit: int = 20) -> list[dict]:
                 "source_label": "Partner / Agent",
                 "name": full,
                 "phone": getattr(u, "phone", "") or "",
+                "email": (getattr(u, "email", "") or "").strip(),
                 "username": u.username,
                 "code": f"PRT-{u.id}",
                 "customer_count": cust_count,
@@ -255,7 +717,9 @@ def _search_staff(q: str, limit: int = 20) -> list[dict]:
     out = []
     for emp in qs[:limit]:
         identity = getattr(emp, "staff_identity", None)
-        username = getattr(getattr(identity, "user", None), "username", "") if identity else ""
+        identity_user = getattr(identity, "user", None) if identity else None
+        username = getattr(identity_user, "username", "") if identity_user else ""
+        staff_email = (getattr(identity_user, "email", "") or "").strip() if identity_user else ""
         out.append(
             {
                 "id": emp.id,
@@ -264,6 +728,7 @@ def _search_staff(q: str, limit: int = 20) -> list[dict]:
                 "source_label": "Staff / Employee",
                 "name": emp.name,
                 "phone": emp.phone or "",
+                "email": staff_email,
                 "username": username,
                 "code": emp.employee_code,
                 "subtitle": f"{emp.employee_code} · {emp.designation or 'Staff'} · {emp.phone or 'No phone'}",
@@ -616,6 +1081,9 @@ def _customer_documents_payload(*, party_id: int | None, phone: str, name: str, 
     return {
         "role": "CUSTOMER",
         "is_registered": is_registered_portal,
+        "email": (getattr(getattr(customer, "user", None), "email", "") or "").strip()
+        if (customer is not None and getattr(customer, "user_id", None))
+        else "",
         "credentials": credentials,
         "bills_invoices": bills,
         "receipts": receipts,
@@ -706,6 +1174,7 @@ def _vendor_documents_payload(*, party_id: int | None, origin: str) -> dict:
 
     return {
         "role": "VENDOR",
+        "email": (getattr(vendor, "email", "") or "").strip(),
         "vendor_pos": pos,
         "vendor_bills": bills,
         "vendor_payments": payments,
@@ -797,6 +1266,7 @@ def _partner_documents_payload(*, party_id: int | None, origin: str) -> dict:
 
     return {
         "role": "PARTNER",
+        "email": (getattr(partner, "email", "") or "").strip(),
         "partner_customers": customers_list,
         "customer_count": len(customers_list),
         "active_contracts": active_contracts_total,
@@ -882,9 +1352,12 @@ def _staff_documents_payload(*, party_id: int | None, origin: str) -> dict:
         )
 
     identity = getattr(emp, "staff_identity", None)
-    username = getattr(getattr(identity, "user", None), "username", "") if identity else ""
+    identity_user = getattr(identity, "user", None) if identity else None
+    username = getattr(identity_user, "username", "") if identity_user else ""
+    staff_email = (getattr(identity_user, "email", "") or "").strip() if identity_user else ""
     return {
         "role": "STAFF",
+        "email": staff_email,
         "staff_payslips": payslips,
         "staff_salary_payments": salary_payments,
         "staff_advances": advances,
@@ -1177,3 +1650,248 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
         data["link"] = build_wa_me_link(message.phone_e164, message.body)
         data["web_link"] = build_whatsapp_web_link(message.phone_e164, message.body)
         return Response(data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["get"], url_path="email-status")
+    def email_status(self, request):
+        """Read-only Gmail SMTP readiness indicator for the hybrid Party Hub."""
+        settings_obj = EmailSMTPSettings.objects.filter(is_active=True).first()
+        configured = bool(
+            settings_obj
+            and settings_obj.smtp_username
+            and settings_obj.has_app_password
+        )
+        enabled = bool(settings_obj and settings_obj.is_enabled and configured)
+        reason = ""
+        if not settings_obj:
+            reason = "SMTP settings have not been configured yet."
+        elif not configured:
+            reason = "Add a Gmail address and app password in Email SMTP settings."
+        elif not settings_obj.is_enabled:
+            reason = "Gmail SMTP is saved but currently disabled."
+
+        return Response(
+            {
+                "enabled": enabled,
+                "configured": configured,
+                "smtp_host": settings_obj.smtp_host if settings_obj else "smtp.gmail.com",
+                "from_email": settings_obj.effective_from_email if (settings_obj and configured) else "",
+                "from_name": (settings_obj.from_name or "Subidha Furniture") if settings_obj else "Subidha Furniture",
+                "settings_path": "/admin/settings/business-setup/email-smtp",
+                "reason": reason,
+            }
+        )
+
+    @action(detail=False, methods=["post"], url_path="send-email")
+    def send_email(self, request):
+        """Send an invoice, contract, EMI/rent schedule, or message via configured Gmail SMTP."""
+        from contracts.models import Subscription
+
+        settings_obj = get_active_email_smtp_settings()
+        if settings_obj is None or not settings_obj.smtp_username or not settings_obj.has_app_password:
+            return Response(
+                {
+                    "detail": (
+                        "Gmail SMTP is not enabled or configured yet. "
+                        "Enable it under Settings → Business Setup → Email SMTP."
+                    ),
+                    "code": "SMTP_NOT_ENABLED",
+                    "settings_path": "/admin/settings/business-setup/email-smtp",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        recipient_email = str(request.data.get("email") or "").strip()
+        try:
+            validate_email(recipient_email)
+        except DjangoValidationError:
+            return Response(
+                {"detail": "Please enter a valid Gmail / email address."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        text = str(request.data.get("text") or "").strip()
+        if not text:
+            return Response(
+                {"detail": "Message body cannot be empty."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        event_type = str(request.data.get("event_type") or WhatsAppEventType.CUSTOM).strip()
+        recipient_name = str(request.data.get("name") or request.data.get("recipient_name") or "").strip()
+        phone = str(request.data.get("phone") or "").strip()
+        ref = str(request.data.get("ref") or "").strip()
+        plan_label = str(request.data.get("plan_label") or "").strip()
+        product = str(request.data.get("product") or "").strip()
+        source_model = str(request.data.get("source_model") or "HybridCommunicator").strip()
+        source_id = str(request.data.get("source_id") or "").strip()
+        attach_pdf = _parse_bool_flag(request.data.get("attach_pdf"), default=True)
+        include_schedule = _parse_bool_flag(request.data.get("include_schedule"), default=True)
+        also_queue_whatsapp = _parse_bool_flag(request.data.get("also_queue_whatsapp"), default=False)
+        send_push = _parse_bool_flag(request.data.get("send_push"), default=True)
+        language = str(request.data.get("language") or "en").strip().lower()
+
+        customer_id = request.data.get("customer")
+        customer = (
+            Customer.objects.filter(pk=int(customer_id)).first()
+            if (customer_id and str(customer_id).isdigit())
+            else None
+        )
+
+        subscription_id = request.data.get("subscription")
+        subscription = None
+        if subscription_id and str(subscription_id).isdigit():
+            subscription = Subscription.objects.filter(pk=int(subscription_id)).first()
+        elif source_model.lower() == "subscription" and source_id.isdigit():
+            subscription = Subscription.objects.filter(pk=int(source_id)).first()
+
+        pdf_api_path = str(request.data.get("pdf_api_path") or "").strip()
+        pdf_filename = str(request.data.get("pdf_filename") or "").strip()
+        if not pdf_api_path and subscription is not None and attach_pdf:
+            pdf_api_path = _auto_contract_pdf_path(subscription)
+
+        attachments: list[tuple[str, bytes, str]] = []
+        attached_files: list[str] = []
+        linked_sub_id: int | None = None
+
+        if attach_pdf and pdf_api_path:
+            try:
+                safe_name, pdf_bytes, linked_sub_id = _resolve_internal_pdf_attachment(
+                    pdf_api_path, pdf_filename
+                )
+            except ValueError as exc:
+                return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            if safe_name and pdf_bytes:
+                attachments.append((safe_name, pdf_bytes, "application/pdf"))
+                attached_files.append(safe_name)
+
+        if subscription is None and linked_sub_id is not None:
+            subscription = Subscription.objects.filter(pk=linked_sub_id).first()
+
+        uploaded_file = request.FILES.get("attachment")
+        if uploaded_file is not None:
+            try:
+                detected_kind = validate_upload(
+                    uploaded_file,
+                    allowed_kinds=_ALLOWED_UPLOAD_KINDS,
+                    max_bytes=_MAX_EMAIL_ATTACHMENT_BYTES,
+                    label="email attachment",
+                )
+            except UploadValidationError as exc:
+                return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            file_bytes = uploaded_file.read()
+            mime = _KIND_MIME_MAP.get(detected_kind, "application/octet-stream")
+            attachments.append((uploaded_file.name, file_bytes, mime))
+            attached_files.append(uploaded_file.name)
+
+        schedule_plain = ""
+        schedule_html = ""
+        schedule_rows = 0
+        if include_schedule and subscription is not None:
+            schedule_plain, schedule_html, schedule_rows = _build_subscription_schedule_sections(subscription)
+
+        subject = str(request.data.get("subject") or "").strip() or _default_email_subject(
+            event_type=event_type,
+            ref=ref or (getattr(subscription, "subscription_number", "") if subscription else ""),
+            plan_label=plan_label or (getattr(subscription, "plan_type", "") if subscription else ""),
+            product=product,
+        )
+
+        from_name = (settings_obj.from_name or "Subidha Furniture").strip()
+        from_email = (
+            f"{from_name} <{settings_obj.effective_from_email}>"
+            if from_name
+            else settings_obj.effective_from_email
+        )
+
+        plain_body = f"{text}\n\n{schedule_plain}" if schedule_plain else text
+        html_body = _build_email_html(
+            subject=subject,
+            text=text,
+            from_name=from_name,
+            schedule_html=schedule_html,
+            attached_files=attached_files,
+            ref=ref or (getattr(subscription, "subscription_number", "") if subscription else ""),
+        )
+
+        email_msg = EmailMultiAlternatives(
+            subject=subject,
+            body=plain_body,
+            from_email=from_email,
+            to=[recipient_email],
+        )
+        email_msg.attach_alternative(html_body, "text/html")
+        for fname, content, mime in attachments:
+            email_msg.attach(fname, content, mime)
+
+        try:
+            email_msg.send(fail_silently=False)
+        except Exception as exc:
+            log_audit(
+                action_type=AuditLog.ActionType.EMAIL_SMTP_TEST_SENT,
+                instance=settings_obj,
+                performed_by=request.user,
+                metadata={
+                    "event": "HYBRID_COMMUNICATION_EMAIL_FAILED",
+                    "recipient_email": recipient_email,
+                    "subject": subject,
+                    "event_type": event_type,
+                    "error": str(exc)[:300],
+                },
+            )
+            return Response(
+                {"detail": f"Failed to send email via Gmail SMTP: {exc}"},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        wa_payload = None
+        if also_queue_whatsapp:
+            target_phone = phone or (customer.phone if customer else "")
+            if target_phone:
+                wa_msg = queue_whatsapp_message(
+                    event_type=event_type,
+                    customer=customer,
+                    subscription=subscription,
+                    phone=target_phone,
+                    context={"text": text, "name": recipient_name or (customer.name if customer else "")},
+                    source_model=source_model,
+                    source_id=source_id,
+                    language=language,
+                    send_push=send_push,
+                )
+                if wa_msg is not None:
+                    wa_payload = self.get_serializer(wa_msg).data
+                    wa_payload["link"] = build_wa_me_link(wa_msg.phone_e164, wa_msg.body)
+                    wa_payload["web_link"] = build_whatsapp_web_link(wa_msg.phone_e164, wa_msg.body)
+
+        log_audit(
+            action_type=AuditLog.ActionType.EMAIL_SMTP_TEST_SENT,
+            instance=settings_obj,
+            performed_by=request.user,
+            metadata={
+                "event": "HYBRID_COMMUNICATION_EMAIL_SENT",
+                "recipient_email": recipient_email,
+                "subject": subject,
+                "event_type": event_type,
+                "attached_files": attached_files,
+                "schedule_included": bool(schedule_plain),
+                "schedule_rows": schedule_rows,
+                "subscription_id": subscription.id if subscription else None,
+                "source_model": source_model,
+                "source_id": source_id,
+                "also_queued_whatsapp": bool(wa_payload),
+            },
+        )
+
+        return Response(
+            {
+                "email_sent": True,
+                "recipient_email": recipient_email,
+                "subject": subject,
+                "from_email": settings_obj.effective_from_email,
+                "attached_files": attached_files,
+                "schedule_included": bool(schedule_plain),
+                "schedule_rows": schedule_rows,
+                "whatsapp_message": wa_payload,
+            },
+            status=status.HTTP_200_OK,
+        )

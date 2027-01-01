@@ -807,3 +807,124 @@ def post_security_deposit_rent_offset(
         "entry_no": getattr(journal, "entry_no", None),
         "reason": "Rent offset posted to the canonical accounting bridge." if created else "Rent offset already posted.",
     }
+
+
+PURPOSE_SECURITY_DEPOSIT_OVERSTAY_CHARGE = "SECURITY_DEPOSIT_OVERSTAY_CHARGE"
+
+
+def post_security_deposit_overstay_charge(
+    deposit_tx: RentLeaseDepositTransaction, *, performed_by=None
+) -> dict[str, Any]:
+    """Post a security-deposit overstay/holdover daily yield charge to the canonical bridge.
+
+    ``Dr Security Deposit Liability / Cr Rent or Lease Income`` for a
+    ``RentLeaseDepositTransaction`` of type ``OVERSTAY_CHARGE``. Idempotent on
+    ``(RentLeaseDepositTransaction, id, SECURITY_DEPOSIT_OVERSTAY_CHARGE)``.
+    Kept strictly separate from Damage Recovery Income.
+    """
+    if deposit_tx is None or not getattr(deposit_tx, "pk", None):
+        raise ValidationError("A persisted deposit transaction is required for bridge posting.")
+
+    if deposit_tx.transaction_type != RentLeaseDepositTransactionType.OVERSTAY_CHARGE:
+        return {
+            "purpose": PURPOSE_SECURITY_DEPOSIT_OVERSTAY_CHARGE,
+            "status": "SKIPPED",
+            "source_model": DAMAGE_DEDUCTION_SOURCE_MODEL,
+            "source_id": deposit_tx.id,
+            "reason": "Only OVERSTAY_CHARGE deposit transactions post an overstay charge.",
+        }
+
+    amount = _money(deposit_tx.amount)
+    if amount <= MONEY_ZERO:
+        return {
+            "purpose": PURPOSE_SECURITY_DEPOSIT_OVERSTAY_CHARGE,
+            "status": "SKIPPED",
+            "source_model": DAMAGE_DEDUCTION_SOURCE_MODEL,
+            "source_id": deposit_tx.id,
+            "reason": "Overstay charge amount must be greater than zero.",
+        }
+
+    bridge_state = get_rent_lease_posting_bridge_state(
+        readiness={"status": "READY", "mapping_ready": True}
+    )
+    if not bridge_state.get("posting_bridge_ready"):
+        return {
+            "purpose": PURPOSE_SECURITY_DEPOSIT_OVERSTAY_CHARGE,
+            "status": "DEFERRED",
+            "source_model": DAMAGE_DEDUCTION_SOURCE_MODEL,
+            "source_id": deposit_tx.id,
+            "reason": bridge_state.get("blocked_reason")
+            or "Rent/lease posting bridge is not approved.",
+        }
+
+    subscription = deposit_tx.subscription
+    mapping = ensure_premade_rent_lease_accounting_setup(performed_by=performed_by)
+    debit_account = mapping.deposit_liability_account
+    credit_account = (
+        mapping.lease_income_account
+        if str(subscription.plan_type) == "LEASE" and getattr(mapping, "lease_income_account_id", None)
+        else getattr(mapping, "rent_income_account", None) or mapping.monthly_income_account
+    )
+
+    event_date = deposit_tx.transaction_date or (
+        deposit_tx.created_at.date() if deposit_tx.created_at else timezone.localdate()
+    )
+    try:
+        journal, created = post_bridge_entry(
+            source_instance=deposit_tx,
+            purpose=PURPOSE_SECURITY_DEPOSIT_OVERSTAY_CHARGE,
+            entry_date=event_date,
+            memo=(
+                "Security deposit overstay daily yield charge for "
+                f"{subscription.subscription_number or subscription.id}"
+            ),
+            lines=[
+                {
+                    "chart_account": debit_account,
+                    "debit_amount": amount,
+                    "credit_amount": MONEY_ZERO,
+                    "description": "Security deposit liability (overstay daily yield charge)",
+                },
+                {
+                    "chart_account": credit_account,
+                    "debit_amount": MONEY_ZERO,
+                    "credit_amount": amount,
+                    "description": "Rent/lease overstay holdover income from security deposit",
+                },
+            ],
+            voucher_type=RENT_LEASE_VOUCHER_TYPE,
+            source_type=PURPOSE_SECURITY_DEPOSIT_OVERSTAY_CHARGE,
+            source_reference=deposit_tx.transaction_number,
+            source_document_no=deposit_tx.transaction_number,
+            source_event_date=event_date,
+            trace_metadata={
+                "subscription_id": subscription.id,
+                "deposit_transaction_id": deposit_tx.id,
+                "amount": f"{amount:.2f}",
+                "overstay_days": (deposit_tx.metadata or {}).get("overstay_days"),
+                "as_of_date": (deposit_tx.metadata or {}).get("as_of_date"),
+            },
+            posted_by=performed_by,
+        )
+    except (ValidationError, ValueError) as exc:
+        return {
+            "purpose": PURPOSE_SECURITY_DEPOSIT_OVERSTAY_CHARGE,
+            "status": "BLOCKED",
+            "source_model": DAMAGE_DEDUCTION_SOURCE_MODEL,
+            "source_id": deposit_tx.id,
+            "reason": _first_error_message(exc),
+        }
+
+    return {
+        "purpose": PURPOSE_SECURITY_DEPOSIT_OVERSTAY_CHARGE,
+        "status": "POSTED" if created else "ALREADY_POSTED",
+        "source_model": DAMAGE_DEDUCTION_SOURCE_MODEL,
+        "source_id": deposit_tx.id,
+        "journal_entry_id": journal.id,
+        "entry_no": getattr(journal, "entry_no", None),
+        "reason": (
+            "Overstay charge posted to the canonical accounting bridge."
+            if created
+            else "Overstay charge already posted."
+        ),
+    }

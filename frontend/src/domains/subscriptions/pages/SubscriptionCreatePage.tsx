@@ -103,6 +103,7 @@ export type ContractBasketItem = {
   quantity: number;
   unit_base_price: string;
   monthly_yield_percent: string;
+  overstay_daily_yield_percent?: string;
   security_deposit_percent: string;
   security_deposit_amount?: string;
   is_accessory?: boolean;
@@ -786,6 +787,12 @@ export default function SubscriptionCreatePage({
     );
   }
 
+  function updateBasketOverstayDailyYield(id: string, dailyPct: string) {
+    setContractItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, overstay_daily_yield_percent: dailyPct } : it))
+    );
+  }
+
   function updateBasketDepositPercent(id: string, depositPct: string) {
     setContractItems((prev) =>
       prev.map((it) => (it.id === id ? { ...it, security_deposit_percent: depositPct, security_deposit_amount: undefined } : it))
@@ -824,6 +831,10 @@ export default function SubscriptionCreatePage({
   const [depositPaymentOption, setDepositPaymentOption] = useState<"FULL" | "PARTIAL">("FULL");
   const [depositBufferDays, setDepositBufferDays] = useState("30");
   const [depositDueDate, setDepositDueDate] = useState(new Date().toISOString().slice(0, 10));
+  const [collectionStartDate, setCollectionStartDate] = useState("");
+  const [handoverDate, setHandoverDate] = useState("");
+  const [expectedReturnDate, setExpectedReturnDate] = useState("");
+  const [overstayDaysBasis, setOverstayDaysBasis] = useState("30");
   const [initialDepositPayment, setInitialDepositPayment] = useState("");
   const [depositFinanceAccountId, setDepositFinanceAccountId] = useState<string>("");
   const [depositPaymentMethod, setDepositPaymentMethod] = useState<"CASH" | "UPI" | "BANK_TRANSFER" | "CARD" | "CHEQUE">("CASH");
@@ -1740,6 +1751,10 @@ export default function SubscriptionCreatePage({
               quantity: Number(it.quantity || 1),
               unit_base_price: String(it.unit_base_price || "0.00"),
               monthly_yield_percent: String(it.monthly_yield_percent || "5.00"),
+              overstay_daily_yield_percent:
+                it.overstay_daily_yield_percent != null
+                  ? String(it.overstay_daily_yield_percent)
+                  : undefined,
               security_deposit_percent: String(it.security_deposit_percent || "20.00"),
               security_deposit_amount: it.security_deposit_amount ? String(it.security_deposit_amount) : undefined,
               is_accessory: Boolean(it.is_accessory),
@@ -1788,6 +1803,8 @@ export default function SubscriptionCreatePage({
           if (prof) {
             if (prof.security_deposit_percent) setSecurityDepositPercent(String(prof.security_deposit_percent));
             if (prof.monthly_yield_percent) setYieldRatePercent(String(prof.monthly_yield_percent));
+            if (prof.collection_start_date) setCollectionStartDate(String(prof.collection_start_date).slice(0, 10));
+            if (prof.overstay_days_basis != null) setOverstayDaysBasis(String(prof.overstay_days_basis));
             if (prof.handover_notes) setHandoverNotes(String(prof.handover_notes));
             if (prof.contract_terms_snapshot) setContractTermsSnapshot(String(prof.contract_terms_snapshot));
             if (pType === "LEASE") {
@@ -1796,11 +1813,22 @@ export default function SubscriptionCreatePage({
             }
           }
 
+          const cd = data.contract_dates as Record<string, unknown> | null;
+          if (cd) {
+            if (cd.collection_start_date) setCollectionStartDate(String(cd.collection_start_date).slice(0, 10));
+            if (cd.handover_date) setHandoverDate(String(cd.handover_date).slice(0, 10));
+            if (cd.expected_return_date) setExpectedReturnDate(String(cd.expected_return_date).slice(0, 10));
+            if (cd.overstay_days_basis != null) setOverstayDaysBasis(String(cd.overstay_days_basis));
+          }
+
           const snap = data.pricing_snapshot as Record<string, unknown> | null;
           if (snap) {
             if (snap.deposit_payment_option) setDepositPaymentOption(snap.deposit_payment_option as "FULL" | "PARTIAL");
             if (snap.deposit_buffer_days) setDepositBufferDays(String(snap.deposit_buffer_days));
             if (snap.deposit_due_date) setDepositDueDate(String(snap.deposit_due_date).slice(0, 10));
+            if (snap.collection_start_date) setCollectionStartDate(String(snap.collection_start_date).slice(0, 10));
+            if (snap.handover_date) setHandoverDate(String(snap.handover_date).slice(0, 10));
+            if (snap.expected_return_date) setExpectedReturnDate(String(snap.expected_return_date).slice(0, 10));
             if (snap.initial_deposit_payment != null) setInitialDepositPayment(String(snap.initial_deposit_payment));
             if (snap.deposit_finance_account_id) setDepositFinanceAccountId(String(snap.deposit_finance_account_id));
             if (snap.deposit_payment_method) setDepositPaymentMethod(snap.deposit_payment_method as any);
@@ -2150,6 +2178,10 @@ export default function SubscriptionCreatePage({
     setAvailableLuckyCount(null);
 
     setStartDate(new Date().toISOString().slice(0, 10));
+    setCollectionStartDate("");
+    setHandoverDate("");
+    setExpectedReturnDate("");
+    setOverstayDaysBasis("30");
     setManualTenureMonths("12");
 
     setPhotoFile(null);
@@ -2266,6 +2298,9 @@ export default function SubscriptionCreatePage({
                 quantity: Math.max(1, Math.round(Number(it.quantity) || 1)),
                 unit_base_price: it.unit_base_price,
                 monthly_yield_percent: it.monthly_yield_percent || yieldRatePercent,
+                overstay_daily_yield_percent: it.overstay_daily_yield_percent?.trim()
+                  ? it.overstay_daily_yield_percent.trim()
+                  : undefined,
                 security_deposit_percent: it.security_deposit_percent || securityDepositPercent,
                 security_deposit_amount: it.security_deposit_amount || undefined,
                 is_accessory: Boolean(it.is_accessory || it.parent_item_id),
@@ -2329,6 +2364,10 @@ export default function SubscriptionCreatePage({
           body.deposit_payment_option = depositPaymentOption;
           body.deposit_buffer_days = Number(depositBufferDays) || 30;
           body.deposit_due_date = depositDueDate || null;
+          body.collection_start_date = collectionStartDate || null;
+          body.handover_date = handoverDate || null;
+          body.expected_return_date = expectedReturnDate || null;
+          body.overstay_days_basis = Number(overstayDaysBasis) || 30;
           body.initial_deposit_payment = initialDepositPayment.trim()
             ? Number(initialDepositPayment)
             : depositPaymentOption === "FULL"
@@ -2402,6 +2441,10 @@ export default function SubscriptionCreatePage({
           services: rentServicesPayload,
           tenure_months: tenureMonths,
           start_date: startDate,
+          collection_start_date: collectionStartDate || null,
+          handover_date: handoverDate || null,
+          expected_return_date: expectedReturnDate || null,
+          overstay_days_basis: Number(overstayDaysBasis) || 30,
           security_deposit_percent: Number(effectiveDepositPercent) || depositPercentNumber,
           monthly_yield_percent: Number(yieldRatePercent) || 5.0,
           handover_notes: handoverNotes || "",
@@ -2446,6 +2489,10 @@ export default function SubscriptionCreatePage({
           services: leaseServicesPayload,
           tenure_months: tenureMonths,
           start_date: startDate,
+          collection_start_date: collectionStartDate || null,
+          handover_date: handoverDate || null,
+          expected_return_date: expectedReturnDate || null,
+          overstay_days_basis: Number(overstayDaysBasis) || 30,
           security_deposit_percent: Number(effectiveDepositPercent) || depositPercentNumber,
           monthly_yield_percent: Number(yieldRatePercent) || 5.0,
           buyout_amount: leaseBuyoutAmount.trim() ? leaseBuyoutAmount.trim() : null,
@@ -3233,6 +3280,22 @@ export default function SubscriptionCreatePage({
                                             title="Custom yield rate % for this product"
                                           />
                                           <span className="text-[11px] text-muted-foreground">%</span>
+                                        </div>
+                                        <div className="mt-1 inline-flex items-center justify-end gap-1">
+                                          <input
+                                            type="number"
+                                            step="0.0001"
+                                            min="0.0001"
+                                            placeholder={(
+                                              (Number(itm.monthly_yield_percent) || Number(yieldRatePercent) || 5) /
+                                              Math.max(1, Number(overstayDaysBasis) || 30)
+                                            ).toFixed(4)}
+                                            value={itm.overstay_daily_yield_percent ?? ""}
+                                            onChange={(e) => updateBasketOverstayDailyYield(itm.id, e.target.value)}
+                                            className="h-6 w-16 rounded border border-dashed border-border bg-background px-1 text-right text-[10px] font-mono tabular-nums"
+                                            title="Optional overstay daily yield %/day past end date (blank = monthly yield / days basis)"
+                                          />
+                                          <span className="text-[10px] text-muted-foreground">%/d</span>
                                         </div>
                                       </td>
                                       <td className="px-2.5 py-2.5 text-right font-semibold font-mono tabular-nums whitespace-nowrap text-primary">
@@ -4358,6 +4421,79 @@ export default function SubscriptionCreatePage({
                   : "Manual tenure is used for rent or lease contracts."}
               </p>
             </div>
+
+            {(isRentPlan || isLeasePlan) && (
+              <div className="md:col-span-2 rounded-xl border border-sky-200/80 bg-sky-50/30 p-4 dark:bg-sky-950/15">
+                <div className="space-y-1">
+                  <h3 className="text-sm font-semibold text-foreground">
+                    Actual Dates &amp; Overstay Yield Setup
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Optional exact operational dates for collection start, product handover, contract end / return due, and the daily overstay yield basis (defaults to monthly yield ÷ 30 days/month). All dates can also be amended later from Contract Lifecycle with full audit trail.
+                  </p>
+                </div>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div>
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Collection Start Date
+                    </label>
+                    <input
+                      type="date"
+                      value={collectionStartDate}
+                      onChange={(e) => setCollectionStartDate(e.target.value)}
+                      className="mt-1.5 h-10 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-ring"
+                    />
+                    <p className="mt-1 text-[10px] text-muted-foreground">
+                      Defaults to Rent Start Date
+                    </p>
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Product Handover Date
+                    </label>
+                    <input
+                      type="date"
+                      value={handoverDate}
+                      onChange={(e) => setHandoverDate(e.target.value)}
+                      className="mt-1.5 h-10 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-ring"
+                    />
+                    <p className="mt-1 text-[10px] text-muted-foreground">
+                      Planned or actual handover date
+                    </p>
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Contract End / Return Due
+                    </label>
+                    <input
+                      type="date"
+                      value={expectedReturnDate}
+                      onChange={(e) => setExpectedReturnDate(e.target.value)}
+                      className="mt-1.5 h-10 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-ring"
+                    />
+                    <p className="mt-1 text-[10px] text-muted-foreground">
+                      Blank = Start Date + Tenure
+                    </p>
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-muted-foreground">
+                      Overstay Days Basis (per mo)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="31"
+                      value={overstayDaysBasis}
+                      onChange={(e) => setOverstayDaysBasis(e.target.value)}
+                      className="mt-1.5 h-10 w-full rounded-xl border border-border bg-background px-3 text-sm outline-none focus:border-ring"
+                    />
+                    <p className="mt-1 text-[10px] text-muted-foreground">
+                      Daily rate = Monthly yield ÷ {Math.max(1, Number(overstayDaysBasis) || 30)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </SectionCard>
 

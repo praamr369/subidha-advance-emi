@@ -56,6 +56,7 @@ def resolve_serial_number(subscription: Subscription) -> str:
 def create_possession_record(
     *,
     subscription: Subscription,
+    handover_date=None,
     expected_return_date=None,
     serial_number: str = "",
     handover_condition_notes: str = "",
@@ -79,6 +80,7 @@ def create_possession_record(
         product=subscription.product,
         customer=subscription.customer,
         status=PossessionStatus.PENDING_HANDOVER,
+        handover_date=handover_date,
         expected_return_date=resolved_return_date,
         serial_number=resolved_serial,
         handover_condition_notes=(handover_condition_notes or "").strip(),
@@ -107,7 +109,7 @@ def record_handover(
         )
 
     possession.status = PossessionStatus.WITH_CUSTOMER
-    possession.handover_date = handover_date or timezone.localdate()
+    possession.handover_date = handover_date or possession.handover_date or timezone.localdate()
     possession.handed_over_by = handed_over_by
     if handover_condition_notes:
         possession.handover_condition_notes = handover_condition_notes.strip()

@@ -240,6 +240,25 @@ export function SettleRentLeaseContractModal({
             <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm">
               <div className="font-medium">Security deposit</div>
               <p className="text-xs text-muted-foreground">Refundable now: {rupee(refundable)}</p>
+              {preview.overstay && Number(preview.overstay.net_chargeable_amount ?? 0) > 0 ? (
+                <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-950">
+                  <div className="font-semibold">
+                    Overstay detected: {preview.overstay.overstay_days} day(s) past{" "}
+                    {preview.overstay.contract_end_date} · Uncharged daily yield:{" "}
+                    {rupee(preview.overstay.net_chargeable_amount)}
+                  </div>
+                  <p className="mt-0.5">
+                    Review per-item daily yield charges and deduct from the security deposit on the{" "}
+                    <a
+                      href={`/admin/subscriptions/${subscriptionId}/lifecycle`}
+                      className="font-semibold underline"
+                    >
+                      Contract Lifecycle page
+                    </a>{" "}
+                    before refunding the remaining deposit.
+                  </p>
+                </div>
+              ) : null}
               <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 <label className="grid gap-1 text-xs">
                   <span>Damage deduction (optional)</span>

@@ -3,13 +3,17 @@
 // so callers do not eagerly bundle the 4,100+ line modal component.
 
 export type PartyCategory = "CUSTOMER" | "VENDOR" | "PARTNER" | "STAFF" | "DIRECT";
+export type CommunicationChannel = "whatsapp" | "email" | "hybrid";
 
 export type WhatsAppDirectInitialData = {
   partyType?: PartyCategory;
   partyId?: number | null;
   phone?: string;
+  email?: string;
   name?: string;
   customerId?: number | null;
+  subscriptionId?: number | null;
+  initialChannel?: CommunicationChannel;
   isRegistered?: boolean;
   eventType?: string;
   amount?: string | number;

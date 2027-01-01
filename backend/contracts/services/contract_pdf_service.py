@@ -188,97 +188,179 @@ def generate_contract_pdf_for_subscription(*, subscription: Subscription, perfor
         photo_source=attachments.get("photo_field"),
     )
 
-    contract_items = (
-        list(subscription.contract_items.exclude(status="CLOSED").select_related("product").order_by("id"))
-        if hasattr(subscription, "contract_items")
-        else []
+    from contracts.services.rent_lease_contract_service import (
+        build_rent_lease_contract_terms_bundle,
     )
-    if len(contract_items) > 1:
+
+    bundle = build_rent_lease_contract_terms_bundle(subscription) or {}
+    dates = bundle.get("dates") or {}
+    policy = bundle.get("policy") or {}
+    bundle_items = bundle.get("items") or []
+    clauses = bundle.get("clauses") or []
+    overstay_txs = bundle.get("recorded_overstay_deductions") or []
+    date_history = bundle.get("date_amendment_history") or []
+    days_basis = int(dates.get("overstay_days_basis") or policy.get("overstay_days_basis") or 30)
+
+    if bundle_items:
         item_rows = [
             [
                 str(idx),
-                f"{itm.product.name} ({getattr(itm.product, 'product_code', '') or '—'})",
-                str(itm.quantity),
-                f"INR {itm.total_base_price:,.2f}",
-                f"{itm.monthly_yield_percent}% (INR {itm.monthly_amount:,.2f})",
-                f"INR {itm.security_deposit_amount:,.2f}",
+                f"{itm['product_name']} ({itm.get('product_code') or '—'})",
+                str(itm["quantity"]),
+                f"INR {itm['total_base_price']}",
+                f"{itm['monthly_yield_percent']}% / mo",
+                f"{itm['effective_daily_yield_percent']}%/d (INR {itm['daily_rate_line']}/d)",
             ]
-            for idx, itm in enumerate(contract_items, 1)
+            for idx, itm in enumerate(bundle_items, 1)
         ]
         y = draw_modern_table(
             c,
             x=margin_x,
             y=y,
             width=usable_w,
-            headers=["#", "Furniture Asset / SKU", "Qty", "Base Value", "Monthly Yield", "Deposit"],
+            headers=["#", "Furniture Asset / SKU", "Qty", "Base Value", "Monthly Yield", "Overstay Daily Rate"],
             rows=item_rows,
-            col_widths=[9 * mm, 66 * mm, 12 * mm, 29 * mm, 36 * mm, 28 * mm],
+            col_widths=[8 * mm, 60 * mm, 11 * mm, 27 * mm, 26 * mm, 48 * mm],
             alignments=["LEFT", "LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"],
             page_break_fn=_new_page,
         )
-        summary_rows = [
-            ("Plan Type", str(subscription.plan_type)),
-            ("Total Contract Value", f"INR {subscription.total_amount:,.2f}"),
-            ("Tenure", f"{subscription.tenure_months} Months"),
-            ("Total Monthly Recurring", f"INR {subscription.monthly_amount:,.2f}"),
-            ("Total Security Deposit", f"INR {profile.security_deposit_amount:,.2f} ({profile.security_deposit_percent}%)"),
-        ]
-        if buyout_line:
-            summary_rows.append(("Buyout Option", f"INR {profile.buyout_amount:,.2f}"))
-        if ownership_line:
-            summary_rows.append(("Ownership Transfer", "Allowed" if getattr(profile, "ownership_transfer_allowed", False) else "Not Included"))
-        y = draw_modern_kv_card(
-            c,
-            x=margin_x,
-            y=y,
-            width=usable_w,
-            title="Consolidated Financial Terms",
-            rows=summary_rows,
-            cols=2,
-        )
-    else:
-        fin_rows = [
-            ("Asset / Product", f"{product.name} ({getattr(product, 'product_code', '') or '—'})"),
-            ("Plan Type", str(subscription.plan_type)),
-            ("Contract Value", f"INR {subscription.total_amount:,.2f}"),
-            ("Tenure", f"{subscription.tenure_months} Months"),
-            ("Monthly Recurring Amount", f"INR {subscription.monthly_amount:,.2f}"),
-            ("Security Deposit", f"INR {profile.security_deposit_amount:,.2f} ({profile.security_deposit_percent}%)"),
-        ]
-        if buyout_line:
-            fin_rows.append(("Buyout Option", f"INR {profile.buyout_amount:,.2f}"))
-        if ownership_line:
-            fin_rows.append(("Ownership Transfer", "Allowed" if getattr(profile, "ownership_transfer_allowed", False) else "Not Included"))
-        y = draw_modern_kv_card(
-            c,
-            x=margin_x,
-            y=y,
-            width=usable_w,
-            title="Furniture Asset & Financial Schedule",
-            rows=fin_rows,
-            cols=2,
-        )
 
-    clause_lines = [
-        ("Clause 1 (Deposit)", "Security deposit is refundable subject to return-condition assessment."),
-        ("Clause 2 (Inspection)", "Applicable deductions are assessed only from logged inspection records."),
-        ("Clause 3 (Auditability)", "Operational agreement generated from SUBIDHA CORE ledger and asset records."),
-    ]
-    terms = (profile.contract_terms_snapshot or "").strip()
-    if terms:
-        for idx, tline in enumerate([ln.strip() for ln in terms.splitlines() if ln.strip()][:6], 1):
-            clause_lines.append((f"Term {idx}", tline[:88]))
-    if y < 65 * mm:
+    if y < 78 * mm:
         y = _new_page()
     y = draw_modern_kv_card(
         c,
         x=margin_x,
         y=y,
         width=usable_w,
-        title="Operational Clauses & Terms",
-        rows=clause_lines,
-        cols=1,
+        title="Contract Dates Schedule (Actual & Due Dates)",
+        rows=[
+            ("Rent/Lease Start Date", dates.get("rent_start_date") or str(subscription.start_date)),
+            ("Collection Start Date", dates.get("collection_start_date") or str(subscription.start_date)),
+            ("Security Deposit Date", dates.get("security_deposit_date") or "—"),
+            ("Deposit Paid Date", dates.get("security_deposit_paid_date") or "Pending / Unpaid"),
+            ("Product Handover Date", dates.get("handover_date") or "Pending handover"),
+            ("Contract End / Return Due", dates.get("expected_return_date") or "—"),
+            ("Actual Return Date", dates.get("actual_return_date") or "Pending return"),
+            ("Overstay Yield Basis", f"{days_basis} days / month"),
+        ],
+        cols=2,
     )
+
+    summary_rows = [
+        ("Plan Type", str(subscription.plan_type)),
+        ("Total Contract Value", f"INR {subscription.total_amount:,.2f}"),
+        ("Tenure", f"{subscription.tenure_months} Months"),
+        ("Total Monthly Recurring", f"INR {subscription.monthly_amount:,.2f}"),
+        ("Total Security Deposit", f"INR {profile.security_deposit_amount:,.2f} ({profile.security_deposit_percent}%)"),
+        ("Deposit Policy Range", f"{policy.get('security_deposit_range_label', '20%–30%')} · Refund {policy.get('refund_window_label', '7–15 working days')}"),
+        ("Grace / Arrears / Notice", f"Grace {policy.get('grace_period_days', 5)}d · Arrears {policy.get('arrears_cutoff_days', 45)}d · Notice {policy.get('closure_notice_days', 30)}d"),
+        ("Refundable Remaining", f"INR {profile.refundable_security_deposit:,.2f}"),
+    ]
+    if buyout_line:
+        summary_rows.append(("Buyout Option", f"INR {profile.buyout_amount:,.2f}"))
+    if ownership_line:
+        summary_rows.append(("Ownership Transfer", "Allowed" if getattr(profile, "ownership_transfer_allowed", False) else "Not Included"))
+    if y < 72 * mm:
+        y = _new_page()
+    y = draw_modern_kv_card(
+        c,
+        x=margin_x,
+        y=y,
+        width=usable_w,
+        title="Consolidated Financial & Security Deposit Summary",
+        rows=summary_rows,
+        cols=2,
+    )
+
+    if overstay_txs:
+        if y < 65 * mm:
+            y = _new_page()
+        ovs_rows = [
+            [
+                str(tx.get("transaction_number") or "—"),
+                str(tx.get("transaction_date") or "—"),
+                str(tx.get("as_of_date") or "—"),
+                str(tx.get("overstay_days") or 0),
+                f"INR {tx.get('amount') or '0.00'}",
+                str(tx.get("reason") or "")[:44],
+            ]
+            for tx in overstay_txs
+        ]
+        y = draw_modern_table(
+            c,
+            x=margin_x,
+            y=y,
+            width=usable_w,
+            headers=["Voucher", "Date", "As-Of", "Days", "Deducted", "Note"],
+            rows=ovs_rows,
+            col_widths=[28 * mm, 21 * mm, 21 * mm, 12 * mm, 24 * mm, 74 * mm],
+            alignments=["LEFT", "LEFT", "LEFT", "RIGHT", "RIGHT", "LEFT"],
+            page_break_fn=_new_page,
+        )
+
+    if date_history:
+        if y < 65 * mm:
+            y = _new_page()
+        hist_rows = []
+        for idx, entry in enumerate(date_history[:8], 1):
+            change_parts = []
+            for field, diff in (entry.get("changes") or {}).items():
+                if isinstance(diff, dict):
+                    change_parts.append(f"{field}: {diff.get('old') or '—'} -> {diff.get('new') or '—'}")
+                elif isinstance(diff, list):
+                    change_parts.append(f"{field}: {len(diff)} item(s)")
+            hist_rows.append(
+                (
+                    f"Amendment #{idx} ({(entry.get('at') or '')[:10]})",
+                    f"{'; '.join(change_parts)} | Reason: {entry.get('reason') or '—'}",
+                )
+            )
+        y = draw_modern_kv_card(
+            c,
+            x=margin_x,
+            y=y,
+            width=usable_w,
+            title="Date Amendment History (Audited Changes)",
+            rows=hist_rows,
+            cols=1,
+        )
+
+    if clauses:
+        for chunk_idx in range(0, len(clauses), 4):
+            chunk = clauses[chunk_idx : chunk_idx + 4]
+            if y < 95 * mm:
+                y = _new_page()
+            card_title = (
+                "Terms, Security Deposit, Overstay & Date Amendment Policies"
+                if chunk_idx == 0
+                else "Terms & Policies (Continued)"
+            )
+            y = draw_modern_kv_card(
+                c,
+                x=margin_x,
+                y=y,
+                width=usable_w,
+                title=card_title,
+                rows=[(cl["title"], cl["text"]) for cl in chunk],
+                cols=1,
+            )
+
+    custom_terms = (profile.contract_terms_snapshot or "").strip()
+    if custom_terms and "Overstay / Holdover Daily Yield Policy" not in custom_terms:
+        extra_lines = [ln.strip() for ln in custom_terms.splitlines() if ln.strip()]
+        for chunk_idx in range(0, len(extra_lines), 6):
+            chunk = extra_lines[chunk_idx : chunk_idx + 6]
+            if y < 75 * mm:
+                y = _new_page()
+            y = draw_modern_kv_card(
+                c,
+                x=margin_x,
+                y=y,
+                width=usable_w,
+                title="Additional Contract Terms Snapshot",
+                rows=[(f"Note {chunk_idx + i + 1}", ln) for i, ln in enumerate(chunk)],
+                cols=1,
+            )
 
     if y < 48 * mm:
         y = _new_page()

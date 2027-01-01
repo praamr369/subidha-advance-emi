@@ -15,10 +15,29 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import unquote
 
+from django.core import mail
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from rest_framework.test import APITestCase
 
+from accounting.models import EmployeeProfile, EmployeeStatus, Vendor
+from accounts.models import StaffIdentity, UserRole
+from billing.models import DirectSale, DirectSaleLine, DirectSaleStatus
+from tests.helpers import (
+    create_admin_user,
+    create_batch,
+    create_customer_profile,
+    create_customer_user,
+    create_lucky_id,
+    create_partner_user,
+    create_product,
+    create_subscription,
+    create_user,
+    ensure_document_numbering_profile_for_date,
+)
+from contracts.services.rent_lease_billing_service import generate_monthly_demands_for_subscription
 from contracts.services.rent_lease_contract_service import create_rent_contract
+from payments.models import Emi, EmiStatus
 from reminders.models import WhatsAppEventType, WhatsAppMessage, WhatsAppMessageStatus
 from reminders.services.whatsapp_outbox_service import (
     mark_sent,
@@ -31,14 +50,9 @@ from reminders.services.whatsapp_outbox_service import (
     render_message,
     skip_message,
 )
-from subscriptions.models import Product
-from tests.helpers import (
-    create_admin_user,
-    create_customer_profile,
-    create_customer_user,
-    create_partner_user,
-    create_product,
-)
+from subscriptions.models import AuditLog, Product
+from subscriptions.models_email_smtp_settings import EmailSMTPSettings
+from accounting.services.document_sequence_service import DocumentType
 
 
 class PhoneAndTemplateTests(TestCase):
@@ -278,3 +292,377 @@ class CatalogFeedTests(APITestCase):
         self.assertEqual(row["price"], "32000.00 INR")
         self.assertTrue(row["image_link"].startswith("http"))
         self.assertTrue(row["link"].endswith("/products/FEED-WR-1"))
+
+
+class HybridGmailCommunicatorTests(APITestCase):
+    base = "/api/v1/reminders/whatsapp/"
+
+    def setUp(self):
+        mail.outbox.clear()
+        self.admin = create_admin_user(username="hybrid_mail_admin", phone="9382700001")
+        self.partner = create_partner_user(
+            username="hybrid_mail_partner",
+            phone="9382700002",
+            email="partner.subidha@gmail.com",
+        )
+        self.cust_user = create_customer_user(
+            username="hybrid_mail_cust",
+            phone="9800055555",
+            email="buyer.subidha@gmail.com",
+        )
+        self.customer = create_customer_profile(
+            user=self.cust_user,
+            name="Asha Buyer",
+            phone="9800055555",
+        )
+        self.product = create_product(
+            name="Sal Wood Wardrobe",
+            product_code="HYB-WR-1",
+            base_price=Decimal("24000.00"),
+        )
+        Product.objects.filter(pk=self.product.pk).update(is_rent_enabled=True, is_emi_enabled=True)
+        self.product.refresh_from_db()
+
+    def _enable_smtp(self):
+        EmailSMTPSettings.objects.all().delete()
+        s = EmailSMTPSettings(
+            smtp_host="smtp.gmail.com",
+            smtp_port=587,
+            use_tls=True,
+            use_ssl=False,
+            smtp_username="subidha.store@gmail.com",
+            from_email="subidha.store@gmail.com",
+            from_name="Subidha Furniture",
+            is_enabled=True,
+            is_active=True,
+        )
+        s.set_app_password("abcd efgh ijkl mnop")
+        s.save()
+        return s
+
+    def test_email_status_enforces_roles_and_hides_secrets(self):
+        anon = self.client.get(f"{self.base}email-status/")
+        self.assertEqual(anon.status_code, 401)
+
+        self.client.force_authenticate(user=self.cust_user)
+        cust_res = self.client.get(f"{self.base}email-status/")
+        self.assertEqual(cust_res.status_code, 403)
+
+        self.client.force_authenticate(user=self.partner)
+        partner_res = self.client.get(f"{self.base}email-status/")
+        self.assertEqual(partner_res.status_code, 403)
+
+        self.client.force_authenticate(user=self.admin)
+        disabled = self.client.get(f"{self.base}email-status/")
+        self.assertEqual(disabled.status_code, 200)
+        self.assertFalse(disabled.data["enabled"])
+
+        self._enable_smtp()
+        enabled = self.client.get(f"{self.base}email-status/")
+        self.assertEqual(enabled.status_code, 200)
+        self.assertTrue(enabled.data["enabled"])
+        self.assertTrue(enabled.data["configured"])
+        self.assertEqual(enabled.data["from_email"], "subidha.store@gmail.com")
+        self.assertEqual(enabled.data["smtp_host"], "smtp.gmail.com")
+        raw_blob = str(enabled.data).lower()
+        self.assertNotIn("password", raw_blob)
+        self.assertNotIn("abcd efgh", raw_blob)
+
+    def test_send_email_requires_enabled_smtp_and_valid_inputs(self):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post(
+            f"{self.base}send-email/",
+            {"email": "walkin@gmail.com", "text": "Hello customer"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data.get("code"), "SMTP_NOT_ENABLED")
+
+        self._enable_smtp()
+        bad_email = self.client.post(
+            f"{self.base}send-email/",
+            {"email": "not-an-email", "text": "Hello customer"},
+            format="json",
+        )
+        self.assertEqual(bad_email.status_code, 400)
+
+        empty_text = self.client.post(
+            f"{self.base}send-email/",
+            {"email": "walkin@gmail.com", "text": "   "},
+            format="json",
+        )
+        self.assertEqual(empty_text.status_code, 400)
+
+    def test_send_direct_sale_invoice_email_attaches_real_pdf_and_logs_audit(self):
+        self._enable_smtp()
+        ds_series = ensure_document_numbering_profile_for_date(
+            DocumentType.DIRECT_SALE, date(2026, 12, 1), performed_by=self.admin
+        )
+        sale = DirectSale.objects.create(
+            sale_no="DS-HYB-001",
+            sale_date=date(2026, 12, 15),
+            financial_year=ds_series.financial_year,
+            doc_series=ds_series,
+            customer=None,
+            status=DirectSaleStatus.INVOICED,
+            subtotal=Decimal("10000.00"),
+            taxable_total=Decimal("10000.00"),
+            grand_total=Decimal("10000.00"),
+            received_total=Decimal("4000.00"),
+            balance_total=Decimal("6000.00"),
+            customer_name_snapshot="Walkin Mail Buyer",
+            customer_phone_snapshot="9800088877",
+        )
+        DirectSaleLine.objects.create(
+            direct_sale=sale,
+            product=self.product,
+            description="Sal Wood Wardrobe",
+            quantity=Decimal("1.000"),
+            unit_price=Decimal("10000.00"),
+            taxable_value=Decimal("10000.00"),
+            line_total=Decimal("10000.00"),
+        )
+
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post(
+            f"{self.base}send-email/",
+            {
+                "email": "walkin.buyer@gmail.com",
+                "name": "Walkin Mail Buyer",
+                "phone": "9800088877",
+                "event_type": "BILL_INVOICE",
+                "ref": "DS-HYB-001",
+                "text": "Dear Walkin Mail Buyer, <script>alert(1)</script> invoice attached.",
+                "pdf_api_path": f"/billing/direct-sales/{sale.id}/pdf/",
+                "pdf_filename": "invoice-DS-HYB-001.pdf",
+                "attach_pdf": True,
+                "also_queue_whatsapp": True,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertTrue(res.data["email_sent"])
+        self.assertEqual(res.data["attached_files"], ["invoice-DS-HYB-001.pdf"])
+        self.assertIsNotNone(res.data["whatsapp_message"])
+        self.assertIn("wa.me/919800088877", res.data["whatsapp_message"]["wa_link"])
+        self.assertIn("web.whatsapp.com/send", res.data["whatsapp_message"]["web_link"])
+
+        self.assertEqual(len(mail.outbox), 1)
+        sent = mail.outbox[0]
+        self.assertEqual(sent.to, ["walkin.buyer@gmail.com"])
+        self.assertIn("DS-HYB-001", sent.subject)
+        self.assertEqual(len(sent.attachments), 1)
+        fname, content, mime = sent.attachments[0]
+        self.assertEqual(fname, "invoice-DS-HYB-001.pdf")
+        self.assertEqual(mime, "application/pdf")
+        self.assertTrue(content.startswith(b"%PDF-"))
+        html_alt = next(body for body, ct in sent.alternatives if ct == "text/html")
+        self.assertNotIn("<script>", html_alt)
+        self.assertIn("&lt;script&gt;", html_alt)
+        self.assertTrue(
+            AuditLog.objects.filter(
+                metadata__event="HYBRID_COMMUNICATION_EMAIL_SENT",
+                metadata__recipient_email="walkin.buyer@gmail.com",
+            ).exists()
+        )
+
+    def test_send_rent_contract_email_includes_pdf_dates_and_schedule(self):
+        self._enable_smtp()
+        rent_sub = create_rent_contract(
+            customer=self.customer,
+            product=self.product,
+            tenure_months=3,
+            start_date=date(2026, 12, 1),
+            collection_start_date=date(2026, 12, 5),
+            deposit_due_date=date(2026, 12, 1),
+            security_deposit_percent=Decimal("20.00"),
+            performed_by=self.admin,
+            save_as_draft=False,
+        )
+        generate_monthly_demands_for_subscription(
+            subscription=rent_sub,
+            generate_full_schedule=True,
+            performed_by=self.admin,
+        )
+
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post(
+            f"{self.base}send-email/",
+            {
+                "email": "buyer.subidha@gmail.com",
+                "name": "Asha Buyer",
+                "subscription": rent_sub.id,
+                "event_type": "CONTRACT_ACTIVATED",
+                "ref": rent_sub.subscription_number,
+                "text": "Please find your rent agreement and monthly schedule attached.",
+                "pdf_api_path": f"/admin/rent-contracts/{rent_sub.id}/pdf/",
+                "pdf_filename": f"contract-{rent_sub.subscription_number}.pdf",
+                "attach_pdf": True,
+                "include_schedule": True,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertTrue(res.data["schedule_included"])
+        self.assertGreaterEqual(res.data["schedule_rows"], 3)
+        self.assertEqual(len(mail.outbox), 1)
+        sent = mail.outbox[0]
+        self.assertIn("2026-12-05", sent.body)
+        self.assertIn("RENT", sent.body.upper())
+        self.assertEqual(len(sent.attachments), 1)
+        self.assertTrue(sent.attachments[0][1].startswith(b"%PDF-"))
+        html_alt = next(body for body, ct in sent.alternatives if ct == "text/html")
+        self.assertIn("<table", html_alt)
+        self.assertIn("2026-12-05", html_alt)
+        self.assertNotIn("lucky plan", (sent.body + html_alt).lower())
+        self.assertNotIn("lucky draw", (sent.body + html_alt).lower())
+        self.assertNotIn("lucky id", (sent.body + html_alt).lower())
+
+    def test_send_sfemi_contract_email_includes_pdf_and_emi_schedule(self):
+        self._enable_smtp()
+        batch = create_batch(batch_code="HYB2026", duration_months=3, start_date=date(2026, 12, 1))
+        lucky = create_lucky_id(batch=batch, lucky_number=7)
+        sub = create_subscription(
+            customer=self.customer,
+            product=self.product,
+            batch=batch,
+            lucky_id=lucky,
+            total_amount=Decimal("3000.00"),
+            monthly_amount=Decimal("1000.00"),
+            tenure_months=3,
+            start_date=date(2026, 12, 1),
+        )
+        for m in range(1, 4):
+            Emi.objects.get_or_create(
+                subscription=sub,
+                month_no=m,
+                defaults={
+                    "due_date": date(2026, 12, m),
+                    "amount": Decimal("1000.00"),
+                    "status": EmiStatus.PENDING,
+                },
+            )
+
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.post(
+            f"{self.base}send-email/",
+            {
+                "email": "buyer.subidha@gmail.com",
+                "subscription": sub.id,
+                "event_type": "CONTRACT_ACTIVATED",
+                "text": "Your SFEMI agreement and EMI schedule are attached.",
+                "attach_pdf": True,
+                "include_schedule": True,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertTrue(res.data["schedule_included"])
+        self.assertEqual(res.data["schedule_rows"], 3)
+        self.assertEqual(len(mail.outbox), 1)
+        sent = mail.outbox[0]
+        self.assertIn("1000.00", sent.body)
+        self.assertEqual(len(sent.attachments), 1)
+        self.assertTrue(sent.attachments[0][1].startswith(b"%PDF-"))
+        html_alt = next(body for body, ct in sent.alternatives if ct == "text/html")
+        self.assertIn("SFEMI", html_alt)
+        self.assertNotIn("lucky plan", (sent.body + html_alt).lower())
+        self.assertNotIn("lucky draw", (sent.body + html_alt).lower())
+        self.assertNotIn("lucky id", (sent.body + html_alt).lower())
+
+    def test_send_email_blocks_ssrf_paths_and_unsafe_uploads(self):
+        self._enable_smtp()
+        self.client.force_authenticate(user=self.admin)
+
+        for bad_path in (
+            "http://evil.example/secret.pdf",
+            "https://internal.local/admin/invoices/1/pdf/",
+            "/admin/invoices/../../etc/passwd",
+        ):
+            res = self.client.post(
+                f"{self.base}send-email/",
+                {
+                    "email": "buyer.subidha@gmail.com",
+                    "text": "Test",
+                    "pdf_api_path": bad_path,
+                },
+                format="json",
+            )
+            self.assertEqual(res.status_code, 400, bad_path)
+
+        fake_html = SimpleUploadedFile(
+            "receipt.pdf", b"<html><script>alert(1)</script></html>", content_type="application/pdf"
+        )
+        bad_upload = self.client.post(
+            f"{self.base}send-email/",
+            {
+                "email": "buyer.subidha@gmail.com",
+                "text": "Test fake pdf",
+                "attachment": fake_html,
+            },
+            format="multipart",
+        )
+        self.assertEqual(bad_upload.status_code, 400)
+        self.assertEqual(len(mail.outbox), 0)
+
+        good_pdf = SimpleUploadedFile("brochure.pdf", b"%PDF-1.4\n%test\n%%EOF", content_type="application/pdf")
+        ok_upload = self.client.post(
+            f"{self.base}send-email/",
+            {
+                "email": "buyer.subidha@gmail.com",
+                "text": "Test valid upload",
+                "attachment": good_pdf,
+            },
+            format="multipart",
+        )
+        self.assertEqual(ok_upload.status_code, 200, ok_upload.data)
+        self.assertEqual(ok_upload.data["attached_files"], ["brochure.pdf"])
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_party_search_and_documents_return_email_addresses(self):
+        vendor = Vendor.objects.create(
+            name="Mail Timber Co",
+            phone="9800066666",
+            email="sales@mailtimber.com",
+            vendor_code="VND-MAIL-1",
+        )
+        emp = EmployeeProfile.objects.create(
+            name="Mail Staff",
+            employee_code="EMP-MAIL-1",
+            phone="9800077777",
+            designation="Sales",
+            department="Sales",
+            joining_date=date(2026, 1, 1),
+            base_salary=Decimal("12000.00"),
+            is_active=True,
+            employment_status=EmployeeStatus.ACTIVE,
+        )
+        staff_user = create_user(
+            username="mail_staff_user",
+            role=UserRole.STAFF,
+            phone="9800077777",
+            email="staff.subidha@gmail.com",
+        )
+        StaffIdentity.objects.create(user=staff_user, employee=emp, login_enabled=True)
+
+        self.client.force_authenticate(user=self.admin)
+
+        cust_search = self.client.get(f"{self.base}party-search/", {"role": "CUSTOMER", "q": "Asha Buyer"})
+        self.assertEqual(cust_search.data["results"][0]["email"], "buyer.subidha@gmail.com")
+        cust_docs = self.client.get(f"{self.base}party-documents/", {"role": "CUSTOMER", "party_id": self.customer.id})
+        self.assertEqual(cust_docs.data["email"], "buyer.subidha@gmail.com")
+
+        vnd_search = self.client.get(f"{self.base}party-search/", {"role": "VENDOR", "q": "Mail Timber"})
+        self.assertEqual(vnd_search.data["results"][0]["email"], "sales@mailtimber.com")
+        vnd_docs = self.client.get(f"{self.base}party-documents/", {"role": "VENDOR", "party_id": vendor.id})
+        self.assertEqual(vnd_docs.data["email"], "sales@mailtimber.com")
+
+        prt_search = self.client.get(f"{self.base}party-search/", {"role": "PARTNER", "q": "hybrid_mail_partner"})
+        self.assertEqual(prt_search.data["results"][0]["email"], "partner.subidha@gmail.com")
+        prt_docs = self.client.get(f"{self.base}party-documents/", {"role": "PARTNER", "party_id": self.partner.id})
+        self.assertEqual(prt_docs.data["email"], "partner.subidha@gmail.com")
+
+        stf_search = self.client.get(f"{self.base}party-search/", {"role": "STAFF", "q": "Mail Staff"})
+        self.assertEqual(stf_search.data["results"][0]["email"], "staff.subidha@gmail.com")
+        stf_docs = self.client.get(f"{self.base}party-documents/", {"role": "STAFF", "party_id": emp.id})
+        self.assertEqual(stf_docs.data["email"], "staff.subidha@gmail.com")

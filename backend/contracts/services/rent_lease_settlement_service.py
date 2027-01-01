@@ -26,6 +26,7 @@ from django.utils import timezone
 from contracts.services.rent_lease_billing_service import (
     MONEY_ZERO,
     build_deposit_settlement,
+    calculate_rent_lease_overstay_preview,
     is_first_billing_month,
     q2,
     record_damage_deduction,
@@ -284,6 +285,7 @@ def build_settlement_preview(subscription: Subscription) -> dict:
         "deposit_refundable": _money(refundable),
         "deposit_held": _money(deposit.held_amount if deposit else MONEY_ZERO),
         "deposit_settlement": build_deposit_settlement(subscription),
+        "overstay": calculate_rent_lease_overstay_preview(subscription=subscription),
     }
 
 

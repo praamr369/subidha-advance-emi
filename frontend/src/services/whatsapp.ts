@@ -121,6 +121,7 @@ export interface WhatsAppPartySearchItem {
   source_label: string;
   name: string;
   phone: string;
+  email?: string;
   username?: string;
   code: string;
   customer_count?: number;
@@ -130,6 +131,7 @@ export interface WhatsAppPartySearchItem {
 export interface WhatsAppPartyDocumentsResponse {
   role: "CUSTOMER" | "VENDOR" | "PARTNER" | "STAFF";
   is_registered?: boolean;
+  email?: string;
   credentials?: {
     username?: string;
     code?: string;
@@ -370,6 +372,64 @@ export function composeWhatsAppDirect(payload: DirectWhatsAppComposePayload) {
       web_link: string;
     }
   >("/reminders/whatsapp/compose/", payload);
+}
+
+export interface HybridEmailStatus {
+  enabled: boolean;
+  configured: boolean;
+  smtp_host: string;
+  from_email: string;
+  from_name: string;
+  settings_path: string;
+  reason: string;
+}
+
+export interface SendHybridEmailPayload {
+  email: string;
+  subject?: string;
+  text: string;
+  event_type?: string;
+  name?: string;
+  phone?: string;
+  customer?: number | null;
+  subscription?: number | null;
+  source_model?: string;
+  source_id?: string;
+  ref?: string;
+  plan_label?: string;
+  product?: string;
+  pdf_api_path?: string;
+  pdf_filename?: string;
+  attach_pdf?: boolean;
+  include_schedule?: boolean;
+  also_queue_whatsapp?: boolean;
+  send_push?: boolean;
+  language?: "en" | "hi" | "bn";
+}
+
+export interface SendHybridEmailResponse {
+  email_sent: boolean;
+  recipient_email: string;
+  subject: string;
+  from_email: string;
+  attached_files: string[];
+  schedule_included: boolean;
+  schedule_rows: number;
+  whatsapp_message: (WhatsAppOutboxMessage & { link: string; web_link: string }) | null;
+}
+
+export function getHybridEmailStatus() {
+  return apiGet<HybridEmailStatus>("/reminders/whatsapp/email-status/");
+}
+
+export function sendHybridEmail(payload: SendHybridEmailPayload | FormData) {
+  if (typeof FormData !== "undefined" && payload instanceof FormData) {
+    return apiFetch<SendHybridEmailResponse>("/reminders/whatsapp/send-email/", {
+      method: "POST",
+      body: payload,
+    });
+  }
+  return apiPost<SendHybridEmailResponse>("/reminders/whatsapp/send-email/", payload);
 }
 
 export function searchWhatsAppParties(params: {

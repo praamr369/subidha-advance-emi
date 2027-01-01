@@ -411,6 +411,23 @@ class RentSubscriptionProfile(TimeStampedModel):
         default=Decimal("5.00"),
         validators=[MinValueValidator(Decimal("0.01"))],
     )
+    collection_start_date = models.DateField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Actual date monthly rent collection starts (defaults to subscription start_date).",
+    )
+    security_deposit_date = models.DateField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Actual or scheduled security deposit date.",
+    )
+    overstay_days_basis = models.PositiveSmallIntegerField(
+        default=30,
+        validators=[MinValueValidator(1), MaxValueValidator(31)],
+        help_text="Days-per-month basis used to convert monthly yield % into daily overstay yield rate.",
+    )
     security_deposit_amount = models.DecimalField(
         max_digits=12, decimal_places=2, default=MONEY_ZERO
     )
@@ -520,6 +537,23 @@ class LeaseSubscriptionProfile(TimeStampedModel):
         decimal_places=2,
         default=Decimal("5.00"),
         validators=[MinValueValidator(Decimal("0.01"))],
+    )
+    collection_start_date = models.DateField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Actual date monthly lease collection starts (defaults to subscription start_date).",
+    )
+    security_deposit_date = models.DateField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Actual or scheduled security deposit date.",
+    )
+    overstay_days_basis = models.PositiveSmallIntegerField(
+        default=30,
+        validators=[MinValueValidator(1), MaxValueValidator(31)],
+        help_text="Days-per-month basis used to convert monthly yield % into daily overstay yield rate.",
     )
     security_deposit_amount = models.DecimalField(
         max_digits=12, decimal_places=2, default=MONEY_ZERO
@@ -660,6 +694,14 @@ class ContractItem(TimeStampedModel):
         decimal_places=2,
         default=MONEY_ZERO,
         validators=[MinValueValidator(MONEY_ZERO)],
+    )
+    overstay_daily_yield_percent = models.DecimalField(
+        max_digits=6,
+        decimal_places=4,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0.0001"))],
+        help_text="Optional daily yield % charged per day past contract end date; defaults to monthly_yield_percent / days_basis.",
     )
     security_deposit_percent = models.DecimalField(
         max_digits=5,
