@@ -253,8 +253,23 @@ def build_settlement_preview(subscription: Subscription) -> dict:
         went_out and rental_days_used is not None and rental_days_used < 30
     )
 
+    unpaid_total = q2(sum((_balance(d) for d in earned), MONEY_ZERO))
+    overstay_preview = calculate_rent_lease_overstay_preview(subscription=subscription)
+    net_uncharged_overstay = q2(Decimal(str(overstay_preview.get("net_chargeable_amount") or "0.00")))
+    total_charges_due = q2(unpaid_total + net_uncharged_overstay)
+    projected_refund_after_overstay = q2(max(refundable - net_uncharged_overstay, MONEY_ZERO))
+    customer_shortfall = q2(max(total_charges_due - refundable, MONEY_ZERO))
+    cust = getattr(subscription, "customer", None)
+    cust_user = getattr(cust, "user", None) if (cust is not None and getattr(cust, "user_id", None)) else None
+
     return {
         "applicable": True,
+        "contract_number": getattr(subscription, "subscription_number", None) or f"SUB-{subscription.pk}",
+        "plan_type": subscription.plan_type,
+        "customer_id": subscription.customer_id,
+        "customer_name": getattr(cust, "name", "") or "",
+        "customer_phone": getattr(cust, "phone", "") or "",
+        "customer_email": (getattr(cust_user, "email", "") or "").strip() if cust_user is not None else "",
         "status": status,
         "allowed_actions": allowed,
         "recommended_action": allowed[0] if allowed else None,
@@ -281,11 +296,15 @@ def build_settlement_preview(subscription: Subscription) -> dict:
             }
             for d in earned
         ],
-        "unpaid_rent_amount": _money(sum((_balance(d) for d in earned), MONEY_ZERO)),
+        "unpaid_rent_amount": _money(unpaid_total),
+        "net_uncharged_overstay": _money(net_uncharged_overstay),
+        "total_charges_due": _money(total_charges_due),
+        "projected_refund_after_overstay": _money(projected_refund_after_overstay),
+        "customer_shortfall": _money(customer_shortfall),
         "deposit_refundable": _money(refundable),
         "deposit_held": _money(deposit.held_amount if deposit else MONEY_ZERO),
         "deposit_settlement": build_deposit_settlement(subscription),
-        "overstay": calculate_rent_lease_overstay_preview(subscription=subscription),
+        "overstay": overstay_preview,
     }
 
 

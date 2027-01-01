@@ -365,12 +365,72 @@ def _build_subscription_schedule_sections(subscription) -> tuple[str, str, int]:
         if not date_items and not demands:
             return "", "", 0
 
+        from contracts.services.rent_lease_billing_service import build_deposit_settlement
+
+        deposit_stmt = build_deposit_settlement(subscription) or {}
+        deductions_list = list(deposit_stmt.get("deductions") or [])
+        deposit_plain = ""
+        deposit_html = ""
+        if deposit_stmt:
+            dep_lines = [
+                f"--- SECURITY DEPOSIT SETTLEMENT & DEDUCTIONS ({ref}) ---",
+                f"Deposit Received: INR {deposit_stmt.get('received', '0.00')} | "
+                f"Total Deducted: INR {deposit_stmt.get('deducted', '0.00')} | "
+                f"Refund Due: INR {deposit_stmt.get('refund_due', '0.00')} | "
+                f"Refund Paid: INR {deposit_stmt.get('refund_paid', '0.00')} | "
+                f"Remaining Refund Balance: INR {deposit_stmt.get('refund_balance', '0.00')} ({deposit_stmt.get('status', '')})",
+            ]
+            for d in deductions_list:
+                dep_lines.append(
+                    f"  - {d.get('transaction_number') or '—'} | {d.get('date') or '—'} | "
+                    f"{d.get('type') or 'DEDUCTION'} | INR {d.get('amount') or '0.00'} | Reason: {d.get('reason') or '—'}"
+                )
+            deposit_plain = "\n" + "\n".join(dep_lines)
+
+            ded_rows_html = ""
+            if deductions_list:
+                trs = "".join(
+                    "<tr>"
+                    f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">{escape(str(d.get('transaction_number') or '—'))}</td>"
+                    f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">{escape(str(d.get('date') or '—'))}</td>"
+                    f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">{escape(str(d.get('type') or 'DEDUCTION'))}</td>"
+                    f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;text-align:right;\">{escape(str(d.get('amount') or '0.00'))}</td>"
+                    f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">{escape(str(d.get('reason') or '—'))}</td>"
+                    "</tr>"
+                    for d in deductions_list
+                )
+                ded_rows_html = (
+                    "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" "
+                    "style=\"width:100%;border-collapse:collapse;margin-top:8px;\">"
+                    "<thead><tr style=\"background:#fef3c7;color:#0f172a;font-size:12px;\">"
+                    "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:left;\">Voucher</th>"
+                    "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:left;\">Date</th>"
+                    "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:left;\">Type</th>"
+                    "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:right;\">Deducted (INR)</th>"
+                    "<th style=\"padding:6px 8px;border:1px solid #e2e8f0;text-align:left;\">Reason</th>"
+                    f"</tr></thead><tbody>{trs}</tbody></table>"
+                )
+            deposit_html = (
+                "<div style=\"margin-top:16px;\">"
+                f"<h3 style=\"margin:0 0 6px 0;font-size:14px;color:#0f172a;\">Security Deposit Settlement &amp; Deductions ({escape(ref)})</h3>"
+                "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" "
+                "style=\"width:100%;border-collapse:collapse;margin:6px 0;\">"
+                "<tr>"
+                f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">Received: <strong>INR {escape(str(deposit_stmt.get('received', '0.00')))}</strong></td>"
+                f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">Deducted: <strong>INR {escape(str(deposit_stmt.get('deducted', '0.00')))}</strong></td>"
+                f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">Refund Due: <strong>INR {escape(str(deposit_stmt.get('refund_due', '0.00')))}</strong></td>"
+                f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">Paid: <strong>INR {escape(str(deposit_stmt.get('refund_paid', '0.00')))}</strong></td>"
+                f"<td style=\"padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;\">Balance: <strong>INR {escape(str(deposit_stmt.get('refund_balance', '0.00')))}</strong> ({escape(str(deposit_stmt.get('status', '')))})</td>"
+                "</tr></table>"
+                f"{ded_rows_html}</div>"
+            )
+
         html_block = (
             "<div style=\"margin-top:16px;\">"
             f"<h3 style=\"margin:0 0 6px 0;font-size:14px;color:#0f172a;\">{escape(plan_up)} Contract Dates &amp; Payment Schedule ({escape(ref)})</h3>"
-            f"{dates_html}{sched_html}</div>"
+            f"{dates_html}{sched_html}</div>{deposit_html}"
         )
-        return "\n".join(plain_lines), html_block, len(demands)
+        return "\n".join(plain_lines) + deposit_plain, html_block, len(demands)
 
     # Default: SFEMI Advance EMI schedule
     emis = list(Emi.objects.filter(subscription=subscription).order_by("month_no")[:60])
@@ -428,6 +488,7 @@ def _default_email_subject(*, event_type: str, ref: str, plan_label: str, produc
         "PAYMENT_RECEIPT": "Payment Receipt",
         "CONTRACT_CREATED": f"{pretty_plan} Contract",
         "CONTRACT_ACTIVATED": f"{pretty_plan} Contract & Schedule",
+        "DEPOSIT_SETTLEMENT": f"{pretty_plan} Contract Closing & Security Deposit Settlement",
         "DUE_REMINDER": "Payment Due Reminder",
         "OUTSTANDING_REMINDER": "Outstanding Balance Reminder",
         "RENT_RECURRING_REMINDER": "Monthly Rent Reminder",

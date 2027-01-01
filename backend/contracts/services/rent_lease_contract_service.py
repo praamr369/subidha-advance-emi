@@ -227,6 +227,7 @@ def build_rent_lease_contract_terms_bundle(subscription: Subscription) -> dict |
         return None
 
     from contracts.services.rent_lease_billing_service import (
+        build_deposit_settlement,
         calculate_rent_lease_overstay_preview,
         get_contract_dates_snapshot,
     )
@@ -270,6 +271,7 @@ def build_rent_lease_contract_terms_bundle(subscription: Subscription) -> dict |
         "clauses": clauses,
         "custom_terms_snapshot": custom_snapshot,
         "recorded_overstay_deductions": overstay_preview.get("already_charged_transactions") or [],
+        "deposit_settlement": build_deposit_settlement(subscription),
         "overstay_summary": {
             "overstay_days": overstay_preview.get("overstay_days", 0),
             "gross_overstay_amount": overstay_preview.get("gross_overstay_amount", "0.00"),

@@ -768,3 +768,113 @@ class RentLeaseDatesAndOverstayTests(TestCase):
         lease_pdf = render_lease_contract_pdf(contract=lease_sub.lease_profile).decode("latin-1", errors="ignore")
         for expected in ("2027-02-01", "2027-02-15", "2027-01-25", "2027-02-03", "2027-08-03", "overstay", "security deposit"):
             self.assertIn(expected.lower(), lease_pdf.lower(), f"Missing '{expected}' in lease PDF")
+
+    def test_closing_contract_settlement_pdf_and_email_include_all_deductions_with_reasons_and_shortfall(self):
+        from django.core import mail
+        from contracts.services.document_pdf_service import render_rent_contract_pdf
+        from contracts.services.rent_lease_billing_service import (
+            charge_overstay_from_security_deposit,
+            record_damage_deduction,
+        )
+        from contracts.services.rent_lease_contract_service import (
+            build_rent_lease_contract_terms_bundle,
+        )
+        from subscriptions.models_email_smtp_settings import EmailSMTPSettings
+
+        sub = create_rent_contract(
+            customer=self.customer,
+            product=self.bed,
+            tenure_months=1,
+            start_date=date(2027, 1, 1),
+            expected_return_date=date(2027, 1, 31),
+            security_deposit_percent=Decimal("25.00"),
+            performed_by=self.admin,
+        )
+        self._fund_deposit(sub, Decimal("1000.00"))
+
+        # Record BOTH a damage deduction and an overstay charge with explicit reasons
+        record_damage_deduction(
+            subscription=sub,
+            amount=Decimal("250.00"),
+            reason="Leg scratch repair polish",
+            performed_by=self.admin,
+        )
+        charge_overstay_from_security_deposit(
+            subscription=sub,
+            performed_by=self.admin,
+            as_of_date="2027-02-06",
+            reason="6-day late return holdover",
+        )
+
+        bundle = build_rent_lease_contract_terms_bundle(sub)
+        ds = bundle["deposit_settlement"]
+        self.assertIsNotNone(ds)
+        reasons = [d["reason"] for d in ds["deductions"]]
+        types = {d["type"] for d in ds["deductions"]}
+        self.assertIn("DEDUCTION", types)
+        self.assertIn("OVERSTAY_CHARGE", types)
+        self.assertTrue(any("Leg scratch repair polish" in r for r in reasons), reasons)
+        self.assertTrue(any("6-day late return holdover" in r for r in reasons), reasons)
+        self.assertEqual(ds["deducted"], "450.00")
+        self.assertEqual(ds["refund_due"], "550.00")
+
+        # Settlement preview surfaces closing identity + shortfall math from backend
+        prev = build_settlement_preview(sub)
+        self.assertEqual(prev["contract_number"], sub.subscription_number)
+        self.assertEqual(prev["plan_type"], "RENT")
+        self.assertIn("net_uncharged_overstay", prev)
+        self.assertIn("total_charges_due", prev)
+        self.assertIn("projected_refund_after_overstay", prev)
+        self.assertIn("customer_shortfall", prev)
+        self.assertIn("customer_email", prev)
+
+        # Contract PDF embeds ALL deductions with their exact reasons and refund due
+        pdf_txt = render_rent_contract_pdf(contract=sub.rent_profile).decode("latin-1", errors="ignore")
+        for expected in (
+            "Leg scratch repair polish",
+            "6-day late return holdover",
+            "450.00",
+            "550.00",
+            "DEDUCTION",
+            "OVERSTAY CHARGE",
+        ):
+            self.assertIn(expected.lower(), pdf_txt.lower(), f"Missing '{expected}' in closing PDF")
+
+        # Hybrid Gmail email includes all deposit deductions + reasons in text & HTML
+        EmailSMTPSettings.objects.all().delete()
+        s = EmailSMTPSettings(
+            smtp_host="smtp.gmail.com",
+            smtp_port=587,
+            use_tls=True,
+            use_ssl=False,
+            smtp_username="store@gmail.com",
+            from_email="store@gmail.com",
+            from_name="Subidha Furniture",
+            is_enabled=True,
+            is_active=True,
+        )
+        s.set_app_password("abcd efgh ijkl mnop")
+        s.save()
+        mail.outbox.clear()
+
+        self.client.force_authenticate(self.admin)
+        res = self.client.post(
+            "/api/v1/reminders/whatsapp/send-email/",
+            {
+                "email": "closing.cust@gmail.com",
+                "subscription": sub.pk,
+                "event_type": "CONTRACT_ACTIVATED",
+                "ref": sub.subscription_number,
+                "text": "Closing contract statement attached.",
+                "attach_pdf": True,
+                "include_schedule": True,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(len(mail.outbox), 1)
+        sent = mail.outbox[0]
+        html_alt = next(b for b, ct in sent.alternatives if ct == "text/html")
+        for expected in ("Leg scratch repair polish", "6-day late return holdover", "550.00"):
+            self.assertIn(expected, sent.body)
+            self.assertIn(expected, html_alt)

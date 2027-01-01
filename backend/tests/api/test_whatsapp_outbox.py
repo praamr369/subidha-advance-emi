@@ -781,3 +781,92 @@ class HybridGmailCommunicatorTests(APITestCase):
         self.client.force_authenticate(user=self.cust_user)
         denied = self.client.get(f"{self.base}email-logs/")
         self.assertEqual(denied.status_code, 403)
+
+    def test_closing_contract_template_whatsapp_multilang_and_gmail_subject(self):
+        from reminders.services.whatsapp_outbox_service import render_message
+
+        ctx = {
+            "name": "Asha Buyer",
+            "plan_label": "RENT",
+            "ref": "RENT-2026-0099",
+            "product": "Teak Sofa Set",
+            "status": "RETURNED",
+            "amount": "5000.00",
+            "deduction_amount": "1200.00",
+            "reason": "OVERSTAY CHARGE ₹700 (3 days); Repair ₹500",
+            "net_amount": "3800.00",
+            "balance": "450.00",
+            "payment_mode": "UPI",
+            "receipt": "UTR123456789",
+            "date": "2027-01-01",
+            "doc_url": "https://subidha.test/customer/contracts",
+        }
+        en = render_message(WhatsAppEventType.DEPOSIT_SETTLEMENT, ctx, language="en")
+        hi = render_message(WhatsAppEventType.DEPOSIT_SETTLEMENT, ctx, language="hi")
+        bn = render_message(WhatsAppEventType.DEPOSIT_SETTLEMENT, ctx, language="bn")
+
+        for body in (en, hi, bn):
+            self.assertIn("RENT-2026-0099", body)
+            self.assertIn("5000.00", body)
+            self.assertIn("1200.00", body)
+            self.assertIn("OVERSTAY CHARGE ₹700 (3 days); Repair ₹500", body)
+            self.assertIn("3800.00", body)
+            self.assertIn("450.00", body)
+            self.assertIn("UTR123456789", body)
+            self.assertIn("https://subidha.test/customer/contracts", body)
+            self.assertNotIn("lucky plan", body.lower())
+            self.assertNotIn("lucky draw", body.lower())
+            self.assertNotIn("lucky id", body.lower())
+            self.assertNotIn("{closing_plan}", body)
+
+        self.assertIn("closing & security deposit settlement", en.lower())
+        self.assertIn("QR / UPI / Bank / Cash", en)
+        self.assertIn("क्लोजिंग और सिक्योरिटी डिपॉजिट सेटलमेंट", hi)
+        self.assertIn("ক্লোজিং ও সিকিউরিটি ডিপোজিট নিষ্পত্তি", bn)
+
+        # Verify optional lines vanish cleanly when unset/zero
+        minimal = render_message(
+            WhatsAppEventType.DEPOSIT_SETTLEMENT,
+            {
+                "name": "Asha Buyer",
+                "plan_label": "LEASE",
+                "ref": "LEASE-2026-0001",
+                "product": "Bed Frame",
+                "amount": "4000.00",
+                "deduction_amount": "0.00",
+                "net_amount": "4000.00",
+                "balance": "0.00",
+                "payment_mode": "Cash",
+                "receipt": "DEP-1",
+                "date": "2027-01-01",
+            },
+            language="en",
+        )
+        self.assertIn("Lease contract LEASE-2026-0001", minimal)
+        self.assertNotIn("Deduction Reason", minimal)
+        self.assertNotIn("Balance / Shortfall Due", minimal)
+        self.assertNotIn("Closing Contract PDF / Portal", minimal)
+
+        # Gmail send-email uses dedicated Closing Contract subject
+        self._enable_smtp()
+        self.client.force_authenticate(user=self.admin)
+        mail.outbox.clear()
+        email_res = self.client.post(
+            f"{self.base}send-email/",
+            {
+                "email": "closing.buyer@gmail.com",
+                "name": "Asha Buyer",
+                "event_type": "DEPOSIT_SETTLEMENT",
+                "plan_label": "RENT",
+                "ref": "RENT-2026-0099",
+                "text": en,
+            },
+            format="json",
+        )
+        self.assertEqual(email_res.status_code, 200, email_res.data)
+        self.assertEqual(
+            email_res.data["subject"],
+            "Subidha Furniture: Rent Contract Closing & Security Deposit Settlement — RENT-2026-0099",
+        )
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("OVERSTAY CHARGE", mail.outbox[0].body)

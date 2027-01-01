@@ -30,6 +30,8 @@ export type WhatsAppDirectInitialData = {
   deliveryDate?: string;
   paymentMode?: string;
   balance?: string | number;
+  deductionAmount?: string | number;
+  netAmount?: string | number;
   recoveredAmount?: string | number;
   presentDays?: string | number;
   absentDays?: string | number;

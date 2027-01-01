@@ -261,3 +261,50 @@ test("Hybrid Gmail SMTP + WhatsApp Universal Party Hub is wired cleanly with SFE
   assert.ok(emiPrintPage.includes("email: customer?.email"));
   assert.ok(emiPrintPage.includes("subscriptionId: subscription.id"));
 });
+
+test("Rent/lease closing settlement shows deposit deductions with reasons, PDF share, QR, and Cash/UPI/Bank collection", () => {
+  const settleModal = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/subscriptions/[id]/SettleRentLeaseContractModal.tsx"),
+    "utf8"
+  );
+  assert.ok(settleModal.includes("depositDeductions"));
+  assert.ok(settleModal.includes("Send Payment QR (UPI)"));
+  assert.ok(settleModal.includes("Collect Balance (QR Ref / UPI / Bank / Cash)"));
+  assert.ok(settleModal.includes("processUnifiedCollection("));
+  assert.ok(settleModal.includes("Send Closing PDF (WhatsApp + Gmail)"));
+  assert.ok(settleModal.includes("Customer shortfall beyond deposit"));
+  assert.ok(settleModal.includes('eventType: "DEPOSIT_SETTLEMENT"'));
+  assert.ok(settleModal.includes("deductionAmount:"));
+  assert.ok(settleModal.includes("netAmount:"));
+
+  const lifecyclePage = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/subscriptions/[id]/lifecycle/page.tsx"),
+    "utf8"
+  );
+  assert.ok(lifecyclePage.includes("Closing Settlement · Remaining Security Deposit & Balance Collection"));
+  assert.ok(lifecyclePage.includes("SettleRentLeaseContractModal"));
+  assert.ok(lifecyclePage.includes("Send Contract PDF (WhatsApp + Gmail)"));
+  assert.ok(lifecyclePage.includes("Send Closing PDF (WhatsApp + Gmail)"));
+  assert.ok(lifecyclePage.includes("Send Payment QR (UPI)"));
+  assert.ok(lifecyclePage.includes("openDynamicUpiQrModal("));
+  assert.ok(lifecyclePage.includes("openWhatsAppDirectModal("));
+  assert.ok(lifecyclePage.includes('eventType: "DEPOSIT_SETTLEMENT"'));
+
+  const modalFile = readFileSync(
+    join(rootDir, "src/components/whatsapp/WhatsAppDirectSenderModal.tsx"),
+    "utf8"
+  );
+  assert.ok(modalFile.includes('label: "Closing Contract"'));
+  assert.ok(modalFile.includes("Contract Closing & Security Deposit Settlement"));
+  assert.ok(modalFile.includes("Deduction Reason / Breakdown"));
+  assert.ok(modalFile.includes("Balance / Shortfall Due (₹)"));
+  assert.ok(modalFile.includes("if (data.deductionAmount !== undefined)"));
+  assert.ok(modalFile.includes("if (data.netAmount !== undefined)"));
+
+  const eventsFile = readFileSync(
+    join(rootDir, "src/components/whatsapp/whatsapp-direct-events.ts"),
+    "utf8"
+  );
+  assert.ok(eventsFile.includes("deductionAmount?: string | number;"));
+  assert.ok(eventsFile.includes("netAmount?: string | number;"));
+});

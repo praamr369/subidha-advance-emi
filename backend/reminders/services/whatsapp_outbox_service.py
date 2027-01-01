@@ -278,11 +278,15 @@ TEMPLATES: dict[str, str] = {
     ),
     WhatsAppEventType.DEPOSIT_SETTLEMENT: (
         "Dear {name},\n"
-        "Security Deposit Settlement for your rental/lease contract {ref} ({product}):\n"
-        "Deposit Held: ₹{amount}\n"
+        "Your {closing_plan} contract {ref} ({product}) closing & security deposit settlement summary:\n"
+        "{status_line}"
+        "Security Deposit Held: ₹{amount}\n"
         "{deduction_line}"
-        "Net Refund: ₹{net_amount}\n"
+        "{deduction_reason_line}"
+        "Net Refund / Remaining Deposit: ₹{net_amount}\n"
+        "{balance_due_line}"
         "Mode / Ref: {payment_mode} | {receipt} ({date})\n"
+        "{closing_doc_line}"
         "Thank you for choosing {company}!"
     ),
     WhatsAppEventType.QUOTATION_SHARE: (
@@ -716,12 +720,16 @@ TEMPLATES_HI: dict[str, str] = {
     ),
     WhatsAppEventType.DEPOSIT_SETTLEMENT: (
         "नमस्ते {name} जी,\n"
-        "आपके रेंट/लीज कॉन्ट्रैक्ट {ref} ({product}) का सिक्योरिटी डिपॉजिट सेटलमेंट:\n"
-        "जमा डिपॉजिट: ₹{amount}\n"
+        "आपके {closing_plan} कॉन्ट्रैक्ट {ref} ({product}) का क्लोजिंग और सिक्योरिटी डिपॉजिट सेटलमेंट विवरण:\n"
+        "{status_line}"
+        "जमा सिक्योरिटी डिपॉजिट: ₹{amount}\n"
         "{deduction_line}"
-        "शुद्ध रिफंड (Net Refund): ₹{net_amount}\n"
+        "{deduction_reason_line}"
+        "शुद्ध रिफंड / शेष डिपॉजिट: ₹{net_amount}\n"
+        "{balance_due_line}"
         "माध्यम / संदर्भ: {payment_mode} | {receipt} ({date})\n"
-        "धन्यवाद! — {company}"
+        "{closing_doc_line}"
+        "{company} चुनने के लिए धन्यवाद!"
     ),
     WhatsAppEventType.QUOTATION_SHARE: (
         "नमस्ते {name} जी,\n"
@@ -1153,12 +1161,16 @@ TEMPLATES_BN: dict[str, str] = {
     ),
     WhatsAppEventType.DEPOSIT_SETTLEMENT: (
         "নমস্কার {name},\n"
-        "আপনার রেন্ট/লিজ চুক্তি {ref} ({product})-এর সিকিউরিটি ডিপোজিট নিষ্পত্তি:\n"
-        "জমা ডিপোজিট: ₹{amount}\n"
+        "আপনার {closing_plan} চুক্তি {ref} ({product})-এর ক্লোজিং ও সিকিউরিটি ডিপোজিট নিষ্পত্তির বিবরণ:\n"
+        "{status_line}"
+        "জমা সিকিউরিটি ডিপোজিট: ₹{amount}\n"
         "{deduction_line}"
-        "নিট রিফান্ড (Net Refund): ₹{net_amount}\n"
+        "{deduction_reason_line}"
+        "নিট রিফান্ড / বাকি ডিপোজিট: ₹{net_amount}\n"
+        "{balance_due_line}"
         "মাধ্যম / রেফারেন্স: {payment_mode} | {receipt} ({date})\n"
-        "ধন্যবাদ! — {company}"
+        "{closing_doc_line}"
+        "{company} বেছে নেওয়ার জন্য ধন্যবাদ!"
     ),
     WhatsAppEventType.QUOTATION_SHARE: (
         "নমস্কার {name},\n"
@@ -1427,10 +1439,18 @@ def render_message(event_type: str, context: dict, language: str = "en") -> str:
     crate_val = str(clean_ctx.get("commission_rate") or "").strip()
     net_val = str(clean_ctx.get("net_amount") or amount_val).strip()
     clean_ctx["net_amount"] = net_val
+    reason_val = str(clean_ctx.get("reason") or "").strip()
+    plan_raw = str(clean_ctx.get("plan_label") or "").strip()
+    plan_up = plan_raw.upper()
 
     if lang == "hi":
+        clean_ctx["closing_plan"] = "रेंट" if plan_up == "RENT" else "लीज" if plan_up == "LEASE" else (plan_raw or "रेंट / लीज")
+        clean_ctx["status_line"] = f"स्थिति: {status_val}\n" if status_val else ""
         clean_ctx["penalty_line"] = f"विलंब शुल्क / पेनल्टी: ₹{penalty_val}\n" if penalty_val and penalty_val not in {"0", "0.00"} else ""
         clean_ctx["deduction_line"] = f"कटौती / एडवांस समायोजन: ₹{deduction_val}\n" if deduction_val and deduction_val not in {"0", "0.00"} else ""
+        clean_ctx["deduction_reason_line"] = f"कटौती का कारण / विवरण: {reason_val}\n" if reason_val else ""
+        clean_ctx["balance_due_line"] = f"बकाया राशि (QR / UPI / बैंक / कैश से भुगतान करें): ₹{balance_val}\n" if balance_val and balance_val not in {"0", "0.00"} else ""
+        clean_ctx["closing_doc_line"] = f"📄 क्लोजिंग कॉन्ट्रैक्ट PDF / पोर्टल: {doc_url_val}\n" if doc_url_val else ""
         clean_ctx["gps_line"] = f"लोकेशन / मैप लिंक: {gps_val}\n" if gps_val else ""
         clean_ctx["driver_line"] = f"ड्राइवर / समय: {driver_val}\n" if driver_val else ""
         clean_ctx["material_line"] = f"सामग्री: {material_val}\n" if material_val else ""
@@ -1438,8 +1458,13 @@ def render_message(event_type: str, context: dict, language: str = "en") -> str:
         clean_ctx["partner_code_line"] = f"पार्टनर कोड: {pcode_val}\n" if pcode_val else ""
         clean_ctx["commission_rate_line"] = f"कमीशन दर: {crate_val}%\n" if crate_val else ""
     elif lang == "bn":
+        clean_ctx["closing_plan"] = "রেন্ট" if plan_up == "RENT" else "লিজ" if plan_up == "LEASE" else (plan_raw or "রেন্ট / লিজ")
+        clean_ctx["status_line"] = f"অবস্থা: {status_val}\n" if status_val else ""
         clean_ctx["penalty_line"] = f"বিলম্ব ফি / পেনাল্টি: ₹{penalty_val}\n" if penalty_val and penalty_val not in {"0", "0.00"} else ""
         clean_ctx["deduction_line"] = f"কাটা / অ্যাডভান্স সমন্বয়: ₹{deduction_val}\n" if deduction_val and deduction_val not in {"0", "0.00"} else ""
+        clean_ctx["deduction_reason_line"] = f"কাটার কারণ / বিবরণ: {reason_val}\n" if reason_val else ""
+        clean_ctx["balance_due_line"] = f"বকেয়া টাকা (QR / UPI / ব্যাংক / ক্যাশে পরিশোধ করুন): ₹{balance_val}\n" if balance_val and balance_val not in {"0", "0.00"} else ""
+        clean_ctx["closing_doc_line"] = f"📄 ক্লোজিং চুক্তির PDF / পোর্টাল: {doc_url_val}\n" if doc_url_val else ""
         clean_ctx["gps_line"] = f"লোকেশন / ম্যাপ লিঙ্ক: {gps_val}\n" if gps_val else ""
         clean_ctx["driver_line"] = f"ড্রাইভার / সময়: {driver_val}\n" if driver_val else ""
         clean_ctx["material_line"] = f"মালপত্র: {material_val}\n" if material_val else ""
@@ -1447,8 +1472,13 @@ def render_message(event_type: str, context: dict, language: str = "en") -> str:
         clean_ctx["partner_code_line"] = f"পার্টনার কোড: {pcode_val}\n" if pcode_val else ""
         clean_ctx["commission_rate_line"] = f"কমিশন হার: {crate_val}%\n" if crate_val else ""
     else:
+        clean_ctx["closing_plan"] = "Rent" if plan_up == "RENT" else "Lease" if plan_up == "LEASE" else (plan_raw or "Rent / Lease")
+        clean_ctx["status_line"] = f"Contract Status: {status_val}\n" if status_val else ""
         clean_ctx["penalty_line"] = f"Late Fee / Penalty: ₹{penalty_val}\n" if penalty_val and penalty_val not in {"0", "0.00"} else ""
         clean_ctx["deduction_line"] = f"Deduction / Advance Adjusted: ₹{deduction_val}\n" if deduction_val and deduction_val not in {"0", "0.00"} else ""
+        clean_ctx["deduction_reason_line"] = f"Deduction Reason / Details: {reason_val}\n" if reason_val else ""
+        clean_ctx["balance_due_line"] = f"Balance / Shortfall Due (Pay via QR / UPI / Bank / Cash): ₹{balance_val}\n" if balance_val and balance_val not in {"0", "0.00"} else ""
+        clean_ctx["closing_doc_line"] = f"📄 Closing Contract PDF / Portal: {doc_url_val}\n" if doc_url_val else ""
         clean_ctx["gps_line"] = f"Location / Map Link: {gps_val}\n" if gps_val else ""
         clean_ctx["driver_line"] = f"Driver / Time: {driver_val}\n" if driver_val else ""
         clean_ctx["material_line"] = f"Materials: {material_val}\n" if material_val else ""
@@ -1873,20 +1903,35 @@ def queue_deposit_settlement(
     net_refund=0,
     payment_mode: str = "UPI",
     reference: str = "",
+    deduction_reason: str = "",
+    balance_due=0,
+    contract_status: str = "",
+    plan_label: str = "",
+    doc_url: str = "",
     language: str = "en",
 ) -> WhatsAppMessage | None:
     try:
+        context = {
+            "amount": _money(deposit_held),
+            "deduction_amount": _money(deduction_amount),
+            "net_amount": _money(net_refund),
+            "payment_mode": payment_mode,
+            "receipt": reference or f"DEP-{subscription.pk}",
+            "date": timezone.localdate().strftime("%d %b %Y"),
+            "plan_label": plan_label or getattr(subscription, "plan_type", "") or "Rent / Lease",
+        }
+        if deduction_reason:
+            context["reason"] = deduction_reason
+        if balance_due:
+            context["balance"] = _money(balance_due)
+        if contract_status:
+            context["status"] = contract_status
+        if doc_url:
+            context["doc_url"] = doc_url
         return queue_whatsapp_message(
             event_type=WhatsAppEventType.DEPOSIT_SETTLEMENT,
             subscription=subscription,
-            context={
-                "amount": _money(deposit_held),
-                "deduction_amount": _money(deduction_amount),
-                "net_amount": _money(net_refund),
-                "payment_mode": payment_mode,
-                "receipt": reference or f"DEP-{subscription.pk}",
-                "date": timezone.localdate().strftime("%d %b %Y"),
-            },
+            context=context,
             source_model="Subscription",
             source_id=subscription.pk,
             dedupe_key=f"deposit-settlement:{subscription.pk}:{reference or 'final'}",

@@ -237,9 +237,9 @@ const TEMPLATE_OPTIONS: EventTemplateOption[] = [
   },
   {
     value: "DEPOSIT_SETTLEMENT",
-    label: "Deposit Refund",
+    label: "Closing Contract",
     icon: Coins,
-    description: "Share rental/lease security deposit deduction & net refund UTR.",
+    description: "Send returned/closed contract PDF with security deposit deductions, reasons, refund UTR & balance due (WhatsApp + Gmail).",
     category: "CUSTOMER",
   },
   {
@@ -1215,6 +1215,8 @@ export default function WhatsAppDirectSenderModal({
     if (extra.paidAmount !== undefined) setPaidAmount(String(extra.paidAmount));
     if (extra.period !== undefined) setPeriod(extra.period);
     if (extra.balance !== undefined) setBalance(String(extra.balance));
+    if (extra.deductionAmount !== undefined) setDeductionAmount(String(extra.deductionAmount));
+    if (extra.netAmount !== undefined) setNetAmount(String(extra.netAmount));
     if (extra.recoveredAmount !== undefined) setRecoveredAmount(String(extra.recoveredAmount));
     if (extra.planLabel !== undefined) setPlanLabel(extra.planLabel);
     if (extra.username !== undefined) setUsername(extra.username);
@@ -1444,6 +1446,8 @@ export default function WhatsAppDirectSenderModal({
     if (data.deliveryDate !== undefined) setDeliveryDate(data.deliveryDate);
     if (data.paymentMode !== undefined) setPaymentMode(data.paymentMode);
     if (data.balance !== undefined) setBalance(String(data.balance));
+    if (data.deductionAmount !== undefined) setDeductionAmount(String(data.deductionAmount));
+    if (data.netAmount !== undefined) setNetAmount(String(data.netAmount));
     if (data.recoveredAmount !== undefined) setRecoveredAmount(String(data.recoveredAmount));
     if (data.presentDays !== undefined) setPresentDays(String(data.presentDays));
     if (data.absentDays !== undefined) setAbsentDays(String(data.absentDays));
@@ -2179,15 +2183,51 @@ export default function WhatsAppDirectSenderModal({
 
       case "DEPOSIT_SETTLEMENT": {
         const prod = productName.trim() || "rented furniture";
+        const rawP = planLabel.trim().toUpperCase();
+        const closingPlan =
+          rawP === "RENT"
+            ? lang === "hi" ? "रेंट" : lang === "bn" ? "রেন্ট" : "Rent"
+            : rawP === "LEASE"
+              ? lang === "hi" ? "लीज" : lang === "bn" ? "লিজ" : "Lease"
+              : planLabel.trim() || (lang === "hi" ? "रेंट / लीज" : lang === "bn" ? "রেন্ট / লিজ" : "Rent / Lease");
+        const stLine = statusLabel.trim()
+          ? lang === "hi"
+            ? `\nस्थिति: ${statusLabel.trim()}`
+            : lang === "bn"
+              ? `\nঅবস্থা: ${statusLabel.trim()}`
+              : `\nContract Status: ${statusLabel.trim()}`
+          : "";
         const ded = deductionAmount.trim() && Number(deductionAmount.trim()) > 0
-          ? lang === "hi" ? `\nकटौती: ₹${deductionAmount.trim()}` : lang === "bn" ? `\nকাটা হয়েছে: ₹${deductionAmount.trim()}` : `\nDeduction: ₹${deductionAmount.trim()}`
+          ? lang === "hi"
+            ? `\nकटौती / एडवांस समायोजन: ₹${deductionAmount.trim()}`
+            : lang === "bn"
+              ? `\nকাটা / অ্যাডভান্স সমন্বয়: ₹${deductionAmount.trim()}`
+              : `\nDeduction / Advance Adjusted: ₹${deductionAmount.trim()}`
+          : "";
+        const rsnLine = reasonText.trim()
+          ? lang === "hi"
+            ? `\nकटौती का कारण / विवरण: ${reasonText.trim()}`
+            : lang === "bn"
+              ? `\nকাটার কারণ / বিবরণ: ${reasonText.trim()}`
+              : `\nDeduction Reason / Details: ${reasonText.trim()}`
           : "";
         const net = netAmount.trim() || amt;
+        const balDueLine = balance.trim() && Number(balance.trim()) > 0
+          ? lang === "hi"
+            ? `\nबकाया राशि (QR / UPI / बैंक / कैश से भुगतान करें): ₹${balance.trim()}`
+            : lang === "bn"
+              ? `\nবকেয়া টাকা (QR / UPI / ব্যাংক / ক্যাশে পরিশোধ করুন): ₹${balance.trim()}`
+              : `\nBalance / Shortfall Due (Pay via QR / UPI / Bank / Cash): ₹${balance.trim()}`
+          : "";
         const mode = paymentMode.trim() || "UPI";
         const rcpt = receiptNo.trim() || ref;
-        if (lang === "hi") return `नमस्ते ${name} जी,\nरेंट/लीज कॉन्ट्रैक्ट ${ref} (${prod}) का सिक्योरिटी डिपॉजिट सेटलमेंट:\nजमा डिपॉजिट: ₹${amt}${ded}\nशुद्ध रिफंड: ₹${net}\nमाध्यम / संदर्भ: ${mode} | ${rcpt} (${date})${docLinkText}\nधन्यवाद! — ${company}`;
-        if (lang === "bn") return `নমস্কার ${name},\nরেন্ট/লিজ চুক্তি ${ref} (${prod})-এর সিকিউরিটি ডিপোজিট নিষ্পত্তি:\nজমা ডিপোজিট: ₹${amt}${ded}\nনিট রিফান্ড: ₹${net}\nমাধ্যম / রেফারেন্স: ${mode} | ${rcpt} (${date})${docLinkText}\nধন্যবাদ! — ${company}`;
-        return `Dear ${name},\nSecurity Deposit Settlement for ${ref} (${prod}):\nDeposit Held: ₹${amt}${ded}\nNet Refund: ₹${net}\nMode / Ref: ${mode} | ${rcpt} (${date})${docLinkText}\nThank you! — ${company}`;
+        if (lang === "hi") {
+          return `नमस्ते ${name} जी,\nआपके ${closingPlan} कॉन्ट्रैक्ट ${ref} (${prod}) का क्लोजिंग और सिक्योरिटी डिपॉजिट सेटलमेंट विवरण:${stLine}\nजमा सिक्योरिटी डिपॉजिट: ₹${amt}${ded}${rsnLine}\nशुद्ध रिफंड / शेष डिपॉजिट: ₹${net}${balDueLine}\nमाध्यम / संदर्भ: ${mode} | ${rcpt} (${date})${docLinkText}\n${company} चुनने के लिए धन्यवाद!`;
+        }
+        if (lang === "bn") {
+          return `নমস্কার ${name},\nআপনার ${closingPlan} চুক্তি ${ref} (${prod})-এর ক্লোজিং ও সিকিউরিটি ডিপোজিট নিষ্পত্তির বিবরণ:${stLine}\nজমা সিকিউরিটি ডিপোজিট: ₹${amt}${ded}${rsnLine}\nনিট রিফান্ড / বাকি ডিপোজিট: ₹${net}${balDueLine}\nমাধ্যম / রেফারেন্স: ${mode} | ${rcpt} (${date})${docLinkText}\n${company} বেছে নেওয়ার জন্য ধন্যবাদ!`;
+        }
+        return `Dear ${name},\nYour ${closingPlan} contract ${ref} (${prod}) closing & security deposit settlement summary:${stLine}\nSecurity Deposit Held: ₹${amt}${ded}${rsnLine}\nNet Refund / Remaining Deposit: ₹${net}${balDueLine}\nMode / Ref: ${mode} | ${rcpt} (${date})${docLinkText}\nThank you for choosing ${company}!`;
       }
 
       case "QUOTATION_SHARE": {
@@ -2696,6 +2736,7 @@ export default function WhatsAppDirectSenderModal({
       PAYMENT_RECEIPT: "Payment Receipt",
       CONTRACT_CREATED: `${prettyPlan} Contract`,
       CONTRACT_ACTIVATED: `${prettyPlan} Contract & Schedule`,
+      DEPOSIT_SETTLEMENT: `${prettyPlan} Contract Closing & Security Deposit Settlement`,
       DUE_REMINDER: "Payment Due Reminder",
       OUTSTANDING_REMINDER: "Outstanding Balance Reminder",
       RENT_RECURRING_REMINDER: "Monthly Rent Reminder",
@@ -3546,6 +3587,22 @@ export default function WhatsAppDirectSenderModal({
                           <label className="block text-[11px] font-medium text-foreground mb-1">Net Paid / Refund (₹)</label>
                           <input type="text" value={netAmount} onChange={(e) => setNetAmount(e.target.value)} placeholder="Auto or override" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
                         </div>
+                        {eventType === "DEPOSIT_SETTLEMENT" && (
+                          <>
+                            <div>
+                              <label className="block text-[11px] font-medium text-foreground mb-1">Balance / Shortfall Due (₹)</label>
+                              <input type="text" value={balance} onChange={(e) => setBalance(e.target.value)} placeholder="0.00 (QR/UPI/Bank/Cash)" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-foreground mb-1">Contract Status</label>
+                              <input type="text" value={statusLabel} onChange={(e) => setStatusLabel(e.target.value)} placeholder="RETURNED / CLOSED" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                            </div>
+                            <div className="sm:col-span-2">
+                              <label className="block text-[11px] font-medium text-foreground mb-1">Deduction Reason / Breakdown</label>
+                              <textarea rows={2} value={reasonText} onChange={(e) => setReasonText(e.target.value)} placeholder="e.g. Overstay 3 days ₹300 + repair ₹500" className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background" />
+                            </div>
+                          </>
+                        )}
                       </>
                     )}
                     {eventType === "STAFF_JOB_ASSIGNED" && (

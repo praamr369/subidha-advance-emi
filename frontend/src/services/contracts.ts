@@ -79,6 +79,12 @@ export type ContractSettleAction = "CLOSE" | "CANCEL";
 export type ContractSettlementPreview = {
   applicable: boolean;
   reason?: string;
+  contract_number?: string;
+  plan_type?: string;
+  customer_id?: number | null;
+  customer_name?: string;
+  customer_phone?: string;
+  customer_email?: string;
   status?: ContractStatus;
   allowed_actions?: ContractSettleAction[];
   recommended_action?: ContractSettleAction | null;
@@ -103,8 +109,28 @@ export type ContractSettlementPreview = {
     is_first_month?: boolean;
   }>;
   unpaid_rent_amount?: string;
+  net_uncharged_overstay?: string;
+  total_charges_due?: string;
+  projected_refund_after_overstay?: string;
+  customer_shortfall?: string;
   deposit_refundable?: string;
   deposit_held?: string;
+  deposit_settlement?: {
+    received: string;
+    deducted: string;
+    deductions: Array<{
+      transaction_number: string;
+      type?: string;
+      amount: string;
+      reason: string;
+      date: string | null;
+    }>;
+    refund_due: string;
+    refund_approved: string;
+    refund_paid: string;
+    refund_balance: string;
+    status: string;
+  } | null;
   overstay?: ContractOverstayPreview;
 };
 

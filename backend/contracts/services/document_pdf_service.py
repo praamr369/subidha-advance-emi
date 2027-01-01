@@ -170,6 +170,9 @@ def _render_contract_pdf(*, subscription, profile, contract_kind: str) -> bytes:
     bundle_items = bundle.get("items") or []
     clauses = bundle.get("clauses") or []
     overstay_txs = bundle.get("recorded_overstay_deductions") or []
+    deposit_settlement = bundle.get("deposit_settlement") or {}
+    deposit_deductions = list(deposit_settlement.get("deductions") or [])
+    overstay_summary = bundle.get("overstay_summary") or {}
     date_history = bundle.get("date_amendment_history") or []
     days_basis = int(dates.get("overstay_days_basis") or policy.get("overstay_days_basis") or 30)
 
@@ -270,7 +273,11 @@ def _render_contract_pdf(*, subscription, profile, contract_kind: str) -> bytes:
         ("Contract Total Value", f"INR {subscription.total_amount:,.2f}"),
         ("Security Deposit", f"INR {profile.security_deposit_amount:,.2f} ({profile.security_deposit_percent}%)"),
         ("Refundable Deposit", f"INR {profile.refundable_security_deposit:,.2f} (Status: {profile.refund_status})"),
-        ("Deductions Recorded", f"INR {profile.deduction_amount:,.2f}"),
+        ("Deductions Recorded", f"INR {deposit_settlement.get('deducted') or f'{profile.deduction_amount:.2f}'}"),
+        ("Deposit Received", f"INR {deposit_settlement.get('received') or '0.00'}"),
+        ("Refund Due / Paid", f"INR {deposit_settlement.get('refund_due') or f'{profile.refundable_security_deposit:.2f}'} / Paid INR {deposit_settlement.get('refund_paid') or '0.00'}"),
+        ("Remaining Refund Bal.", f"INR {deposit_settlement.get('refund_balance') or f'{profile.refundable_security_deposit:.2f}'} ({deposit_settlement.get('status') or profile.refund_status})"),
+        ("Overstay Shortfall", f"INR {overstay_summary.get('customer_shortfall') or '0.00'}"),
         ("Tenure", f"{subscription.tenure_months} Months"),
         ("Deposit Policy Range", f"{policy.get('security_deposit_range_label', '20%–30%')} · Refund {policy.get('refund_window_label', '7–15 working days')}"),
         ("Grace / Arrears / Notice", f"Grace {policy.get('grace_period_days', 5)}d · Arrears {policy.get('arrears_cutoff_days', 45)}d · Notice {policy.get('closure_notice_days', 30)}d"),
@@ -294,7 +301,48 @@ def _render_contract_pdf(*, subscription, profile, contract_kind: str) -> bytes:
         cols=2,
     )
 
-    if overstay_txs:
+    if deposit_deductions:
+        if y < 70 * mm:
+            y = _new_page()
+        ded_rows = [
+            [
+                str(d.get("transaction_number") or "—"),
+                str(d.get("date") or "—"),
+                str(d.get("type") or "DEDUCTION").replace("_", " "),
+                f"INR {d.get('amount') or '0.00'}",
+                str(d.get("reason") or "—")[:48],
+            ]
+            for d in deposit_deductions
+        ]
+        y = draw_modern_table(
+            c,
+            x=mx,
+            y=y,
+            width=usable_w,
+            headers=["Voucher", "Date", "Type", "Deducted", "Reason"],
+            rows=ded_rows,
+            col_widths=[28 * mm, 21 * mm, 31 * mm, 24 * mm, 76 * mm],
+            alignments=["LEFT", "LEFT", "LEFT", "RIGHT", "LEFT"],
+            page_break_fn=_new_page,
+        )
+        if y < 65 * mm:
+            y = _new_page()
+        y = draw_modern_kv_card(
+            c,
+            x=mx,
+            y=y,
+            width=usable_w,
+            title="Security Deposit Deduction Details & Reasons",
+            rows=[
+                (
+                    f"{d.get('transaction_number') or '—'}",
+                    f"{str(d.get('type') or 'DEDUCTION').replace('_', ' ')} | INR {d.get('amount') or '0.00'} on {d.get('date') or '—'} | Reason: {d.get('reason') or '—'}",
+                )
+                for d in deposit_deductions
+            ],
+            cols=1,
+        )
+    elif overstay_txs:
         if y < 65 * mm:
             y = _new_page()
         ovs_rows = [

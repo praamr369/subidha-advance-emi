@@ -11,7 +11,10 @@ import DownloadPdfButton from "@/components/documents/DownloadPdfButton";
 import ERPPageShell from "@/components/erp/ERPPageShell";
 import ERPStatusBadge from "@/components/erp/ERPStatusBadge";
 import ReturnedAssetReleaseButton from "@/components/customer-intelligence/ReturnedAssetReleaseButton";
+import { openDynamicUpiQrModal } from "@/components/payments/dynamic-upi-qr-events";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import { DetailPanel, FormSection } from "@/components/ui/operations";
+import { SettleRentLeaseContractModal } from "../SettleRentLeaseContractModal";
 import { getSubscription, type SubscriptionRecord } from "@/services/subscriptions";
 import {
   approveContract,
@@ -32,6 +35,7 @@ import {
   amendContractDates,
   getContractOverstayPreview,
   chargeContractOverstay,
+  getContractSettlementPreview,
   type ContractAmendment,
   type ProductPossession,
   type ReturnInspection,
@@ -40,6 +44,7 @@ import {
   type ItemInspectionEntry,
   type ContractDatesSnapshot,
   type ContractOverstayPreview,
+  type ContractSettlementPreview,
 } from "@/services/contracts";
 
 function money(value: string | number | null | undefined): string {
@@ -190,6 +195,8 @@ export default function ContractLifecyclePage() {
   const [inspection, setInspection] = useState<ReturnInspection | null>(null);
   const [contractDates, setContractDates] = useState<ContractDatesSnapshot | null>(null);
   const [overstay, setOverstay] = useState<ContractOverstayPreview | null>(null);
+  const [settlementPreview, setSettlementPreview] = useState<ContractSettlementPreview | null>(null);
+  const [settleModalOpen, setSettleModalOpen] = useState(false);
 
   // unified contract dates amendment form
   const [showDatesAmendForm, setShowDatesAmendForm] = useState(false);
@@ -289,11 +296,13 @@ export default function ContractLifecyclePage() {
       setAmendments(amends);
       setPossession(poss);
       if (sub.plan_type === "RENT" || sub.plan_type === "LEASE") {
-        const [datesData, overstayData] = await Promise.all([
+        const [datesData, overstayData, settleData] = await Promise.all([
           getContractDates(subscriptionId).catch(() => null),
           getContractOverstayPreview(subscriptionId).catch(() => null),
+          getContractSettlementPreview(subscriptionId).catch(() => null),
         ]);
         setContractDates(datesData);
+        setSettlementPreview(settleData);
         if (datesData) {
           setDRentStart(datesData.rent_start_date || "");
           setDCollectionStart(datesData.collection_start_date || "");
@@ -316,6 +325,7 @@ export default function ContractLifecyclePage() {
       } else {
         setContractDates(null);
         setOverstay(null);
+        setSettlementPreview(null);
       }
       if (poss) {
         setAmendExpectedDate(poss.expected_return_date || "");
@@ -659,6 +669,126 @@ export default function ContractLifecyclePage() {
         ? `/admin/lease-contracts/${subscriptionId}/pdf/`
         : null;
 
+  function openClosingContractShare() {
+    if (!sub || !contractPdfPath) return;
+    const planLabel = String(sub.plan_type || "RENT").toUpperCase();
+    const dep = settlementPreview?.deposit_settlement;
+    const deds = dep?.deductions ?? [];
+    const unpaidAmt = Number(settlementPreview?.unpaid_rent_amount ?? 0);
+    const shortfallAmt = Number(settlementPreview?.customer_shortfall ?? 0);
+    const isClosing = status === "CLOSED" || status === "RETURNED" || status === "COMPLETED";
+    const contractRef = contractNo || `SUB-${subscriptionId}`;
+    const itemSummary = inspItemRows
+      .map((row) => row.product_name)
+      .filter(Boolean)
+      .join(", ");
+
+    if (isClosing) {
+      const dueBalance = shortfallAmt > 0 ? shortfallAmt : unpaidAmt > 0 ? unpaidAmt : 0;
+      const reasonSummary = deds
+        .map(
+          (d) =>
+            `${(d.type || "DEDUCTION").replaceAll("_", " ")} ₹${d.amount}${d.date ? ` (${d.date})` : ""}: ${d.reason || "—"}`
+        )
+        .join("; ");
+      const netRefund = dep?.refund_balance ?? settlementPreview?.deposit_refundable ?? "0.00";
+      const depositHeld = dep?.received ?? settlementPreview?.deposit_refundable ?? "0.00";
+      const modeLabel =
+        Number(netRefund) > 0
+          ? "UPI / Bank Transfer"
+          : dueBalance > 0
+            ? "UPI / QR / Bank / Cash"
+            : "Settled";
+
+      openWhatsAppDirectModal({
+        partyType: "CUSTOMER",
+        isRegistered: Boolean(settlementPreview?.customer_id ?? sub.customer),
+        customerId: settlementPreview?.customer_id ?? sub.customer ?? null,
+        subscriptionId,
+        phone: settlementPreview?.customer_phone || sub.customer_phone || "",
+        email: settlementPreview?.customer_email || "",
+        name: settlementPreview?.customer_name || sub.customer_name || "Customer",
+        eventType: "DEPOSIT_SETTLEMENT",
+        ref: contractRef,
+        product: itemSummary || undefined,
+        amount: String(depositHeld),
+        deductionAmount: String(dep?.deducted ?? "0.00"),
+        netAmount: String(netRefund),
+        balance: dueBalance.toFixed(2),
+        reason: reasonSummary,
+        paymentMode: modeLabel,
+        receipt: contractRef,
+        tenure: sub.tenure_months ?? undefined,
+        planLabel,
+        status,
+        pdfApiPath: contractPdfPath,
+        pdfFilename: `contract-${String(contractRef).replace(/\//g, "-")}.pdf`,
+        sourceModel: "Subscription",
+        sourceId: String(subscriptionId),
+      });
+      return;
+    }
+
+    const lines = [
+      `${planLabel} Contract Statement — ${contractRef}`,
+      `Status: ${status}`,
+    ];
+    if (dep) {
+      lines.push(
+        `Security Deposit Received: ₹${dep.received} | Deducted: ₹${dep.deducted} | Refund Due: ₹${dep.refund_due} | Paid: ₹${dep.refund_paid} | Remaining Balance: ₹${dep.refund_balance} (${dep.status})`
+      );
+      if (deds.length > 0) {
+        lines.push("Deductions:");
+        for (const d of deds) {
+          lines.push(`- ${(d.type || "DEDUCTION").replaceAll("_", " ")} ₹${d.amount} (${d.date || "—"}): ${d.reason || "—"}`);
+        }
+      }
+    }
+    if (unpaidAmt > 0) lines.push(`Unpaid Rent Due: ₹${unpaidAmt.toFixed(2)}`);
+    if (shortfallAmt > 0) lines.push(`Customer Shortfall Due: ₹${shortfallAmt.toFixed(2)}`);
+
+    openWhatsAppDirectModal({
+      partyType: "CUSTOMER",
+      isRegistered: Boolean(settlementPreview?.customer_id ?? sub.customer),
+      customerId: settlementPreview?.customer_id ?? sub.customer ?? null,
+      subscriptionId,
+      phone: settlementPreview?.customer_phone || sub.customer_phone || "",
+      email: settlementPreview?.customer_email || "",
+      name: settlementPreview?.customer_name || sub.customer_name || "Customer",
+      eventType: status === "ACTIVE" ? "CONTRACT_ACTIVATED" : "CONTRACT_CREATED",
+      ref: contractRef,
+      amount: sub.monthly_amount ?? undefined,
+      tenure: sub.tenure_months ?? undefined,
+      planLabel,
+      status,
+      pdfApiPath: contractPdfPath,
+      pdfFilename: `contract-${String(contractRef).replace(/\//g, "-")}.pdf`,
+      text: lines.join("\n"),
+      sourceModel: "Subscription",
+      sourceId: String(subscriptionId),
+    });
+  }
+
+  function openClosingBalanceQr() {
+    if (!sub || !isRentOrLease) return;
+    const planToken = sub.plan_type === "LEASE" ? "LEASE" : "RENT";
+    const amt =
+      Number(settlementPreview?.unpaid_rent_amount ?? 0) > 0
+        ? Number(settlementPreview?.unpaid_rent_amount ?? 0)
+        : Number(settlementPreview?.customer_shortfall ?? 0);
+    openDynamicUpiQrModal({
+      title: `Collect ${planToken} Balance / Shortfall`,
+      subtitle: `Contract ${contractNo || `SUB-${subscriptionId}`} · Pay via UPI / QR and record reference`,
+      referenceNo: contractNo || `SUB-${subscriptionId}`,
+      customerName: settlementPreview?.customer_name || sub.customer_name || "Customer",
+      customerPhone: settlementPreview?.customer_phone || sub.customer_phone || "",
+      customerId: settlementPreview?.customer_id ?? sub.customer ?? null,
+      defaultAmount: amt > 0 ? amt.toFixed(2) : undefined,
+      sourceType: planToken,
+      sourceId: subscriptionId,
+    });
+  }
+
   return (
     <ERPPageShell
       eyebrow="Sales"
@@ -691,6 +821,18 @@ export default function ContractLifecyclePage() {
                 filename={`contract-${subscriptionId}.pdf`}
                 label="Download Contract PDF"
               />
+            ) : null}
+            {contractPdfPath ? (
+              <ActionButton variant="outline" onClick={openClosingContractShare}>
+                Send Contract PDF (WhatsApp + Gmail)
+              </ActionButton>
+            ) : null}
+            {isRentOrLease &&
+            (Number(settlementPreview?.unpaid_rent_amount ?? 0) > 0 ||
+              Number(settlementPreview?.customer_shortfall ?? 0) > 0) ? (
+              <ActionButton variant="outline" onClick={openClosingBalanceQr}>
+                Send Payment QR (UPI)
+              </ActionButton>
             ) : null}
             {inspection?.id ? (
               <DownloadPdfButton
@@ -791,13 +933,22 @@ export default function ContractLifecyclePage() {
               </ActionButton>
             )}
 
-            {canClose && (
+            {canClose && !isRentOrLease && (
               <ActionButton
                 variant="outline"
                 loading={actionBusy}
                 onClick={handleClose}
               >
                 Close Contract
+              </ActionButton>
+            )}
+
+            {isRentOrLease && (canClose || status === "RETURNED" || status === "COMPLETED") && (
+              <ActionButton
+                variant="primary"
+                onClick={() => setSettleModalOpen(true)}
+              >
+                Settle, Refund Remaining Deposit &amp; Close
               </ActionButton>
             )}
 
@@ -2233,6 +2384,100 @@ export default function ContractLifecyclePage() {
           </FormSection>
         )}
 
+        {/* Closing Settlement · Security Deposit Deductions & Balance Collection — RENT/LEASE */}
+        {isRentOrLease && settlementPreview && settlementPreview.applicable && (
+          <FormSection
+            title="Closing Settlement · Remaining Security Deposit & Balance Collection"
+            description="Review all charges deducted from the security deposit (with reasons), collect any unpaid balance or shortfall via QR reference / UPI / Bank / Cash, refund remaining deposit, and send the closing PDF contract."
+          >
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+              <div className="rounded-xl border border-border bg-background p-3">
+                <div className="text-[11px] font-medium uppercase text-muted-foreground">Deposit Received</div>
+                <div className="mt-1 text-base font-bold text-foreground">
+                  {money(settlementPreview.deposit_settlement?.received ?? 0)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-border bg-background p-3">
+                <div className="text-[11px] font-medium uppercase text-muted-foreground">Total Deducted</div>
+                <div className="mt-1 text-base font-bold text-red-700">
+                  {money(settlementPreview.deposit_settlement?.deducted ?? 0)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-border bg-background p-3">
+                <div className="text-[11px] font-medium uppercase text-muted-foreground">Remaining Refundable</div>
+                <div className="mt-1 text-base font-bold text-emerald-700">
+                  {money(settlementPreview.deposit_refundable ?? 0)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-border bg-background p-3">
+                <div className="text-[11px] font-medium uppercase text-muted-foreground">Unpaid Earned Rent</div>
+                <div className="mt-1 text-base font-bold text-amber-700">
+                  {money(settlementPreview.unpaid_rent_amount ?? 0)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-border bg-background p-3">
+                <div className="text-[11px] font-medium uppercase text-muted-foreground">Uncharged Overstay</div>
+                <div className="mt-1 text-base font-bold text-amber-700">
+                  {money(settlementPreview.net_uncharged_overstay ?? 0)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-border bg-background p-3">
+                <div className="text-[11px] font-medium uppercase text-muted-foreground">Customer Shortfall</div>
+                <div className={`mt-1 text-base font-bold ${Number(settlementPreview.customer_shortfall ?? 0) > 0 ? "text-red-700" : "text-foreground"}`}>
+                  {money(settlementPreview.customer_shortfall ?? 0)}
+                </div>
+              </div>
+            </div>
+
+            {(settlementPreview.deposit_settlement?.deductions?.length ?? 0) > 0 ? (
+              <div className="mt-4 overflow-x-auto rounded-xl border border-border bg-background">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-muted/60 text-[11px] uppercase text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2">Voucher</th>
+                      <th className="px-3 py-2">Date</th>
+                      <th className="px-3 py-2">Charge Type</th>
+                      <th className="px-3 py-2 text-right">Deducted</th>
+                      <th className="px-3 py-2">Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {settlementPreview.deposit_settlement?.deductions.map((d) => (
+                      <tr key={d.transaction_number}>
+                        <td className="px-3 py-2 font-mono text-[11px]">{d.transaction_number}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">{formatDate(d.date)}</td>
+                        <td className="px-3 py-2 whitespace-nowrap">{(d.type || "DEDUCTION").replaceAll("_", " ")}</td>
+                        <td className="px-3 py-2 text-right font-semibold text-red-700">{money(d.amount)}</td>
+                        <td className="px-3 py-2">{d.reason || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-muted-foreground">
+                No security deposit deductions recorded yet.
+              </p>
+            )}
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              <ActionButton variant="primary" onClick={() => setSettleModalOpen(true)}>
+                {status === "CLOSED"
+                  ? "View Settlement Details"
+                  : "Settle, Collect Balance / Refund Deposit & Close"}
+              </ActionButton>
+              <ActionButton variant="outline" onClick={openClosingBalanceQr}>
+                Send Payment QR (UPI)
+              </ActionButton>
+              {contractPdfPath ? (
+                <ActionButton variant="outline" onClick={openClosingContractShare}>
+                  Send Closing PDF (WhatsApp + Gmail)
+                </ActionButton>
+              ) : null}
+            </div>
+          </FormSection>
+        )}
+
         {/* Navigation */}
         <div className="flex flex-wrap gap-2 pt-2">
           <Link
@@ -2249,6 +2494,15 @@ export default function ContractLifecyclePage() {
           </Link>
         </div>
       </div>
+
+      {isRentOrLease ? (
+        <SettleRentLeaseContractModal
+          subscriptionId={subscriptionId}
+          open={settleModalOpen}
+          onOpenChange={setSettleModalOpen}
+          onSettled={() => void loadAll()}
+        />
+      ) : null}
     </ERPPageShell>
   );
 }
