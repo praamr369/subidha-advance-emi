@@ -377,6 +377,7 @@ export function composeWhatsAppDirect(payload: DirectWhatsAppComposePayload) {
 export interface HybridEmailStatus {
   enabled: boolean;
   configured: boolean;
+  source?: "DB" | "ENV" | "NONE";
   smtp_host: string;
   from_email: string;
   from_name: string;
@@ -409,6 +410,7 @@ export interface SendHybridEmailPayload {
 
 export interface SendHybridEmailResponse {
   email_sent: boolean;
+  smtp_source?: "DB" | "ENV" | "NONE";
   recipient_email: string;
   subject: string;
   from_email: string;

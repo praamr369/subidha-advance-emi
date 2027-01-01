@@ -33,7 +33,7 @@ from reminders.services.whatsapp_outbox_service import (
 from subscriptions.models import AuditLog
 from subscriptions.models_email_smtp_settings import EmailSMTPSettings
 from subscriptions.services.audit_service import log_audit
-from subscriptions.services.email_smtp_settings_service import get_active_email_smtp_settings
+from subscriptions.services.email_smtp_settings_service import get_effective_email_smtp_status
 
 
 _MAX_EMAIL_ATTACHMENT_BYTES = 10 * 1024 * 1024
@@ -1653,31 +1653,18 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="email-status")
     def email_status(self, request):
-        """Read-only Gmail SMTP readiness indicator for the hybrid Party Hub."""
-        settings_obj = EmailSMTPSettings.objects.filter(is_active=True).first()
-        configured = bool(
-            settings_obj
-            and settings_obj.smtp_username
-            and settings_obj.has_app_password
-        )
-        enabled = bool(settings_obj and settings_obj.is_enabled and configured)
-        reason = ""
-        if not settings_obj:
-            reason = "SMTP settings have not been configured yet."
-        elif not configured:
-            reason = "Add a Gmail address and app password in Email SMTP settings."
-        elif not settings_obj.is_enabled:
-            reason = "Gmail SMTP is saved but currently disabled."
-
+        """Read-only Gmail SMTP readiness indicator (DB settings first, then backend/.env)."""
+        effective = get_effective_email_smtp_status()
         return Response(
             {
-                "enabled": enabled,
-                "configured": configured,
-                "smtp_host": settings_obj.smtp_host if settings_obj else "smtp.gmail.com",
-                "from_email": settings_obj.effective_from_email if (settings_obj and configured) else "",
-                "from_name": (settings_obj.from_name or "Subidha Furniture") if settings_obj else "Subidha Furniture",
+                "enabled": effective["enabled"],
+                "configured": effective["configured"],
+                "source": effective["source"],
+                "smtp_host": effective["smtp_host"],
+                "from_email": effective["from_email"],
+                "from_name": effective["from_name"],
                 "settings_path": "/admin/settings/business-setup/email-smtp",
-                "reason": reason,
+                "reason": effective["reason"],
             }
         )
 
@@ -1686,13 +1673,14 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
         """Send an invoice, contract, EMI/rent schedule, or message via configured Gmail SMTP."""
         from contracts.models import Subscription
 
-        settings_obj = get_active_email_smtp_settings()
-        if settings_obj is None or not settings_obj.smtp_username or not settings_obj.has_app_password:
+        effective = get_effective_email_smtp_status()
+        settings_obj = effective["settings_obj"]
+        if not effective["enabled"]:
             return Response(
                 {
                     "detail": (
                         "Gmail SMTP is not enabled or configured yet. "
-                        "Enable it under Settings → Business Setup → Email SMTP."
+                        "Configure it in backend/.env or Settings → Business Setup → Email SMTP."
                     ),
                     "code": "SMTP_NOT_ENABLED",
                     "settings_path": "/admin/settings/business-setup/email-smtp",
@@ -1796,11 +1784,11 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
             product=product,
         )
 
-        from_name = (settings_obj.from_name or "Subidha Furniture").strip()
+        from_name = effective["from_name"]
         from_email = (
-            f"{from_name} <{settings_obj.effective_from_email}>"
-            if from_name
-            else settings_obj.effective_from_email
+            f"{from_name} <{effective['from_email']}>"
+            if from_name and effective["from_email"]
+            else effective["from_email"]
         )
 
         plain_body = f"{text}\n\n{schedule_plain}" if schedule_plain else text
@@ -1832,6 +1820,7 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
                 performed_by=request.user,
                 metadata={
                     "event": "HYBRID_COMMUNICATION_EMAIL_FAILED",
+                    "smtp_source": effective["source"],
                     "recipient_email": recipient_email,
                     "subject": subject,
                     "event_type": event_type,
@@ -1869,6 +1858,7 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
             performed_by=request.user,
             metadata={
                 "event": "HYBRID_COMMUNICATION_EMAIL_SENT",
+                "smtp_source": effective["source"],
                 "recipient_email": recipient_email,
                 "subject": subject,
                 "event_type": event_type,
@@ -1885,9 +1875,10 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(
             {
                 "email_sent": True,
+                "smtp_source": effective["source"],
                 "recipient_email": recipient_email,
                 "subject": subject,
-                "from_email": settings_obj.effective_from_email,
+                "from_email": effective["from_email"],
                 "attached_files": attached_files,
                 "schedule_included": bool(schedule_plain),
                 "schedule_rows": schedule_rows,

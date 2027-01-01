@@ -1,3 +1,6 @@
+from email.utils import parseaddr
+
+from django.conf import settings as django_settings
 from django.core.mail import EmailMessage, get_connection
 from django.utils import timezone
 
@@ -20,6 +23,117 @@ def get_active_email_smtp_settings() -> EmailSMTPSettings | None:
         return EmailSMTPSettings.objects.filter(is_active=True, is_enabled=True).first()
     except Exception:
         return None
+
+
+def get_env_email_smtp_status() -> dict:
+    """Inspect static Django/backend/.env EMAIL_* settings without exposing secrets."""
+    backend = str(getattr(django_settings, "EMAIL_BACKEND_FALLBACK", "") or "").strip()
+    host = str(getattr(django_settings, "EMAIL_HOST", "") or "").strip()
+    port = int(getattr(django_settings, "EMAIL_PORT", 25) or 25)
+    username = str(getattr(django_settings, "EMAIL_HOST_USER", "") or "").strip()
+    password = str(getattr(django_settings, "EMAIL_HOST_PASSWORD", "") or "")
+    use_tls = bool(getattr(django_settings, "EMAIL_USE_TLS", False))
+    use_ssl = bool(getattr(django_settings, "EMAIL_USE_SSL", False))
+    default_from = str(getattr(django_settings, "DEFAULT_FROM_EMAIL", "") or "").strip()
+
+    is_smtp_backend = backend == "django.core.mail.backends.smtp.EmailBackend"
+    is_non_local_host = bool(host and host.lower() not in {"localhost", "127.0.0.1"})
+    configured = bool(is_smtp_backend and is_non_local_host and username and password)
+    from_name, parsed_email = parseaddr(default_from)
+    from_email = parsed_email or username
+    return {
+        "enabled": configured,
+        "configured": configured,
+        "source": "ENV" if configured else "NONE",
+        "smtp_host": host or "smtp.gmail.com",
+        "smtp_port": port,
+        "use_tls": use_tls,
+        "use_ssl": use_ssl,
+        "from_email": from_email if configured else "",
+        "from_name": (from_name or "Subidha Furniture").strip(),
+    }
+
+
+def get_effective_email_smtp_status() -> dict:
+    """Resolve active outbound email status: enabled DB settings first, then backend/.env SMTP."""
+    settings_obj = EmailSMTPSettings.objects.filter(is_active=True).first()
+    db_configured = bool(
+        settings_obj and settings_obj.smtp_username and settings_obj.has_app_password
+    )
+    if settings_obj and settings_obj.is_enabled and db_configured:
+        return {
+            "enabled": True,
+            "configured": True,
+            "source": "DB",
+            "settings_obj": settings_obj,
+            "smtp_host": settings_obj.smtp_host,
+            "from_email": settings_obj.effective_from_email,
+            "from_name": (settings_obj.from_name or "Subidha Furniture").strip(),
+            "reason": "",
+        }
+
+    env_status = get_env_email_smtp_status()
+    if env_status["enabled"]:
+        return {
+            "enabled": True,
+            "configured": True,
+            "source": "ENV",
+            "settings_obj": settings_obj,
+            "smtp_host": env_status["smtp_host"],
+            "from_email": env_status["from_email"],
+            "from_name": env_status["from_name"],
+            "reason": "",
+        }
+
+    if settings_obj and not db_configured:
+        reason = "Configure Gmail SMTP in Settings or backend/.env (EMAIL_HOST, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD)."
+    elif settings_obj and not settings_obj.is_enabled:
+        reason = "Gmail SMTP in Settings is saved but disabled, and backend/.env SMTP is not configured."
+    else:
+        reason = "Gmail SMTP is not configured in Settings or backend/.env yet."
+
+    return {
+        "enabled": False,
+        "configured": db_configured,
+        "source": "NONE",
+        "settings_obj": settings_obj,
+        "smtp_host": settings_obj.smtp_host if settings_obj else (env_status["smtp_host"] or "smtp.gmail.com"),
+        "from_email": "",
+        "from_name": (settings_obj.from_name if settings_obj else env_status["from_name"]) or "Subidha Furniture",
+        "reason": reason,
+    }
+
+
+def send_env_test_email(*, recipient: str) -> None:
+    """Send a test email using static backend/.env EMAIL_* SMTP settings."""
+    env_status = get_env_email_smtp_status()
+    connection = get_connection(
+        backend="django.core.mail.backends.smtp.EmailBackend",
+        host=django_settings.EMAIL_HOST,
+        port=django_settings.EMAIL_PORT,
+        username=django_settings.EMAIL_HOST_USER,
+        password=django_settings.EMAIL_HOST_PASSWORD,
+        use_tls=django_settings.EMAIL_USE_TLS,
+        use_ssl=django_settings.EMAIL_USE_SSL,
+        fail_silently=False,
+    )
+    from_email = (
+        f"{env_status['from_name']} <{env_status['from_email']}>"
+        if env_status["from_name"]
+        else env_status["from_email"]
+    )
+    message = EmailMessage(
+        subject="Subidha Furniture -- SMTP test email (.env)",
+        body=(
+            "This is a test email from your Subidha Furniture admin panel.\n\n"
+            "If you received this, your backend/.env SMTP settings are working correctly "
+            "and can be used for invoices, contracts, EMI/rent schedules, and OTP delivery."
+        ),
+        from_email=from_email,
+        to=[recipient],
+        connection=connection,
+    )
+    message.send()
 
 
 def send_test_email(*, settings_obj: EmailSMTPSettings, recipient: str) -> None:

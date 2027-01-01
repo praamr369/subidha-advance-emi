@@ -2863,7 +2863,7 @@ export default function WhatsAppDirectSenderModal({
               ) : smtpEnabled ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:text-blue-300">
                   <Mail className="size-3" />
-                  Gmail SMTP Ready
+                  Gmail SMTP Ready{emailStatus?.source === "ENV" ? " (.env)" : ""}
                   {emailStatus?.from_email ? ` (${emailStatus.from_email})` : ""}
                 </span>
               ) : (

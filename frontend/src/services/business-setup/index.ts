@@ -172,6 +172,11 @@ export type EmailSMTPSettings = {
   last_test_at?: string | null;
   last_test_success?: boolean | null;
   last_test_message?: string;
+  env_fallback_active?: boolean;
+  env_smtp_host?: string;
+  env_smtp_port?: number | null;
+  env_from_email?: string;
+  env_from_name?: string;
   created_at?: string;
   updated_at?: string;
 };

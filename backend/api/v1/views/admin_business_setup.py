@@ -45,8 +45,10 @@ from contracts.services.document_numbering_service import (
 )
 from contracts.services.document_print_settings_service import get_or_create_document_print_settings
 from subscriptions.services.email_smtp_settings_service import (
+    get_env_email_smtp_status,
     get_or_create_email_smtp_settings,
     record_test_result,
+    send_env_test_email,
     send_test_email,
 )
 from subscriptions.services.audit_service import log_audit
@@ -363,9 +365,19 @@ class AdminEmailSmtpSettingsView(APIView):
 
     permission_classes = [permissions.IsAuthenticated, IsAdmin]
 
+    def _serialize_with_env_status(self, settings_obj):
+        data = dict(EmailSMTPSettingsSerializer(settings_obj).data)
+        env_status = get_env_email_smtp_status()
+        data["env_fallback_active"] = bool(env_status["enabled"] and not settings_obj.is_enabled)
+        data["env_smtp_host"] = env_status["smtp_host"] if env_status["enabled"] else ""
+        data["env_smtp_port"] = env_status["smtp_port"] if env_status["enabled"] else None
+        data["env_from_email"] = env_status["from_email"] if env_status["enabled"] else ""
+        data["env_from_name"] = env_status["from_name"] if env_status["enabled"] else ""
+        return data
+
     def get(self, request):
         settings_obj = get_or_create_email_smtp_settings()
-        return Response(EmailSMTPSettingsSerializer(settings_obj).data, status=status.HTTP_200_OK)
+        return Response(self._serialize_with_env_status(settings_obj), status=status.HTTP_200_OK)
 
     def patch(self, request):
         settings_obj = get_or_create_email_smtp_settings()
@@ -382,7 +394,7 @@ class AdminEmailSmtpSettingsView(APIView):
                 "is_enabled": settings_obj.is_enabled,
             },
         )
-        return Response(EmailSMTPSettingsSerializer(settings_obj).data, status=status.HTTP_200_OK)
+        return Response(self._serialize_with_env_status(settings_obj), status=status.HTTP_200_OK)
 
 
 class AdminEmailSmtpTestView(APIView):
@@ -400,21 +412,29 @@ class AdminEmailSmtpTestView(APIView):
         recipient = serializer.validated_data["recipient"]
 
         settings_obj = get_or_create_email_smtp_settings()
+        use_env = False
         if not settings_obj.smtp_username or not settings_obj.has_app_password:
-            return Response(
-                {"detail": "Save an SMTP username and app password before sending a test email."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            env_status = get_env_email_smtp_status()
+            if env_status["enabled"]:
+                use_env = True
+            else:
+                return Response(
+                    {"detail": "Save an SMTP username and app password before sending a test email."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         try:
-            send_test_email(settings_obj=settings_obj, recipient=recipient)
+            if use_env:
+                send_env_test_email(recipient=recipient)
+            else:
+                send_test_email(settings_obj=settings_obj, recipient=recipient)
         except Exception as exc:
             record_test_result(settings_obj=settings_obj, success=False, message=str(exc))
             log_audit(
                 action_type=AuditLog.ActionType.EMAIL_SMTP_TEST_SENT,
                 instance=settings_obj,
                 performed_by=request.user,
-                metadata={"recipient": recipient, "success": False, "error": str(exc)},
+                metadata={"recipient": recipient, "success": False, "source": "ENV" if use_env else "DB", "error": str(exc)},
             )
             return Response({"detail": f"Test email failed: {exc}"}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -423,9 +443,9 @@ class AdminEmailSmtpTestView(APIView):
             action_type=AuditLog.ActionType.EMAIL_SMTP_TEST_SENT,
             instance=settings_obj,
             performed_by=request.user,
-            metadata={"recipient": recipient, "success": True},
+            metadata={"recipient": recipient, "success": True, "source": "ENV" if use_env else "DB"},
         )
-        return Response(EmailSMTPSettingsSerializer(settings_obj).data, status=status.HTTP_200_OK)
+        return Response(AdminEmailSmtpSettingsView()._serialize_with_env_status(settings_obj), status=status.HTTP_200_OK)
 
 
 class BusinessSetupChecklistView(APIView):

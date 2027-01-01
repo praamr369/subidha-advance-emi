@@ -121,6 +121,23 @@ export default function EmailSmtpSettingsPage() {
       {loading ? <div className="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground">Loading email settings...</div> : null}
       {error ? <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}</div> : null}
       {notice ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</div> : null}
+      {!loading && settings.env_fallback_active ? (
+        <div className="rounded-xl border border-emerald-300/60 bg-emerald-500/10 p-4 text-sm text-emerald-900 dark:text-emerald-200">
+          <div className="font-semibold">Gmail SMTP is already active from <code>backend/.env</code></div>
+          <p className="mt-1 text-xs opacity-90">
+            Using <strong>{settings.env_smtp_host}</strong>
+            {settings.env_smtp_port ? `:${settings.env_smtp_port}` : ""}
+            {settings.env_from_email ? (
+              <>
+                {" "}
+                as <strong>{settings.env_from_email}</strong>
+              </>
+            ) : null}
+            . Invoices, contracts, EMI/rent schedules, hybrid Party Hub emails, and OTP emails already send through it.
+            You can click <strong>Send test email</strong> on the right to verify it right now — filling the form below is only needed if you want to override <code>.env</code> from the UI.
+          </p>
+        </div>
+      ) : null}
 
       {!loading ? (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">

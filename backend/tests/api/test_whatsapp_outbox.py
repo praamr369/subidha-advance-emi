@@ -666,3 +666,59 @@ class HybridGmailCommunicatorTests(APITestCase):
         self.assertEqual(stf_search.data["results"][0]["email"], "staff.subidha@gmail.com")
         stf_docs = self.client.get(f"{self.base}party-documents/", {"role": "STAFF", "party_id": emp.id})
         self.assertEqual(stf_docs.data["email"], "staff.subidha@gmail.com")
+
+    def test_env_smtp_fallback_powers_status_send_and_settings_view(self):
+        from django.test import override_settings
+
+        EmailSMTPSettings.objects.all().delete()
+        self.client.force_authenticate(user=self.admin)
+
+        with override_settings(
+            EMAIL_BACKEND_FALLBACK="django.core.mail.backends.smtp.EmailBackend",
+            EMAIL_HOST="smtp.gmail.com",
+            EMAIL_PORT=587,
+            EMAIL_HOST_USER="envstore@gmail.com",
+            EMAIL_HOST_PASSWORD="super-secret-env-app-password",
+            EMAIL_USE_TLS=True,
+            EMAIL_USE_SSL=False,
+            DEFAULT_FROM_EMAIL="Subidha Store <envstore@gmail.com>",
+        ):
+            status_res = self.client.get(f"{self.base}email-status/")
+            self.assertEqual(status_res.status_code, 200)
+            self.assertTrue(status_res.data["enabled"])
+            self.assertTrue(status_res.data["configured"])
+            self.assertEqual(status_res.data["source"], "ENV")
+            self.assertEqual(status_res.data["from_email"], "envstore@gmail.com")
+            self.assertEqual(status_res.data["smtp_host"], "smtp.gmail.com")
+            self.assertNotIn("super-secret-env-app-password", str(status_res.data))
+
+            settings_res = self.client.get("/api/v1/admin/settings/email-smtp/")
+            self.assertEqual(settings_res.status_code, 200)
+            self.assertTrue(settings_res.data["env_fallback_active"])
+            self.assertEqual(settings_res.data["env_smtp_host"], "smtp.gmail.com")
+            self.assertEqual(settings_res.data["env_from_email"], "envstore@gmail.com")
+            self.assertNotIn("super-secret-env-app-password", str(settings_res.data))
+
+            send_res = self.client.post(
+                f"{self.base}send-email/",
+                {
+                    "email": "walkin.env@gmail.com",
+                    "name": "Env Walkin",
+                    "text": "Invoice sent using backend .env Gmail SMTP.",
+                    "ref": "INV-ENV-01",
+                },
+                format="json",
+            )
+            self.assertEqual(send_res.status_code, 200, send_res.data)
+            self.assertTrue(send_res.data["email_sent"])
+            self.assertEqual(send_res.data["smtp_source"], "ENV")
+            self.assertEqual(send_res.data["from_email"], "envstore@gmail.com")
+            self.assertEqual(len(mail.outbox), 1)
+            self.assertEqual(mail.outbox[0].to, ["walkin.env@gmail.com"])
+            self.assertTrue(
+                AuditLog.objects.filter(
+                    metadata__event="HYBRID_COMMUNICATION_EMAIL_SENT",
+                    metadata__smtp_source="ENV",
+                    metadata__recipient_email="walkin.env@gmail.com",
+                ).exists()
+            )
