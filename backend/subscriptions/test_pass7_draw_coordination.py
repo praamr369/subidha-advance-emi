@@ -272,7 +272,7 @@ class LuckyPlanCoordinationTests(TestCase):
             raise ValidationError("missing")
 
         with patch(
-            "subscriptions.services.batch_draw_coordination_service.assert_waiver_finance_ready",
+            "lucky_plan.services.batch_draw_coordination_service.assert_waiver_finance_ready",
             side_effect=boom,
         ):
             with self.assertRaises(ValidationError):

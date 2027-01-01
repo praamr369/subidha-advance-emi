@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import HttpResponse
 from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
@@ -49,36 +50,40 @@ class AdminRentContractCreateView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        subscription = create_rent_contract(
-            customer=data["customer"],
-            product=data.get("product"),
-            items=data.get("items"),
-            services=data.get("services"),
-            tenure_months=data["tenure_months"],
-            start_date=data.get("start_date"),
-            collection_start_date=data.get("collection_start_date"),
-            handover_date=data.get("handover_date"),
-            expected_return_date=data.get("expected_return_date"),
-            overstay_days_basis=data.get("overstay_days_basis", 30),
-            security_deposit_percent=data["security_deposit_percent"],
-            monthly_yield_percent=data.get("monthly_yield_percent", "5.00"),
-            performed_by=request.user,
-            handover_notes=(data.get("handover_notes") or ""),
-            contract_terms_snapshot=(data.get("contract_terms_snapshot") or ""),
-            save_as_draft=bool(data.get("save_as_draft", False)),
-            deposit_payment_option=data.get("deposit_payment_option", "FULL"),
-            deposit_buffer_days=data.get("deposit_buffer_days", 30),
-            deposit_due_date=data.get("deposit_due_date"),
-            initial_deposit_payment=data.get("initial_deposit_payment"),
-            deposit_finance_account_id=data.get("deposit_finance_account_id"),
-            deposit_payment_method=data.get("deposit_payment_method", "CASH"),
-            deposit_reference_no=data.get("deposit_reference_no", ""),
-            van_number=data.get("van_number", ""),
-            transport_boy_name=data.get("transport_boy_name", ""),
-            transport_boy_phone=data.get("transport_boy_phone", ""),
-            van_fare=data.get("van_fare") or Decimal("0.00"),
-            transport_notes=data.get("transport_notes", ""),
-        )
+        try:
+            subscription = create_rent_contract(
+                customer=data["customer"],
+                product=data.get("product"),
+                items=data.get("items"),
+                services=data.get("services"),
+                tenure_months=data["tenure_months"],
+                start_date=data.get("start_date"),
+                collection_start_date=data.get("collection_start_date"),
+                handover_date=data.get("handover_date"),
+                expected_return_date=data.get("expected_return_date"),
+                overstay_days_basis=data.get("overstay_days_basis", 30),
+                security_deposit_percent=data["security_deposit_percent"],
+                monthly_yield_percent=data.get("monthly_yield_percent", "5.00"),
+                performed_by=request.user,
+                handover_notes=(data.get("handover_notes") or ""),
+                contract_terms_snapshot=(data.get("contract_terms_snapshot") or ""),
+                save_as_draft=bool(data.get("save_as_draft", False)),
+                deposit_payment_option=data.get("deposit_payment_option", "FULL"),
+                deposit_buffer_days=data.get("deposit_buffer_days", 30),
+                deposit_due_date=data.get("deposit_due_date"),
+                initial_deposit_payment=data.get("initial_deposit_payment"),
+                deposit_finance_account_id=data.get("deposit_finance_account_id"),
+                deposit_payment_method=data.get("deposit_payment_method", "CASH"),
+                deposit_reference_no=data.get("deposit_reference_no", ""),
+                van_number=data.get("van_number", ""),
+                transport_boy_name=data.get("transport_boy_name", ""),
+                transport_boy_phone=data.get("transport_boy_phone", ""),
+                van_fare=data.get("van_fare") or Decimal("0.00"),
+                transport_notes=data.get("transport_notes", ""),
+            )
+        except DjangoValidationError as exc:
+            detail = exc.message_dict if hasattr(exc, "message_dict") else {"detail": exc.messages}
+            return Response(detail, status=status.HTTP_400_BAD_REQUEST)
 
         from contracts.services.contract_pdf_service import generate_contract_pdf_for_subscription
         generate_contract_pdf_for_subscription(subscription=subscription, performed_by=request.user)
@@ -98,38 +103,42 @@ class AdminLeaseContractCreateView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        subscription = create_lease_contract(
-            customer=data["customer"],
-            product=data.get("product"),
-            items=data.get("items"),
-            services=data.get("services"),
-            tenure_months=data["tenure_months"],
-            start_date=data.get("start_date"),
-            collection_start_date=data.get("collection_start_date"),
-            handover_date=data.get("handover_date"),
-            expected_return_date=data.get("expected_return_date"),
-            overstay_days_basis=data.get("overstay_days_basis", 30),
-            security_deposit_percent=data["security_deposit_percent"],
-            monthly_yield_percent=data.get("monthly_yield_percent", "5.00"),
-            buyout_amount=data.get("buyout_amount"),
-            ownership_transfer_allowed=bool(data.get("ownership_transfer_allowed", False)),
-            performed_by=request.user,
-            handover_notes=(data.get("handover_notes") or ""),
-            contract_terms_snapshot=(data.get("contract_terms_snapshot") or ""),
-            save_as_draft=bool(data.get("save_as_draft", False)),
-            deposit_payment_option=data.get("deposit_payment_option", "FULL"),
-            deposit_buffer_days=data.get("deposit_buffer_days", 30),
-            deposit_due_date=data.get("deposit_due_date"),
-            initial_deposit_payment=data.get("initial_deposit_payment"),
-            deposit_finance_account_id=data.get("deposit_finance_account_id"),
-            deposit_payment_method=data.get("deposit_payment_method", "CASH"),
-            deposit_reference_no=data.get("deposit_reference_no", ""),
-            van_number=data.get("van_number", ""),
-            transport_boy_name=data.get("transport_boy_name", ""),
-            transport_boy_phone=data.get("transport_boy_phone", ""),
-            van_fare=data.get("van_fare") or Decimal("0.00"),
-            transport_notes=data.get("transport_notes", ""),
-        )
+        try:
+            subscription = create_lease_contract(
+                customer=data["customer"],
+                product=data.get("product"),
+                items=data.get("items"),
+                services=data.get("services"),
+                tenure_months=data["tenure_months"],
+                start_date=data.get("start_date"),
+                collection_start_date=data.get("collection_start_date"),
+                handover_date=data.get("handover_date"),
+                expected_return_date=data.get("expected_return_date"),
+                overstay_days_basis=data.get("overstay_days_basis", 30),
+                security_deposit_percent=data["security_deposit_percent"],
+                monthly_yield_percent=data.get("monthly_yield_percent", "5.00"),
+                buyout_amount=data.get("buyout_amount"),
+                ownership_transfer_allowed=bool(data.get("ownership_transfer_allowed", False)),
+                performed_by=request.user,
+                handover_notes=(data.get("handover_notes") or ""),
+                contract_terms_snapshot=(data.get("contract_terms_snapshot") or ""),
+                save_as_draft=bool(data.get("save_as_draft", False)),
+                deposit_payment_option=data.get("deposit_payment_option", "FULL"),
+                deposit_buffer_days=data.get("deposit_buffer_days", 30),
+                deposit_due_date=data.get("deposit_due_date"),
+                initial_deposit_payment=data.get("initial_deposit_payment"),
+                deposit_finance_account_id=data.get("deposit_finance_account_id"),
+                deposit_payment_method=data.get("deposit_payment_method", "CASH"),
+                deposit_reference_no=data.get("deposit_reference_no", ""),
+                van_number=data.get("van_number", ""),
+                transport_boy_name=data.get("transport_boy_name", ""),
+                transport_boy_phone=data.get("transport_boy_phone", ""),
+                van_fare=data.get("van_fare") or Decimal("0.00"),
+                transport_notes=data.get("transport_notes", ""),
+            )
+        except DjangoValidationError as exc:
+            detail = exc.message_dict if hasattr(exc, "message_dict") else {"detail": exc.messages}
+            return Response(detail, status=status.HTTP_400_BAD_REQUEST)
 
         from contracts.services.contract_pdf_service import generate_contract_pdf_for_subscription
         generate_contract_pdf_for_subscription(subscription=subscription, performed_by=request.user)

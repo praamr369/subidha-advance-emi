@@ -219,8 +219,8 @@ class ContractRecontractExecutionTests(TestCase):
 
     def _counts(self):
         receipt_model = apps.get_model("billing", "ReceiptDocument", require_ready=False)
-        commission_model = apps.get_model("subscriptions", "Commission", require_ready=False)
-        payout_model = apps.get_model("subscriptions", "CommissionPayoutBatch", require_ready=False)
+        commission_model = apps.get_model("commissions", "Commission", require_ready=False)
+        payout_model = apps.get_model("commissions", "CommissionPayoutBatch", require_ready=False)
         return {
             "payments": Payment.objects.count(),
             "receipts": receipt_model.objects.count(),
