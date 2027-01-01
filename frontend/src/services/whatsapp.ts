@@ -408,8 +408,20 @@ export interface SendHybridEmailPayload {
   language?: "en" | "hi" | "bn";
 }
 
+export interface EmailWebhookEventResult {
+  configured: boolean;
+  delivered: boolean;
+  status_code: number | null;
+  error: string;
+}
+
 export interface SendHybridEmailResponse {
   email_sent: boolean;
+  delivery_id?: string;
+  message_id?: string;
+  smtp_accepted?: boolean;
+  smtp_count?: number;
+  duration_ms?: number;
   smtp_source?: "DB" | "ENV" | "NONE";
   recipient_email: string;
   subject: string;
@@ -417,11 +429,47 @@ export interface SendHybridEmailResponse {
   attached_files: string[];
   schedule_included: boolean;
   schedule_rows: number;
+  webhook_events?: {
+    sending?: EmailWebhookEventResult;
+    sent?: EmailWebhookEventResult;
+    failed?: EmailWebhookEventResult;
+  };
   whatsapp_message: (WhatsAppOutboxMessage & { link: string; web_link: string }) | null;
+}
+
+export interface EmailDeliveryLogEntry {
+  id: number;
+  event: string;
+  status: "SENDING" | "SENT" | "FAILED" | string;
+  delivery_id: string;
+  message_id: string;
+  recipient_email: string;
+  from_email: string;
+  subject: string;
+  ref: string;
+  smtp_source: string;
+  smtp_accepted: boolean;
+  duration_ms: number | null;
+  attached_files: string[];
+  schedule_rows: number;
+  error: string;
+  webhook_events?: {
+    sending?: EmailWebhookEventResult;
+    sent?: EmailWebhookEventResult;
+    failed?: EmailWebhookEventResult;
+  };
+  created_at: string;
 }
 
 export function getHybridEmailStatus() {
   return apiGet<HybridEmailStatus>("/reminders/whatsapp/email-status/");
+}
+
+export function getHybridEmailLogs(params?: { email?: string; ref?: string }) {
+  return apiGet<{ count: number; results: EmailDeliveryLogEntry[] }>(
+    "/reminders/whatsapp/email-logs/",
+    params ? { params } : undefined
+  );
 }
 
 export function sendHybridEmail(payload: SendHybridEmailPayload | FormData) {

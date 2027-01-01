@@ -289,7 +289,7 @@ class AIAssistantRetrievalTests(APITestCase):
         self.assertEqual(response.data["degraded_reason"], "VECTOR_SEARCH_DISABLED")
         self.assertTrue(response.data["citations"])
 
-    @override_settings(AI_ASSISTANT_ENABLED=True)
+    @override_settings(AI_ASSISTANT_ENABLED=True, N8N_AI_WEBHOOK_URL="")
     def test_query_does_not_create_embeddings_or_external_calls(self):
         self.client.force_authenticate(self.admin)
         self._source()

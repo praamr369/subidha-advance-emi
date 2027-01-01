@@ -101,7 +101,7 @@ class FinalPreDeployHrStaffHardeningTests(TestCase):
             },
             format="json",
         )
-        self.assertEqual(created.status_code, 200, created.data)
+        self.assertEqual(created.status_code, 201, created.data)
         staff_id = created.data["employee"]["id"]
 
         edited = self.client.patch(
@@ -168,7 +168,7 @@ class FinalPreDeployHrStaffHardeningTests(TestCase):
             },
             format="json",
         )
-        self.assertEqual(draft.status_code, 200, draft.data)
+        self.assertEqual(draft.status_code, 201, draft.data)
         self.assertEqual(draft.data["employee"]["employment_status"], "DRAFT")
         self.assertFalse(draft.data["employee"]["is_active"])
 
@@ -206,6 +206,8 @@ class FinalPreDeployHrStaffHardeningTests(TestCase):
             {
                 "name": "Ready Staff",
                 "phone": "9811111669",
+                "branch": draft.data["employee"]["branch"],
+                "joining_date": "2026-06-01",
                 "designation": "Operator",
                 "department": "Store",
                 "employment_status": "ACTIVE",
@@ -217,10 +219,11 @@ class FinalPreDeployHrStaffHardeningTests(TestCase):
                 "kyc_id_type": "NID",
                 "kyc_id_number": "NID-123",
                 "kyc_verified": True,
+                "kyc_status": "VERIFIED",
             },
             format="json",
         )
-        self.assertEqual(ready.status_code, 200, ready.data)
+        self.assertEqual(ready.status_code, 201, ready.data)
         payload = ready.data["employee"]
         self.assertTrue(payload["payroll_ready"])
         self.assertTrue(payload["documents_ready"])
@@ -240,7 +243,7 @@ class FinalPreDeployHrStaffHardeningTests(TestCase):
                 "file": SimpleUploadedFile("id-proof.txt", b"id proof content", content_type="text/plain"),
             },
         )
-        self.assertEqual(upload.status_code, 200, upload.data)
+        self.assertEqual(upload.status_code, 201, upload.data)
         self.assertTrue(EmployeeDocument.objects.filter(employee=employee).exists())
         document_id = upload.data["id"]
 
@@ -1104,7 +1107,7 @@ class RentLeaseContractWorkflowTests(TestCase):
         subscription_id = rent.data["id"]
 
         upload_file = SimpleUploadedFile(
-            "kyc-id.txt", b"kyc", content_type="text/plain"
+            "kyc-id.pdf", b"%PDF-1.4\n%kyc\n%%EOF", content_type="application/pdf"
         )
         upload_response = self.client.post(
             f"/api/v1/admin/subscriptions/{subscription_id}/documents/",
@@ -1363,6 +1366,11 @@ class Phase9AContractReferenceApiTests(TestCase):
         accounts = ensure_default_payment_collection_accounts()
         cash_id = accounts[FinanceAccountKind.CASH].id
         ensure_journal_numbering_profile_for_date(timezone.localdate(), performed_by=self.admin)
+        ensure_document_numbering_profile_for_date(
+            DocumentType.DIRECT_SALE_RECEIPT,
+            timezone.localdate(),
+            performed_by=self.admin,
+        )
         self.client.force_authenticate(self.admin)
 
         response = self.client.post(
@@ -1480,12 +1488,17 @@ class Phase9AContractReferenceApiTests(TestCase):
         self.assertEqual(row["result_type"], "DIRECT_SALE_DRAFT")
         self.assertFalse(row["collectible"])
         self.assertEqual(row["action_type"], "OPEN_SALE")
-        self.assertIn("/admin/billing/direct-sales", row["collection_route"])
+        self.assertIn("/admin/billing/direct-sale", row["collection_route"])
 
     def test_unified_collect_idempotency_replays_identical_request(self):
         accounts = ensure_default_payment_collection_accounts()
         cash_id = accounts[FinanceAccountKind.CASH].id
         ensure_journal_numbering_profile_for_date(timezone.localdate(), performed_by=self.admin)
+        ensure_document_numbering_profile_for_date(
+            DocumentType.DIRECT_SALE_RECEIPT,
+            timezone.localdate(),
+            performed_by=self.admin,
+        )
         self.client.force_authenticate(self.admin)
         body = {
             "source_type": "ADVANCE_EMI",
@@ -1515,6 +1528,11 @@ class Phase9AContractReferenceApiTests(TestCase):
         accounts = ensure_default_payment_collection_accounts()
         cash_id = accounts[FinanceAccountKind.CASH].id
         ensure_journal_numbering_profile_for_date(timezone.localdate(), performed_by=self.admin)
+        ensure_document_numbering_profile_for_date(
+            DocumentType.DIRECT_SALE_RECEIPT,
+            timezone.localdate(),
+            performed_by=self.admin,
+        )
         self.client.force_authenticate(self.admin)
         base = {
             "source_type": "ADVANCE_EMI",

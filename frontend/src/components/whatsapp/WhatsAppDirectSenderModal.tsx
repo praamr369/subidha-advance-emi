@@ -55,6 +55,7 @@ import { cn } from "@/lib/utils";
 import {
   buildClientDirectWhatsAppUrl,
   composeWhatsAppDirect,
+  getHybridEmailLogs,
   getHybridEmailStatus,
   listWhatsAppPartyDocuments,
   normalizePhone,
@@ -62,8 +63,10 @@ import {
   searchWhatsAppParties,
   sendHybridEmail,
   type DirectWhatsAppComposePayload,
+  type EmailDeliveryLogEntry,
   type HybridEmailStatus,
   type SendHybridEmailPayload,
+  type SendHybridEmailResponse,
   type WhatsAppPartyDocumentsResponse,
   type WhatsAppPartySearchItem,
 } from "@/services/whatsapp";
@@ -623,6 +626,20 @@ export default function WhatsAppDirectSenderModal({
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [emailStatus, setEmailStatus] = useState<HybridEmailStatus | null>(null);
   const [isLoadingEmailStatus, setIsLoadingEmailStatus] = useState(false);
+  const [emailDeliveryState, setEmailDeliveryState] = useState<{
+    phase: "IDLE" | "SENDING" | "SENT" | "FAILED";
+    recipient: string;
+    fromEmail?: string;
+    deliveryId?: string;
+    messageId?: string;
+    durationMs?: number;
+    attachedFiles?: string[];
+    scheduleRows?: number;
+    error?: string;
+    webhookEvents?: SendHybridEmailResponse["webhook_events"];
+  }>({ phase: "IDLE", recipient: "" });
+  const [recentEmailLogs, setRecentEmailLogs] = useState<EmailDeliveryLogEntry[]>([]);
+  const [showEmailLogs, setShowEmailLogs] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
@@ -1490,6 +1507,13 @@ export default function WhatsAppDirectSenderModal({
       })
       .finally(() => {
         if (active) setIsLoadingEmailStatus(false);
+      });
+    void getHybridEmailLogs()
+      .then((res) => {
+        if (active) setRecentEmailLogs(res.results || []);
+      })
+      .catch(() => {
+        if (active) setRecentEmailLogs([]);
       });
     return () => {
       active = false;
@@ -2658,11 +2682,20 @@ export default function WhatsAppDirectSenderModal({
   const autoEmailSubject = useMemo(() => {
     const refPart = refNo.trim() ? ` — ${refNo.trim()}` : "";
     const ev = eventType.toUpperCase();
+    const rawPlan = (planLabel || "").trim();
+    const prettyPlan =
+      rawPlan.toLowerCase() === "rent"
+        ? "Rent"
+        : rawPlan.toLowerCase() === "lease"
+          ? "Lease"
+          : !rawPlan || ["emi", "sfemi", "advance emi"].includes(rawPlan.toLowerCase())
+            ? "SFEMI"
+            : `${rawPlan.slice(0, 1).toUpperCase()}${rawPlan.slice(1)}`;
     const labelMap: Record<string, string> = {
       BILL_INVOICE: "Tax Invoice / Bill",
       PAYMENT_RECEIPT: "Payment Receipt",
-      CONTRACT_CREATED: `${planLabel || "SFEMI"} Contract`,
-      CONTRACT_ACTIVATED: `${planLabel || "SFEMI"} Contract & Schedule`,
+      CONTRACT_CREATED: `${prettyPlan} Contract`,
+      CONTRACT_ACTIVATED: `${prettyPlan} Contract & Schedule`,
       DUE_REMINDER: "Payment Due Reminder",
       OUTSTANDING_REMINDER: "Outstanding Balance Reminder",
       RENT_RECURRING_REMINDER: "Monthly Rent Reminder",
@@ -2718,6 +2751,11 @@ export default function WhatsAppDirectSenderModal({
 
     setIsSendingEmail(true);
     setStatusMessage(null);
+    setEmailDeliveryState({
+      phase: "SENDING",
+      recipient: recipientEmail.trim(),
+      fromEmail: emailStatus?.from_email || "",
+    });
     try {
       const resolvedCustomerId =
         partyCategory === "CUSTOMER" || partyCategory === "DIRECT"
@@ -2764,6 +2802,21 @@ export default function WhatsAppDirectSenderModal({
         openWhatsAppUrl(res.whatsapp_message?.web_link || webUrl);
       }
 
+      setEmailDeliveryState({
+        phase: "SENT",
+        recipient: res.recipient_email,
+        fromEmail: res.from_email,
+        deliveryId: res.delivery_id,
+        messageId: res.message_id,
+        durationMs: res.duration_ms,
+        attachedFiles: res.attached_files,
+        scheduleRows: res.schedule_rows,
+        webhookEvents: res.webhook_events,
+      });
+      void getHybridEmailLogs()
+        .then((logs) => setRecentEmailLogs(logs.results || []))
+        .catch(() => {});
+
       const fileInfo = res.attached_files.length
         ? ` · Attached: ${res.attached_files.join(", ")}`
         : "";
@@ -2772,12 +2825,22 @@ export default function WhatsAppDirectSenderModal({
         : "";
       setStatusMessage({
         type: "success",
-        text: `Gmail sent to ${res.recipient_email}${fileInfo}${schedInfo}${alsoOpenWhatsApp ? " & WhatsApp Web opened!" : "!"}`,
+        text: `Gmail accepted & sent to ${res.recipient_email}${fileInfo}${schedInfo}${alsoOpenWhatsApp ? " & WhatsApp Web opened!" : "!"}`,
       });
     } catch (err) {
+      const errText = err instanceof Error ? err.message : "Failed to send Gmail via SMTP.";
+      setEmailDeliveryState({
+        phase: "FAILED",
+        recipient: recipientEmail.trim(),
+        fromEmail: emailStatus?.from_email || "",
+        error: errText,
+      });
+      void getHybridEmailLogs()
+        .then((logs) => setRecentEmailLogs(logs.results || []))
+        .catch(() => {});
       setStatusMessage({
         type: "error",
-        text: err instanceof Error ? err.message : "Failed to send Gmail via SMTP.",
+        text: errText,
       });
     } finally {
       setIsSendingEmail(false);
@@ -4316,6 +4379,118 @@ export default function WhatsAppDirectSenderModal({
                       : "Send Gmail + Open WhatsApp Web"}
                 </span>
               </button>
+            )}
+
+            {emailDeliveryState.phase !== "IDLE" && (
+              <div
+                className={cn(
+                  "rounded-lg border p-2.5 text-[11px] space-y-1.5",
+                  emailDeliveryState.phase === "SENT"
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200"
+                    : emailDeliveryState.phase === "FAILED"
+                      ? "border-destructive/40 bg-destructive/10 text-destructive"
+                      : "border-blue-500/40 bg-blue-500/10 text-blue-900 dark:text-blue-200"
+                )}
+              >
+                <div className="flex flex-wrap items-center gap-2 font-semibold">
+                  <span className="inline-flex items-center gap-1">
+                    <CheckCircle2 className="size-3.5" />
+                    1. Sending: {emailDeliveryState.phase === "SENDING" ? "In progress…" : "Logged"}
+                  </span>
+                  <span className="opacity-50">→</span>
+                  <span className="inline-flex items-center gap-1">
+                    {emailDeliveryState.phase === "SENT" ? (
+                      <>
+                        <Check className="size-3.5" />
+                        2. Sent (Gmail SMTP Accepted)
+                      </>
+                    ) : emailDeliveryState.phase === "FAILED" ? (
+                      <>
+                        <AlertCircle className="size-3.5" />
+                        2. Failed
+                      </>
+                    ) : (
+                      <>
+                        <Clock className="size-3.5" />
+                        2. Waiting for Gmail SMTP…
+                      </>
+                    )}
+                  </span>
+                </div>
+                <div className="text-[10px] opacity-90 font-mono break-all">
+                  {emailDeliveryState.fromEmail ? `${emailDeliveryState.fromEmail} → ` : "To: "}
+                  {emailDeliveryState.recipient}
+                  {emailDeliveryState.durationMs != null ? ` · ${emailDeliveryState.durationMs}ms` : ""}
+                </div>
+                {emailDeliveryState.deliveryId ? (
+                  <div className="text-[10px] opacity-85 font-mono break-all">
+                    Ref: {emailDeliveryState.deliveryId}
+                    {emailDeliveryState.messageId ? ` · ${emailDeliveryState.messageId}` : ""}
+                  </div>
+                ) : null}
+                {emailDeliveryState.phase === "SENT" && (emailDeliveryState.attachedFiles?.length || emailDeliveryState.scheduleRows) ? (
+                  <div className="text-[10px] opacity-90">
+                    {emailDeliveryState.attachedFiles?.length
+                      ? `PDF: ${emailDeliveryState.attachedFiles.join(", ")}`
+                      : ""}
+                    {emailDeliveryState.attachedFiles?.length && emailDeliveryState.scheduleRows ? " · " : ""}
+                    {emailDeliveryState.scheduleRows ? `Schedule: ${emailDeliveryState.scheduleRows} rows` : ""}
+                  </div>
+                ) : null}
+                {emailDeliveryState.webhookEvents?.sending?.configured ||
+                emailDeliveryState.webhookEvents?.sent?.configured ? (
+                  <div className="text-[10px] opacity-85">
+                    Webhooks:{" "}
+                    {emailDeliveryState.webhookEvents?.sending?.delivered ? "sending ✓" : "sending ✕"} ·{" "}
+                    {emailDeliveryState.webhookEvents?.sent?.delivered ? "sent ✓" : "sent ✕"}
+                  </div>
+                ) : null}
+                {emailDeliveryState.error ? (
+                  <div className="text-[10px] font-medium">{emailDeliveryState.error}</div>
+                ) : null}
+              </div>
+            )}
+
+            {channel !== "whatsapp" && recentEmailLogs.length > 0 && (
+              <div className="rounded-lg border border-border bg-card/70 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setShowEmailLogs((v) => !v)}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <span>Gmail Delivery Log ({recentEmailLogs.length})</span>
+                  <span>{showEmailLogs ? "Hide" : "Show"}</span>
+                </button>
+                {showEmailLogs && (
+                  <div className="max-h-32 overflow-y-auto divide-y divide-border border-t border-border">
+                    {recentEmailLogs.slice(0, 8).map((log) => (
+                      <div key={log.id} className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate font-mono text-[10px] text-foreground">
+                            {log.recipient_email}
+                          </div>
+                          <div className="truncate text-[9px] text-muted-foreground">
+                            {log.ref || log.delivery_id}
+                            {log.duration_ms != null ? ` · ${log.duration_ms}ms` : ""}
+                          </div>
+                        </div>
+                        <span
+                          className={cn(
+                            "shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold",
+                            log.status === "SENT"
+                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                              : log.status === "FAILED"
+                                ? "bg-destructive/15 text-destructive"
+                                : "bg-blue-500/15 text-blue-700 dark:text-blue-300"
+                          )}
+                        >
+                          {log.status}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
 
             {channel !== "email" &&

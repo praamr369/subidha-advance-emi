@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import re
+import time
+import uuid
 from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import EmailMultiAlternatives, make_msgid
 from django.core.validators import validate_email
 from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404
@@ -33,7 +35,10 @@ from reminders.services.whatsapp_outbox_service import (
 from subscriptions.models import AuditLog
 from subscriptions.models_email_smtp_settings import EmailSMTPSettings
 from subscriptions.services.audit_service import log_audit
-from subscriptions.services.email_smtp_settings_service import get_effective_email_smtp_status
+from subscriptions.services.email_smtp_settings_service import (
+    emit_hybrid_email_webhook,
+    get_effective_email_smtp_status,
+)
 
 
 _MAX_EMAIL_ATTACHMENT_BYTES = 10 * 1024 * 1024
@@ -400,14 +405,29 @@ def _build_subscription_schedule_sections(subscription) -> tuple[str, str, int]:
     return "\n".join(plain_lines), html_block, len(emis)
 
 
+def _format_plan_subject_label(plan_label: str) -> str:
+    raw = (plan_label or "").strip()
+    if not raw:
+        return "SFEMI"
+    low = raw.lower()
+    if low == "rent":
+        return "Rent"
+    if low == "lease":
+        return "Lease"
+    if low in {"emi", "sfemi", "advance emi"}:
+        return "SFEMI"
+    return raw[:1].upper() + raw[1:]
+
+
 def _default_email_subject(*, event_type: str, ref: str, plan_label: str, product: str) -> str:
     ev = (event_type or "").strip().upper()
     ref_part = f" — {ref.strip()}" if (ref or "").strip() else ""
+    pretty_plan = _format_plan_subject_label(plan_label)
     label_map = {
         "BILL_INVOICE": "Tax Invoice / Bill",
         "PAYMENT_RECEIPT": "Payment Receipt",
-        "CONTRACT_CREATED": f"{(plan_label or 'SFEMI').strip()} Contract",
-        "CONTRACT_ACTIVATED": f"{(plan_label or 'SFEMI').strip()} Contract & Schedule",
+        "CONTRACT_CREATED": f"{pretty_plan} Contract",
+        "CONTRACT_ACTIVATED": f"{pretty_plan} Contract & Schedule",
         "DUE_REMINDER": "Payment Due Reminder",
         "OUTSTANDING_REMINDER": "Outstanding Balance Reminder",
         "RENT_RECURRING_REMINDER": "Monthly Rent Reminder",
@@ -1801,34 +1821,101 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
             ref=ref or (getattr(subscription, "subscription_number", "") if subscription else ""),
         )
 
+        delivery_id = f"mail-{uuid.uuid4().hex[:12]}"
+        message_id = make_msgid(domain="subidhafurniture.local")
+        started_at = timezone.now().isoformat()
+
         email_msg = EmailMultiAlternatives(
             subject=subject,
             body=plain_body,
             from_email=from_email,
             to=[recipient_email],
+            headers={"Message-ID": message_id},
         )
         email_msg.attach_alternative(html_body, "text/html")
         for fname, content, mime in attachments:
             email_msg.attach(fname, content, mime)
 
+        base_meta = {
+            "delivery_id": delivery_id,
+            "message_id": message_id,
+            "smtp_source": effective["source"],
+            "recipient_email": recipient_email,
+            "from_email": effective["from_email"],
+            "subject": subject,
+            "event_type": event_type,
+            "ref": ref or (getattr(subscription, "subscription_number", "") if subscription else ""),
+            "attached_files": attached_files,
+            "schedule_included": bool(schedule_plain),
+            "schedule_rows": schedule_rows,
+            "subscription_id": subscription.id if subscription else None,
+            "source_model": source_model,
+            "source_id": source_id,
+        }
+
+        # Stage 1 confirmation: SENDING audit entry + optional webhook
+        log_audit(
+            action_type=AuditLog.ActionType.EMAIL_SMTP_TEST_SENT,
+            instance=settings_obj,
+            performed_by=request.user,
+            metadata={
+                **base_meta,
+                "event": "HYBRID_COMMUNICATION_EMAIL_SENDING",
+                "status": "SENDING",
+                "smtp_accepted": False,
+                "started_at": started_at,
+            },
+        )
+        sending_webhook = emit_hybrid_email_webhook(
+            "email.sending",
+            {**base_meta, "status": "SENDING", "timestamp": started_at},
+        )
+
+        t0 = time.monotonic()
         try:
-            email_msg.send(fail_silently=False)
+            sent_count = email_msg.send(fail_silently=False)
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            if not sent_count or int(sent_count) <= 0:
+                raise RuntimeError("SMTP server returned 0 accepted recipients.")
         except Exception as exc:
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            failed_at = timezone.now().isoformat()
+            err_msg = str(exc)[:300]
+            failed_webhook = emit_hybrid_email_webhook(
+                "email.failed",
+                {
+                    **base_meta,
+                    "status": "FAILED",
+                    "smtp_accepted": False,
+                    "duration_ms": duration_ms,
+                    "error": err_msg,
+                    "timestamp": failed_at,
+                },
+            )
             log_audit(
                 action_type=AuditLog.ActionType.EMAIL_SMTP_TEST_SENT,
                 instance=settings_obj,
                 performed_by=request.user,
                 metadata={
+                    **base_meta,
                     "event": "HYBRID_COMMUNICATION_EMAIL_FAILED",
-                    "smtp_source": effective["source"],
-                    "recipient_email": recipient_email,
-                    "subject": subject,
-                    "event_type": event_type,
-                    "error": str(exc)[:300],
+                    "status": "FAILED",
+                    "smtp_accepted": False,
+                    "duration_ms": duration_ms,
+                    "error": err_msg,
+                    "completed_at": failed_at,
+                    "webhook_events": {"sending": sending_webhook, "failed": failed_webhook},
                 },
             )
             return Response(
-                {"detail": f"Failed to send email via Gmail SMTP: {exc}"},
+                {
+                    "detail": f"Failed to send email via Gmail SMTP: {err_msg}",
+                    "delivery_id": delivery_id,
+                    "message_id": message_id,
+                    "smtp_accepted": False,
+                    "duration_ms": duration_ms,
+                    "webhook_events": {"sending": sending_webhook, "failed": failed_webhook},
+                },
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
@@ -1852,29 +1939,44 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
                     wa_payload["link"] = build_wa_me_link(wa_msg.phone_e164, wa_msg.body)
                     wa_payload["web_link"] = build_whatsapp_web_link(wa_msg.phone_e164, wa_msg.body)
 
+        completed_at = timezone.now().isoformat()
+        sent_webhook = emit_hybrid_email_webhook(
+            "email.sent",
+            {
+                **base_meta,
+                "status": "SENT",
+                "smtp_accepted": True,
+                "smtp_count": int(sent_count),
+                "duration_ms": duration_ms,
+                "also_queued_whatsapp": bool(wa_payload),
+                "timestamp": completed_at,
+            },
+        )
         log_audit(
             action_type=AuditLog.ActionType.EMAIL_SMTP_TEST_SENT,
             instance=settings_obj,
             performed_by=request.user,
             metadata={
+                **base_meta,
                 "event": "HYBRID_COMMUNICATION_EMAIL_SENT",
-                "smtp_source": effective["source"],
-                "recipient_email": recipient_email,
-                "subject": subject,
-                "event_type": event_type,
-                "attached_files": attached_files,
-                "schedule_included": bool(schedule_plain),
-                "schedule_rows": schedule_rows,
-                "subscription_id": subscription.id if subscription else None,
-                "source_model": source_model,
-                "source_id": source_id,
+                "status": "SENT",
+                "smtp_accepted": True,
+                "smtp_count": int(sent_count),
+                "duration_ms": duration_ms,
+                "completed_at": completed_at,
                 "also_queued_whatsapp": bool(wa_payload),
+                "webhook_events": {"sending": sending_webhook, "sent": sent_webhook},
             },
         )
 
         return Response(
             {
                 "email_sent": True,
+                "delivery_id": delivery_id,
+                "message_id": message_id,
+                "smtp_accepted": True,
+                "smtp_count": int(sent_count),
+                "duration_ms": duration_ms,
                 "smtp_source": effective["source"],
                 "recipient_email": recipient_email,
                 "subject": subject,
@@ -1882,7 +1984,61 @@ class WhatsAppMessageViewSet(viewsets.ReadOnlyModelViewSet):
                 "attached_files": attached_files,
                 "schedule_included": bool(schedule_plain),
                 "schedule_rows": schedule_rows,
+                "webhook_events": {"sending": sending_webhook, "sent": sent_webhook},
                 "whatsapp_message": wa_payload,
             },
             status=status.HTTP_200_OK,
         )
+
+    @action(detail=False, methods=["get"], url_path="email-logs")
+    def email_logs(self, request):
+        """Return recent SENDING / SENT / FAILED Gmail SMTP confirmation records."""
+        email_filter = (request.query_params.get("email") or "").strip().lower()
+        ref_filter = (request.query_params.get("ref") or "").strip().lower()
+        qs = AuditLog.objects.filter(
+            metadata__event__in=[
+                "HYBRID_COMMUNICATION_EMAIL_SENDING",
+                "HYBRID_COMMUNICATION_EMAIL_SENT",
+                "HYBRID_COMMUNICATION_EMAIL_FAILED",
+            ]
+        ).order_by("-id")
+        rows = []
+        for entry in qs[:100]:
+            meta = entry.metadata if isinstance(entry.metadata, dict) else {}
+            recip = str(meta.get("recipient_email") or "")
+            ref_val = str(meta.get("ref") or "")
+            if email_filter and email_filter not in recip.lower():
+                continue
+            if ref_filter and ref_filter not in ref_val.lower():
+                continue
+            rows.append(
+                {
+                    "id": entry.id,
+                    "event": meta.get("event") or "",
+                    "status": meta.get("status")
+                    or (
+                        "SENT"
+                        if meta.get("event") == "HYBRID_COMMUNICATION_EMAIL_SENT"
+                        else "FAILED"
+                        if meta.get("event") == "HYBRID_COMMUNICATION_EMAIL_FAILED"
+                        else "SENDING"
+                    ),
+                    "delivery_id": meta.get("delivery_id") or "",
+                    "message_id": meta.get("message_id") or "",
+                    "recipient_email": recip,
+                    "from_email": meta.get("from_email") or "",
+                    "subject": meta.get("subject") or "",
+                    "ref": ref_val,
+                    "smtp_source": meta.get("smtp_source") or "",
+                    "smtp_accepted": bool(meta.get("smtp_accepted", False)),
+                    "duration_ms": meta.get("duration_ms"),
+                    "attached_files": list(meta.get("attached_files") or []),
+                    "schedule_rows": int(meta.get("schedule_rows") or 0),
+                    "error": meta.get("error") or "",
+                    "webhook_events": meta.get("webhook_events") or {},
+                    "created_at": entry.created_at.isoformat() if getattr(entry, "created_at", None) else "",
+                }
+            )
+            if len(rows) >= 20:
+                break
+        return Response({"count": len(rows), "results": rows})

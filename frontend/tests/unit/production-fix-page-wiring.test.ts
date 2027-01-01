@@ -225,6 +225,8 @@ test("Hybrid Gmail SMTP + WhatsApp Universal Party Hub is wired cleanly with SFE
   assert.ok(svcFile.includes("/reminders/whatsapp/email-status/"));
   assert.ok(svcFile.includes("export function sendHybridEmail"));
   assert.ok(svcFile.includes("/reminders/whatsapp/send-email/"));
+  assert.ok(svcFile.includes("export function getHybridEmailLogs"));
+  assert.ok(svcFile.includes("/reminders/whatsapp/email-logs/"));
 
   const modalFile = readFileSync(
     join(rootDir, "src/components/whatsapp/WhatsAppDirectSenderModal.tsx"),
@@ -239,6 +241,8 @@ test("Hybrid Gmail SMTP + WhatsApp Universal Party Hub is wired cleanly with SFE
   assert.ok(modalFile.includes("Include EMI / Rent Schedule"));
   assert.ok(modalFile.includes("Send via Gmail (SMTP)"));
   assert.ok(modalFile.includes("Send Gmail + Open WhatsApp Web"));
+  assert.ok(modalFile.includes("2. Sent (Gmail SMTP Accepted)"));
+  assert.ok(modalFile.includes("Gmail Delivery Log"));
   assert.ok(!modalFile.toLowerCase().includes("lucky plan"));
   assert.ok(!modalFile.toLowerCase().includes("lucky draw"));
   assert.ok(!modalFile.toLowerCase().includes("lucky id"));

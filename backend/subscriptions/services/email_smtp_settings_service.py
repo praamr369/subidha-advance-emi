@@ -1,3 +1,6 @@
+import json
+import logging
+import urllib.request
 from email.utils import parseaddr
 
 from django.conf import settings as django_settings
@@ -5,6 +8,43 @@ from django.core.mail import EmailMessage, get_connection
 from django.utils import timezone
 
 from subscriptions.models_email_smtp_settings import EmailSMTPSettings
+
+logger = logging.getLogger(__name__)
+
+
+def emit_hybrid_email_webhook(event_name: str, payload: dict) -> dict:
+    """Emit an optional server-configured webhook for email.sending / email.sent / email.failed.
+
+    Uses only ``settings.HYBRID_EMAIL_WEBHOOK_URL`` (never user input) and never
+    raises so a webhook outage cannot block or fail outbound email delivery.
+    """
+    webhook_url = str(getattr(django_settings, "HYBRID_EMAIL_WEBHOOK_URL", "") or "").strip()
+    if not webhook_url or not webhook_url.startswith(("https://", "http://")):
+        return {"configured": False, "delivered": False, "status_code": None, "error": ""}
+
+    body = json.dumps({"event": event_name, **payload}, default=str).encode("utf-8")
+    req = urllib.request.Request(
+        webhook_url,
+        data=body,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "X-Subidha-Event": event_name,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            status_code = getattr(resp, "status", None)
+            delivered = status_code is not None and 200 <= int(status_code) < 300
+            return {
+                "configured": True,
+                "delivered": delivered,
+                "status_code": int(status_code) if status_code is not None else None,
+                "error": "" if delivered else f"HTTP {status_code}",
+            }
+    except Exception as exc:
+        logger.warning("Hybrid email webhook %s failed: %s", event_name, exc)
+        return {"configured": True, "delivered": False, "status_code": None, "error": str(exc)[:200]}
 
 
 def get_or_create_email_smtp_settings() -> EmailSMTPSettings:
@@ -115,6 +155,7 @@ def send_env_test_email(*, recipient: str) -> None:
         password=django_settings.EMAIL_HOST_PASSWORD,
         use_tls=django_settings.EMAIL_USE_TLS,
         use_ssl=django_settings.EMAIL_USE_SSL,
+        timeout=int(getattr(django_settings, "EMAIL_TIMEOUT", 25) or 25),
         fail_silently=False,
     )
     from_email = (
@@ -150,6 +191,7 @@ def send_test_email(*, settings_obj: EmailSMTPSettings, recipient: str) -> None:
         password=settings_obj.get_app_password(),
         use_tls=settings_obj.use_tls,
         use_ssl=settings_obj.use_ssl,
+        timeout=int(getattr(django_settings, "EMAIL_TIMEOUT", 25) or 25),
         fail_silently=False,
     )
     message = EmailMessage(

@@ -26,6 +26,7 @@ class DynamicSMTPEmailBackend(BaseEmailBackend):
                 password=settings_obj.get_app_password(),
                 use_tls=settings_obj.use_tls,
                 use_ssl=settings_obj.use_ssl,
+                timeout=int(getattr(django_settings, "EMAIL_TIMEOUT", 25) or 25),
                 fail_silently=self.fail_silently,
             )
             for message in email_messages:

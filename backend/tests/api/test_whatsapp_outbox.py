@@ -722,3 +722,62 @@ class HybridGmailCommunicatorTests(APITestCase):
                     metadata__recipient_email="walkin.env@gmail.com",
                 ).exists()
             )
+
+    def test_sending_and_sent_webhooks_and_email_logs_confirm_smtp_delivery(self):
+        from unittest import mock
+        from django.test import override_settings
+
+        self._enable_smtp()
+        self.client.force_authenticate(user=self.admin)
+
+        captured_events = []
+
+        def _fake_urlopen(req, timeout=5):
+            import json
+            captured_events.append((req.headers.get("X-subidha-event"), json.loads(req.data.decode("utf-8"))))
+            cm = mock.MagicMock()
+            cm.__enter__.return_value = mock.MagicMock(status=200)
+            return cm
+
+        with override_settings(HYBRID_EMAIL_WEBHOOK_URL="https://hooks.example.test/email"), mock.patch(
+            "subscriptions.services.email_smtp_settings_service.urllib.request.urlopen",
+            side_effect=_fake_urlopen,
+        ):
+            res = self.client.post(
+                f"{self.base}send-email/",
+                {
+                    "email": "confirm.user@gmail.com",
+                    "name": "Confirm User",
+                    "event_type": "CONTRACT_ACTIVATED",
+                    "plan_label": "rent",
+                    "ref": "RENT-2026-0002",
+                    "text": "Your rent agreement is active.",
+                },
+                format="json",
+            )
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertTrue(res.data["email_sent"])
+        self.assertTrue(res.data["smtp_accepted"])
+        self.assertEqual(res.data["smtp_count"], 1)
+        self.assertTrue(res.data["delivery_id"].startswith("mail-"))
+        self.assertIn("@subidhafurniture.local", res.data["message_id"])
+        self.assertIn("Rent Contract & Schedule", res.data["subject"])
+        self.assertTrue(res.data["webhook_events"]["sending"]["delivered"])
+        self.assertTrue(res.data["webhook_events"]["sent"]["delivered"])
+
+        self.assertEqual([ev for ev, _ in captured_events], ["email.sending", "email.sent"])
+        self.assertEqual(captured_events[0][1]["delivery_id"], res.data["delivery_id"])
+        self.assertEqual(captured_events[1][1]["delivery_id"], res.data["delivery_id"])
+        self.assertTrue(captured_events[1][1]["smtp_accepted"])
+
+        # Both SENDING and SENT rows visible via email-logs endpoint (admin/cashier only)
+        logs_res = self.client.get(f"{self.base}email-logs/", {"email": "confirm.user@gmail.com"})
+        self.assertEqual(logs_res.status_code, 200)
+        statuses = [row["status"] for row in logs_res.data["results"]]
+        self.assertIn("SENDING", statuses)
+        self.assertIn("SENT", statuses)
+
+        self.client.force_authenticate(user=self.cust_user)
+        denied = self.client.get(f"{self.base}email-logs/")
+        self.assertEqual(denied.status_code, 403)

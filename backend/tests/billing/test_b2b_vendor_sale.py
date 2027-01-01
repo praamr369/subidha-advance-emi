@@ -1,7 +1,9 @@
+from calendar import monthrange
 from datetime import date
 from decimal import Decimal
 
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounting.models import (
@@ -66,6 +68,23 @@ class B2BVendorSaleTests(TestCase):
             end_date=date(2026, 12, 31),
             status=AccountingPeriodStatus.OPEN,
         )
+        # Ensure the current local date (e.g. Jan 2027+ reversals / quick stock-in)
+        # always has an open accounting period so this test never breaks on month/year rollover.
+        today = timezone.localdate()
+        if not AccountingPeriod.objects.filter(
+            start_date__lte=today, end_date__gte=today
+        ).exists():
+            m_start = today.replace(day=1)
+            m_end = today.replace(day=monthrange(today.year, today.month)[1])
+            AccountingPeriod.objects.create(
+                financial_year=self.financial_year,
+                code=f"FY2026-27-{today.strftime('%b%y').upper()}",
+                label=today.strftime("%B %Y"),
+                name=today.strftime("%B %Y"),
+                start_date=m_start,
+                end_date=m_end,
+                status=AccountingPeriodStatus.OPEN,
+            )
         DocumentSequence.objects.create(
             series_code="JOURNAL",
             document_type="JOURNAL_ENTRY",

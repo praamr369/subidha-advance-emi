@@ -166,18 +166,20 @@ class AccountingBridgePhaseDTests(TestCase):
 
         self.assertFalse(readiness["financial_year_ready"])
         self.assertFalse(readiness["posting_controls_ready"])
-        self.assertIn("financial year", " ".join(readiness["blockers"]).lower())
+        self.assertIn("financial year", " ".join(readiness["period_blockers"]).lower())
         self.assertEqual(JournalEntry.objects.count(), before_journals)
         self.assertEqual(self._operational_posting_count(), before_postings)
 
     def test_readiness_reports_missing_accounting_period(self):
-        self.period.delete()
+        from accounting.models import AccountingPeriod
+
+        AccountingPeriod.objects.filter(financial_year=self.financial_year).delete()
 
         readiness = get_rent_lease_accounting_readiness(auto_create=False)
 
         self.assertFalse(readiness["accounting_period_ready"])
         self.assertFalse(readiness["posting_controls_ready"])
-        self.assertIn("period", " ".join(readiness["blockers"]).lower())
+        self.assertIn("period", " ".join(readiness["period_blockers"]).lower())
 
     def test_preview_blocked_for_locked_period_and_does_not_create_journal_or_posting_row(self):
         self.period.status = AccountingPeriodStatus.LOCKED

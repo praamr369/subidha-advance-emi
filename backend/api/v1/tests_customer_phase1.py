@@ -351,7 +351,11 @@ class CustomerKycUpdateRequestTests(TestCase):
             "/api/v1/customer/kyc-documents/",
             data={
                 "document_type": "AADHAAR",
-                "file": SimpleUploadedFile("aadhaar.png", b"fake-image-data", content_type="image/png"),
+                "file": SimpleUploadedFile(
+                    "aadhaar.png",
+                    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde",
+                    content_type="image/png",
+                ),
             },
             format="multipart",
         )

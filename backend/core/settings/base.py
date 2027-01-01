@@ -797,6 +797,13 @@ EMAIL_USE_SSL = _parse_bool(
     os.getenv("EMAIL_USE_SSL"),
     default=False,
 )
+EMAIL_TIMEOUT = _parse_int(
+    os.getenv("EMAIL_TIMEOUT"),
+    25,
+    minimum=1,
+    name="EMAIL_TIMEOUT",
+)
+HYBRID_EMAIL_WEBHOOK_URL = (os.getenv("HYBRID_EMAIL_WEBHOOK_URL") or "").strip()
 if EMAIL_USE_TLS and EMAIL_USE_SSL:
     raise RuntimeError("EMAIL_USE_TLS and EMAIL_USE_SSL cannot both be enabled.")
 
