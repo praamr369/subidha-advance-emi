@@ -835,11 +835,17 @@ export async function getInventoryDashboard(params?: {
 // ============================================================================
 
 export type QuickCreateResult = {
-  id: number;
+  id?: number;
+  product_id?: number;
   product_code: string;
-  name: string;
-  base_price: string;
-  status: string;
+  product_name?: string;
+  name?: string;
+  inventory_item_id?: number | null;
+  stock_item_type?: string | null;
+  variant_group?: number | null;
+  variant_label?: string;
+  base_price?: string;
+  status?: string;
 };
 
 export interface QuickCreatePayload {

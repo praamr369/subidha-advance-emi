@@ -8,6 +8,7 @@ import {
   CheckCircle,
   Edit2,
   FlaskConical,
+  FolderCog,
   LayoutGrid,
   Plus,
   Table2,
@@ -33,11 +34,28 @@ import {
   type StockOnHandFilteredSummary,
 } from "@/services/inventory";
 import { apiFetch } from "@/lib/api";
+import { pimService, type PimCategory } from "@/services/pim";
+import CategoryManageWorkbench from "@/components/admin/pim/CategoryManageWorkbench";
 
 const INP = "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+const SEL = INP;
 const BTN_PRIMARY = "inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 transition";
 const BTN_GHOST = "inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted/60 disabled:opacity-50 transition";
 const BTN_DANGER = "inline-flex items-center gap-1.5 rounded-lg border border-destructive/40 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/10 transition";
+
+function buildSuggestedRawMaterialCode(name: string): string {
+  const tokens = name
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return "";
+  const body = tokens
+    .slice(0, 3)
+    .map((t) => t.slice(0, 8))
+    .join("-");
+  return `RM-${body}`.slice(0, 36);
+}
 
 type CreateForm = { product_code: string; name: string; base_price: string; unit_of_measure: string; category: string; subcategory: string };
 type EditForm = { name: string; base_price: string; unit_of_measure: string; category: string; subcategory: string; standard_unit_cost: string; reorder_level_qty: string; barcode: string; is_active: boolean };
@@ -90,6 +108,29 @@ export default function RawMaterialsPage() {
   const [cf, setCf] = useState<CreateForm>(BLANK);
   const [creating, setCreating] = useState(false);
   const [createErr, setCreateErr] = useState<string | null>(null);
+  const [pimRawCategories, setPimRawCategories] = useState<PimCategory[]>([]);
+  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
+  const [codeAutoMode, setCodeAutoMode] = useState(true);
+
+  const refreshRawCategories = useCallback(async () => {
+    try {
+      const catRes = await pimService
+        .getCategories({ product_type: "RAW_MATERIAL", strict: true })
+        .catch(() => [] as PimCategory[]);
+      const strictCats = catRes.filter((c) => c.product_type === "RAW_MATERIAL");
+      setPimRawCategories(strictCats);
+      const primary = strictCats[0];
+      if (primary) {
+        setCf((f) => (f.category ? f : { ...f, category: primary.name }));
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshRawCategories();
+  }, [refreshRawCategories]);
 
   const [editId, setEditId] = useState<number | null>(null);
   const [ef, setEf] = useState<EditForm | null>(null);
@@ -167,7 +208,7 @@ export default function RawMaterialsPage() {
     setCreating(true); setCreateErr(null);
     try {
       await quickCreateRawMaterial({ product_code: cf.product_code.trim().toUpperCase(), name: cf.name.trim(), base_price: cf.base_price, unit_of_measure: cf.unit_of_measure || "SqFt", category: cf.category, subcategory: cf.subcategory });
-      setCf(BLANK); setShowCreate(false); await load();
+      setCf(BLANK); setCodeAutoMode(true); setShowCreate(false); await load();
     } catch (e) { setCreateErr(e instanceof Error ? e.message : "Failed to create."); }
     finally { setCreating(false); }
   }
@@ -224,8 +265,31 @@ export default function RawMaterialsPage() {
             <div className="mb-4 text-sm font-semibold text-primary">Create New Raw Material</div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="f-product-code-unique" className="mb-1 block text-xs font-medium text-muted-foreground">Product Code * <span className="font-normal">(unique)</span></label>
-                <input id="f-product-code-unique" value={cf.product_code} onChange={(e) => setCf((f) => ({ ...f, product_code: e.target.value.toUpperCase() }))} placeholder="RM-PLY-18MM" maxLength={40} className={INP + " font-mono"} />
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label htmlFor="f-product-code-unique" className="text-xs font-medium text-muted-foreground">Product Code * <span className="font-normal">(unique)</span></label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const suggested = buildSuggestedRawMaterialCode(cf.name);
+                      setCodeAutoMode(true);
+                      if (suggested) setCf((f) => ({ ...f, product_code: suggested }));
+                    }}
+                    className="text-[11px] font-medium text-primary hover:underline"
+                  >
+                    Auto Code
+                  </button>
+                </div>
+                <input
+                  id="f-product-code-unique"
+                  value={cf.product_code}
+                  onChange={(e) => {
+                    setCodeAutoMode(false);
+                    setCf((f) => ({ ...f, product_code: e.target.value.toUpperCase() }));
+                  }}
+                  placeholder="RM-PLY-18MM"
+                  maxLength={40}
+                  className={INP + " font-mono"}
+                />
               </div>
               <div>
                 <label htmlFor="f-unit-of-measure" className="mb-1 block text-xs font-medium text-muted-foreground">Unit of Measure</label>
@@ -233,20 +297,86 @@ export default function RawMaterialsPage() {
               </div>
               <div className="sm:col-span-2">
                 <label htmlFor="f-material-name" className="mb-1 block text-xs font-medium text-muted-foreground">Material Name *</label>
-                <input id="f-material-name" value={cf.name} onChange={(e) => setCf((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. 18mm Commercial Ply – BWR Grade" maxLength={200} className={INP} />
+                <input
+                  id="f-material-name"
+                  value={cf.name}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setCf((f) => ({
+                      ...f,
+                      name: nextName,
+                      product_code: codeAutoMode ? buildSuggestedRawMaterialCode(nextName) : f.product_code,
+                    }));
+                  }}
+                  placeholder="e.g. 18mm Commercial Ply – BWR Grade"
+                  maxLength={200}
+                  className={INP}
+                />
               </div>
               <div>
                 <label htmlFor="f-purchase-price-per-unit" className="mb-1 block text-xs font-medium text-muted-foreground">Purchase Price (₹ per unit)</label>
                 <input id="f-purchase-price-per-unit" type="number" min="0" step="0.01" value={cf.base_price} onChange={(e) => setCf((f) => ({ ...f, base_price: e.target.value }))} className={INP} />
               </div>
-              <div>
-                <label htmlFor="f-category" className="mb-1 block text-xs font-medium text-muted-foreground">Category</label>
-                <input id="f-category" value={cf.category} onChange={(e) => setCf((f) => ({ ...f, category: e.target.value }))} placeholder="Raw Materials & Lumber" className={INP} />
-              </div>
-              <div>
-                <label htmlFor="f-create-subcat" className="mb-1 block text-xs font-medium text-muted-foreground">Subcategory</label>
-                <input id="f-create-subcat" value={cf.subcategory} onChange={(e) => setCf((f) => ({ ...f, subcategory: e.target.value }))} placeholder="Steel Pipes & Tubes, Timber…" className={INP} />
-              </div>
+              {(() => {
+                const selCat = pimRawCategories.find(
+                  (c) => c.name.trim().toLowerCase() === cf.category.trim().toLowerCase()
+                );
+                const subOpts = selCat?.subcategories ?? [];
+                return (
+                  <>
+                    {pimRawCategories.length === 0 && (
+                      <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+                        <span>No dedicated <strong>Raw Material</strong> categories defined yet.</span>
+                        <button
+                          type="button"
+                          onClick={() => setCategoryManagerOpen(true)}
+                          className="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700"
+                        >
+                          + Create Raw Material Category
+                        </button>
+                      </div>
+                    )}
+                    <div>
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <label htmlFor="f-category" className="text-xs font-medium text-muted-foreground">Category (Raw Materials)</label>
+                        <button type="button" onClick={() => setCategoryManagerOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Manage</button>
+                      </div>
+                      <select
+                        id="f-category"
+                        value={cf.category}
+                        onChange={(e) => setCf((f) => ({ ...f, category: e.target.value, subcategory: "" }))}
+                        className={SEL}
+                      >
+                        <option value="">{pimRawCategories.length > 0 ? "— Select Raw Material Category —" : "— No Raw Material Categories yet —"}</option>
+                        {pimRawCategories.map((c) => (
+                          <option key={c.id} value={c.name}>{c.icon ? `${c.icon} ` : ""}{c.name}</option>
+                        ))}
+                        {cf.category && !pimRawCategories.some((c) => c.name.trim().toLowerCase() === cf.category.trim().toLowerCase()) && (
+                          <option value={cf.category}>{cf.category} (Legacy / Unmatched)</option>
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="f-create-subcat" className="mb-1 block text-xs font-medium text-muted-foreground">Subcategory (Raw Materials)</label>
+                      <select
+                        id="f-create-subcat"
+                        value={cf.subcategory}
+                        onChange={(e) => setCf((f) => ({ ...f, subcategory: e.target.value }))}
+                        disabled={!cf.category}
+                        className={SEL}
+                      >
+                        <option value="">{!cf.category ? "— Select Category first —" : subOpts.length > 0 ? "— Select Subcategory —" : "— No subcategories defined —"}</option>
+                        {subOpts.map((s) => (
+                          <option key={s.id} value={s.name}>{s.name}</option>
+                        ))}
+                        {cf.subcategory && !subOpts.some((s) => s.name.trim().toLowerCase() === cf.subcategory.trim().toLowerCase()) && (
+                          <option value={cf.subcategory}>{cf.subcategory} (Legacy)</option>
+                        )}
+                      </select>
+                    </div>
+                  </>
+                );
+              })()}
               {createErr && (
                 <div className="sm:col-span-2 flex gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{createErr}
@@ -254,14 +384,15 @@ export default function RawMaterialsPage() {
               )}
               <div className="sm:col-span-2 flex gap-2">
                 <button type="submit" disabled={creating} className={BTN_PRIMARY}><CheckCircle className="h-3.5 w-3.5" />{creating ? "Creating…" : "Create Raw Material"}</button>
-                <button type="button" onClick={() => { setShowCreate(false); setCreateErr(null); setCf(BLANK); }} className={BTN_GHOST}><X className="h-3.5 w-3.5" />Cancel</button>
+                <button type="button" onClick={() => { setShowCreate(false); setCreateErr(null); setCf(BLANK); setCodeAutoMode(true); }} className={BTN_GHOST}><X className="h-3.5 w-3.5" />Cancel</button>
               </div>
             </div>
           </form>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-3">
-              <button onClick={() => setShowCreate(true)} className={BTN_PRIMARY}><Plus className="h-4 w-4" />New Raw Material</button>
+              <button onClick={() => { setCodeAutoMode(true); setShowCreate(true); }} className={BTN_PRIMARY}><Plus className="h-4 w-4" />New Raw Material</button>
+              <button type="button" onClick={() => setCategoryManagerOpen(true)} className={BTN_GHOST}><FolderCog className="h-3.5 w-3.5" />Manage Raw Material Categories</button>
               <Link href={ROUTES.admin.manufacturingBoms} className={BTN_GHOST}>Manage BOMs →</Link>
             </div>
             <div className="inline-flex rounded-xl border border-border bg-muted/40 p-0.5">
@@ -536,14 +667,54 @@ export default function RawMaterialsPage() {
                           <label htmlFor="f-reorder-level" className="mb-1 block text-xs font-medium text-muted-foreground">Reorder Level</label>
                           <input id="f-reorder-level" type="number" min="0" step="0.001" value={ef.reorder_level_qty} onChange={(e) => setEf((f) => f ? { ...f, reorder_level_qty: e.target.value } : f)} className={INP} />
                         </div>
-                        <div>
-                          <label htmlFor="f-category-2" className="mb-1 block text-xs font-medium text-muted-foreground">Category</label>
-                          <input id="f-category-2" value={ef.category} onChange={(e) => setEf((f) => f ? { ...f, category: e.target.value } : f)} className={INP} />
-                        </div>
-                        <div>
-                          <label htmlFor="f-subcategory" className="mb-1 block text-xs font-medium text-muted-foreground">Subcategory</label>
-                          <input id="f-subcategory" value={ef.subcategory} onChange={(e) => setEf((f) => f ? { ...f, subcategory: e.target.value } : f)} className={INP} />
-                        </div>
+                        {(() => {
+                          const editCat = pimRawCategories.find(
+                            (c) => c.name.trim().toLowerCase() === ef.category.trim().toLowerCase()
+                          );
+                          const editSubs = editCat?.subcategories ?? [];
+                          return (
+                            <>
+                              <div>
+                                <div className="mb-1 flex items-center justify-between gap-2">
+                                  <label htmlFor="f-category-2" className="text-xs font-medium text-muted-foreground">Category (Raw Materials)</label>
+                                  <button type="button" onClick={() => setCategoryManagerOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Manage</button>
+                                </div>
+                                <select
+                                  id="f-category-2"
+                                  value={ef.category}
+                                  onChange={(e) => setEf((f) => f ? { ...f, category: e.target.value, subcategory: "" } : f)}
+                                  className={SEL}
+                                >
+                                  <option value="">— Select Raw Material Category —</option>
+                                  {pimRawCategories.map((c) => (
+                                    <option key={c.id} value={c.name}>{c.icon ? `${c.icon} ` : ""}{c.name}</option>
+                                  ))}
+                                  {ef.category && !pimRawCategories.some((c) => c.name.trim().toLowerCase() === ef.category.trim().toLowerCase()) && (
+                                    <option value={ef.category}>{ef.category} (Legacy / Unmatched)</option>
+                                  )}
+                                </select>
+                              </div>
+                              <div>
+                                <label htmlFor="f-subcategory" className="mb-1 block text-xs font-medium text-muted-foreground">Subcategory (Raw Materials)</label>
+                                <select
+                                  id="f-subcategory"
+                                  value={ef.subcategory}
+                                  onChange={(e) => setEf((f) => f ? { ...f, subcategory: e.target.value } : f)}
+                                  disabled={!ef.category}
+                                  className={SEL}
+                                >
+                                  <option value="">{!ef.category ? "— Select Category first —" : editSubs.length > 0 ? "— Select Subcategory —" : "— No subcategories defined —"}</option>
+                                  {editSubs.map((s) => (
+                                    <option key={s.id} value={s.name}>{s.name}</option>
+                                  ))}
+                                  {ef.subcategory && !editSubs.some((s) => s.name.trim().toLowerCase() === ef.subcategory.trim().toLowerCase()) && (
+                                    <option value={ef.subcategory}>{ef.subcategory} (Legacy)</option>
+                                  )}
+                                </select>
+                              </div>
+                            </>
+                          );
+                        })()}
                         <div>
                           <label htmlFor="f-barcode" className="mb-1 block text-xs font-medium text-muted-foreground">Barcode</label>
                           <input id="f-barcode" value={ef.barcode} onChange={(e) => setEf((f) => f ? { ...f, barcode: e.target.value } : f)} placeholder="Leave blank to clear" className={INP + " font-mono"} />
@@ -614,6 +785,43 @@ export default function RawMaterialsPage() {
           isOpen={Boolean(inspectItemId)}
           onClose={() => setInspectItemId(null)}
         />
+      )}
+
+      {categoryManagerOpen && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-6 overflow-y-auto">
+          <div className="relative w-full max-w-5xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden max-h-[min(92dvh,calc(100vh-1rem))] flex flex-col my-auto">
+            <div className="flex items-center justify-between gap-2 border-b px-4 py-3 sm:px-6 sm:py-4 bg-muted/40 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-lg bg-primary/10 p-2 text-primary">
+                  <FolderCog className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-base text-foreground">Raw Material Categories &amp; Subcategories Manager</h3>
+                  <p className="text-xs text-muted-foreground">Manage your dedicated Raw Material taxonomy without leaving this page</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCategoryManagerOpen(false);
+                  void refreshRawCategories();
+                }}
+                className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                title="Close manager"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              <CategoryManageWorkbench
+                initialTypeFilter="RAW_MATERIAL"
+                onDataChanged={() => {
+                  void refreshRawCategories();
+                }}
+              />
+            </div>
+          </div>
+        </div>
       )}
     </ERPPageShell>
   );

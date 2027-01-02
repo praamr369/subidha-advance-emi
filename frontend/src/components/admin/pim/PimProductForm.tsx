@@ -608,14 +608,22 @@ export default function PimProductForm({
   const [attrValues, setAttrValues] = useState<AttributeValues>({});
   const [variants, setVariants] = useState(product?.variants ?? []);
 
-  // Segregate categories matching the current product classification vs other categories
+  // Strictly segregate categories for the active product classification so FINISHED_GOOD,
+  // ACCESSORY, RAW_MATERIAL, and SERVICE each show only their own dedicated list.
   const primaryCategories = useMemo(() => {
-    return categories.filter(c => c.product_type === productType || c.product_type === "ALL" || (!c.product_type && productType === "FINISHED_GOOD"));
+    return categories.filter((c) => c.product_type === productType);
   }, [categories, productType]);
 
-  const otherCategories = useMemo(() => {
-    return categories.filter(c => !(c.product_type === productType || c.product_type === "ALL" || (!c.product_type && productType === "FINISHED_GOOD")));
-  }, [categories, productType]);
+  const currentCategoryRecord = useMemo(() => {
+    if (!categoryId) return null;
+    return categories.find((c) => c.id === Number(categoryId)) ?? null;
+  }, [categories, categoryId]);
+
+  const isCurrentCategoryMismatched = Boolean(
+    currentCategoryRecord &&
+      (currentCategoryRecord.slug === "unclassified" ||
+        currentCategoryRecord.product_type !== productType)
+  );
 
   // Operator-controlled attribute locks
   const [lockedAttributes, setLockedAttributes] = useState<Set<number>>(new Set());
@@ -727,30 +735,28 @@ export default function PimProductForm({
   // Auto-align mismatched category (e.g. an ACCESSORY whose legacy category was Furniture or Unclassified)
   useEffect(() => {
     if (!categories.length || !productType) return;
+    const matchingCat = categories.find((c) => c.product_type === productType);
     if (categoryId) {
       const currentCat = categories.find((c) => c.id === Number(categoryId));
       if (currentCat) {
         const isMismatched =
-          currentCat.slug === "unclassified" ||
-          (currentCat.product_type &&
-            currentCat.product_type !== "ALL" &&
-            currentCat.product_type !== productType);
+          currentCat.slug === "unclassified" || currentCat.product_type !== productType;
         if (isMismatched) {
-          const matchingCat = categories.find((c) => c.product_type === productType);
           if (matchingCat) {
             setCategoryId(matchingCat.id);
+            setSubcategoryId("");
+          } else if (!isEdit) {
+            // Never leave a FINISHED_GOOD category selected on a new ACCESSORY / RAW_MATERIAL / SERVICE
+            setCategoryId("");
             setSubcategoryId("");
           }
         }
       }
-    } else {
-      const matchingCat = categories.find((c) => c.product_type === productType);
-      if (matchingCat) {
-        setCategoryId(matchingCat.id);
-        setSubcategoryId("");
-      }
+    } else if (matchingCat) {
+      setCategoryId(matchingCat.id);
+      setSubcategoryId("");
     }
-  }, [categories, productType, categoryId]);
+  }, [categories, productType, categoryId, isEdit]);
 
   useEffect(() => {
     if (!categoryId) { setSubcategories([]); setSubcategoryId(""); return; }
@@ -1819,12 +1825,19 @@ export default function PimProductForm({
                     setChannelEmi(true);
                   }
 
-                  // Switch category to matching taxonomy if current category is incompatible
-                  const matchingCat = categories.find(c => c.product_type === newType);
-                  const currentCat = categories.find(c => c.id === categoryId);
-                  if (matchingCat && (!categoryId || (currentCat && currentCat.product_type && currentCat.product_type !== newType && currentCat.product_type !== "ALL"))) {
-                    setCategoryId(matchingCat.id);
+                  // Switch category strictly to the new type's taxonomy; clear if none exist yet
+                  const matchingCat = categories.find((c) => c.product_type === newType);
+                  const currentCat = categories.find((c) => c.id === Number(categoryId));
+                  if (matchingCat) {
+                    if (!categoryId || !currentCat || currentCat.product_type !== newType) {
+                      setCategoryId(matchingCat.id);
+                      setSubcategoryId("");
+                      setAttrValues({});
+                    }
+                  } else if (currentCat && currentCat.product_type !== newType) {
+                    setCategoryId("");
                     setSubcategoryId("");
+                    setAttrValues({});
                   }
                 }}
                 className={cn(
@@ -2374,36 +2387,54 @@ export default function PimProductForm({
             onClick={() => setManageWorkbenchOpen(true)}
             className="text-xs font-medium text-primary hover:underline"
           >
-            + Define Categories / Subcategories
+            + Define {productType.replace("_", " ")} Categories / Subcategories
           </button>
         </div>
+        {primaryCategories.length === 0 && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 px-3 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+            <span>
+              No dedicated <strong>{productType.replace("_", " ")}</strong> categories defined yet. Each type maintains its own category &amp; subcategory list.
+            </span>
+            <button
+              type="button"
+              onClick={() => setManageWorkbenchOpen(true)}
+              className="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700"
+            >
+              + Create {productType.replace("_", " ")} Category
+            </button>
+          </div>
+        )}
         {(() => {
-          const currentCat = categories.find((c) => c.id === Number(categoryId));
-          const suggestedCat = categories.find((c) => c.product_type === productType);
-          const isMismatch =
-            Boolean(currentCat) &&
-            (currentCat?.slug === "unclassified" ||
-              (currentCat?.product_type &&
-                currentCat.product_type !== "ALL" &&
-                currentCat.product_type !== productType));
-          if (!isMismatch || !suggestedCat) return null;
+          const suggestedCat = primaryCategories[0];
+          if (!isCurrentCategoryMismatched || !currentCategoryRecord) return null;
           return (
             <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
               <span>
                 This item is classified as <strong>{productType.replace("_", " ")}</strong>, currently under{" "}
-                <strong>{currentCat?.name}</strong>. Map it to the matching PIM category:
+                <strong>{currentCategoryRecord.name}</strong> ({(currentCategoryRecord.product_type || "LEGACY").replace("_", " ")}).
+                {suggestedCat ? " Re-map it to the matching category:" : " Create a matching category first:"}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setCategoryId(suggestedCat.id);
-                  setSubcategoryId("");
-                  setAttrValues({});
-                }}
-                className="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700"
-              >
-                Map to {suggestedCat.icon} {suggestedCat.name}
-              </button>
+              {suggestedCat ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategoryId(suggestedCat.id);
+                    setSubcategoryId("");
+                    setAttrValues({});
+                  }}
+                  className="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700"
+                >
+                  Map to {suggestedCat.icon} {suggestedCat.name}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setManageWorkbenchOpen(true)}
+                  className="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700"
+                >
+                  + Manage Categories
+                </button>
+              )}
             </div>
           );
         })()}
@@ -2420,19 +2451,23 @@ export default function PimProductForm({
                 setAttrValues({});
               }}
             >
-              <option value="">— Select Category —</option>
+              <option value="">
+                {primaryCategories.length > 0
+                  ? `— Select ${productType.replace("_", " ")} Category —`
+                  : `— No ${productType.replace("_", " ")} Categories yet —`}
+              </option>
               {primaryCategories.length > 0 && (
-                <optgroup label={`${productType.replace("_", " ")} Categories (Recommended)`}>
+                <optgroup label={`${productType.replace("_", " ")} Categories`}>
                   {primaryCategories.map((c: PimCategory) => (
                     <option key={c.id} value={c.id}>{c.icon} {c.name}</option>
                   ))}
                 </optgroup>
               )}
-              {otherCategories.length > 0 && (
-                <optgroup label="Other Categories">
-                  {otherCategories.map((c: PimCategory) => (
-                    <option key={c.id} value={c.id}>{c.icon} {c.name}{c.product_type ? ` (${c.product_type.replace("_", " ")})` : ""}</option>
-                  ))}
+              {isCurrentCategoryMismatched && currentCategoryRecord && (
+                <optgroup label="Current Category (Unmatched — please re-map)">
+                  <option value={currentCategoryRecord.id}>
+                    {currentCategoryRecord.icon} {currentCategoryRecord.name} ({(currentCategoryRecord.product_type || "LEGACY").replace("_", " ")})
+                  </option>
                 </optgroup>
               )}
             </select>
@@ -3291,6 +3326,7 @@ export default function PimProductForm({
             <div className="flex-1 overflow-y-auto p-6">
               <CategoryManageWorkbench
                 initialSelectedCategoryId={categoryId ? Number(categoryId) : undefined}
+                initialTypeFilter={productType}
                 onDataChanged={() => {
                   void quickRefreshTaxonomy("Taxonomy synchronized from manager");
                 }}

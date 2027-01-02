@@ -183,10 +183,14 @@ class ProductCategoryViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = ProductCategory.objects.filter(is_active=True).prefetch_related("subcategories", "attributes")
-        ptype = self.request.query_params.get("product_type")
+        ptype = (self.request.query_params.get("product_type") or "").strip().upper()
+        strict = str(self.request.query_params.get("strict") or "").strip().lower() in ("1", "true", "yes")
         if ptype:
             from django.db.models import Q
-            qs = qs.filter(Q(product_type=ptype) | Q(product_type="ALL"))
+            if strict and ptype != "ALL":
+                qs = qs.filter(product_type=ptype)
+            else:
+                qs = qs.filter(Q(product_type=ptype) | Q(product_type="ALL"))
         return qs
 
     @action(detail=True, methods=["get"])
@@ -205,11 +209,15 @@ class ProductSubcategoryViewSet(viewsets.ModelViewSet):
         qs = ProductSubcategory.objects.filter(is_active=True).select_related("category").prefetch_related("attributes")
         request = cast(Request, self.request)
         category_id = request.query_params.get("category")
-        ptype = request.query_params.get("product_type")
+        ptype = (request.query_params.get("product_type") or "").strip().upper()
+        strict = str(request.query_params.get("strict") or "").strip().lower() in ("1", "true", "yes")
         if category_id:
             qs = qs.filter(category_id=category_id)
         if ptype:
-            qs = qs.filter(Q(category__product_type=ptype) | Q(category__product_type="ALL"))
+            if strict and ptype != "ALL":
+                qs = qs.filter(category__product_type=ptype)
+            else:
+                qs = qs.filter(Q(category__product_type=ptype) | Q(category__product_type="ALL"))
         return qs
 
 

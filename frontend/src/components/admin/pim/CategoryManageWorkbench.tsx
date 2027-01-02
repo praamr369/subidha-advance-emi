@@ -296,15 +296,27 @@ function AttributeForm({ categoryId, subcategoryId, initial, onSave, onCancel }:
 
 // ── Reusable Workbench Component ───────────────────────────────────────────────
 
+export type CategoryTypeFilter = "ALL" | "FINISHED_GOOD" | "ACCESSORY" | "RAW_MATERIAL" | "SERVICE";
+
+const TYPE_FILTER_LABELS: Record<CategoryTypeFilter, string> = {
+  ALL: "All Types",
+  FINISHED_GOOD: "Finished Goods",
+  ACCESSORY: "Accessories",
+  RAW_MATERIAL: "Raw Materials",
+  SERVICE: "Services",
+};
+
 export interface CategoryManageWorkbenchProps {
   onDataChanged?: () => void;
   initialSelectedCategoryId?: number;
+  initialTypeFilter?: CategoryTypeFilter;
   className?: string;
 }
 
 export default function CategoryManageWorkbench({
   onDataChanged,
   initialSelectedCategoryId,
+  initialTypeFilter = "ALL",
   className = "",
 }: CategoryManageWorkbenchProps) {
   const [categories, setCategories] = useState<PimCat[]>([]);
@@ -313,8 +325,12 @@ export default function CategoryManageWorkbench({
     initialSelectedCategoryId ? new Set([initialSelectedCategoryId]) : new Set()
   );
   const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState<"ALL" | "FINISHED_GOOD" | "ACCESSORY" | "RAW_MATERIAL" | "SERVICE">("ALL");
+  const [typeFilter, setTypeFilter] = useState<CategoryTypeFilter>(initialTypeFilter);
   const [lastSavedNotice, setLastSavedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTypeFilter(initialTypeFilter);
+  }, [initialTypeFilter]);
 
   // Forms state
   const [showNewCat, setShowNewCat] = useState(false);
@@ -398,7 +414,7 @@ export default function CategoryManageWorkbench({
   const filteredCategories = useMemo(() => {
     let base = categories;
     if (typeFilter !== "ALL") {
-      base = base.filter(cat => cat.product_type === typeFilter || cat.product_type === "ALL");
+      base = base.filter(cat => cat.product_type === typeFilter);
     }
     if (!search.trim()) return base;
     const q = search.toLowerCase();
@@ -490,10 +506,39 @@ export default function CategoryManageWorkbench({
       {loading && categories.length === 0 ? <ERPLoadingState label="Loading categories…" /> : null}
 
       {!loading && filteredCategories.length === 0 && !showNewCat && (
-        <div className="rounded-xl border-2 border-dashed p-8 text-center bg-muted/10">
-          <Layers className="mx-auto h-8 w-8 text-muted-foreground/40 mb-2" />
-          <p className="text-sm font-medium">No matching PIM categories</p>
-          <p className="text-xs text-muted-foreground mt-0.5">Create a category or clear search filter.</p>
+        <div className="rounded-xl border-2 border-dashed p-8 text-center bg-muted/10 space-y-3">
+          <Layers className="mx-auto h-8 w-8 text-muted-foreground/40" />
+          <div>
+            <p className="text-sm font-medium">
+              {typeFilter === "ALL"
+                ? "No matching PIM categories"
+                : `No ${TYPE_FILTER_LABELS[typeFilter]} categories defined yet`}
+            </p>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {typeFilter === "ALL"
+                ? "Create a category or clear search filter."
+                : `Each product type maintains its own category & subcategory list. Create a ${TYPE_FILTER_LABELS[typeFilter]} category below, or switch to All Types to re-assign an existing category.`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowNewCat(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {typeFilter === "ALL" ? "New Category" : `Create ${TYPE_FILTER_LABELS[typeFilter]} Category`}
+            </button>
+            {typeFilter !== "ALL" && categories.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setTypeFilter("ALL")}
+                className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium hover:bg-muted transition-colors"
+              >
+                View All Types ({categories.length})
+              </button>
+            )}
+          </div>
         </div>
       )}
 

@@ -486,18 +486,26 @@ function unwrap<T>(raw: PaginatedOrArray<T>): T[] {
 
 export const pimService = {
   // Categories
-  getCategories: (params?: { product_type?: string }): Promise<PimCategory[]> => {
-    const qs = params?.product_type ? `&product_type=${encodeURIComponent(params.product_type)}` : "";
-    return request<PaginatedOrArray<PimCategory>>(`${BASE}/categories/?page_size=200${qs}`).then(unwrap);
+  getCategories: (params?: { product_type?: string; strict?: boolean }): Promise<PimCategory[]> => {
+    const sp = new URLSearchParams({ page_size: "200" });
+    if (params?.product_type) sp.set("product_type", params.product_type);
+    if (params?.strict) sp.set("strict", "1");
+    return request<PaginatedOrArray<PimCategory>>(`${BASE}/categories/?${sp.toString()}`).then(unwrap);
   },
 
   getCategoryWithAttributes: (id: number): Promise<PimCategory> =>
     request<PimCategory>(`${BASE}/categories/${id}/with_attributes/`),
 
   // Subcategories
-  getSubcategories: (categoryId?: number): Promise<PimSubcategory[]> => {
-    const params = categoryId ? `?category=${categoryId}&page_size=200` : "?page_size=200";
-    return request<PaginatedOrArray<PimSubcategory>>(`${BASE}/subcategories/${params}`).then(unwrap);
+  getSubcategories: (
+    categoryId?: number,
+    params?: { product_type?: string; strict?: boolean }
+  ): Promise<PimSubcategory[]> => {
+    const sp = new URLSearchParams({ page_size: "200" });
+    if (categoryId) sp.set("category", String(categoryId));
+    if (params?.product_type) sp.set("product_type", params.product_type);
+    if (params?.strict) sp.set("strict", "1");
+    return request<PaginatedOrArray<PimSubcategory>>(`${BASE}/subcategories/?${sp.toString()}`).then(unwrap);
   },
 
   // Attributes

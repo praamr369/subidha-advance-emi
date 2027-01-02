@@ -8,6 +8,7 @@ import {
   CheckCircle,
   Edit2,
   ExternalLink,
+  FolderCog,
   Layers,
   LayoutGrid,
   Package,
@@ -30,6 +31,7 @@ import { formatDocumentMoney } from "@/lib/documents/formatters";
 import { ROUTES } from "@/lib/routes";
 import { apiFetch } from "@/lib/api";
 import { pimService, type PimCategory } from "@/services/pim";
+import CategoryManageWorkbench from "@/components/admin/pim/CategoryManageWorkbench";
 import QRCode from "react-qr-code";
 import {
   listAccessories,
@@ -94,6 +96,20 @@ const BLANK_CREATE: CreateForm = {
   variant_label: "",
 };
 
+function buildSuggestedAccessoryCode(name: string): string {
+  const tokens = name
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return "";
+  const body = tokens
+    .slice(0, 3)
+    .map((t) => t.slice(0, 8))
+    .join("-");
+  return `ACC-${body}`.slice(0, 36);
+}
+
 const rowToEditForm = (row: AccessoryRow): EditForm => ({
   name: row.product_name ?? row.name ?? "",
   base_price: row.base_price ?? "0.00",
@@ -143,6 +159,8 @@ export default function AccessoriesPage() {
   const [variantGroups, setVariantGroups] = useState<AccessoryVariantGroup[]>([]);
   const [finishedGoods, setFinishedGoods] = useState<FinishedGoodRow[]>([]);
   const [pimAccessoryCategories, setPimAccessoryCategories] = useState<PimCategory[]>([]);
+  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
+  const [codeAutoMode, setCodeAutoMode] = useState(true);
 
   // Filters
   const [search, setSearch] = useState("");
@@ -260,18 +278,15 @@ export default function AccessoriesPage() {
     setAttributeFilters({});
   };
 
-  // Load variant groups, finished goods, and PIM accessory categories for dropdowns
-  const loadLookups = useCallback(async () => {
+  // Strictly load ACCESSORY-only PIM categories so Finished Goods / Raw Materials / Services never leak in
+  const refreshAccessoryCategories = useCallback(async () => {
     try {
-      const [vgRes, fgRes, catRes] = await Promise.all([
-        listAccessoryVariantGroups({ page_size: 100 }),
-        listFinishedGoods({ page_size: 100 }),
-        pimService.getCategories({ product_type: "ACCESSORY" }).catch(() => [] as PimCategory[]),
-      ]);
-      setVariantGroups(vgRes.results ?? []);
-      setFinishedGoods(fgRes.results ?? []);
-      setPimAccessoryCategories(catRes);
-      const primary = catRes.find((c) => c.product_type === "ACCESSORY") ?? catRes[0];
+      const catRes = await pimService
+        .getCategories({ product_type: "ACCESSORY", strict: true })
+        .catch(() => [] as PimCategory[]);
+      const strictCats = catRes.filter((c) => c.product_type === "ACCESSORY");
+      setPimAccessoryCategories(strictCats);
+      const primary = strictCats[0];
       if (primary) {
         setCf((f) => (f.category ? f : { ...f, category: primary.name }));
       }
@@ -279,6 +294,21 @@ export default function AccessoriesPage() {
       // Non-fatal fallback
     }
   }, []);
+
+  // Load variant groups, finished goods, and strict PIM accessory categories for dropdowns
+  const loadLookups = useCallback(async () => {
+    try {
+      const [vgRes, fgRes] = await Promise.all([
+        listAccessoryVariantGroups({ page_size: 100 }),
+        listFinishedGoods({ page_size: 100 }),
+        refreshAccessoryCategories(),
+      ]);
+      setVariantGroups(vgRes.results ?? []);
+      setFinishedGoods(fgRes.results ?? []);
+    } catch {
+      // Non-fatal fallback
+    }
+  }, [refreshAccessoryCategories]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void loadLookups(); }, [loadLookups]);
@@ -312,8 +342,7 @@ export default function AccessoriesPage() {
   };
 
   // ── Create Accessory ────────────────────────────────────────────────────────
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
+  async function createAccessoryRecord(openProfileAfter: boolean) {
     if (!cf.product_code.trim() || !cf.name.trim()) {
       setCreateErr("Product Code and Name are required.");
       return;
@@ -321,7 +350,7 @@ export default function AccessoriesPage() {
     setCreating(true);
     setCreateErr(null);
     try {
-      await quickCreateAccessory({
+      const created = await quickCreateAccessory({
         product_code: cf.product_code.trim().toUpperCase(),
         name: cf.name.trim(),
         base_price: cf.base_price,
@@ -333,14 +362,42 @@ export default function AccessoriesPage() {
         variant_group: cf.variant_group ? Number(cf.variant_group) : null,
         variant_label: cf.variant_label.trim(),
       });
+      const prevForm = cf;
       setCf(BLANK_CREATE);
+      setCodeAutoMode(true);
       setShowCreate(false);
       await load();
+      if (openProfileAfter && created?.inventory_item_id) {
+        const createdName = created.product_name || created.name || prevForm.name.trim();
+        await openProfile(
+          {
+            id: created.inventory_item_id,
+            product_id: created.product_id,
+            product_code: created.product_code,
+            product_name: createdName,
+            name: createdName,
+            base_price: prevForm.base_price,
+            standard_unit_cost: prevForm.standard_unit_cost,
+            reorder_level_qty: prevForm.reorder_level_qty,
+            unit_of_measure: prevForm.unit_of_measure || "PCS",
+            category: prevForm.category,
+            subcategory: prevForm.subcategory,
+            variant_group: created.variant_group ?? null,
+            variant_label: created.variant_label ?? "",
+          } as AccessoryRow,
+          "variant_group"
+        );
+      }
     } catch (e) {
       setCreateErr(e instanceof Error ? e.message : "Failed to create accessory.");
     } finally {
       setCreating(false);
     }
+  }
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    await createAccessoryRecord(false);
   }
 
   // ── Inline Edit Save ────────────────────────────────────────────────────────
@@ -491,11 +548,30 @@ export default function AccessoriesPage() {
 
             <div className="grid gap-4 sm:grid-cols-3">
               <div>
-                <label htmlFor="f-product-code-unique" className="mb-1 block text-xs font-medium text-muted-foreground">Product Code * <span className="font-normal">(unique)</span></label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label htmlFor="f-product-code-unique" className="text-xs font-medium text-muted-foreground">
+                    Product Code * <span className="font-normal">(unique)</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const suggested = buildSuggestedAccessoryCode(cf.name);
+                      setCodeAutoMode(true);
+                      if (suggested) setCf((f) => ({ ...f, product_code: suggested }));
+                    }}
+                    className="text-[11px] font-medium text-primary hover:underline"
+                    title="Auto-generate code from accessory name"
+                  >
+                    Auto Code
+                  </button>
+                </div>
                 <input
                   id="f-product-code-unique"
                   value={cf.product_code}
-                  onChange={(e) => setCf((f) => ({ ...f, product_code: e.target.value.toUpperCase() }))}
+                  onChange={(e) => {
+                    setCodeAutoMode(false);
+                    setCf((f) => ({ ...f, product_code: e.target.value.toUpperCase() }));
+                  }}
                   placeholder="ACC-SIDERAIL-SAG"
                   maxLength={40}
                   className={INP + " font-mono"}
@@ -518,7 +594,14 @@ export default function AccessoriesPage() {
                 <input
                   id="f-name"
                   value={cf.name}
-                  onChange={(e) => setCf((f) => ({ ...f, name: e.target.value }))}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setCf((f) => ({
+                      ...f,
+                      name: nextName,
+                      product_code: codeAutoMode ? buildSuggestedAccessoryCode(nextName) : f.product_code,
+                    }));
+                  }}
                   placeholder="Side Rail – Sagwan Wood"
                   maxLength={200}
                   className={INP}
@@ -604,26 +687,53 @@ export default function AccessoriesPage() {
                 const subOpts = selectedCat?.subcategories ?? [];
                 return (
                   <>
+                    {pimAccessoryCategories.length === 0 && (
+                      <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+                        <span>
+                          No dedicated <strong>Accessory</strong> categories defined yet. Create your Accessory category &amp; subcategory list directly here:
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setCategoryManagerOpen(true)}
+                          className="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700"
+                        >
+                          + Create Accessory Category
+                        </button>
+                      </div>
+                    )}
                     <div>
-                      <label htmlFor="f-category" className="mb-1 block text-xs font-medium text-muted-foreground">Category (PIM)</label>
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <label htmlFor="f-category" className="text-xs font-medium text-muted-foreground">
+                          Category (Accessories)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setCategoryManagerOpen(true)}
+                          className="text-[11px] font-medium text-primary hover:underline"
+                        >
+                          + Manage
+                        </button>
+                      </div>
                       <select
                         id="f-category"
                         value={cf.category}
                         onChange={(e) => setCf((f) => ({ ...f, category: e.target.value, subcategory: "" }))}
                         className={SEL}
                       >
-                        <option value="">— Select Category —</option>
+                        <option value="">
+                          {pimAccessoryCategories.length > 0 ? "— Select Accessory Category —" : "— No Accessory Categories yet —"}
+                        </option>
                         {pimAccessoryCategories.map((c) => (
-                          <option key={c.id} value={c.name}>{c.name}</option>
+                          <option key={c.id} value={c.name}>{c.icon ? `${c.icon} ` : ""}{c.name}</option>
                         ))}
                         {cf.category && !pimAccessoryCategories.some((c) => c.name.trim().toLowerCase() === cf.category.trim().toLowerCase()) && (
-                          <option value={cf.category}>{cf.category}</option>
+                          <option value={cf.category}>{cf.category} (Legacy / Unmatched)</option>
                         )}
                       </select>
                     </div>
 
-                    <div className="sm:col-span-3">
-                      <label htmlFor="f-subcategory" className="mb-1 block text-xs font-medium text-muted-foreground">Subcategory (PIM)</label>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="f-subcategory" className="mb-1 block text-xs font-medium text-muted-foreground">Subcategory (Accessories)</label>
                       <select
                         id="f-subcategory"
                         value={cf.subcategory}
@@ -636,13 +746,13 @@ export default function AccessoriesPage() {
                             ? "— Select Category first —"
                             : subOpts.length > 0
                             ? "— Select Subcategory —"
-                            : "— No subcategories defined —"}
+                            : "— No subcategories defined (click + Manage) —"}
                         </option>
                         {subOpts.map((s) => (
                           <option key={s.id} value={s.name}>{s.name}</option>
                         ))}
                         {cf.subcategory && !subOpts.some((s) => s.name.trim().toLowerCase() === cf.subcategory.trim().toLowerCase()) && (
-                          <option value={cf.subcategory}>{cf.subcategory}</option>
+                          <option value={cf.subcategory}>{cf.subcategory} (Legacy)</option>
                         )}
                       </select>
                     </div>
@@ -656,11 +766,19 @@ export default function AccessoriesPage() {
                 </div>
               )}
 
-              <div className="sm:col-span-3 flex gap-2 pt-2">
+              <div className="sm:col-span-3 flex flex-wrap gap-2 pt-2">
                 <button type="submit" disabled={creating} className={BTN_PRIMARY}>
                   <CheckCircle className="h-3.5 w-3.5" />{creating ? "Creating…" : "Create Accessory"}
                 </button>
-                <button type="button" onClick={() => { setShowCreate(false); setCreateErr(null); setCf(BLANK_CREATE); }} className={BTN_GHOST}>
+                <button
+                  type="button"
+                  disabled={creating}
+                  onClick={() => void createAccessoryRecord(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/10 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/15 disabled:opacity-50 transition"
+                >
+                  <Layers className="h-3.5 w-3.5" />Create &amp; Open Profile
+                </button>
+                <button type="button" onClick={() => { setShowCreate(false); setCreateErr(null); setCf(BLANK_CREATE); setCodeAutoMode(true); }} className={BTN_GHOST}>
                   <X className="h-3.5 w-3.5" />Cancel
                 </button>
               </div>
@@ -669,8 +787,11 @@ export default function AccessoriesPage() {
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap gap-3">
-              <button onClick={() => setShowCreate(true)} className={BTN_PRIMARY}>
+              <button onClick={() => { setCodeAutoMode(true); setShowCreate(true); }} className={BTN_PRIMARY}>
                 <Plus className="h-4 w-4" />New Accessory
+              </button>
+              <button type="button" onClick={() => setCategoryManagerOpen(true)} className={BTN_GHOST}>
+                <FolderCog className="h-3.5 w-3.5" />Manage Accessory Categories
               </button>
               <Link href={ROUTES.admin.inventoryFinishedGoods} className={BTN_GHOST}>
                 ← Finished Goods
@@ -1022,24 +1143,27 @@ export default function AccessoriesPage() {
                           return (
                             <>
                               <div>
-                                <label htmlFor="f-category-2" className="mb-1 block text-xs font-medium text-muted-foreground">Category (PIM)</label>
+                                <div className="mb-1 flex items-center justify-between gap-2">
+                                  <label htmlFor="f-category-2" className="text-xs font-medium text-muted-foreground">Category (Accessories)</label>
+                                  <button type="button" onClick={() => setCategoryManagerOpen(true)} className="text-[11px] font-medium text-primary hover:underline">+ Manage</button>
+                                </div>
                                 <select
                                   id="f-category-2"
                                   value={ef.category}
                                   onChange={(e) => setEf((f) => f ? { ...f, category: e.target.value, subcategory: "" } : f)}
                                   className={SEL}
                                 >
-                                  <option value="">— Select Category —</option>
+                                  <option value="">— Select Accessory Category —</option>
                                   {pimAccessoryCategories.map((c) => (
-                                    <option key={c.id} value={c.name}>{c.name}</option>
+                                    <option key={c.id} value={c.name}>{c.icon ? `${c.icon} ` : ""}{c.name}</option>
                                   ))}
                                   {ef.category && !pimAccessoryCategories.some((c) => c.name.trim().toLowerCase() === ef.category.trim().toLowerCase()) && (
-                                    <option value={ef.category}>{ef.category}</option>
+                                    <option value={ef.category}>{ef.category} (Legacy / Unmatched)</option>
                                   )}
                                 </select>
                               </div>
                               <div>
-                                <label htmlFor="f-subcategory-2" className="mb-1 block text-xs font-medium text-muted-foreground">Subcategory (PIM)</label>
+                                <label htmlFor="f-subcategory-2" className="mb-1 block text-xs font-medium text-muted-foreground">Subcategory (Accessories)</label>
                                 <select
                                   id="f-subcategory-2"
                                   value={ef.subcategory}
@@ -1047,12 +1171,12 @@ export default function AccessoriesPage() {
                                   disabled={!ef.category}
                                   className={SEL}
                                 >
-                                  <option value="">{!ef.category ? "— Select Category first —" : "— Select Subcategory —"}</option>
+                                  <option value="">{!ef.category ? "— Select Category first —" : editSubs.length > 0 ? "— Select Subcategory —" : "— No subcategories defined —"}</option>
                                   {editSubs.map((s) => (
                                     <option key={s.id} value={s.name}>{s.name}</option>
                                   ))}
                                   {ef.subcategory && !editSubs.some((s) => s.name.trim().toLowerCase() === ef.subcategory.trim().toLowerCase()) && (
-                                    <option value={ef.subcategory}>{ef.subcategory}</option>
+                                    <option value={ef.subcategory}>{ef.subcategory} (Legacy)</option>
                                   )}
                                 </select>
                               </div>
@@ -1254,14 +1378,62 @@ export default function AccessoriesPage() {
                               <label className="block text-muted-foreground mb-1">Barcode / Serial</label>
                               <input value={ef.barcode} onChange={(e) => setEf({ ...ef, barcode: e.target.value })} className={INP + " font-mono"} />
                             </div>
-                            <div>
-                              <label className="block text-muted-foreground mb-1">Category</label>
-                              <input value={ef.category} onChange={(e) => setEf({ ...ef, category: e.target.value })} className={INP} />
-                            </div>
-                            <div>
-                              <label className="block text-muted-foreground mb-1">Subcategory</label>
-                              <input value={ef.subcategory} onChange={(e) => setEf({ ...ef, subcategory: e.target.value })} className={INP} />
-                            </div>
+                            {(() => {
+                              const profCat = pimAccessoryCategories.find(
+                                (c) => c.name.trim().toLowerCase() === ef.category.trim().toLowerCase()
+                              );
+                              const profSubs = profCat?.subcategories ?? [];
+                              return (
+                                <>
+                                  <div>
+                                    <div className="mb-1 flex items-center justify-between gap-2">
+                                      <label className="text-muted-foreground">Category (Accessories)</label>
+                                      <button
+                                        type="button"
+                                        onClick={() => setCategoryManagerOpen(true)}
+                                        className="text-[11px] font-medium text-primary hover:underline"
+                                      >
+                                        + Manage
+                                      </button>
+                                    </div>
+                                    <select
+                                      value={ef.category}
+                                      onChange={(e) => setEf({ ...ef, category: e.target.value, subcategory: "" })}
+                                      className={SEL}
+                                    >
+                                      <option value="">
+                                        {pimAccessoryCategories.length > 0 ? "— Select Accessory Category —" : "— No Accessory Categories yet —"}
+                                      </option>
+                                      {pimAccessoryCategories.map((c) => (
+                                        <option key={c.id} value={c.name}>{c.icon ? `${c.icon} ` : ""}{c.name}</option>
+                                      ))}
+                                      {ef.category && !pimAccessoryCategories.some((c) => c.name.trim().toLowerCase() === ef.category.trim().toLowerCase()) && (
+                                        <option value={ef.category}>{ef.category} (Legacy / Unmatched)</option>
+                                      )}
+                                    </select>
+                                  </div>
+                                  <div>
+                                    <label className="block text-muted-foreground mb-1">Subcategory (Accessories)</label>
+                                    <select
+                                      value={ef.subcategory}
+                                      onChange={(e) => setEf({ ...ef, subcategory: e.target.value })}
+                                      disabled={!ef.category}
+                                      className={SEL}
+                                    >
+                                      <option value="">
+                                        {!ef.category ? "— Select Category first —" : profSubs.length > 0 ? "— Select Subcategory —" : "— No subcategories defined —"}
+                                      </option>
+                                      {profSubs.map((s) => (
+                                        <option key={s.id} value={s.name}>{s.name}</option>
+                                      ))}
+                                      {ef.subcategory && !profSubs.some((s) => s.name.trim().toLowerCase() === ef.subcategory.trim().toLowerCase()) && (
+                                        <option value={ef.subcategory}>{ef.subcategory} (Legacy)</option>
+                                      )}
+                                    </select>
+                                  </div>
+                                </>
+                              );
+                            })()}
                             <div className="flex items-center gap-2 sm:col-span-2 pt-1">
                               <input id="ef-active" type="checkbox" checked={ef.is_active} onChange={(e) => setEf({ ...ef, is_active: e.target.checked })} className="h-4 w-4 rounded" />
                               <label htmlFor="ef-active" className="text-foreground text-sm">Item is active for billing &amp; production</label>
@@ -1530,6 +1702,43 @@ export default function AccessoriesPage() {
           isOpen={Boolean(inspectItemId)}
           onClose={() => setInspectItemId(null)}
         />
+      )}
+
+      {categoryManagerOpen && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-6 overflow-y-auto">
+          <div className="relative w-full max-w-5xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden max-h-[min(92dvh,calc(100vh-1rem))] flex flex-col my-auto">
+            <div className="flex items-center justify-between gap-2 border-b px-4 py-3 sm:px-6 sm:py-4 bg-muted/40 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-lg bg-primary/10 p-2 text-primary">
+                  <FolderCog className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-base text-foreground">Accessory Categories &amp; Subcategories Manager</h3>
+                  <p className="text-xs text-muted-foreground">Manage your dedicated Accessory taxonomy without leaving this page</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCategoryManagerOpen(false);
+                  void refreshAccessoryCategories();
+                }}
+                className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                title="Close manager"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              <CategoryManageWorkbench
+                initialTypeFilter="ACCESSORY"
+                onDataChanged={() => {
+                  void refreshAccessoryCategories();
+                }}
+              />
+            </div>
+          </div>
+        </div>
       )}
     </ERPPageShell>
   );

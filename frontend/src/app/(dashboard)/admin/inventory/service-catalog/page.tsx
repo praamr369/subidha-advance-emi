@@ -9,6 +9,7 @@ import {
   CheckCircle,
   Edit2,
   ExternalLink,
+  FolderCog,
   Layers,
   Package,
   Phone,
@@ -40,7 +41,8 @@ import {
   type ServiceFulfillmentMode,
   type ServiceType,
 } from "@/services/inventory";
-import { pimService, type PimProduct } from "@/services/pim";
+import { pimService, type PimCategory, type PimProduct } from "@/services/pim";
+import CategoryManageWorkbench from "@/components/admin/pim/CategoryManageWorkbench";
 
 // ─── Shared tokens ────────────────────────────────────────────────────────────
 const INP =
@@ -169,6 +171,8 @@ function ServiceForm({
   saving,
   error,
   title,
+  serviceCategories,
+  onOpenCategoryManager,
 }: {
   init: FormState;
   options: ServiceCatalogOptions | null;
@@ -177,6 +181,8 @@ function ServiceForm({
   saving: boolean;
   error: string | null;
   title: string;
+  serviceCategories: PimCategory[];
+  onOpenCategoryManager: () => void;
 }) {
   const [f, setF] = useState<FormState>(init);
   const set =
@@ -250,14 +256,30 @@ function ServiceForm({
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-muted-foreground">Category</label>
-          <input
-            value={f.category}
-            onChange={set("category")}
-            placeholder="Polishing, Installation, AMC…"
-            maxLength={80}
-            className={INP}
-          />
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label className="text-xs font-medium text-muted-foreground">Category (Services)</label>
+            <button
+              type="button"
+              onClick={onOpenCategoryManager}
+              className="text-[11px] font-medium text-primary hover:underline"
+            >
+              + Manage
+            </button>
+          </div>
+          <select value={f.category} onChange={set("category")} className={SEL}>
+            <option value="">
+              {serviceCategories.length > 0 ? "— Select Service Category —" : "— No Service Categories yet —"}
+            </option>
+            {serviceCategories.map((c) => (
+              <option key={c.id} value={c.name}>
+                {c.icon ? `${c.icon} ` : ""}{c.name}
+              </option>
+            ))}
+            {f.category &&
+              !serviceCategories.some((c) => c.name.trim().toLowerCase() === f.category.trim().toLowerCase()) && (
+                <option value={f.category}>{f.category} (Legacy / Unmatched)</option>
+              )}
+          </select>
         </div>
         <div>
           <label className="mb-1 block text-xs font-medium text-muted-foreground">Standard Customer Price (₹) *</label>
@@ -965,6 +987,23 @@ export default function ServiceCatalogPage() {
   // PIM Service List tab state
   const [pimServices, setPimServices] = useState<PimProduct[]>([]);
   const [pimLoading, setPimLoading] = useState(false);
+  const [serviceCategories, setServiceCategories] = useState<PimCategory[]>([]);
+  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
+
+  const loadServiceCategories = useCallback(async () => {
+    try {
+      const catRes = await pimService
+        .getCategories({ product_type: "SERVICE", strict: true })
+        .catch(() => [] as PimCategory[]);
+      setServiceCategories(catRes.filter((c) => c.product_type === "SERVICE"));
+    } catch {
+      setServiceCategories([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadServiceCategories();
+  }, [loadServiceCategories]);
 
   // Filters
   const [search, setSearch] = useState(() => searchParams.get("q") || "");
@@ -1305,6 +1344,8 @@ export default function ServiceCatalogPage() {
                 }}
                 saving={createSaving}
                 error={createErr}
+                serviceCategories={serviceCategories}
+                onOpenCategoryManager={() => setCategoryManagerOpen(true)}
               />
             ) : null}
 
@@ -1533,6 +1574,8 @@ export default function ServiceCatalogPage() {
                             onCancel={() => setEditId(null)}
                             saving={editSaving}
                             error={editErr}
+                            serviceCategories={serviceCategories}
+                            onOpenCategoryManager={() => setCategoryManagerOpen(true)}
                           />
                         </div>
                       ) : null}
@@ -1703,6 +1746,43 @@ export default function ServiceCatalogPage() {
           </div>
         ) : null}
       </div>
+
+      {categoryManagerOpen && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:p-6 overflow-y-auto">
+          <div className="relative w-full max-w-5xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden max-h-[min(92dvh,calc(100vh-1rem))] flex flex-col my-auto">
+            <div className="flex items-center justify-between gap-2 border-b px-4 py-3 sm:px-6 sm:py-4 bg-muted/40 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-lg bg-primary/10 p-2 text-primary">
+                  <FolderCog className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-base text-foreground">Service Categories &amp; Subcategories Manager</h3>
+                  <p className="text-xs text-muted-foreground">Manage your dedicated Service taxonomy without leaving this page</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCategoryManagerOpen(false);
+                  void loadServiceCategories();
+                }}
+                className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                title="Close manager"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+              <CategoryManageWorkbench
+                initialTypeFilter="SERVICE"
+                onDataChanged={() => {
+                  void loadServiceCategories();
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </ERPPageShell>
   );
 }

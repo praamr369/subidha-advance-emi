@@ -308,3 +308,56 @@ test("Rent/lease closing settlement shows deposit deductions with reasons, PDF s
   assert.ok(eventsFile.includes("deductionAmount?: string | number;"));
   assert.ok(eventsFile.includes("netAmount?: string | number;"));
 });
+
+test("Finished Goods, Accessories, Raw Materials, and Services use strict per-type categories and manager shortcuts", () => {
+  const pimSvc = readFileSync(join(rootDir, "src/services/pim/index.ts"), "utf8");
+  assert.ok(pimSvc.includes("strict?: boolean"));
+  assert.ok(pimSvc.includes('sp.set("strict", "1")'));
+
+  const workbench = readFileSync(
+    join(rootDir, "src/components/admin/pim/CategoryManageWorkbench.tsx"),
+    "utf8"
+  );
+  assert.ok(workbench.includes("initialTypeFilter?: CategoryTypeFilter"));
+  assert.ok(workbench.includes("cat.product_type === typeFilter"));
+  assert.ok(!workbench.includes('cat.product_type === typeFilter || cat.product_type === "ALL"'));
+  assert.ok(workbench.includes("Create ${TYPE_FILTER_LABELS[typeFilter]} Category"));
+
+  const pimForm = readFileSync(
+    join(rootDir, "src/components/admin/pim/PimProductForm.tsx"),
+    "utf8"
+  );
+  assert.ok(pimForm.includes("categories.filter((c) => c.product_type === productType)"));
+  assert.ok(pimForm.includes("initialTypeFilter={productType}"));
+  assert.ok(!pimForm.includes('optgroup label="Other Categories"'));
+  assert.ok(pimForm.includes("Current Category (Unmatched — please re-map)"));
+
+  const accessories = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/inventory/accessories/page.tsx"),
+    "utf8"
+  );
+  assert.ok(accessories.includes('product_type: "ACCESSORY", strict: true'));
+  assert.ok(accessories.includes('initialTypeFilter="ACCESSORY"'));
+  assert.ok(accessories.includes("buildSuggestedAccessoryCode"));
+  assert.ok(accessories.includes("Create &amp; Open Profile"));
+  assert.ok(accessories.includes("Manage Accessory Categories"));
+  assert.ok(accessories.includes("Category (Accessories)"));
+  assert.ok(accessories.includes("Subcategory (Accessories)"));
+
+  const rawMaterials = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/inventory/raw-materials/page.tsx"),
+    "utf8"
+  );
+  assert.ok(rawMaterials.includes('product_type: "RAW_MATERIAL", strict: true'));
+  assert.ok(rawMaterials.includes('initialTypeFilter="RAW_MATERIAL"'));
+  assert.ok(rawMaterials.includes("buildSuggestedRawMaterialCode"));
+  assert.ok(rawMaterials.includes("Manage Raw Material Categories"));
+
+  const serviceCatalog = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/inventory/service-catalog/page.tsx"),
+    "utf8"
+  );
+  assert.ok(serviceCatalog.includes('product_type: "SERVICE", strict: true'));
+  assert.ok(serviceCatalog.includes('initialTypeFilter="SERVICE"'));
+  assert.ok(serviceCatalog.includes("Category (Services)"));
+});

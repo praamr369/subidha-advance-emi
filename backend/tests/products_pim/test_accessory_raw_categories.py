@@ -67,3 +67,37 @@ class AccessoryRawCategoriesTestCase(TestCase):
         self.assertEqual(pim.product_type, "ACCESSORY")
         self.assertEqual(pim.category.name, "Accessories & Hardware")
         self.assertEqual(pim.subcategory.name, "Fasteners, Nuts & Bolts")
+
+    def test_strict_per_type_category_and_subcategory_filtering(self):
+        call_command("seed_pim_accessory_raw_categories")
+
+        expected_by_type = {
+            "FINISHED_GOOD": {"included": "Furniture", "excluded": ["Accessories & Hardware", "Raw Materials & Lumber", "Services & Labor", "Unclassified"]},
+            "ACCESSORY": {"included": "Accessories & Hardware", "excluded": ["Furniture", "Raw Materials & Lumber", "Services & Labor", "Unclassified"]},
+            "RAW_MATERIAL": {"included": "Raw Materials & Lumber", "excluded": ["Furniture", "Accessories & Hardware", "Services & Labor", "Unclassified"]},
+            "SERVICE": {"included": "Services & Labor", "excluded": ["Furniture", "Accessories & Hardware", "Raw Materials & Lumber", "Unclassified"]},
+        }
+        for ptype, rules in expected_by_type.items():
+            res = self.client.get(f"/api/v1/pim/categories/?product_type={ptype}&strict=1")
+            self.assertEqual(res.status_code, status.HTTP_200_OK)
+            results = res.data if isinstance(res.data, list) else res.data.get("results", [])
+            names = [c["name"] for c in results]
+            self.assertIn(rules["included"], names, f"Missing {rules['included']} for {ptype}")
+            for ex in rules["excluded"]:
+                self.assertNotIn(ex, names, f"{ex} leaked into strict {ptype} categories")
+            for row in results:
+                self.assertEqual(row["product_type"], ptype)
+
+            sub_res = self.client.get(f"/api/v1/pim/subcategories/?product_type={ptype}&strict=1")
+            self.assertEqual(sub_res.status_code, status.HTTP_200_OK)
+            sub_rows = sub_res.data if isinstance(sub_res.data, list) else sub_res.data.get("results", [])
+            self.assertGreater(len(sub_rows), 0)
+            allowed_cat_ids = {c["id"] for c in results}
+            for s in sub_rows:
+                self.assertIn(s["category"], allowed_cat_ids)
+
+        # Non-strict mode remains backward-compatible and includes ALL ("Unclassified")
+        compat = self.client.get("/api/v1/pim/categories/?product_type=ACCESSORY")
+        self.assertEqual(compat.status_code, status.HTTP_200_OK)
+        compat_rows = compat.data if isinstance(compat.data, list) else compat.data.get("results", [])
+        self.assertIn("Unclassified", [c["name"] for c in compat_rows])
