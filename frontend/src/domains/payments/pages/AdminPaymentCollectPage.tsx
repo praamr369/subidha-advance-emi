@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { downloadAuthenticatedFile } from "@/lib/export/auth-download";
+import { openWhatsAppDirectModal } from "@/components/whatsapp/whatsapp-direct-events";
 import { listBranches, listCashCounters, type BranchRecord, type CashCounterRecord } from "@/services/branch-control";
 import { listFinanceAccounts, type FinanceAccount } from "@/services/accounting";
 import UnifiedReceivableSearchPanel from "@/features/receivables/UnifiedReceivableSearchPanel";
@@ -37,6 +38,12 @@ export default function AdminPaymentCollectPage({
   
   const [selectedReceivable, setSelectedReceivable] = useState<UnifiedReceivableResult | null>(null);
   const [successResponse, setSuccessResponse] = useState<UnifiedCollectionResponse | null>(null);
+  const [lastCollectedContext, setLastCollectedContext] = useState<{
+    receivable: UnifiedReceivableResult | null;
+    customerPhone: string;
+    customerName: string;
+    customerId: number | null;
+  } | null>(null);
 
   const [workbench, setWorkbench] = useState<ReceivableWorkbench | null>(null);
   const [workbenchLoading, setWorkbenchLoading] = useState(false);
@@ -172,6 +179,12 @@ export default function AdminPaymentCollectPage({
   }
 
   function handleSuccess(response: UnifiedCollectionResponse) {
+    setLastCollectedContext({
+      receivable: selectedReceivable,
+      customerPhone: workbench?.customer?.phone || "",
+      customerName: workbench?.customer?.name || selectedReceivable?.customer_name || "Customer",
+      customerId: workbench?.customer?.id ?? selectedReceivable?.customer_id ?? null,
+    });
     setSuccessResponse(response);
     setSelectedReceivable(null);
     setWorkbench(null);
@@ -185,6 +198,117 @@ export default function AdminPaymentCollectPage({
     }
   }
 
+  function resolveReceiptMeta(response: UnifiedCollectionResponse) {
+    const sourceType = String(
+      response.source_type || lastCollectedContext?.receivable?.source_type || ""
+    ).toUpperCase();
+    const receiptNo = String(
+      response.receipt_number ||
+        response.receipt_no ||
+        response.rent_lease_collection_number ||
+        response.deposit_source_reference ||
+        response.collection_no ||
+        (response.receipt_id ? `RCT-${response.receipt_id}` : "")
+    ).trim();
+
+    let pdfPath = (response.receipt_pdf_path || "").trim();
+    if (!pdfPath) {
+      if (sourceType === "LEGACY_RECEIVABLE" && response.legacy_settlement_id) {
+        pdfPath = `/admin/rent-lease-receipts/legacy-${response.legacy_settlement_id}/pdf/`;
+      } else if (
+        (sourceType === "RENT" || sourceType === "LEASE") &&
+        response.rent_lease_collection_id
+      ) {
+        pdfPath = `/admin/rent-lease-receipts/collection-${response.rent_lease_collection_id}/pdf/`;
+      } else if (sourceType === "SECURITY_DEPOSIT" && response.deposit_source_transaction_id) {
+        pdfPath = `/admin/rent-lease-receipts/deposit-${response.deposit_source_transaction_id}/pdf/`;
+      } else if (sourceType !== "LEGACY_RECEIVABLE" && response.receipt_id) {
+        pdfPath = `/admin/receipts/${response.receipt_id}/pdf/`;
+      }
+    }
+
+    const safeFilePart = (receiptNo || "payment").replace(/[^A-Za-z0-9._-]+/g, "-");
+    const pdfFilename = (response.receipt_pdf_filename || `receipt-${safeFilePart}.pdf`).trim();
+    const amountPaid = String(
+      response.amount_collected ||
+        lastCollectedContext?.receivable?.due_amount ||
+        lastCollectedContext?.receivable?.total_amount ||
+        ""
+    ).trim();
+    const paymentMode = String(response.payment_method || "CASH").trim();
+    const paymentDate = String(
+      response.payment_date || new Date().toISOString().slice(0, 10)
+    ).trim();
+    const contractRef = String(
+      response.contract_reference ||
+        lastCollectedContext?.receivable?.display_reference ||
+        lastCollectedContext?.receivable?.reference_no ||
+        receiptNo
+    ).trim();
+    const customerId =
+      response.customer_id ?? lastCollectedContext?.customerId ?? null;
+    const customerName = String(
+      response.customer_name || lastCollectedContext?.customerName || "Customer"
+    ).trim();
+    const customerPhone = String(
+      response.customer_phone || lastCollectedContext?.customerPhone || ""
+    ).trim();
+    const customerEmail = String(response.customer_email || "").trim();
+    const planLabel =
+      sourceType === "ADVANCE_EMI"
+        ? "SFEMI"
+        : sourceType === "DIRECT_SALE"
+          ? "Direct Sale"
+          : sourceType === "SECURITY_DEPOSIT"
+            ? "Security Deposit"
+            : sourceType === "LEGACY_RECEIVABLE"
+              ? "Outstanding Balance"
+              : sourceType || "Payment";
+
+    return {
+      sourceType,
+      receiptNo,
+      pdfPath,
+      pdfFilename,
+      amountPaid,
+      paymentMode,
+      paymentDate,
+      contractRef,
+      customerId,
+      customerName,
+      customerPhone,
+      customerEmail,
+      planLabel,
+      subscriptionId: response.subscription_id ?? null,
+    };
+  }
+
+  function handleSendReceiptModal(response: UnifiedCollectionResponse) {
+    const meta = resolveReceiptMeta(response);
+    openWhatsAppDirectModal({
+      partyType: "CUSTOMER",
+      isRegistered: Boolean(meta.customerId),
+      customerId: meta.customerId,
+      subscriptionId: meta.subscriptionId,
+      phone: meta.customerPhone,
+      email: meta.customerEmail,
+      name: meta.customerName,
+      eventType: "PAYMENT_RECEIPT",
+      ref: meta.contractRef || meta.receiptNo,
+      receipt: meta.receiptNo || meta.contractRef,
+      amount: meta.amountPaid,
+      paymentMode: meta.paymentMode,
+      date: meta.paymentDate,
+      planLabel: meta.planLabel,
+      pdfApiPath: meta.pdfPath,
+      pdfFilename: meta.pdfFilename,
+      sourceModel: meta.subscriptionId ? "Subscription" : "ReceiptDocument",
+      sourceId: String(
+        meta.subscriptionId || response.receipt_id || response.legacy_settlement_id || ""
+      ),
+    });
+  }
+
   function handleCancel() {
     setSelectedReceivable(null);
     setWorkbench(null);
@@ -193,52 +317,109 @@ export default function AdminPaymentCollectPage({
 
   return (
     <div className="space-y-6">
-      {successResponse && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-6 py-5 shadow-sm">
-          <div className="flex items-center space-x-3 mb-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
-              <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-              </svg>
-            </div>
-            <div>
-              <h3 className="text-lg font-medium text-emerald-900">Payment Collected Successfully</h3>
-              <p className="text-sm text-emerald-700">{successResponse.message || successResponse.detail}</p>
-            </div>
-          </div>
-          
-          <div className="mt-4 flex flex-wrap gap-4">
-            {successResponse.receipt_id && (
-              <button
-                onClick={() => void downloadAuthenticatedFile(
-                  `/admin/receipts/${successResponse.receipt_id}/pdf/`,
-                  `receipt-${successResponse.receipt_id}.pdf`
-                )}
-                className="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
-              >
-                <svg className="mr-2 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+      {successResponse && (() => {
+        const meta = resolveReceiptMeta(successResponse);
+        const splitReceipts = Array.isArray(successResponse.splits)
+          ? successResponse.splits.filter((s) => s.receipt_pdf_path)
+          : [];
+        return (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-6 py-5 shadow-sm">
+            <div className="flex items-start space-x-3 mb-4">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
+                <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                 </svg>
-                Download Receipt PDF
-              </button>
-            )}
-            <button
-              onClick={() => setSuccessResponse(null)}
-              className="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
-            >
-              Collect Another Payment
-            </button>
-            {queryString && queryString.includes("subscription=") && (
-              <a
-                href={`/admin/subscriptions/${new URLSearchParams(queryString.startsWith("?") ? queryString : `?${queryString}`).get("subscription")}`}
-                className="inline-flex items-center rounded-md border border-indigo-300 bg-indigo-50 px-4 py-2 text-sm font-medium text-indigo-700 shadow-sm hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+              </div>
+              <div className="min-w-0 flex-1">
+                <h3 className="text-lg font-medium text-emerald-900">Payment Collected Successfully</h3>
+                <p className="text-sm text-emerald-700">{successResponse.message || successResponse.detail}</p>
+              </div>
+            </div>
+
+            <div className="mb-4 grid gap-2 rounded-lg border border-emerald-200 bg-white/80 p-3 text-xs text-emerald-950 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-emerald-700">Receipt No</span>
+                <span className="font-mono font-semibold">{meta.receiptNo || "—"}</span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-emerald-700">Payment Type / Ref</span>
+                <span className="font-medium">{meta.planLabel} · {meta.contractRef || "—"}</span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-emerald-700">Amount &amp; Mode</span>
+                <span className="font-semibold">
+                  {meta.amountPaid ? `₹${meta.amountPaid}` : "—"} · {meta.paymentMode}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-emerald-700">Customer / Date</span>
+                <span className="font-medium">{meta.customerName} · {meta.paymentDate}</span>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-3">
+              {meta.pdfPath && (
+                <button
+                  type="button"
+                  onClick={() => void downloadAuthenticatedFile(meta.pdfPath, meta.pdfFilename)}
+                  className="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
+                >
+                  <svg className="mr-2 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                  </svg>
+                  Download Receipt PDF
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleSendReceiptModal(successResponse)}
+                className="inline-flex items-center rounded-md border border-blue-300 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-800 shadow-sm hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2"
               >
-                Back to Contract
-              </a>
+                Send Receipt (WhatsApp + Gmail)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSuccessResponse(null);
+                  setLastCollectedContext(null);
+                }}
+                className="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+              >
+                Collect Another Payment
+              </button>
+              {queryString && queryString.includes("subscription=") && (
+                <a
+                  href={`/admin/subscriptions/${new URLSearchParams(queryString.startsWith("?") ? queryString : `?${queryString}`).get("subscription")}`}
+                  className="inline-flex items-center rounded-md border border-indigo-300 bg-indigo-50 px-4 py-2 text-sm font-medium text-indigo-700 shadow-sm hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
+                >
+                  Back to Contract
+                </a>
+              )}
+            </div>
+
+            {splitReceipts.length > 1 && (
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-emerald-200 pt-3 text-xs">
+                <span className="font-semibold text-emerald-900">Split Tender Receipts:</span>
+                {splitReceipts.map((s, idx) => (
+                  <button
+                    key={`${s.receipt_pdf_path}-${idx}`}
+                    type="button"
+                    onClick={() =>
+                      void downloadAuthenticatedFile(
+                        s.receipt_pdf_path!,
+                        s.receipt_pdf_filename || `receipt-split-${idx + 1}.pdf`
+                      )
+                    }
+                    className="inline-flex items-center rounded border border-emerald-300 bg-white px-2.5 py-1 font-medium text-emerald-800 hover:bg-emerald-100"
+                  >
+                    #{idx + 1} {s.payment_method} ₹{s.amount} ({s.receipt_number || s.receipt_no || "PDF"})
+                  </button>
+                ))}
+              </div>
             )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       <UnifiedReceivableSearchPanel
         title="Universal Collection Search"

@@ -199,6 +199,14 @@ def _rent_lease_receipt_source(receipt_key: str):
         return RentLeaseDepositTransaction.objects.select_related("subscription", "customer").filter(pk=int(raw_id), transaction_type="DEPOSIT_RECEIPT").first(), "deposit"
     if prefix == "collection":
         return RentLeaseCollection.objects.select_related("subscription", "customer").filter(pk=int(raw_id)).first(), "collection"
+    if prefix == "legacy":
+        from accounting.models import LegacyReceivableCollection
+        return (
+            LegacyReceivableCollection.objects.select_related("receivable", "receivable__customer")
+            .filter(pk=int(raw_id))
+            .first(),
+            "legacy",
+        )
     return None, None
 
 
@@ -221,7 +229,12 @@ class CustomerRentLeaseReceiptPdfView(APIView):
     def get(self, request, receipt_key: str):
         customer = _safe_customer_profile(request)
         transaction, kind = _rent_lease_receipt_source(receipt_key)
-        if customer is None or transaction is None or transaction.customer_id != customer.id:
+        tx_customer_id = (
+            getattr(transaction.receivable, "customer_id", None)
+            if kind == "legacy" and transaction is not None
+            else getattr(transaction, "customer_id", None)
+        )
+        if customer is None or transaction is None or tx_customer_id != customer.id:
             return Response({"detail": "Receipt not found."}, status=status.HTTP_404_NOT_FOUND)
         pdf_bytes = render_rent_lease_receipt_pdf(transaction=transaction, kind=kind)
         response = HttpResponse(pdf_bytes, content_type="application/pdf")

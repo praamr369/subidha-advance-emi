@@ -984,11 +984,17 @@ def collect_unified_receivable(
                 )
         created = any(row.get("created", True) for row in tender_results)
         primary = dict(tender_results[0])
+        split_methods = [
+            (split.get("payment_method") or "CASH").strip().upper()
+            for split in splits
+        ]
         primary.update(
             {
                 "created": created,
                 "split_payment": True,
                 "split_count": len(tender_results),
+                "amount_collected": str(q2(Decimal(str(amount)))),
+                "payment_method": f"SPLIT ({' + '.join(split_methods)})",
                 "splits": [
                     {
                         "amount": str(q2(Decimal(str(split["amount"])))),
@@ -996,6 +1002,9 @@ def collect_unified_receivable(
                         "finance_account_id": split["finance_account_id"],
                         "receipt_id": row.get("receipt_id"),
                         "receipt_no": row.get("receipt_no"),
+                        "receipt_number": row.get("receipt_number") or row.get("receipt_no"),
+                        "receipt_pdf_path": row.get("receipt_pdf_path") or "",
+                        "receipt_pdf_filename": row.get("receipt_pdf_filename") or "",
                         "payment_id": row.get("payment_id"),
                         "rent_lease_collection_id": row.get("rent_lease_collection_id"),
                         "created": row.get("created", True),

@@ -361,3 +361,28 @@ test("Finished Goods, Accessories, Raw Materials, and Services use strict per-ty
   assert.ok(serviceCatalog.includes('initialTypeFilter="SERVICE"'));
   assert.ok(serviceCatalog.includes("Category (Services)"));
 });
+
+test("Universal Collection Workspace generates receipt PDF and offers WhatsApp + Gmail sharing for all payment types", () => {
+  const collectSvc = readFileSync(join(rootDir, "src/services/collections.ts"), "utf8");
+  assert.ok(collectSvc.includes("receipt_pdf_path?: string"));
+  assert.ok(collectSvc.includes("receipt_number?: string | null"));
+  assert.ok(collectSvc.includes("customer_email?: string"));
+  assert.ok(collectSvc.includes("splits?: UnifiedCollectionSplitResult[]"));
+
+  const collectPage = readFileSync(
+    join(rootDir, "src/domains/payments/pages/AdminPaymentCollectPage.tsx"),
+    "utf8"
+  );
+  assert.ok(collectPage.includes("Download Receipt PDF"));
+  assert.ok(collectPage.includes("Send Receipt (WhatsApp + Gmail)"));
+  assert.ok(collectPage.includes("openWhatsAppDirectModal("));
+  assert.ok(collectPage.includes('eventType: "PAYMENT_RECEIPT"'));
+  assert.ok(collectPage.includes("/admin/rent-lease-receipts/legacy-"));
+  assert.ok(collectPage.includes("/admin/rent-lease-receipts/collection-"));
+  assert.ok(collectPage.includes("/admin/rent-lease-receipts/deposit-"));
+  assert.ok(collectPage.includes("Split Tender Receipts:"));
+  assert.ok(collectPage.includes("Receipt No"));
+  assert.ok(!collectPage.toLowerCase().includes("lucky plan"));
+  assert.ok(!collectPage.toLowerCase().includes("lucky draw"));
+  assert.ok(!collectPage.toLowerCase().includes("lucky id"));
+});

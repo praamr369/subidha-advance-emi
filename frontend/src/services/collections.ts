@@ -25,11 +25,50 @@ export type UnifiedCollectionPayload = {
   idempotency_key?: string;
 };
 
+export type UnifiedCollectionSplitResult = {
+  amount: string;
+  payment_method: string;
+  finance_account_id: number;
+  receipt_id?: number | string | null;
+  receipt_no?: string | null;
+  receipt_number?: string | null;
+  receipt_pdf_path?: string;
+  receipt_pdf_filename?: string;
+  payment_id?: number | null;
+  rent_lease_collection_id?: number | null;
+  created?: boolean;
+};
+
 export type UnifiedCollectionResponse = {
-  detail: string;
-  receipt_status: string;
+  detail?: string;
+  receipt_status?: string;
   message?: string;
-  receipt_id?: number | string;
+  source_type?: string;
+  receipt_id?: number | string | null;
+  receipt_no?: string | null;
+  receipt_number?: string | null;
+  receipt_pdf_path?: string;
+  receipt_pdf_filename?: string;
+  rent_lease_collection_id?: number | null;
+  rent_lease_collection_number?: string | null;
+  deposit_source_transaction_id?: number | null;
+  deposit_source_reference?: string | null;
+  legacy_settlement_id?: number | null;
+  collection_no?: string | null;
+  amount_collected?: string;
+  payment_method?: string;
+  payment_date?: string;
+  reference_no?: string;
+  contract_reference?: string;
+  subscription_id?: number | null;
+  payment_id?: number | null;
+  customer_id?: number | null;
+  customer_name?: string;
+  customer_phone?: string;
+  customer_email?: string;
+  split_payment?: boolean;
+  split_count?: number;
+  splits?: UnifiedCollectionSplitResult[];
   [key: string]: unknown;
 };
 

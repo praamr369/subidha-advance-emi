@@ -5,10 +5,13 @@ All financial writes delegate to existing posting services.
 """
 from __future__ import annotations
 
+from decimal import Decimal
+import re
 from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from billing.services.direct_sale_collection_service import collect_direct_sale_payment
 from billing.services.billing_service import generate_emi_payment_receipt
@@ -21,6 +24,49 @@ from contracts.services.rent_lease_collection_workflow_service import (
     rent_lease_receivable_position,
 )
 from accounting.services.legacy_receivable_service import settle_legacy_receivable
+
+
+def _safe_receipt_filename_part(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", str(value or "").strip()).strip("._-")
+    return (cleaned or "receipt")[:64]
+
+
+def _customer_contact_payload(
+    *,
+    customer=None,
+    fallback_name: str = "",
+    fallback_phone: str = "",
+    fallback_email: str = "",
+) -> dict[str, Any]:
+    cust_user = getattr(customer, "user", None) if customer is not None else None
+    email = (
+        getattr(cust_user, "email", "") or fallback_email or ""
+    ).strip()
+    phone = (
+        getattr(customer, "phone", "") or fallback_phone or ""
+    ).strip()
+    name = (
+        getattr(customer, "name", "") or fallback_name or "Customer"
+    ).strip()
+    return {
+        "customer_id": getattr(customer, "id", None),
+        "customer_name": name,
+        "customer_phone": phone,
+        "customer_email": email,
+    }
+
+
+def _fmt_collection_amount(amount) -> str:
+    try:
+        return f"{Decimal(str(amount)):.2f}"
+    except Exception:
+        return str(amount or "0.00")
+
+
+def _fmt_collection_date(payment_date) -> str:
+    if payment_date:
+        return str(payment_date)
+    return str(timezone.localdate())
 
 
 def _payment_collection_idempotency_key(value: str | None) -> str | None:
@@ -143,15 +189,27 @@ def route_collection(
             finance_account_id=finance_account_id,
             performed_by=collected_by,
         )
+        sub = result["subscription"]
+        contract_ref = sub.subscription_number or f"SUB-{sub.id}"
+        receipt_no = receipt.receipt_no or f"RCT-{receipt.id}"
         return {
             "source_type": source_type,
             "created": result.get("created", True),
             "payment_id": result["payment"].id,
             "emi_id": result["emi"].id,
-            "subscription_id": result["subscription"].id,
+            "subscription_id": sub.id,
             "receipt_id": receipt.id,
-            "receipt_no": receipt.receipt_no,
+            "receipt_no": receipt_no,
+            "receipt_number": receipt_no,
+            "receipt_pdf_path": f"/admin/receipts/{receipt.id}/pdf/",
+            "receipt_pdf_filename": f"receipt-{_safe_receipt_filename_part(receipt_no)}.pdf",
             "receipt_created": receipt_created,
+            "amount_collected": _fmt_collection_amount(amount),
+            "payment_method": payment_method,
+            "payment_date": _fmt_collection_date(payment_date),
+            "reference_no": (reference_no or "").strip(),
+            "contract_reference": contract_ref,
+            **_customer_contact_payload(customer=sub.customer),
             "message": "Advance EMI payment and receipt posted successfully.",
         }
 
@@ -169,12 +227,32 @@ def route_collection(
             notes=note,
             **audit_kwargs,
         )
+        receipt = result["receipt"]
+        ds = result["direct_sale"]
+        inv = result["invoice"]
+        receipt_no = receipt.receipt_no or f"RCT-{receipt.id}"
+        ds_ref = ds.sale_no or getattr(inv, "invoice_number", None) or f"DS-{ds.id}"
         return {
             "source_type": source_type,
             "created": result.get("created", True),
-            "receipt_id": result["receipt"].id,
-            "direct_sale_id": result["direct_sale"].id,
-            "invoice_id": result["invoice"].id,
+            "receipt_id": receipt.id,
+            "receipt_no": receipt_no,
+            "receipt_number": receipt_no,
+            "receipt_pdf_path": f"/admin/receipts/{receipt.id}/pdf/",
+            "receipt_pdf_filename": f"receipt-{_safe_receipt_filename_part(receipt_no)}.pdf",
+            "direct_sale_id": ds.id,
+            "invoice_id": inv.id,
+            "amount_collected": _fmt_collection_amount(amount),
+            "payment_method": payment_method,
+            "payment_date": _fmt_collection_date(payment_date),
+            "reference_no": (reference_no or "").strip(),
+            "contract_reference": ds_ref,
+            **_customer_contact_payload(
+                customer=ds.customer,
+                fallback_name=getattr(ds, "customer_name_snapshot", "") or "",
+                fallback_phone=getattr(ds, "customer_phone_snapshot", "") or "",
+                fallback_email=getattr(ds, "customer_snapshot_email", "") or "",
+            ),
             "message": "Direct-sale collection posted through the existing retail receipt service.",
         }
 
@@ -217,6 +295,7 @@ def route_collection(
                 **common_kwargs,
             )
             deposit_source = getattr(demand, "_deposit_source_transaction", None)
+            contract_ref = subscription.subscription_number or f"SUB-{subscription.id}"
             payload = {
                 "source_type": source_type,
                 "created": bool(getattr(demand, "_deposit_source_transaction_created", True)),
@@ -224,15 +303,25 @@ def route_collection(
                 "demand_id": demand.id,
                 "demand_type": demand.demand_type,
                 "deposit_source_model": "payments.RentLeaseDepositTransaction",
+                "amount_collected": _fmt_collection_amount(amount),
+                "payment_method": payment_method,
+                "payment_date": _fmt_collection_date(payment_date),
+                "reference_no": (reference_no or "").strip(),
+                "contract_reference": contract_ref,
+                **_customer_contact_payload(customer=getattr(subscription, "customer", None)),
                 "message": "Security deposit collection recorded against the separate deposit source workflow.",
             }
             if deposit_source is not None:
+                dep_ref = deposit_source.transaction_number or f"DEP-{deposit_source.id}"
                 payload.update(
                     {
                         "deposit_source_transaction_id": deposit_source.id,
-                        "deposit_source_reference": deposit_source.transaction_number,
+                        "deposit_source_reference": dep_ref,
                         "deposit_source_type": deposit_source.transaction_type,
                         "deposit_source_status": deposit_source.status,
+                        "receipt_number": dep_ref,
+                        "receipt_pdf_path": f"/admin/rent-lease-receipts/deposit-{deposit_source.id}/pdf/",
+                        "receipt_pdf_filename": f"receipt-{_safe_receipt_filename_part(dep_ref)}.pdf",
                         "payment_method": deposit_source.payment_method,
                         "finance_account_id": deposit_source.finance_account_id,
                     }
@@ -245,6 +334,7 @@ def route_collection(
         )
         collection = getattr(demand, "_rent_lease_collection", None)
         created = bool(getattr(demand, "_rent_lease_collection_created", True))
+        contract_ref = subscription.subscription_number or f"SUB-{subscription.id}"
         payload = {
             "source_type": source_type,
             "created": created,
@@ -252,15 +342,25 @@ def route_collection(
             "demand_id": demand.id,
             "demand_type": demand.demand_type,
             "collection_source_model": "payments.RentLeaseCollection",
+            "amount_collected": _fmt_collection_amount(amount),
+            "payment_method": payment_method,
+            "payment_date": _fmt_collection_date(payment_date),
+            "reference_no": (reference_no or "").strip(),
+            "contract_reference": contract_ref,
+            **_customer_contact_payload(customer=getattr(subscription, "customer", None)),
             "message": "Rent/lease monthly collection evidence recorded. Accounting posting remains deferred.",
         }
         if collection is not None:
+            col_no = collection.collection_number or f"RLC-{collection.id}"
             payload.update(
                 {
                     "rent_lease_collection_id": collection.id,
-                    "rent_lease_collection_number": collection.collection_number,
-                    "collection_reference": collection.collection_number,
+                    "rent_lease_collection_number": col_no,
+                    "collection_reference": col_no,
                     "collection_status": collection.status,
+                    "receipt_number": col_no,
+                    "receipt_pdf_path": f"/admin/rent-lease-receipts/collection-{collection.id}/pdf/",
+                    "receipt_pdf_filename": f"receipt-{_safe_receipt_filename_part(col_no)}.pdf",
                     "payment_method": collection.payment_method,
                     "finance_account_id": collection.finance_account_id,
                 }
@@ -281,11 +381,32 @@ def route_collection(
             cash_counter_id=cash_counter_id,
             idempotency_key=idempotency_key,
         )
+        receivable = result.get("legacy_receivable")
+        settlement_id = result.get("legacy_settlement_id")
+        col_no = result.get("collection_no") or (f"LEG-RCT-{settlement_id}" if settlement_id else f"LEG-{source_id}")
         return {
             "source_type": source_type,
             "created": result.get("created", True),
             "receipt_id": result.get("receipt_id"),
-            "legacy_settlement_id": result.get("legacy_settlement_id"),
+            "legacy_settlement_id": settlement_id,
+            "collection_no": col_no,
+            "receipt_number": col_no,
+            "receipt_pdf_path": (
+                f"/admin/rent-lease-receipts/legacy-{settlement_id}/pdf/"
+                if settlement_id
+                else ""
+            ),
+            "receipt_pdf_filename": f"receipt-{_safe_receipt_filename_part(col_no)}.pdf",
+            "amount_collected": _fmt_collection_amount(result.get("amount") or amount),
+            "payment_method": payment_method,
+            "payment_date": _fmt_collection_date(payment_date),
+            "reference_no": (reference_no or "").strip(),
+            "contract_reference": f"LEG-{receivable.id}" if receivable is not None else f"LEG-{source_id}",
+            **_customer_contact_payload(
+                customer=getattr(receivable, "customer", None) if receivable is not None else None,
+                fallback_name=getattr(receivable, "customer_name", "") if receivable is not None else "",
+                fallback_phone=getattr(receivable, "phone", "") if receivable is not None else "",
+            ),
             "message": "Legacy balance collection posted successfully.",
         }
 

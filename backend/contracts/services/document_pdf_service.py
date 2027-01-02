@@ -1030,10 +1030,107 @@ def render_security_deposit_pdf(*, deposit_or_contract) -> bytes:
 
 
 def render_rent_lease_receipt_pdf(*, transaction, kind: str) -> bytes:
-    """Render modern payment evidence for a rent/lease collection or deposit receipt."""
+    """Render modern payment evidence for a rent/lease collection, deposit receipt, or legacy balance collection."""
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.units import mm
     from reportlab.pdfgen import canvas
+
+    if kind == "legacy":
+        from decimal import Decimal
+        receivable = transaction.receivable
+        customer = getattr(receivable, "customer", None)
+        buf = BytesIO()
+        c = canvas.Canvas(buf, pagesize=A4, pageCompression=0)
+        width, height = A4
+        mx = 15 * mm
+        usable_w = width - (2 * mx)
+
+        document_no = getattr(transaction, "collection_no", None) or f"LEG-RCT-{transaction.id}"
+        title = "OUTSTANDING BALANCE RECEIPT"
+        generated_label, branding = _draw_common_header(
+            canvas=c,
+            width=width,
+            height=height,
+            margin_x=mx,
+            document_no=document_no,
+            title=title,
+            doc_badge="PAYMENT RECEIPT",
+        )
+
+        legacy_ref = f"LEG-{receivable.id}"
+        receipt_date = getattr(transaction, "receipt_date", None) or timezone.localdate()
+        pay_method = getattr(transaction, "payment_method", None) or "CASH"
+        ext_ref = getattr(transaction, "reference_no", None) or "N/A"
+        cust_name = getattr(customer, "name", None) or getattr(receivable, "customer_name", "Customer") or "Customer"
+        cust_phone = getattr(customer, "phone", None) or getattr(receivable, "phone", "") or ""
+        balance_rem = max(Decimal("0.00"), (receivable.outstanding_amount or Decimal("0.00")) - (receivable.collected_amount or Decimal("0.00")))
+
+        y = height - (42 * mm)
+        y = draw_modern_title_strip(
+            c,
+            x=mx,
+            y=y,
+            width=usable_w,
+            title=title,
+            subtitle=f"Receipt No: {document_no} · Ref: {legacy_ref} · {generated_label}",
+            status_badge="CONFIRMED",
+        )
+
+        y = draw_modern_kv_card(
+            c,
+            x=mx,
+            y=y,
+            width=usable_w,
+            title="Customer & Outstanding Details",
+            rows=[
+                ("Customer Name", str(cust_name)),
+                ("Phone (Masked)", _mask_phone(cust_phone) or "—"),
+                ("Outstanding Ref", legacy_ref),
+                ("Original Balance", f"INR {Decimal(str(receivable.outstanding_amount or 0)):,.2f}"),
+                ("Total Collected", f"INR {Decimal(str(receivable.collected_amount or 0)):,.2f}"),
+                ("Remaining Balance", f"INR {balance_rem:,.2f}"),
+            ],
+            cols=2,
+            photo_source=getattr(customer, "profile_photo", None) if customer else None,
+        )
+
+        y = draw_modern_kv_card(
+            c,
+            x=mx,
+            y=y,
+            width=usable_w,
+            title="Payment & Receipt Particulars",
+            rows=[
+                ("Receipt Number", str(document_no)),
+                ("Receipt Date", str(receipt_date)),
+                ("Amount Received", f"INR {Decimal(str(transaction.amount or 0)):,.2f}"),
+                ("Payment Method", str(pay_method)),
+                ("External / Txn Ref", str(ext_ref)),
+                ("Policy Notice", "This receipt confirms payment received against the customer opening / outstanding balance."),
+            ],
+            cols=2,
+        )
+
+        sig_src, sig_ts = _resolve_customer_party_signature(customer) if customer else (None, None)
+        draw_modern_signature_block(
+            c,
+            x=mx,
+            y=y,
+            width=usable_w,
+            branding=branding,
+            left_label=branding.customer_signature_label or "Customer / Payer Signature",
+            left_sig_source=sig_src,
+            left_subtitle=f"Signed {sig_ts.strftime('%d %b %Y')}" if sig_ts else str(cust_name),
+            right_label=branding.authorized_signatory_label or f"For {branding.business_name}",
+            right_sig_source=branding.authorized_signature_path,
+            right_subtitle="Authorised Signatory",
+        )
+
+        c.showPage()
+        c.save()
+        data = buf.getvalue()
+        buf.close()
+        return data
 
     subscription = transaction.subscription
     customer = getattr(transaction, "customer", None) or getattr(subscription, "customer", None)

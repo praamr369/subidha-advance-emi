@@ -456,3 +456,135 @@ class RentLeaseUnifiedCollectionRouterTests(APITestCase):
             )
         )
         self.assertEqual(monthly_collected, Decimal("0.00"))
+
+    def test_collection_returns_receipt_pdf_and_customer_contact_for_rent_deposit_and_legacy(self):
+        from django.core import mail
+        from accounting.models import ChartOfAccount, CustomerOpeningOutstanding
+        from subscriptions.models import EmailSMTPSettings
+        from tests.helpers import create_customer_profile, create_customer_user
+
+        subscription = create_rent_contract(
+            customer=self.customer,
+            product=self.rent_product,
+            tenure_months=6,
+            start_date=date(2026, 6, 1),
+            security_deposit_percent=Decimal("20.00"),
+            monthly_yield_percent=Decimal("10.00"),
+            performed_by=self.admin,
+        )
+        # 1a. Security deposit receipt PDF via unified collection
+        ensure_security_deposit_demand(subscription=subscription, performed_by=self.admin)
+        dep_res = self._collect(subscription, amount="2400.00", reference_no="RL-DEP-RCT-900")
+        self.assertEqual(dep_res.status_code, status.HTTP_201_CREATED, msg=str(dep_res.data))
+        self.assertTrue(dep_res.data["receipt_pdf_path"].startswith("/admin/rent-lease-receipts/deposit-"))
+        dep_pdf = self.client.get(f"/api/v1{dep_res.data['receipt_pdf_path']}")
+        self.assertEqual(dep_pdf.status_code, status.HTTP_200_OK)
+        self.assertEqual(dep_pdf["Content-Type"], "application/pdf")
+        self.assertTrue(dep_pdf.content.startswith(b"%PDF"))
+
+        # 1b. Rent monthly collection returns receipt metadata + working PDF + customer contact
+        generate_monthly_demands_for_subscription(
+            subscription=subscription,
+            through_date=date(2026, 6, 1),
+            performed_by=self.admin,
+        )
+        self.client.force_authenticate(user=self.admin)
+        rent_res = self._collect(subscription, amount="1000.00", reference_no="RL-RCT-900")
+        self.assertEqual(rent_res.status_code, status.HTTP_201_CREATED, msg=str(rent_res.data))
+        self.assertTrue(rent_res.data["receipt_number"])
+        self.assertTrue(rent_res.data["receipt_pdf_path"].startswith("/admin/rent-lease-receipts/collection-"))
+        self.assertTrue(rent_res.data["receipt_pdf_filename"].endswith(".pdf"))
+        self.assertEqual(rent_res.data["amount_collected"], "1000.00")
+        self.assertEqual(rent_res.data["payment_method"], "CASH")
+        self.assertEqual(rent_res.data["customer_id"], self.customer.id)
+        self.assertEqual(rent_res.data["customer_name"], self.customer.name)
+        self.assertEqual(rent_res.data["customer_phone"], self.customer.phone)
+
+        pdf_res = self.client.get(f"/api/v1{rent_res.data['receipt_pdf_path']}")
+        self.assertEqual(pdf_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(pdf_res["Content-Type"], "application/pdf")
+        self.assertTrue(pdf_res.content.startswith(b"%PDF"))
+
+        # 2. Legacy outstanding balance collection returns legacy receipt PDF + customer isolation
+        if not ChartOfAccount.objects.filter(system_code="CUSTOMER_RECEIVABLE", is_active=True).exists():
+            ChartOfAccount.objects.create(
+                code="AR-1000",
+                name="Accounts Receivable",
+                system_code="CUSTOMER_RECEIVABLE",
+                account_type="ASSET",
+                is_active=True,
+            )
+        legacy = CustomerOpeningOutstanding.objects.create(
+            customer=self.customer,
+            customer_name=self.customer.name,
+            phone=self.customer.phone,
+            outstanding_amount=Decimal("2500.00"),
+            entry_date="2026-04-01",
+            outstanding_due_date="2026-04-15",
+        )
+        leg_res = self.client.post(
+            "/api/v1/admin/receivables/collect/",
+            {
+                "source_type": "LEGACY_RECEIVABLE",
+                "source_id": legacy.id,
+                "amount": "500.00",
+                "payment_method": "CASH",
+                "finance_account_id": self.finance_account.id,
+                "reference_no": "LEG-CASH-01",
+                "payment_date": "2026-06-06",
+            },
+            format="json",
+        )
+        self.assertEqual(leg_res.status_code, status.HTTP_201_CREATED, msg=str(leg_res.data))
+        self.assertTrue(leg_res.data["receipt_pdf_path"].startswith("/admin/rent-lease-receipts/legacy-"))
+        self.assertEqual(leg_res.data["amount_collected"], "500.00")
+        leg_pdf = self.client.get(f"/api/v1{leg_res.data['receipt_pdf_path']}")
+        self.assertEqual(leg_pdf.status_code, status.HTTP_200_OK)
+        self.assertEqual(leg_pdf["Content-Type"], "application/pdf")
+        self.assertTrue(leg_pdf.content.startswith(b"%PDF"))
+
+        # Cross-customer access must return 404
+        other_user = create_customer_user(username="other_legacy_cust", phone="9876500112")
+        create_customer_profile(user=other_user, name="Other Cust", phone="9876500112")
+        self.client.force_authenticate(user=other_user)
+        cust_key = f"legacy-{leg_res.data['legacy_settlement_id']}"
+        denied = self.client.get(f"/api/v1/customer/rent-lease-receipts/{cust_key}/pdf/")
+        self.assertEqual(denied.status_code, status.HTTP_404_NOT_FOUND)
+
+        # 3. Hybrid Gmail SMTP accepts receipt PDF path and attaches the PDF
+        EmailSMTPSettings.objects.all().delete()
+        smtp = EmailSMTPSettings(
+            smtp_host="smtp.gmail.com",
+            smtp_port=587,
+            use_tls=True,
+            use_ssl=False,
+            smtp_username="subidha.store@gmail.com",
+            from_email="subidha.store@gmail.com",
+            from_name="Subidha Furniture",
+            is_enabled=True,
+            is_active=True,
+        )
+        smtp.set_app_password("abcd efgh ijkl mnop")
+        smtp.save()
+        mail.outbox.clear()
+        self.client.force_authenticate(user=self.admin)
+        email_res = self.client.post(
+            "/api/v1/reminders/whatsapp/send-email/",
+            {
+                "email": "receipt.buyer@gmail.com",
+                "name": self.customer.name,
+                "event_type": "PAYMENT_RECEIPT",
+                "ref": rent_res.data["contract_reference"],
+                "text": f"Payment receipt {rent_res.data['receipt_number']} attached.",
+                "pdf_api_path": rent_res.data["receipt_pdf_path"],
+                "pdf_filename": rent_res.data["receipt_pdf_filename"],
+                "attach_pdf": True,
+                "include_schedule": False,
+            },
+            format="json",
+        )
+        self.assertEqual(email_res.status_code, status.HTTP_200_OK, msg=str(email_res.data))
+        self.assertTrue(email_res.data["email_sent"])
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(len(mail.outbox[0].attachments), 1)
+        self.assertTrue(mail.outbox[0].attachments[0][0].endswith(".pdf"))
