@@ -29,6 +29,13 @@ import {
 
 const SOURCE_NOTE = "Collect, deduct and refund rent/lease security deposits. Every receipt, deduction and refund is kept as its own deposit transaction.";
 const HISTORY_NOTE = "Refund actions do not rewrite historical collection, receipt, journal, settlement, or reconciliation records.";
+const DEDUCTION_PRESETS = [
+  "Van Fare / Transport",
+  "Damage / Repair",
+  "Overstay / Late Return",
+  "Cleaning / Handling",
+  "Other Deduction",
+] as const;
 const MAPPING_NOTE = "Premade setup creates the required COA, Finance Account, and active rent/lease mapping. Manual override remains available for admin control.";
 const READY_NOTE = "Checking rent/lease accounting setup…";
 const REQUIRED_MAPPING_TYPES: Record<string, string> = {
@@ -114,6 +121,7 @@ export default function AdminFinanceDepositsPage() {
   const [financeAccounts, setFinanceAccounts] = useState<Array<Record<string, unknown>>>([]);
   const [form, setForm] = useState({
     amount: "",
+    deduction_preset: "",
     reason: "",
     approval_transaction_id: "",
     finance_account_id: "",
@@ -202,6 +210,20 @@ export default function AdminFinanceDepositsPage() {
   }, [load]);
 
   const selected = useMemo(() => rows.find((row) => row.demand_id === selectedId) ?? null, [rows, selectedId]);
+  const pendingApprovals = useMemo(
+    () => selected?.settlement?.pending_refund_approvals ?? [],
+    [selected],
+  );
+
+  useEffect(() => {
+    if (!selected) return;
+    const latestApproval = selected.settlement?.pending_refund_approvals?.[selected.settlement.pending_refund_approvals.length - 1];
+    if (!latestApproval) return;
+    setForm((current) => {
+      if (current.approval_transaction_id) return current;
+      return { ...current, approval_transaction_id: String(latestApproval.id) };
+    });
+  }, [selected]);
   const kpis = useMemo(() => {
     const sum = (field: keyof AdminDepositRow) => rows.reduce((total, row) => total + Number(row[field] ?? 0), 0);
     return {
@@ -271,10 +293,16 @@ export default function AdminFinanceDepositsPage() {
   const validAmount = isPositive(form.amount);
   const exceedsRefundable = Boolean(selected && validAmount && parsedAmount > refundableNum + 0.0001);
   const hasReference = form.reference_no.trim().length > 0;
+  const effectiveDeductionReason = useMemo(() => {
+    const preset = form.deduction_preset.trim();
+    const note = form.reason.trim();
+    if (preset && note) return note.toLowerCase().startsWith(preset.toLowerCase()) ? note : `${preset}: ${note}`;
+    return preset || note;
+  }, [form.deduction_preset, form.reason]);
   const hasMatchingAccount = Boolean(
     form.finance_account_id && matchingRefundAccounts.some((acc) => String(acc.id) === form.finance_account_id),
   );
-  const canDeduct = Boolean(!actionBusy && selected?.can_deduct && validAmount && form.reason.trim());
+  const canDeduct = Boolean(!actionBusy && selected?.can_deduct && validAmount && !exceedsRefundable && effectiveDeductionReason);
   const canApprove = Boolean(!actionBusy && selected?.can_approve_refund && validAmount && !exceedsRefundable);
   const canRecord = Boolean(
     !actionBusy && selected?.can_record_refund && validAmount && !exceedsRefundable && hasMatchingAccount && hasReference,
@@ -314,8 +342,13 @@ export default function AdminFinanceDepositsPage() {
     setActionBusy(true);
     try {
       if (kind === "deduct") {
-        await createAdminDepositDeduction({ subscription_id: selected.subscription_id, amount: form.amount, reason: form.reason });
-        setNotice("Deposit deduction recorded and accounting bridge evaluated.");
+        await createAdminDepositDeduction({
+          subscription_id: selected.subscription_id,
+          amount: form.amount,
+          reason: effectiveDeductionReason,
+        });
+        setNotice(`Deposit deduction recorded (${effectiveDeductionReason}) and accounting bridge evaluated.`);
+        setForm((current) => ({ ...current, amount: "", deduction_preset: "", reason: "" }));
       }
       if (kind === "approve") {
         const response = await approveAdminDepositRefund({ subscription_id: selected.subscription_id, amount: form.amount });
@@ -473,6 +506,7 @@ export default function AdminFinanceDepositsPage() {
                         setForm((current) => ({
                           ...current,
                           amount: "",
+                          deduction_preset: "",
                           reason: "",
                           approval_transaction_id: "",
                           reference_no: "",
@@ -560,45 +594,113 @@ export default function AdminFinanceDepositsPage() {
               <div className="rounded-xl border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">{HISTORY_NOTE}</div>
               {selected.disabled_reason ? <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{selected.disabled_reason}</div> : null}
               <div className="mt-4 grid gap-3 md:grid-cols-2">
-                <input className="rounded-xl border px-3 py-2 text-sm" placeholder="Amount" value={form.amount} onChange={(e) => setForm((c) => ({ ...c, amount: e.target.value }))} />
-                <input className="rounded-xl border px-3 py-2 text-sm" placeholder="Approval transaction ID" value={form.approval_transaction_id} onChange={(e) => setForm((c) => ({ ...c, approval_transaction_id: e.target.value }))} />
-                <select className="rounded-xl border px-3 py-2 text-sm" value={form.payment_method} onChange={(e) => setForm((c) => ({ ...c, payment_method: e.target.value }))}>
-                  <option value="CASH">Cash</option>
-                  <option value="UPI">UPI</option>
-                  <option value="BANK">Bank</option>
-                </select>
-                <select className="rounded-xl border px-3 py-2 text-sm" value={form.finance_account_id} onChange={(e) => setForm((c) => ({ ...c, finance_account_id: e.target.value }))}>
-                  <option value="">
-                    {matchingRefundAccounts.length === 0
-                      ? `No active ${form.payment_method === "CASH" ? "CASH" : "UPI/BANK"} finance account`
-                      : `Select ${form.payment_method === "CASH" ? "CASH" : "UPI/BANK"} finance account`}
-                  </option>
-                  {matchingRefundAccounts.map((acc) => (
-                    <option key={String(acc.id)} value={String(acc.id)}>
-                      {String(acc.name)} ({String(acc.kind)})
-                    </option>
-                  ))}
-                </select>
-                <input className="rounded-xl border px-3 py-2 text-sm" type="date" value={form.payment_date} onChange={(e) => setForm((c) => ({ ...c, payment_date: e.target.value }))} />
-                <div className="flex gap-2">
+                <label className="grid gap-1 text-xs font-medium text-muted-foreground">
+                  <span>Amount (₹) *</span>
                   <input
-                    className="min-w-0 flex-1 rounded-xl border px-3 py-2 text-sm"
-                    placeholder={form.payment_method === "CASH" ? "Cash voucher ref no. *" : "UPI / Bank UTR ref no. *"}
-                    value={form.reference_no}
-                    onChange={(e) => setForm((c) => ({ ...c, reference_no: e.target.value }))}
+                    className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+                    placeholder="e.g. 500 or 4000"
+                    value={form.amount}
+                    onChange={(e) => setForm((c) => ({ ...c, amount: e.target.value }))}
                   />
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-xl border bg-muted/40 px-2.5 py-2 text-xs font-semibold hover:bg-muted"
-                    onClick={() => {
-                      const compactDate = (form.payment_date || new Date().toISOString().slice(0, 10)).replaceAll("-", "");
-                      const prefix = form.payment_method.toUpperCase();
-                      setForm((c) => ({ ...c, reference_no: `${prefix}-SUB${selected.subscription_id}-${compactDate}` }));
-                    }}
-                  >
-                    Generate Ref
-                  </button>
+                </label>
+
+                <label className="grid gap-1 text-xs font-medium text-muted-foreground">
+                  <span>Refund Approval ID <span className="font-normal">(optional — auto-filled)</span></span>
+                  <input
+                    className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+                    placeholder="Click Approve Refund first (auto-fills)"
+                    value={form.approval_transaction_id}
+                    onChange={(e) => setForm((c) => ({ ...c, approval_transaction_id: e.target.value }))}
+                  />
+                </label>
+
+                <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900 md:col-span-2 dark:border-sky-900/40 dark:bg-sky-950/20 dark:text-sky-200">
+                  <div>
+                    <strong>What is Refund Approval ID?</strong> Step 1: Click <strong>Approve Refund</strong> to create an approval record (its ID auto-fills here). Step 2: Enter Cash voucher / UPI UTR ref and click <strong>Record Refund</strong>. Leaving it blank is also allowed if you skip the approval marker.
+                  </div>
+                  {pendingApprovals.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold">Pending approval(s) for this contract:</span>
+                      {pendingApprovals.map((ap) => {
+                        const isPicked = form.approval_transaction_id === String(ap.id);
+                        return (
+                          <button
+                            key={ap.id}
+                            type="button"
+                            onClick={() =>
+                              setForm((c) => ({
+                                ...c,
+                                approval_transaction_id: String(ap.id),
+                                amount: c.amount || ap.amount,
+                              }))
+                            }
+                            className={`rounded-lg border px-2 py-0.5 font-mono text-[11px] font-semibold transition ${
+                              isPicked
+                                ? "border-sky-600 bg-sky-600 text-white"
+                                : "border-sky-300 bg-white text-sky-900 hover:bg-sky-100"
+                            }`}
+                          >
+                            Use Approval #{ap.id} · {formatRupee(ap.amount)} ({ap.date || ap.transaction_number})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                 </div>
+
+                <label className="grid gap-1 text-xs font-medium text-muted-foreground">
+                  <span>Refund Method</span>
+                  <select className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground" value={form.payment_method} onChange={(e) => setForm((c) => ({ ...c, payment_method: e.target.value }))}>
+                    <option value="CASH">Cash</option>
+                    <option value="UPI">UPI</option>
+                    <option value="BANK">Bank</option>
+                  </select>
+                </label>
+
+                <label className="grid gap-1 text-xs font-medium text-muted-foreground">
+                  <span>Paid From Account</span>
+                  <select className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground" value={form.finance_account_id} onChange={(e) => setForm((c) => ({ ...c, finance_account_id: e.target.value }))}>
+                    <option value="">
+                      {matchingRefundAccounts.length === 0
+                        ? `No active ${form.payment_method === "CASH" ? "CASH" : "UPI/BANK"} finance account`
+                        : `Select ${form.payment_method === "CASH" ? "CASH" : "UPI/BANK"} finance account`}
+                    </option>
+                    {matchingRefundAccounts.map((acc) => (
+                      <option key={String(acc.id)} value={String(acc.id)}>
+                        {String(acc.name)} ({String(acc.kind)})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="grid gap-1 text-xs font-medium text-muted-foreground">
+                  <span>Refund Date</span>
+                  <input className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground" type="date" value={form.payment_date} onChange={(e) => setForm((c) => ({ ...c, payment_date: e.target.value }))} />
+                </label>
+
+                <label className="grid gap-1 text-xs font-medium text-muted-foreground">
+                  <span>{form.payment_method === "CASH" ? "Cash Voucher Ref No. *" : "UPI / Bank UTR Ref No. *"}</span>
+                  <div className="flex gap-2">
+                    <input
+                      className="min-w-0 flex-1 rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+                      placeholder={form.payment_method === "CASH" ? "Cash voucher ref no. *" : "UPI / Bank UTR ref no. *"}
+                      value={form.reference_no}
+                      onChange={(e) => setForm((c) => ({ ...c, reference_no: e.target.value }))}
+                    />
+                    <button
+                      type="button"
+                      className="shrink-0 rounded-xl border bg-muted/40 px-2.5 py-2 text-xs font-semibold text-foreground hover:bg-muted"
+                      onClick={() => {
+                        const compactDate = (form.payment_date || new Date().toISOString().slice(0, 10)).replaceAll("-", "");
+                        const prefix = form.payment_method.toUpperCase();
+                        setForm((c) => ({ ...c, reference_no: `${prefix}-SUB${selected.subscription_id}-${compactDate}` }));
+                      }}
+                    >
+                      Generate Ref
+                    </button>
+                  </div>
+                </label>
+
                 <div className="text-xs text-muted-foreground md:col-span-2">
                   {refundReferenceHint(form.payment_method)}
                   {exceedsRefundable ? (
@@ -612,7 +714,57 @@ export default function AdminFinanceDepositsPage() {
                     </span>
                   ) : null}
                 </div>
-                <input className="rounded-xl border px-3 py-2 text-sm md:col-span-2" placeholder="Reason (required for deduction)" value={form.reason} onChange={(e) => setForm((c) => ({ ...c, reason: e.target.value }))} />
+
+                <div className="space-y-2 rounded-xl border border-amber-200/80 bg-amber-50/50 p-3 md:col-span-2 dark:border-amber-900/40 dark:bg-amber-950/20">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-amber-950 dark:text-amber-200">
+                      Deduct Deposit Reason (Van Fare / Transport, Damage, Overstay, etc.)
+                    </span>
+                    {form.deduction_preset ? (
+                      <button
+                        type="button"
+                        onClick={() => setForm((c) => ({ ...c, deduction_preset: "" }))}
+                        className="text-[11px] font-medium text-amber-800 underline dark:text-amber-300"
+                      >
+                        Clear preset
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {DEDUCTION_PRESETS.map((preset) => {
+                      const active = form.deduction_preset === preset;
+                      return (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setForm((c) => ({ ...c, deduction_preset: active ? "" : preset }))}
+                          className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                            active
+                              ? "border-amber-700 bg-amber-700 text-white"
+                              : "border-amber-300 bg-white text-amber-950 hover:bg-amber-100 dark:border-amber-800 dark:bg-background dark:text-amber-200"
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <input
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
+                    placeholder={
+                      form.deduction_preset
+                        ? `Optional note for ${form.deduction_preset} (e.g. pickup trip / invoice detail)`
+                        : "Pick a reason above (e.g. Van Fare / Transport) or type custom reason"
+                    }
+                    value={form.reason}
+                    onChange={(e) => setForm((c) => ({ ...c, reason: e.target.value }))}
+                  />
+                  {effectiveDeductionReason ? (
+                    <div className="text-[11px] text-amber-900 dark:text-amber-200">
+                      Will save deduction reason as: <strong>{effectiveDeductionReason}</strong>
+                    </div>
+                  ) : null}
+                </div>
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
                 <Link href={`${ROUTES.admin.financeCollect}?workflow=unified&subscription=${selected.subscription_id}`} aria-disabled={!selected.can_collect} className={`rounded-xl border px-3 py-2 text-sm font-semibold ${selected.can_collect ? "" : "pointer-events-none opacity-50"}`}>Collect Deposit</Link>

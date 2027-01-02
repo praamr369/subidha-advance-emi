@@ -1091,6 +1091,24 @@ def _deposit_settlements_by_demand(demands) -> dict[int, dict]:
         paid = q2(sum((tx.amount for tx in txs if tx.transaction_type in _REFUND_PAID_TYPES), MONEY_ZERO))
         refund_due = q2(max(received - deducted, MONEY_ZERO))
         balance = q2(max(refund_due - paid, MONEY_ZERO))
+        used_approval_ids = {
+            str((tx.metadata or {}).get("approval_transaction_id"))
+            for tx in txs
+            if tx.transaction_type in _REFUND_PAID_TYPES
+            and (tx.metadata or {}).get("approval_transaction_id")
+        }
+        pending_refund_approvals = [
+            {
+                "id": tx.id,
+                "transaction_number": tx.transaction_number,
+                "amount": f"{q2(tx.amount):.2f}",
+                "date": (tx.transaction_date or timezone.localdate(tx.created_at)).isoformat(),
+            }
+            for tx in txs
+            if tx.transaction_type == RentLeaseDepositTransactionType.REFUND_APPROVED
+            and str(tx.id) not in used_approval_ids
+            and balance > MONEY_ZERO
+        ]
         settlements[demand.id] = {
             "received": f"{received:.2f}",
             "deducted": f"{deducted:.2f}",
@@ -1110,6 +1128,7 @@ def _deposit_settlements_by_demand(demands) -> dict[int, dict]:
                     RentLeaseDepositTransactionType.OVERSTAY_CHARGE,
                 }
             ],
+            "pending_refund_approvals": pending_refund_approvals,
             "refund_due": f"{refund_due:.2f}",
             "refund_approved": f"{approved:.2f}",
             "refund_paid": f"{paid:.2f}",

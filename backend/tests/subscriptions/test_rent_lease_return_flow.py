@@ -303,7 +303,7 @@ class RentLeaseReturnFlowTests(TestCase):
             reason="Scratched headboard",
             performed_by=self.admin,
         )
-        approve_deposit_refund(subscription=self.subscription, amount=Decimal("3200.00"), approved_by=self.admin)
+        ap = approve_deposit_refund(subscription=self.subscription, amount=Decimal("3200.00"), approved_by=self.admin)
 
         statement = build_deposit_settlement(self.subscription)
         self.assertEqual(statement["received"], "3700.00")
@@ -313,13 +313,38 @@ class RentLeaseReturnFlowTests(TestCase):
         self.assertEqual(statement["refund_paid"], "0.00")
         self.assertEqual(statement["refund_balance"], "3200.00")
         self.assertEqual(statement["status"], "REFUND_PENDING")
+        self.assertEqual(len(statement["pending_refund_approvals"]), 1)
+        self.assertEqual(statement["pending_refund_approvals"][0]["id"], ap.id)
+        self.assertEqual(statement["pending_refund_approvals"][0]["amount"], "3200.00")
 
-        record_deposit_refund(subscription=self.subscription, amount=Decimal("3200.00"), performed_by=self.admin)
+        # Deducting Van Fare / Transport works directly via existing deduction service
+        from contracts.services.rent_lease_billing_service import record_damage_deduction
+        record_damage_deduction(
+            subscription=self.subscription,
+            amount=Decimal("200.00"),
+            reason="Van Fare / Transport: Pickup van to showroom",
+            performed_by=self.admin,
+        )
+        statement_after_van = build_deposit_settlement(self.subscription)
+        self.assertEqual(statement_after_van["deducted"], "700.00")
+        self.assertEqual(statement_after_van["refund_due"], "3000.00")
+        self.assertIn(
+            "Van Fare / Transport: Pickup van to showroom",
+            [d["reason"] for d in statement_after_van["deductions"]],
+        )
+
+        record_deposit_refund(
+            subscription=self.subscription,
+            amount=Decimal("3000.00"),
+            approval_transaction_id=ap.id,
+            performed_by=self.admin,
+        )
 
         statement = build_deposit_settlement(self.subscription)
-        self.assertEqual(statement["refund_paid"], "3200.00")
+        self.assertEqual(statement["refund_paid"], "3000.00")
         self.assertEqual(statement["refund_balance"], "0.00")
         self.assertEqual(statement["status"], "SETTLED")
+        self.assertEqual(statement["pending_refund_approvals"], [])
 
     def test_fresh_product_return_auto_creates_and_tags_rental_asset(self):
         """When a rent contract starts with fresh inventory (no RentalAsset pre-assigned),

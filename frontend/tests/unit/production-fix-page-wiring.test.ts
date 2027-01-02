@@ -386,3 +386,20 @@ test("Universal Collection Workspace generates receipt PDF and offers WhatsApp +
   assert.ok(!collectPage.toLowerCase().includes("lucky draw"));
   assert.ok(!collectPage.toLowerCase().includes("lucky id"));
 });
+
+test("Finance Deposits panel explains Refund Approval ID, lists pending approvals, and supports Van Fare / Transport deductions", () => {
+  const financeSvc = readFileSync(join(rootDir, "src/services/phase4-finance.ts"), "utf8");
+  assert.ok(financeSvc.includes("pending_refund_approvals?:"));
+
+  const depositsPage = readFileSync(
+    join(rootDir, "src/app/(dashboard)/admin/finance/deposits/page.tsx"),
+    "utf8"
+  );
+  assert.ok(depositsPage.includes('"Van Fare / Transport"'));
+  assert.ok(depositsPage.includes("What is Refund Approval ID?"));
+  assert.ok(depositsPage.includes("Use Approval #"));
+  assert.ok(depositsPage.includes("pending_refund_approvals"));
+  assert.ok(depositsPage.includes("Refund Approval ID"));
+  assert.ok(depositsPage.includes("effectiveDeductionReason"));
+  assert.ok(depositsPage.includes("Will save deduction reason as:"));
+});

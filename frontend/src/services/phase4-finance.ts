@@ -220,6 +220,7 @@ export type DepositSettlement = {
   received: Money;
   deducted: Money;
   deductions: Array<{ transaction_number: string; amount: Money; reason: string; date: string | null }>;
+  pending_refund_approvals?: Array<{ id: number; transaction_number: string; amount: Money; date: string | null }>;
   refund_due: Money;
   refund_approved: Money;
   refund_paid: Money;
